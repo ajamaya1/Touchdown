@@ -1,0 +1,13 @@
+# Posts one message to one Teams or Slack channel. An error makes the queue try again.
+param($Item, $TriggerMetadata)
+Import-Module Touchdown.Relay
+if (Send-TdNotification -Item $Item) {
+    # Record that it was sent. If only this part fails, do not post the message twice.
+    try {
+        Add-TdQueueMessage -Queue touchdown-history -Message @{ rows = @(@{
+            TimeGenerated = [DateTime]::UtcNow.ToString('o'); EventTime = [DateTime]::UtcNow.ToString('o'); EventType = 'notification'
+            RunId = $Item.Run.RowKey; DeviceId = $Item.Run.PartitionKey; DeviceName = $Item.Run.DeviceName; Serial = $Item.Run.Serial
+            UserName = $Item.Run.User; Detail = "Sent '$($Item.Type)' to $($Item.Webhook)"
+        }) }
+    } catch { Write-Warning "Sent, but could not record it: $($_.Exception.Message)" }
+}

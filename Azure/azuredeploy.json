@@ -1,0 +1,192 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "location": { "type": "string", "defaultValue": "[resourceGroup().location]" },
+    "suffix": { "type": "string", "minLength": 4, "maxLength": 10 },
+    "deployerObjectId": { "type": "string" },
+    "liveClientId": { "type": "string" },
+    "intuneCa": { "type": "string", "metadata": { "description": "Base64 of intune-ca.pem" } },
+    "timeZone": { "type": "string", "defaultValue": "America/Chicago" },
+    "retentionDays": { "type": "int", "defaultValue": 365, "minValue": 30, "maxValue": 730 },
+    "planSku": { "type": "string", "defaultValue": "B1" }
+  },
+  "variables": {
+    "storage": "[concat('touchdown', parameters('suffix'))]",
+    "vault": "[concat('touchdown-', parameters('suffix'))]",
+    "relay": "[concat('touchdown-relay-', parameters('suffix'))]",
+    "live": "[concat('touchdown-live-', parameters('suffix'))]",
+    "plan": "touchdown-plan",
+    "workspace": "touchdown-logs",
+    "dcr": "touchdown-events",
+    "stream": "Custom-TouchdownEvents_CL",
+    "apps": [ "[variables('relay')]", "[variables('live')]" ],
+    "columns": [
+      { "name": "TimeGenerated", "type": "datetime" }, { "name": "EventTime", "type": "datetime" },
+      { "name": "RunId", "type": "string" }, { "name": "Seq", "type": "int" }, { "name": "EventType", "type": "string" },
+      { "name": "DeviceId", "type": "string" }, { "name": "DeviceName", "type": "string" }, { "name": "Serial", "type": "string" }, { "name": "UserName", "type": "string" },
+      { "name": "ItemId", "type": "string" }, { "name": "ItemName", "type": "string" }, { "name": "ItemStatus", "type": "string" }, { "name": "Detail", "type": "string" },
+      { "name": "OsBuild", "type": "string" }, { "name": "AppVersion", "type": "string" }, { "name": "MinutesSinceStart", "type": "real" }
+    ],
+    "roleBlobOwner": "b7e6dc6d-f1e8-4753-8033-0f276bb0955b",
+    "roleQueue": "974c5e8b-45b9-4653-ba55-5f855dd0fb88",
+    "roleTable": "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+    "roleTableReader": "76199698-9eea-4c19-bc75-cec21354c6b6",
+    "roleSecretsUser": "4633458b-17de-408a-b874-0445c86b69e6",
+    "roleSecretsOfficer": "b86a8fe4-44ce-4948-aee5-eccb2c155cd7",
+    "roleMetrics": "3913510d-42f4-4e42-8a64-420c390055eb",
+    "storageRoles": [
+      { "app": "[variables('relay')]", "role": "[variables('roleBlobOwner')]" },
+      { "app": "[variables('relay')]", "role": "[variables('roleQueue')]" },
+      { "app": "[variables('relay')]", "role": "[variables('roleTable')]" },
+      { "app": "[variables('live')]", "role": "[variables('roleBlobOwner')]" },
+      { "app": "[variables('live')]", "role": "[variables('roleTableReader')]" }
+    ],
+    "commonSettings": [
+      { "name": "AzureWebJobsStorage__accountName", "value": "[variables('storage')]" },
+      { "name": "FUNCTIONS_EXTENSION_VERSION", "value": "~4" },
+      { "name": "FUNCTIONS_WORKER_RUNTIME", "value": "powershell" },
+      { "name": "WEBSITE_RUN_FROM_PACKAGE", "value": "1" },
+      { "name": "TOUCHDOWN_STORAGE", "value": "[variables('storage')]" }
+    ]
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2023-05-01", "name": "[variables('storage')]", "location": "[parameters('location')]",
+      "kind": "StorageV2", "sku": { "name": "Standard_LRS" },
+      "properties": { "minimumTlsVersion": "TLS1_2", "supportsHttpsTrafficOnly": true, "allowBlobPublicAccess": false, "allowSharedKeyAccess": false }
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/tableServices/tables", "apiVersion": "2023-05-01", "name": "[concat(variables('storage'), '/default/Runs')]",
+      "dependsOn": [ "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]" ]
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/queueServices/queues", "apiVersion": "2023-05-01", "name": "[concat(variables('storage'), '/default/touchdown-history')]",
+      "dependsOn": [ "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]" ]
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/queueServices/queues", "apiVersion": "2023-05-01", "name": "[concat(variables('storage'), '/default/touchdown-notify')]",
+      "dependsOn": [ "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]" ]
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces", "apiVersion": "2022-10-01", "name": "[variables('workspace')]", "location": "[parameters('location')]",
+      "properties": { "sku": { "name": "PerGB2018" }, "retentionInDays": 30 }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/tables", "apiVersion": "2022-10-01", "name": "[concat(variables('workspace'), '/TouchdownEvents_CL')]",
+      "dependsOn": [ "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace'))]" ],
+      "properties": { "retentionInDays": "[parameters('retentionDays')]", "totalRetentionInDays": "[parameters('retentionDays')]", "schema": { "name": "TouchdownEvents_CL", "columns": "[variables('columns')]" } }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules", "apiVersion": "2023-03-11", "name": "[variables('dcr')]", "location": "[parameters('location')]", "kind": "Direct",
+      "dependsOn": [ "[resourceId('Microsoft.OperationalInsights/workspaces/tables', variables('workspace'), 'TouchdownEvents_CL')]" ],
+      "properties": {
+        "streamDeclarations": { "Custom-TouchdownEvents_CL": { "columns": "[variables('columns')]" } },
+        "destinations": { "logAnalytics": [ { "name": "logs", "workspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace'))]" } ] },
+        "dataFlows": [ { "streams": [ "[variables('stream')]" ], "destinations": [ "logs" ], "transformKql": "source", "outputStream": "[variables('stream')]" } ]
+      }
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults", "apiVersion": "2023-07-01", "name": "[variables('vault')]", "location": "[parameters('location')]",
+      "properties": { "tenantId": "[subscription().tenantId]", "sku": { "family": "A", "name": "standard" }, "enableRbacAuthorization": true, "enableSoftDelete": true, "softDeleteRetentionInDays": 30 }
+    },
+    {
+      "type": "Microsoft.Web/serverfarms", "apiVersion": "2023-12-01", "name": "[variables('plan')]", "location": "[parameters('location')]",
+      "kind": "linux", "sku": { "name": "[parameters('planSku')]" }, "properties": { "reserved": true }
+    },
+    {
+      "type": "Microsoft.Web/sites", "apiVersion": "2023-12-01", "name": "[variables('relay')]", "location": "[parameters('location')]", "kind": "functionapp,linux",
+      "identity": { "type": "SystemAssigned" },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]",
+        "[resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr'))]"
+      ],
+      "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]",
+        "httpsOnly": true, "clientCertEnabled": true, "clientCertMode": "Required",
+        "siteConfig": {
+          "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "http20Enabled": false, "minTlsVersion": "1.2", "ftpsState": "Disabled",
+          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId)))]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Web/sites", "apiVersion": "2023-12-01", "name": "[variables('live')]", "location": "[parameters('location')]", "kind": "functionapp,linux",
+      "identity": { "type": "SystemAssigned" },
+      "dependsOn": [ "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]" ],
+      "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "httpsOnly": true,
+        "siteConfig": { "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "minTlsVersion": "1.2", "ftpsState": "Disabled", "appSettings": "[variables('commonSettings')]" }
+      }
+    },
+    {
+      "type": "Microsoft.Web/sites/config", "apiVersion": "2023-12-01", "name": "[concat(variables('live'), '/authsettingsV2')]",
+      "dependsOn": [ "[resourceId('Microsoft.Web/sites', variables('live'))]" ],
+      "properties": {
+        "platform": { "enabled": true },
+        "globalValidation": { "requireAuthentication": true, "unauthenticatedClientAction": "RedirectToLoginPage", "redirectToProvider": "azureactivedirectory" },
+        "identityProviders": { "azureActiveDirectory": {
+          "enabled": true,
+          "registration": { "openIdIssuer": "[concat(environment().authentication.loginEndpoint, subscription().tenantId, '/v2.0')]", "clientId": "[parameters('liveClientId')]" },
+          "validation": { "allowedAudiences": [ "[parameters('liveClientId')]" ] }
+        } },
+        "login": { "tokenStore": { "enabled": false } }, "httpSettings": { "requireHttps": true }
+      }
+    },
+    {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies", "apiVersion": "2023-12-01", "name": "[concat(variables('apps')[copyIndex()], '/scm')]",
+      "copy": { "name": "scmPolicy", "count": 2 }, "dependsOn": [ "[resourceId('Microsoft.Web/sites', variables('apps')[copyIndex()])]" ], "properties": { "allow": false }
+    },
+    {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies", "apiVersion": "2023-12-01", "name": "[concat(variables('apps')[copyIndex()], '/ftp')]",
+      "copy": { "name": "ftpPolicy", "count": 2 }, "dependsOn": [ "[resourceId('Microsoft.Web/sites', variables('apps')[copyIndex()])]" ], "properties": { "allow": false }
+    },
+    {
+      "type": "Microsoft.Insights/diagnosticSettings", "apiVersion": "2021-05-01-preview", "name": "to-logs", "scope": "[concat('Microsoft.Web/sites/', variables('apps')[copyIndex()])]",
+      "copy": { "name": "diag", "count": 2 },
+      "dependsOn": [ "[resourceId('Microsoft.Web/sites', variables('apps')[copyIndex()])]", "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace'))]" ],
+      "properties": { "workspaceId": "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace'))]", "logs": [ { "category": "FunctionAppLogs", "enabled": true } ] }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01",
+      "name": "[guid(resourceGroup().id, variables('storageRoles')[copyIndex()].app, variables('storageRoles')[copyIndex()].role)]",
+      "scope": "[concat('Microsoft.Storage/storageAccounts/', variables('storage'))]",
+      "copy": { "name": "storageAccess", "count": "[length(variables('storageRoles'))]" },
+      "dependsOn": [ "[resourceId('Microsoft.Web/sites', variables('storageRoles')[copyIndex()].app)]" ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageRoles')[copyIndex()].role)]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('storageRoles')[copyIndex()].app), '2023-12-01', 'Full').identity.principalId]", "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, 'relay-secrets')]", "scope": "[concat('Microsoft.KeyVault/vaults/', variables('vault'))]",
+      "dependsOn": [ "[resourceId('Microsoft.KeyVault/vaults', variables('vault'))]", "[resourceId('Microsoft.Web/sites', variables('relay'))]" ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleSecretsUser'))]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('relay')), '2023-12-01', 'Full').identity.principalId]", "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, 'deployer-secrets', parameters('deployerObjectId'))]", "scope": "[concat('Microsoft.KeyVault/vaults/', variables('vault'))]",
+      "dependsOn": [ "[resourceId('Microsoft.KeyVault/vaults', variables('vault'))]" ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleSecretsOfficer'))]",
+        "principalId": "[parameters('deployerObjectId')]", "principalType": "User"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, 'relay-history')]", "scope": "[concat('Microsoft.Insights/dataCollectionRules/', variables('dcr'))]",
+      "dependsOn": [ "[resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr'))]", "[resourceId('Microsoft.Web/sites', variables('relay'))]" ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleMetrics'))]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('relay')), '2023-12-01', 'Full').identity.principalId]", "principalType": "ServicePrincipal"
+      }
+    }
+  ],
+  "outputs": {
+    "relayName": { "type": "string", "value": "[variables('relay')]" },
+    "liveName": { "type": "string", "value": "[variables('live')]" },
+    "vaultName": { "type": "string", "value": "[variables('vault')]" },
+    "relayPrincipalId": { "type": "string", "value": "[reference(resourceId('Microsoft.Web/sites', variables('relay')), '2023-12-01', 'Full').identity.principalId]" }
+  }
+}

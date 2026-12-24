@@ -1,0 +1,217 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Touchdown" Width="880" SizeToContent="Height" ResizeMode="CanMinimize"
+        WindowStartupLocation="Manual" Background="{DynamicResource Bg}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="40" ResizeBorderThickness="0" GlassFrameThickness="0,0,0,1" UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
+  <Window.Resources>
+    <!-- Touchdown.Window.ps1 swaps these for dark mode, high contrast and the brand color. -->
+    <SolidColorBrush x:Key="Bg" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Side" Color="#F2F6F7"/>
+    <SolidColorBrush x:Key="Ink" Color="#17232B"/>
+    <SolidColorBrush x:Key="Soft" Color="#52626C"/>
+    <SolidColorBrush x:Key="Line" Color="#DDE4E8"/>
+    <SolidColorBrush x:Key="Track" Color="#E6ECEF"/>
+    <SolidColorBrush x:Key="Hover" Color="#EEF3F5"/>
+    <SolidColorBrush x:Key="Edge" Color="#7B8A94"/>
+    <SolidColorBrush x:Key="Accent" Color="#0B5C6B"/>
+    <SolidColorBrush x:Key="Fill" Color="#0B5C6B"/>
+    <SolidColorBrush x:Key="OnFill" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Ok" Color="#1B7F4B"/>
+    <SolidColorBrush x:Key="Bad" Color="#B3261E"/>
+
+    <Style x:Key="PlainButton" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="MinWidth" Value="84"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="F" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent" Padding="1">
+              <Border x:Name="B" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="4" Padding="14,6">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="F" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="MainButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+      <Setter Property="Foreground" Value="{DynamicResource OnFill}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="F" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent" Padding="1">
+              <Border x:Name="B" Background="{DynamicResource Fill}" CornerRadius="4" Padding="15,7">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.88"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="F" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="BarButton" TargetType="Button">
+      <Setter Property="Width" Value="46"/>
+      <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+      <Setter Property="FontSize" Value="10"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="B" Background="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger></ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Link" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <TextBlock x:Name="T" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" TextDecorations="Underline"/>
+            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="T" Property="TextDecorations" Value="{x:Null}"/></Trigger></ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- The mark beside each item. Tag: todo, working, still (working, no animation), ok, late -->
+    <Style x:Key="Mark" TargetType="ContentControl">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ContentControl">
+            <Viewbox Stretch="Uniform">
+              <Grid Width="22" Height="22">
+                <Ellipse x:Name="Ring" Stroke="{DynamicResource Edge}" StrokeThickness="1.75"/>
+                <Path x:Name="Arc" Data="M 11,1 A 10,10 0 0 1 21,11" Stroke="{DynamicResource Accent}" StrokeThickness="2.25" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed">
+                  <Path.RenderTransform><RotateTransform x:Name="Spin" CenterX="11" CenterY="11"/></Path.RenderTransform>
+                </Path>
+                <Path x:Name="Tick" Data="M 6.5,11.5 L 9.7,14.6 L 15.6,8" Stroke="{DynamicResource Bg}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+                <Path x:Name="Bang" Data="M 11,6 L 11,12 M 11,15.6 L 11,15.7" Stroke="{DynamicResource Bg}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/>
+              </Grid>
+            </Viewbox>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Tag" Value="working">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Track}"/>
+                <Setter TargetName="Arc" Property="Visibility" Value="Visible"/>
+                <Trigger.EnterActions>
+                  <BeginStoryboard x:Name="Go"><Storyboard Timeline.DesiredFrameRate="24"><DoubleAnimation Storyboard.TargetName="Spin" Storyboard.TargetProperty="Angle" From="0" To="360" Duration="0:0:1.4" RepeatBehavior="Forever"/></Storyboard></BeginStoryboard>
+                </Trigger.EnterActions>
+                <Trigger.ExitActions><StopStoryboard BeginStoryboardName="Go"/></Trigger.ExitActions>
+              </Trigger>
+              <Trigger Property="Tag" Value="still">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Track}"/>
+                <Setter TargetName="Arc" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="Tag" Value="ok">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Ok}"/>
+                <Setter TargetName="Ring" Property="Fill" Value="{DynamicResource Ok}"/>
+                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="Tag" Value="late">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Bad}"/>
+                <Setter TargetName="Ring" Property="Fill" Value="{DynamicResource Bad}"/>
+                <Setter TargetName="Bang" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Border x:Name="Page" Background="{DynamicResource Bg}">
+   <DockPanel>
+    <!-- Left: who is signed in and what computer this is -->
+    <Border x:Name="Side" DockPanel.Dock="Left" Width="288" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Height="40" Margin="24,0,16,0">
+          <Image x:Name="Logo" MaxHeight="22" MaxWidth="180" VerticalAlignment="Center" Visibility="Collapsed"/>
+          <TextBlock x:Name="Company" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource Soft}"/>
+        </StackPanel>
+        <Border x:Name="Help" DockPanel.Dock="Bottom" Padding="24,10,16,22">
+          <Button x:Name="Copy" Style="{StaticResource Link}" HorizontalAlignment="Left" Content="Copy details" ToolTip="Copies this computer's details so you can paste them to IT."/>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+          <StackPanel Margin="24,18,16,0">
+            <Border Width="56" Height="56" CornerRadius="28" HorizontalAlignment="Left" Background="{DynamicResource Fill}">
+              <TextBlock x:Name="Initials" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource OnFill}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock x:Name="PersonName" Margin="0,12,0,0" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+            <TextBlock x:Name="PersonMail" Margin="0,2,0,0" FontSize="13" Foreground="{DynamicResource Soft}" TextWrapping="Wrap"/>
+            <Border Height="1" Margin="0,18,8,6" Background="{DynamicResource Line}"/>
+            <StackPanel x:Name="AboutRows"/>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+    <DockPanel>
+      <DockPanel DockPanel.Dock="Top" Height="40">
+        <Button x:Name="BarClose" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Content="&#xE8BB;" AutomationProperties.Name="Close" IsTabStop="False"/>
+        <Button x:Name="BarMin" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Content="&#xE921;" AutomationProperties.Name="Minimize" IsTabStop="False"/>
+        <Border/>
+      </DockPanel>
+
+      <StackPanel DockPanel.Dock="Top" Margin="28,14,28,0">
+        <ContentControl x:Name="DoneMark" Style="{StaticResource Mark}" Tag="ok" Width="52" Height="52" HorizontalAlignment="Left" Margin="0,4,0,16" Visibility="Collapsed"/>
+        <TextBlock x:Name="Heading" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1"/>
+        <TextBlock x:Name="Subtitle" Margin="0,6,0,0" Foreground="{DynamicResource Soft}" TextWrapping="Wrap" LineHeight="20"/>
+        <StackPanel x:Name="ProgressArea" Margin="0,18,0,0">
+          <ProgressBar x:Name="Progress" Height="6" Minimum="0" Maximum="1" AutomationProperties.Name="Setup progress">
+            <ProgressBar.Template>
+              <ControlTemplate TargetType="ProgressBar">
+                <Grid><Border x:Name="PART_Track" Background="{DynamicResource Track}" CornerRadius="3"/><Border x:Name="PART_Indicator" Background="{DynamicResource Accent}" CornerRadius="3" HorizontalAlignment="Left"/></Grid>
+              </ControlTemplate>
+            </ProgressBar.Template>
+          </ProgressBar>
+          <DockPanel Margin="0,8,0,0">
+            <TextBlock x:Name="Elapsed" DockPanel.Dock="Right" FontSize="13" Foreground="{DynamicResource Soft}"/>
+            <TextBlock x:Name="Count" FontSize="13" Foreground="{DynamicResource Soft}" AutomationProperties.LiveSetting="Polite"/>
+          </DockPanel>
+        </StackPanel>
+      </StackPanel>
+
+      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="28,14,25,14">
+        <DockPanel>
+          <Button x:Name="Action" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource PlainButton}" Content="Finish later" ToolTip="This comes back the next time you sign in."/>
+          <Button x:Name="Ticket" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource MainButton}" Content="Open a ticket" Visibility="Collapsed" ToolTip="Copies your details and opens the IT help desk website."/>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="Support" FontSize="13" Foreground="{DynamicResource Soft}" TextWrapping="Wrap"/>
+            <TextBlock x:Name="Computer" FontSize="13" Foreground="{DynamicResource Ink}" Margin="0,3,0,0" Visibility="Collapsed"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+
+      <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="28,22,28,10">
+          <StackPanel x:Name="YouArea" Margin="0,0,0,14">
+            <TextBlock x:Name="YouTitle" Text="For you to do" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,4" AutomationProperties.HeadingLevel="Level2"/>
+            <StackPanel x:Name="YouRows"/>
+          </StackPanel>
+          <StackPanel x:Name="AutoArea" Margin="0,0,0,8">
+            <TextBlock x:Name="AutoTitle" Text="Installing on its own" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,4" AutomationProperties.HeadingLevel="Level2"/>
+            <StackPanel x:Name="AutoRows"/>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+   </DockPanel>
+  </Border>
+</Window>

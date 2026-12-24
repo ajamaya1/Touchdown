@@ -1,0 +1,30 @@
+// Paste one at a time into Log Analytics (touchdown-logs).
+
+// Every run that did not finish, last 30 days
+TouchdownEvents_CL
+| where TimeGenerated > ago(30d) and EventType == "failed"
+| project EventTime, UserName, DeviceName, Serial, Detail
+
+// Average and slowest time to finish, by week
+TouchdownEvents_CL
+| where EventType == "completed"
+| summarize Runs = count(), AverageMinutes = round(avg(MinutesSinceStart)), SlowestMinutes = round(max(MinutesSinceStart)) by Week = startofweek(EventTime)
+| order by Week desc
+
+// Which check runs late the most
+TouchdownEvents_CL
+| where EventType == "check" and ItemStatus == "late"
+| summarize Devices = dcount(DeviceId) by ItemName
+| order by Devices desc
+
+// Proof for an audit: one device, start to finish (change the serial)
+TouchdownEvents_CL
+| where Serial == "SERIAL-HERE"
+| order by EventTime asc, Seq asc
+| project EventTime, UserName, EventType, ItemName, ItemStatus, Detail
+
+// For an alert: 3 or more failures in an hour
+TouchdownEvents_CL
+| where TimeGenerated > ago(1h) and EventType == "failed"
+| summarize Failures = dcount(DeviceId)
+| where Failures >= 3

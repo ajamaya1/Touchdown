@@ -1,0 +1,13 @@
+[
+  { "id": "classic", "name": "Classic Autopilot, start to finish", "how": "Build with -Mode Classic. Sign in with a test user. The window opens beside Company Portal and finishes." },
+  { "id": "existing", "name": "Computers already in use are left alone", "how": "Assign it to a computer someone has used for over a day. No window, no folder, no tasks. Intune says Installed, and Status in the registry says skipped." },
+  { "id": "reboot", "name": "Restart halfway", "how": "Restart with items still open. After sign-in the same run carries on, with no second start message." },
+  { "id": "offline", "name": "No network", "how": "Disconnect the network adapter for 10 minutes. The audit log says send-delayed. Reconnect and everything arrives." },
+  { "id": "close", "name": "Person closes the window", "how": "Close it. The live view says Window closed. It returns at the next sign-in." },
+  { "id": "second-user", "name": "Second person signs in", "how": "Sign in as someone else before the first person finishes. Each gets their own run." },
+  { "id": "standard-user", "name": "Standard user cannot get in", "how": "As a standard user, try to open C:\\ProgramData\\Touchdown\\Private, list Drop, and edit the audit log. All three are refused." },
+  { "id": "cleanup", "name": "Cleans up after itself", "how": "After finishing, only Logs is left in the folder, both tasks are gone, and Intune still says Installed." },
+  { "id": "remediation", "name": "Remote restart works", "how": "Run the remediation on one device from Intune. The checklist starts over." },
+  { "id": "update", "name": "New version leaves finished people alone", "how": "Build and upload a new version. Finished machines update with no window." },
+  { "id": "security-tools", "name": "Security tools are happy", "how": "On a real laptop with CrowdStrike and Zscaler: no alerts, and reports arrive. Zscaler must not inspect traffic to the relay." }
+]

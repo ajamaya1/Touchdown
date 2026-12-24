@@ -1,0 +1,85 @@
+{
+  "$schema": "./touchdown.schema.json",
+  "version": "1.0.0",
+  "brand": {
+    "company": "Touchdown",
+    "title": "Finishing your setup",
+    "subtitle": "You can keep working while this finishes.",
+    "doneTitle": "You're all set",
+    "doneText": "Your computer is ready to use. You can close this window.",
+    "support": "Need help? Contact the IT Service Desk.",
+    "ticketUrl": "https://CHANGE-ME.service-now.com/sp",
+    "accent": "#0B5C6B"
+  },
+  "relayUrl": "https://CHANGE-ME.azurewebsites.net",
+  "runFor": "firstUser",
+  "newDevicesOnly": true,
+  "timing": {
+    "checkSeconds": 5,
+    "waitForProcess": "CompanyPortal",
+    "openDelaySeconds": 5,
+    "openAnywayMinutes": 5,
+    "overdueMinutes": 120,
+    "giveUpHours": 48
+  },
+  "items": [
+    {
+      "id": "company-portal",
+      "name": "Company Portal",
+      "help": "Open it once. Your work apps come from here.",
+      "required": true,
+      "latch": true,
+      "check": { "type": "process", "name": "CompanyPortal" },
+      "fix": { "label": "Open", "open": ["companyportal:"] }
+    },
+    {
+      "id": "onedrive",
+      "name": "OneDrive",
+      "help": "Sign in with your work email so your files are backed up.",
+      "required": true,
+      "check": { "type": "onedrive" },
+      "fix": {
+        "label": "Sign in",
+        "open": [
+          "%ProgramFiles%\\Microsoft OneDrive\\OneDrive.exe",
+          "%LocalAppData%\\Microsoft\\OneDrive\\OneDrive.exe",
+          "%ProgramFiles(x86)%\\Microsoft OneDrive\\OneDrive.exe"
+        ]
+      }
+    },
+    {
+      "id": "office",
+      "name": "Microsoft 365 apps",
+      "help": "Word, Excel and Outlook. This can take a while.",
+      "required": true,
+      "timeoutMinutes": 120,
+      "slowAfterMinutes": 30,
+      "slowNote": "Still installing. This one is big, so it can take up to 2 hours.",
+      "check": { "type": "app", "name": "Microsoft 365 Apps*" }
+    },
+    {
+      "id": "teams",
+      "name": "Microsoft Teams",
+      "help": "Chat, calls and meetings.",
+      "required": true,
+      "timeoutMinutes": 60,
+      "check": { "type": "appx", "name": "MSTeams" }
+    },
+    {
+      "id": "zscaler",
+      "name": "Zscaler",
+      "help": "Keeps your connection secure.",
+      "required": false,
+      "timeoutMinutes": 60,
+      "check": { "type": "process", "name": "ZSATray" }
+    },
+    {
+      "id": "crowdstrike",
+      "name": "Security protection",
+      "help": "Keeps this computer safe.",
+      "required": false,
+      "timeoutMinutes": 60,
+      "check": { "type": "service", "name": "CSFalconService" }
+    }
+  ]
+}

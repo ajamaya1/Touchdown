@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Touchdown live view</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f7;--panel:#fff;--ink:#17232b;--soft:#52626c;--line:#dbe3e7;--accent:#0b5c6b;--ok:#1b7f4b;--bad:#b3261e;--warn:#8a5a00;--idle:#a9b6bd}
+@media (prefers-color-scheme:dark){:root{--bg:#10191e;--panel:#18242b;--ink:#e8eff2;--soft:#a3b3bc;--line:#2b3a43;--accent:#6cc5d4;--ok:#5fc78e;--bad:#ff8a80;--warn:#e9b44c;--idle:#50626d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:32px 20px 64px}
+header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
+h1{font-size:28px;font-weight:600;margin:0}
+#fresh{color:var(--soft);font-size:14px}
+#fresh.bad{color:var(--bad);font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0 16px;align-items:center}
+.tabs{display:flex;flex-wrap:wrap;gap:4px}
+.tabs button{font:inherit;color:var(--soft);background:none;border:0;border-bottom:3px solid transparent;padding:8px 12px;cursor:pointer}
+.tabs button[aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--accent)}
+input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 12px;margin-left:auto;width:260px;max-width:100%}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#list{background:var(--panel);border:1px solid var(--line);border-radius:6px;list-style:none;margin:0;padding:0}
+.run{display:grid;grid-template-columns:minmax(180px,1.3fr) minmax(130px,.7fr) minmax(260px,2fr);gap:8px 24px;padding:16px 20px;border-top:1px solid var(--line)}
+.run:first-child{border-top:0}
+.run>div{min-width:0}
+.name{font-weight:600;font-size:16px;overflow-wrap:anywhere}
+.sub{color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+.state{font-weight:600}
+.completed .state{color:var(--ok)}.failed .state,.overdue .state{color:var(--bad)}.paused .state,.quiet .state{color:var(--warn)}.active .state{color:var(--accent)}
+.segs{display:flex;gap:4px;margin:6px 0 8px}
+.segs i{flex:1;height:8px;border-radius:2px;background:var(--idle);opacity:.55}
+.segs i.ok{background:var(--ok);opacity:1}.segs i.late{background:var(--bad);opacity:1}
+.empty{padding:48px 20px;text-align:center;color:var(--soft)}
+@media (max-width:760px){.run{grid-template-columns:1fr}input{margin-left:0;width:100%}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Touchdown live view</h1><div id="fresh" role="status">Loading</div></header>
+  <div class="bar">
+    <div class="tabs" id="tabs"></div>
+    <input id="find" type="search" placeholder="Find a person, device or serial" aria-label="Find a person, device or serial">
+  </div>
+  <ul id="list"></ul>
+</div>
+<script>
+const QUIET_MIN = 10;
+const tabs = { now: 'Setting up now', help: 'Needs attention', done: 'Finished', all: 'Last 7 days' };
+let runs = [], skew = 0, tab = 'now', lastGood = 0;
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const now = () => Date.now() + skew;
+const span = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : Math.floor(m / 1440) + ' d ' + Math.floor(m % 1440 / 60) + ' h'; };
+const when = s => new Date(s).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+// A laptop that stops talking is shown as quiet instead of "setting up".
+const kind = r => r.state === 'active' && now() - Date.parse(r.lastSeenUtc) > QUIET_MIN * 60000 ? 'quiet' : r.state;
+const open = r => !['completed', 'failed'].includes(r.state);
+const inTab = {
+  now: r => open(r),
+  help: r => ['overdue', 'failed'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')),
+  done: r => r.state === 'completed',
+  all: () => true
+};
+
+function row(r) {
+  const k = kind(r), li = el('li', 'run ' + k);
+  const a = el('div'); a.append(el('div', 'name', r.user || 'Unknown person'), el('div', 'sub', [r.device, r.serial].filter(Boolean).join(', ')));
+  const b = el('div');
+  b.append(el('div', 'state', { active: 'Setting up', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
+  const t = k === 'quiet' ? 'Last heard from ' + span(now() - Date.parse(r.lastSeenUtc)) + ' ago'
+    : r.finishedUtc ? 'Took ' + span(Date.parse(r.finishedUtc) - Date.parse(r.startedUtc)) : span(now() - Date.parse(r.startedUtc)) + ' so far';
+  b.append(el('div', 'sub', t), el('div', 'sub', 'Started ' + when(r.startedUtc)));
+  const c = el('div'), ok = r.checks.filter(x => x.status === 'ok').length, segs = el('div', 'segs');
+  segs.setAttribute('aria-hidden', 'true');
+  for (const x of r.checks) { const i = el('i', x.status); i.title = x.name; segs.append(i); }
+  const left = r.checks.filter(x => x.status !== 'ok').map(x => x.name + (x.status === 'late' ? ' (late)' : '') + (x.required ? '' : ' (optional)'));
+  c.append(el('div', null, ok + ' of ' + r.checks.length + ' done'), segs, el('div', 'sub', left.length ? 'Still open: ' + left.join(', ') : 'Everything is done'));
+  li.append(a, b, c); return li;
+}
+
+function draw() {
+  for (const b of $('tabs').children) {
+    b.textContent = tabs[b.dataset.t] + ' (' + runs.filter(inTab[b.dataset.t]).length + ')';
+    b.setAttribute('aria-pressed', b.dataset.t === tab);
+  }
+  const q = $('find').value.trim().toLowerCase();
+  const hits = runs.filter(inTab[tab]).filter(r => !q || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(q));
+  const none = { now: 'Nobody is setting up a laptop right now.', help: 'Nothing needs attention.', done: 'Nobody has finished in the last 7 days.', all: 'No setups in the last 7 days.' };
+  $('list').replaceChildren(...(hits.length ? hits.map(row) : [el('li', 'empty', q ? 'No match for "' + q + '".' : none[tab])]));
+}
+
+async function load() {
+  try {
+    const r = await fetch('live', { cache: 'no-store', redirect: 'manual' });
+    if (r.status === 401 || r.type === 'opaqueredirect') throw new Error('Your sign-in has expired. Refresh the page.');
+    if (!r.ok) throw new Error('Cannot reach the relay. Trying again.');
+    const d = await r.json();
+    runs = d.runs; skew = Date.parse(d.serverUtc) - Date.now(); lastGood = Date.now();
+    $('fresh').className = ''; $('fresh').textContent = 'Live. Updates every 3 seconds.';
+    draw();
+  } catch (e) {
+    $('fresh').className = 'bad';
+    $('fresh').textContent = (e instanceof TypeError ? 'No connection. Trying again.' : e.message) + (lastGood ? ' Last update ' + new Date(lastGood).toLocaleTimeString() + '.' : '');
+  }
+  setTimeout(load, document.hidden ? 30000 : 3000);
+}
+
+for (const t in tabs) { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.onclick = () => { tab = t; draw(); }; $('tabs').append(b); }
+$('find').oninput = draw;
+draw(); load();
+</script>
+</body>
+</html>

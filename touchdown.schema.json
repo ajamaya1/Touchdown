@@ -1,0 +1,91 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Touchdown checklist",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "brand", "relayUrl", "runFor", "timing", "items"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "description": "Build-TouchdownPackage.ps1 raises this for you." },
+    "brand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["company", "title", "subtitle", "doneTitle", "doneText", "support", "accent"],
+      "properties": {
+        "company": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "doneTitle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "doneText": { "type": "string", "maxLength": 200 },
+        "support": { "type": "string", "maxLength": 200 },
+        "ticketUrl": { "type": "string", "pattern": "^https://", "maxLength": 500, "description": "Help desk website. Shows an Open a ticket button when apps don't finish." },
+        "stuckTitle": { "type": "string", "maxLength": 80 },
+        "stuckText": { "type": "string", "maxLength": 300 },
+        "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+      }
+    },
+    "relayUrl": { "type": "string", "pattern": "^(https://[^/]+|http://localhost:\\d+)/?$", "description": "Address of the relay. Not a secret." },
+    "runFor": { "enum": ["firstUser", "everyUser"], "description": "firstUser: cleans up after one person finishes. everyUser: stays, and each new person gets the checklist once." },
+    "newDevicesOnly": { "type": "boolean", "description": "true: computers already in use are skipped. Leave out for true." },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checkSeconds", "waitForProcess", "openDelaySeconds", "openAnywayMinutes", "overdueMinutes", "giveUpHours"],
+      "properties": {
+        "checkSeconds": { "type": "integer", "minimum": 2, "maximum": 60 },
+        "waitForProcess": { "type": "string", "description": "Stay hidden until this program is open. Empty string opens right away." },
+        "openDelaySeconds": { "type": "integer", "minimum": 0, "maximum": 120 },
+        "openAnywayMinutes": { "type": "number", "minimum": 0, "maximum": 60 },
+        "overdueMinutes": { "type": "integer", "minimum": 5, "maximum": 1440 },
+        "giveUpHours": { "type": "integer", "minimum": 1, "maximum": 336 }
+      }
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "contains": { "type": "object", "properties": { "required": { "const": true } }, "required": ["required"] },
+      "items": { "$ref": "#/definitions/item" }
+    }
+  },
+  "definitions": {
+    "text": { "type": "string", "minLength": 1, "maxLength": 260 },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "required", "check"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "help": { "type": "string", "maxLength": 140 },
+        "required": { "type": "boolean" },
+        "latch": { "type": "boolean", "description": "Once green, stays green." },
+        "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "After this long the row turns red. It keeps checking and can still go green." },
+        "slowAfterMinutes": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "After this long, show slowNote instead of help while it is still waiting." },
+        "slowNote": { "type": "string", "maxLength": 200, "description": "Calm note for big installs, shown after slowAfterMinutes." },
+        "check": { "$ref": "#/definitions/check" },
+        "fix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "open"],
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 16 },
+            "open": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/text" }, "description": "Programs or links. The first one that exists is opened." },
+            "arguments": { "type": "string", "maxLength": 260 }
+          }
+        }
+      }
+    },
+    "check": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "onedrive" } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "name"], "properties": { "type": { "enum": ["process", "service", "appx"] }, "name": { "$ref": "#/definitions/text" } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "name"], "properties": { "type": { "const": "app" }, "name": { "$ref": "#/definitions/text" }, "minVersion": { "type": "string", "pattern": "^\\d+(\\.\\d+){1,3}$" } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "code"], "properties": { "type": { "const": "msi" }, "code": { "type": "string", "pattern": "^\\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\\}$", "description": "MSI product code, with the braces." }, "minVersion": { "type": "string", "pattern": "^\\d+(\\.\\d+){1,3}$" } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "path"], "properties": { "type": { "const": "file" }, "path": { "$ref": "#/definitions/text" }, "minVersion": { "type": "string", "pattern": "^\\d+(\\.\\d+){1,3}$" } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "path"], "properties": { "type": { "const": "registry" }, "path": { "type": "string", "pattern": "^HK(LM|CU):\\\\" }, "name": { "type": "string" }, "equals": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "file"], "properties": { "type": { "const": "script" }, "file": { "type": "string", "pattern": "^[A-Za-z0-9_-]+\\.ps1$", "description": "A script in Client\\Checks. It passes when the last thing it outputs is $true." } } }
+      ]
+    }
+  }
+}

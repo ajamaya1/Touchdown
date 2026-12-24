@@ -1,0 +1,152 @@
+# Touchdown
+
+When someone gets a new laptop and reaches the desktop, a small window shows what is left to do. Items turn green as they finish. IT sees every setup live, gets a Teams or Slack message when one starts, finishes or fails, and keeps a permanent history in Azure.
+
+## How the pieces fit
+
+1. **The window** runs as the person. It checks the items in `touchdown.json` every 5 seconds.
+2. **The sender** runs in the background as SYSTEM. It writes the audit log and sends news to the relay within about 3 seconds. If the laptop is offline it saves everything and tries again.
+3. **The relay** runs in your Azure. It only accepts laptops with a certificate from Intune that are also in *your* Intune. It updates the live view, the history and the channels.
+4. **The live view** is a web page that refreshes every 3 seconds. Only people you add can open it.
+
+No webhook address or password is ever on a laptop.
+
+## See the window
+
+This plays a whole setup with pretend progress. Nothing is checked or sent.
+
+```powershell
+powershell -STA -ExecutionPolicy Bypass -File .\Dev\Show-Window.ps1
+```
+
+Add `-Stage attention` or `-Stage done` to hold one moment, and `-Theme Dark` for dark mode. Pictures are in `Docs`.
+
+- **Words and color** are in the `brand` part of `touchdown.json`.
+- **Logo:** save it as `Client\logo.png`. It replaces the company name at the top.
+- **Where an item shows up:** items with a `fix` button go under "For you to do". The rest go under "Installing on its own".
+
+## Try it on this PC (no Azure needed)
+
+```powershell
+pwsh -File .\Dev\Start-DevRelay.ps1
+```
+
+Open http://localhost:8787/board, then look at "Pretend run" at the bottom of this page.
+
+## Set up your test tenant
+
+Do these in order.
+
+1. **Save the Intune certificates.** On any laptop already enrolled in Intune, run `Azure\Export-IntuneCa.ps1`. Copy `intune-ca.pem` here. It holds nothing secret.
+2. **Build the Azure side.** You need Owner on the subscription and Privileged Role Administrator.
+   ```powershell
+   .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <test tenant> -SubscriptionId <id> -IntuneCaPath .\intune-ca.pem
+   ```
+   It prints the relay address, the live view address and the Key Vault name.
+3. **Add a channel.** In Teams, make a Workflows webhook for a channel. This asks for the address and hides it as you paste.
+   ```powershell
+   .\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind teams
+   ```
+   Send a test with `-Name it-team -Test`. For failures only, add `-Events failed`.
+4. **Edit the checklist and build.** Make sure the items match what you really install.
+   ```powershell
+   .\Build-TouchdownPackage.ps1 -Edit -RelayUrl https://touchdown-relay-xxxx.azurewebsites.net -Upload -TenantId <test tenant>
+   ```
+5. **Assign it** in Intune as Required.
+   - Classic Autopilot: assign to the device group your group tag feeds.
+   - Device preparation: assign to the device group in your policy, and add Touchdown to the policy's app list.
+6. **Let it through Zscaler.** Turn off SSL inspection for the relay address. Inspection breaks the certificate check, so reports would never arrive.
+
+## Make test machines
+
+```powershell
+.\Lab\New-TouchdownLab.ps1 -TenantId <test tenant> -ProductionTenantId <production tenant> -IsoPath C:\path\your.iso -GroupTag <tag> -Count 2 -VMFolder C:\VMs
+```
+
+It builds the machines, waits for your ISO to upload the hash, sets your group tag, waits for the profile, and restarts each one into setup. You sign in as a test user.
+
+- **Your ISO must point at the test tenant.** The tenant is set inside its upload script, not here. If the ISO shows a tag menu, pick no tag. The lab sets the right one afterwards. A wrong tag could bring in the wrong profile first.
+- **Production uses classic Autopilot with group tags**, so that is the default and the only path the readiness check asks for. `-Mode DevicePrep` (v2, plain Windows 11 ISO) is there if you ever want to try it.
+- Remove everything later with `-TenantId <test tenant> -Remove`. It asks before each machine.
+
+## Is it ready for production?
+
+```powershell
+.\Lab\Test-TouchdownReadiness.ps1 -List
+```
+
+Work through that list. Record each one as you go:
+
+```powershell
+.\Lab\Test-TouchdownReadiness.ps1 -Record reboot -Result pass -Note "TD-AP-1"
+```
+
+Then ask for the verdict:
+
+```powershell
+.\Lab\Test-TouchdownReadiness.ps1 -TenantId <test tenant> -SubscriptionId <id> -LiveViewUrl https://touchdown-live-xxxx.azurewebsites.net
+```
+
+It says READY only when every check passed on the exact version you are about to release.
+
+## Move to production
+
+Production gets its own relay, live view, channels and history. Nothing is shared with test.
+
+1. Run steps 2 to 4 above with the production tenant. Sign the package with `-CertificateThumbprint`. Laptops must already trust that certificate as a Trusted Publisher, or Windows will not run the scripts.
+2. Assign to IT staff first, then a small group, then everyone. Give each a week.
+3. Add the two scripts in `Remediation` to Intune as one remediation (SYSTEM, 64-bit).
+
+## Where things are on a laptop
+
+| What | Where |
+|---|---|
+| Audit log and certificate | `C:\ProgramData\Touchdown\Logs` |
+| Event Viewer | Application log, source Touchdown, IDs 1000 started, 1001 done, 1002 slow, 1003 failed |
+| Installed marker | `HKLM\SOFTWARE\Touchdown` |
+
+After one person finishes, everything but the logs and the marker is removed. To show it to every new person on a laptop, set `runFor` to `everyUser`.
+
+## New computers only
+
+Touchdown checks one time, when Intune installs it: has anyone used this computer before?
+
+- **Nobody yet, or the first person signed in less than a day ago:** it installs.
+- **Anyone else:** it is skipped. No window, no files, no tasks. Only a small registry note stays, so Intune says Installed and stops trying.
+
+Make Touchdown a required app that the Enrollment Status Page waits for. Then it installs before the person reaches the desktop. If it arrives more than a day late, it is skipped.
+
+The built-in Administrator does not count as a person. Any other admin account does.
+
+To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To turn the rule off for everyone, set `newDevicesOnly` to `false`.
+
+## If something goes wrong
+
+| Problem | What to do |
+|---|---|
+| Stuck on one laptop | Run the remediation on that device. The checklist starts over. |
+| Nothing reaches the relay | Look for `send-delayed` in the audit log. `HTTP 403` means the certificate was refused. No code means the network or Zscaler. |
+| Relay refuses real laptops | In `touchdown-logs`, search `FunctionAppLogs` for "Refused". It says why. If it names an issuer you have not saved, run `Export-IntuneCa.ps1` on that laptop, add the result to `intune-ca.pem` and deploy again. |
+| A message never reached Teams | Messages are tried 8 times, then kept in the `touchdown-notify-poison` queue. |
+
+**Never turn off "client certificate required" on the relay app.** Without it, a caller could fake the certificate.
+
+## Good to know
+
+- **What a green check proves.** The checks run as the person, so someone determined could fake a green tick on their own laptop. The device, the user and the log are verified. Treat it as a setup record, not a security control.
+- **Cost.** The relay needs the Azure Basic plan, because the cheaper plan does not support device certificates. Expect around 13 dollars a month plus pennies for storage. Check the Azure price calculator for your region.
+- **Before the desktop.** Touchdown starts at the desktop. To watch the enrollment screens before that, run Autopilot Monitor next to it.
+
+## Pretend run
+
+Make a folder with a copy of `touchdown.json` and an empty `Drop` folder inside. Set `relayUrl` in the copy to `http://localhost:8787`. Then, in two windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Client\Send-Touchdown.ps1 -Root C:\path\folder -NoCleanup
+```
+
+```powershell
+powershell -STA -ExecutionPolicy Bypass -File .\Client\Start-Touchdown.ps1 -Root C:\path\folder -Force -StatePath C:\path\folder\state.json
+```
+
+Run all tests with `pwsh -File .\Tests\Run-Tests.ps1`.

@@ -1,0 +1,5 @@
+{
+  "bindings": [
+    { "type": "queueTrigger", "direction": "in", "name": "Item", "queueName": "touchdown-history", "connection": "AzureWebJobsStorage" }
+  ]
+}
