@@ -108,7 +108,7 @@ Start-Process pwsh -Verb RunAs -ArgumentList "-NoExit -WorkingDirectory `"$PWD`"
 
 ## Later, before production
 
-- [ ] Replace the exposed app secret in Entra, and rebuild the ISO at the same time. The ISO stops uploading when the old secret is deleted. Don't share the ISO until this is done.
+- [ ] Check the test ISO has no passwords or app secrets saved in it
 - [ ] Work through the 10 hand tests: `.\Lab\Test-TouchdownReadiness.ps1 -List`
 - [ ] Get a code signing certificate that your laptops trust
 - [ ] Ask for Zscaler not to inspect traffic to the relay address
