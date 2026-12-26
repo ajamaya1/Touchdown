@@ -156,6 +156,14 @@ Describe 'Window' {
         Assert-Equal (Get-TdOutcome $cfg (& $st 'ok' 'late' 'waiting' '')) 'stuck'
         Assert-Equal (Get-TdOutcome $cfg (& $st 'late' 'waiting' 'ok' '')) 'working'
         Assert-Equal (Get-TdOutcome $cfg (& $st 'ok' 'ok' 'late' 'completed')) 'done'
+        $acc = [pscustomobject]@{ accept = [pscustomobject]@{ text = 'I agree' } }
+        Assert-True (Test-TdNeedsAccept $acc ([pscustomobject]@{ result = 'completed' }))
+        Assert-True (-not (Test-TdNeedsAccept $acc ([pscustomobject]@{ result = 'completed'; acceptedUtc = '2026-12-25T00:00:00Z' })))
+        Assert-True (-not (Test-TdNeedsAccept ([pscustomobject]@{ items = @() }) ([pscustomobject]@{ result = 'completed' })))
+        $acc2 = [pscustomobject]@{ accept = [pscustomobject]@{ text = 'I agree'; linkUrl = 'https://x' } }
+        Assert-Equal (Get-TdAcceptNote $acc2 ([pscustomobject]@{ policyOpenedUtc = '2026-12-26T03:02:00Z' })) 'Opened the policy at 2026-12-26 03:02 UTC. Agreed: I agree'
+        Assert-Equal (Get-TdAcceptNote $acc2 ([pscustomobject]@{})) 'Did not open the policy. Agreed: I agree'
+        Assert-Equal (Get-TdAcceptNote $acc ([pscustomobject]@{})) 'Agreed: I agree'
         $big = [pscustomobject]@{ id='o'; name='O'; required=$true; help='Normal'; slowAfterMinutes=30; slowNote='Still going' }
         Assert-Equal (Get-TdRowView $big (& $s 'waiting') -Minutes 10).Note 'Normal'; Assert-Equal (Get-TdRowView $big (& $s 'waiting') -Minutes 31).Note 'Still going'
     }

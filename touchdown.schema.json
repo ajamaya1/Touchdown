@@ -24,6 +24,15 @@
         "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
       }
     },
+    "accept": {
+      "type": "object", "additionalProperties": false, "required": ["text"],
+      "description": "A box people must tick before they can close the finished window. Saved and sent to IT.",
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "linkLabel": { "type": "string", "maxLength": 60 },
+        "linkUrl": { "type": "string", "pattern": "^https://", "maxLength": 500 }
+      }
+    },
     "relayUrl": { "type": "string", "pattern": "^(https://[^/]+|http://localhost:\\d+)/?$", "description": "Address of the relay. Not a secret." },
     "runFor": { "enum": ["firstUser", "everyUser"], "description": "firstUser: cleans up after one person finishes. everyUser: stays, and each new person gets the checklist once." },
     "newDevicesOnly": { "type": "boolean", "description": "true: computers already in use are skipped. Leave out for true." },

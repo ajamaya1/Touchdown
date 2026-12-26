@@ -42,6 +42,20 @@ function Get-TdOutcome {
     'working'
 }
 
+function Test-TdNeedsAccept {
+    <# True when the checklist asks people to agree and this person has not yet. #>
+    param($Config, $State)
+    [bool]((Get-TdProp $Config 'accept') -and -not (Get-TdProp $State 'acceptedUtc'))
+}
+
+function Get-TdAcceptNote {
+    <# What goes in the log and the message when someone agrees. #>
+    param($Config, $State)
+    $opened = Get-TdProp $State 'policyOpenedUtc'
+    $first = if ($opened) { "Opened the policy at $(([DateTimeOffset]$opened).UtcDateTime.ToString('yyyy-MM-dd HH:mm')) UTC." } elseif (Get-TdProp $Config.accept 'linkUrl') { 'Did not open the policy.' } else { '' }
+    ("$first Agreed: $($Config.accept.text)").Trim()
+}
+
 function Get-TdInitials {
     param([string]$Name)
     if ($Name -match '^\s*([^,]+),\s*([^,]+)$') { $Name = "$($Matches[2]) $($Matches[1])" }        # "Lee, Jordan"
@@ -113,7 +127,7 @@ function New-TdWindow {
     Set-TdTheme -Window $w -Theme $Theme -Accent $Config.brand.accent
     $ui = @{}
     foreach ($n in 'Page', 'BarClose', 'BarMin', 'Logo', 'Company', 'DoneMark', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
-        'Computer', 'Copy', 'Ticket', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
+        'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
     $w.Title = "Touchdown: $($Config.brand.title)"
     $ui.Company.Text = $Config.brand.company; $ui.Heading.Text = $Config.brand.title; $ui.Subtitle.Text = $Config.brand.subtitle
     $ui.Support.Text = $Config.brand.support; $ui.Computer.Text = "This computer: $env:COMPUTERNAME"
@@ -181,9 +195,30 @@ function New-TdWindow {
         $v.Ui.Support.Text = if (-not $opened) { "The help desk website didn't open. $($v.Config.brand.support)" }
                              elseif ($copied) { 'Your details are copied. Paste them into the ticket.' } else { $v.Config.brand.support }
     })
+    # Optional "I agree" box. Close stays off until it is ticked.
+    $acc = Get-TdProp $Config 'accept'
+    if ($acc) {
+        $ui.AcceptText.Text = $acc.text
+        if (Get-TdProp $acc 'linkUrl') {
+            $ui.AcceptLink.Content = Get-TdProp $acc 'linkLabel' 'Read it here'; $ui.AcceptLink.Visibility = 'Visible'
+            # The box only turns on once the policy has been opened.
+            if (-not (Get-TdProp $State 'policyOpenedUtc')) { $ui.Accept.IsEnabled = $false; $ui.AcceptHint.Visibility = 'Visible' }
+        }
+        $ui.AcceptLink.Add_Click({
+            $v = $script:TdView
+            try { Start-Process -FilePath ([string]$v.Config.accept.linkUrl) } catch { $v.Ui.AcceptHint.Text = "The policy didn't open. Try again."; return }
+            if (-not (Get-TdProp $v.State 'policyOpenedUtc')) { $v.State | Add-Member -NotePropertyName policyOpenedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
+            $v.Ui.Accept.IsEnabled = $true; $v.Ui.AcceptHint.Visibility = 'Collapsed'
+        })
+        $ui.Accept.Add_Click({ $v = $script:TdView; if ($v.Done) { $v.Ui.Action.IsEnabled = [bool]$v.Ui.Accept.IsChecked } })
+    }
     $ui.BarMin.Add_Click({ $script:TdView.Window.WindowState = 'Minimized' })
     $ui.BarClose.Add_Click({ $script:TdView.Window.Close() })
-    $ui.Action.Add_Click({ $script:TdView.Window.Close() })
+    $ui.Action.Add_Click({
+        $v = $script:TdView
+        if ($v.Done -and $v.Ui.AcceptArea.Visibility -eq 'Visible' -and $v.Ui.Accept.IsChecked) { $v.State | Add-Member -NotePropertyName acceptedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
+        $v.Window.Close()
+    })
     $ui.Copy.Add_Click({
         $v = $script:TdView
         try { [Windows.Clipboard]::SetText((Get-TdSupportText $v.Config $v.State $v.About)); $v.Ui.Copy.Content = 'Copied' } catch { $v.Ui.Copy.Content = 'Try again' }
@@ -290,6 +325,10 @@ function Update-TdWindow {
         $ui.YouTitle.Text = 'Optional, whenever you like'; $ui.AutoTitle.Text = 'Still finishing in the background'
         Update-TdLeftover
         $ui.Action.Content = 'Close'; $ui.Action.Style = $w.FindResource('MainButton'); $ui.Action.ToolTip = $null
+        if ((Test-TdNeedsAccept $v.Config $state)) {
+            $ui.AcceptArea.Visibility = 'Visible'; $ui.Action.IsEnabled = [bool]$ui.Accept.IsChecked
+            $ui.Action.ToolTip = 'Tick the box first.'
+        }
         if ($w.IsVisible) { if ($w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }; [void]$w.Activate() }
     }
 }

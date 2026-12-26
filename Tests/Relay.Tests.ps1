@@ -60,6 +60,11 @@ Describe 'Messages' {
         Assert-True ((ConvertTo-TdTeamsBody $m | ConvertTo-Json -Depth 12) -notmatch '"\[click\]\(')
         Assert-Equal (ConvertTo-TdSlackBody $m).blocks[1].fields[0].type 'plain_text'
     }
+    It 'says who agreed to the policy' {
+        $run = [pscustomobject]@{ DeviceName = 'PC'; Serial = 'S'; User = 'u'; StartedUtc = '2026-12-19T15:00:00Z'; ChecksJson = '[]' }
+        $m = Get-TdMessage $run 'accepted' 'Opened the policy at 2026-12-19 16:58 UTC. Agreed: I agree' '2026-12-19T17:00:00Z'
+        Assert-True ($m.Title -match 'Policy accepted: PC'); Assert-Equal $m.Tone 'good'; Assert-True (-not $m.Facts.Contains('Took')); Assert-True ($m.Facts['Note'] -match 'Opened the policy')
+    }
     It 'skips webhook entries that are not https' { Assert-Equal @(ConvertFrom-TdWebhookList '[{"name":"a","kind":"teams","url":"http://x"},{"name":"b","kind":"slack","url":"https://x"}]').Count 1 }
 }
 Describe 'Packager' {

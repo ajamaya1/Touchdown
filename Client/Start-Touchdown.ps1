@@ -26,7 +26,8 @@ $token  = [string](Get-TdProp (Get-ItemProperty 'HKLM:\SOFTWARE\Touchdown' -Erro
 if ($Reset -and (Test-Path -LiteralPath $StatePath)) { Remove-Item -LiteralPath $StatePath -Force }
 $isNew = -not (Test-Path -LiteralPath $StatePath)
 $state = Read-TdState -Path $StatePath -Config $config -ResetToken $token
-if ($state.result -eq 'completed') {
+. "$PSScriptRoot\Touchdown.Window.ps1"
+if ($state.result -eq 'completed' -and -not (Test-TdNeedsAccept $config $state)) {
     if (-not $Force) { return }
     $state = New-TdState -Config $config -ResetToken $token; $isNew = $true
 }
@@ -43,7 +44,6 @@ Save-TdState $state $StatePath
 Send-Note ([pscustomobject]@{ type = $(if ($isNew) { 'started' } else { 'resumed' }) })
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-. "$PSScriptRoot\Touchdown.Window.ps1"
 $w = (New-TdWindow -Config $config -State $state -Folder $Root).Window
 
 # The checks run on their own thread so the window never freezes.
@@ -96,6 +96,8 @@ $tick = {
 $w.Add_Closed({
     $shared.Stop = $true
     if ($state.result -ne 'completed') { Send-Note ([pscustomobject]@{ type = 'paused'; detail = 'The window was closed. It comes back at the next sign-in.' }) }
+    elseif (Get-TdProp $state 'acceptedUtc') { if (-not $state.acceptSent) { $state | Add-Member -NotePropertyName acceptSent -NotePropertyValue $true -Force; Save-TdState $state $StatePath; Send-Note ([pscustomobject]@{ type = 'accepted'; detail = (Get-TdAcceptNote $config $state) }) } }
+    elseif (Test-TdNeedsAccept $config $state) { Send-Note ([pscustomobject]@{ type = 'paused'; detail = 'Closed without agreeing. It comes back at the next sign-in.' }) }
     $timer.Stop()
     [Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvokeShutdown('Background')
 })

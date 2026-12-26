@@ -11,6 +11,11 @@
     "ticketUrl": "https://CHANGE-ME.service-now.com/sp",
     "accent": "#0B5C6B"
   },
+  "accept": {
+    "text": "I have read and agree to the computer use policy.",
+    "linkLabel": "Read the policy",
+    "linkUrl": "https://CHANGE-ME.sharepoint.com/sites/IT/policy"
+  },
   "relayUrl": "https://CHANGE-ME.azurewebsites.net",
   "runFor": "firstUser",
   "newDevicesOnly": true,

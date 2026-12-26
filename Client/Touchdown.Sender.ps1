@@ -88,7 +88,7 @@ function ConvertFrom-TdDrop {
     if (-not [guid]::TryParse([string]$j.runId, [ref]$id)) { return $null }
     if (-not [DateTimeOffset]::TryParse([string]$j.timeUtc, $inv, $style, [ref]$t)) { return $null }
     if (-not [DateTimeOffset]::TryParse([string]$j.startedUtc, $inv, $style, [ref]$s)) { return $null }
-    if ($j.type -notin 'started', 'check', 'paused', 'resumed', 'overdue', 'completed') { return $null }
+    if ($j.type -notin 'started', 'check', 'paused', 'resumed', 'overdue', 'completed', 'accepted') { return $null }
     if ($j.type -eq 'check' -and ($j.status -notin 'waiting', 'ok', 'late' -or $j.itemId -notin @($Config.items | ForEach-Object { $_.id }))) { return $null }
     [pscustomobject]@{
         runId = $id.ToString(); type = [string]$j.type; timeUtc = $t.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ'); startedUtc = $s.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')

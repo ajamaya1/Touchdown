@@ -20,7 +20,7 @@ $script:HookCache   = $null
 
 $script:MaxBodyChars  = 60000
 $script:MaxEvents     = 25
-$script:EventTypes    = 'started', 'check', 'paused', 'resumed', 'overdue', 'completed', 'failed'
+$script:EventTypes    = 'started', 'check', 'paused', 'resumed', 'overdue', 'completed', 'failed', 'accepted'
 $script:CheckStatuses = 'waiting', 'ok', 'late'
 
 # ---------------------------------------------------------------- plumbing
@@ -172,9 +172,9 @@ function ConvertFrom-TdReport {
 function Update-TdRun {
     <# Pure: previous status + report = new status, plus which events are new. #>
     param($Previous, [Parameter(Mandatory)]$Report, [Parameter(Mandatory)]$Device, [Parameter(Mandatory)][string]$DeviceId, [Parameter(Mandatory)][string]$NowUtc)
-    $lastSeq = 0; $state = 'active'; $finished = ''; $checks = [ordered]@{}
+    $lastSeq = 0; $state = 'active'; $finished = ''; $accepted = ''; $checks = [ordered]@{}
     if ($Previous) {
-        $lastSeq = [int]$Previous.LastSeq; $state = $Previous.State; $finished = $Previous.FinishedUtc
+        $lastSeq = [int]$Previous.LastSeq; $state = $Previous.State; $finished = $Previous.FinishedUtc; $accepted = [string]$Previous.PSObject.Properties['AcceptedUtc'].Value
         foreach ($c in @($Previous.ChecksJson | ConvertFrom-Json -DateKind String)) {
             $checks[$c.id] = [ordered]@{ id = $c.id; name = $c.name; required = [bool]$c.required; status = $c.status; timeUtc = $c.timeUtc }
         }
@@ -193,6 +193,7 @@ function Update-TdRun {
             'overdue'   { $state = 'overdue' }
             'completed' { $state = 'completed'; $finished = $e.TimeUtc }
             'failed'    { $state = 'failed'; $finished = $e.TimeUtc }
+            'accepted'  { $accepted = $e.TimeUtc }
         }
     }
     # Intune's own name and serial win over what the device says about itself.
@@ -204,7 +205,7 @@ function Update-TdRun {
             PartitionKey = $DeviceId; RowKey = $Report.RunId
             DeviceName = $name; Serial = $serial; User = $Report.User
             OsBuild = $Report.OsBuild; AppVersion = $Report.AppVersion
-            State = $state; StartedUtc = $Report.StartedUtc; FinishedUtc = $finished; LastSeenUtc = $NowUtc
+            State = $state; StartedUtc = $Report.StartedUtc; FinishedUtc = $finished; AcceptedUtc = $accepted; LastSeenUtc = $NowUtc
             LastSeq = $lastSeq; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
         }
     }
@@ -296,17 +297,18 @@ function Get-TdMessage {
     $title  = switch ($Type) {
         'started'   { "`u{1F6EB} Touchdown started: $($Run.DeviceName)" }
         'completed' { "`u{1F6EC} Touchdown complete: $($Run.DeviceName)" }
+        'accepted'  { "`u{2705} Policy accepted: $($Run.DeviceName)" }
         'overdue'   { "`u{26A0}`u{FE0F} Touchdown is taking too long: $($Run.DeviceName)" }
         default     { "`u{26A0}`u{FE0F} Touchdown incomplete: $($Run.DeviceName)" }
     }
     $facts = [ordered]@{ User = $Run.User; Device = $Run.DeviceName; Serial = $Run.Serial; Time = $local }
-    if ($Type -ne 'started') {
+    if ($Type -notin 'started', 'accepted') {
         $facts['Took'] = $took
         $facts['Checks'] = '{0} of {1} done' -f @($checks | Where-Object status -eq 'ok').Count, $checks.Count
     }
     if ($open.Count -and $Type -in 'overdue', 'failed') { $facts['Still open'] = $open -join ', ' }
     if ($Detail) { $facts['Note'] = $Detail }
-    [pscustomobject]@{ Title = $title; Facts = $facts; Tone = $(switch ($Type) { 'completed' { 'good' } 'started' { 'accent' } default { 'warning' } }) }
+    [pscustomobject]@{ Title = $title; Facts = $facts; Tone = $(switch ($Type) { { $_ -in 'completed', 'accepted' } { 'good' } 'started' { 'accent' } default { 'warning' } }) }
 }
 
 function ConvertTo-TdTeamsBody {
@@ -375,11 +377,11 @@ function Invoke-TdIngest {
     # events again, so the worst case is a repeated message, never a lost one.
     if ($u.New.Count) {
         Add-TdQueueMessage -Queue touchdown-history -Message @{ rows = @(ConvertTo-TdHistoryRow -Run $u.Run -Events $u.New -NowUtc $now) }
-        $loud = @($u.New | Where-Object Type -in 'started', 'overdue', 'completed', 'failed')
+        $loud = @($u.New | Where-Object Type -in 'started', 'overdue', 'completed', 'failed', 'accepted')
         if ($loud.Count) {
             $hooks = @(Get-TdWebhook)
             foreach ($e in $loud) {
-                $topic = if ($e.Type -eq 'overdue') { 'failed' } else { $e.Type }
+                $topic = switch ($e.Type) { 'overdue' { 'failed' } 'accepted' { 'completed' } default { $e.Type } }      # whoever hears about finishes hears about agreements
                 foreach ($h in $hooks | Where-Object { $topic -in $_.events }) {
                     Add-TdQueueMessage -Queue touchdown-notify -Message @{ Webhook = $h.name; Type = $e.Type; Detail = $e.Detail; TimeUtc = $e.TimeUtc; Run = $u.Run }
                 }
