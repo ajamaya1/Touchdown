@@ -263,9 +263,9 @@ function ConvertTo-TdTeamsBody {
     $esc = { param($t) [string]$t -replace '([\\*_\[\]~`#<>])', '\$1' }
     $body = Get-TdProp $Message 'Body'; $lines = @(Get-TdProp $Message 'Lines' | Where-Object { $_ }); $links = Get-TdProp $Message 'Links'
     $content = [ordered]@{
-        '$schema' = 'http://adaptivecards.io/schemas/adaptive-card.json'; type = 'AdaptiveCard'; version = '1.4'
+        '$schema' = 'http://adaptivecards.io/schemas/adaptive-card.json'; type = 'AdaptiveCard'; version = '1.2'
         body = @(
-            @{ type = 'TextBlock'; text = (& $esc $Message.Title); weight = 'Bolder'; size = 'Medium'; wrap = $true; color = $Message.Tone }
+            @{ type = 'TextBlock'; text = (& $esc $Message.Title); weight = 'Bolder'; size = 'Large'; wrap = $true; color = $Message.Tone }
             if ($body) { @{ type = 'TextBlock'; text = (& $esc $body).Replace("`n", "`n`n"); wrap = $true } }
             @{ type = 'FactSet'; facts = @($Message.Facts.GetEnumerator() | ForEach-Object { @{ title = $_.Key; value = (& $esc $_.Value) } }) }
             if ($lines.Count) {
@@ -280,7 +280,7 @@ function ConvertTo-TdTeamsBody {
         $content.msteams = @{ entities = @($who | ForEach-Object { @{ type = 'mention'; text = "<at>$($_.name)</at>"; mentioned = $_ } }) }
     }
     if ($links -and $links.Count) { $content.actions = @($links.GetEnumerator() | ForEach-Object { @{ type = 'Action.OpenUrl'; title = $_.Key; url = $_.Value } }) }
-    [ordered]@{ type = 'message'; attachments = @(@{ contentType = 'application/vnd.microsoft.card.adaptive'; content = $content }) }
+    [ordered]@{ type = 'message'; attachments = @([ordered]@{ contentType = 'application/vnd.microsoft.card.adaptive'; contentUrl = $null; content = $content }) }
 }
 
 function ConvertTo-TdSlackBody {

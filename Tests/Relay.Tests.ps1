@@ -374,6 +374,13 @@ Describe 'The six messages' {
         Assert-Equal $c.body[-1].text '<at>sam lee</at>'; Assert-Equal $c.msteams.entities[0].text $c.body[-1].text
         foreach ($none in $null, @(), @('')) { $c = (ConvertTo-TdTeamsBody $m $none).attachments[0].content; Assert-True (-not $c.Contains('msteams')); Assert-Equal @($c.body).Count 2 }
     }
+    It 'sends Teams the same kind of card as the tools that do make a phone buzz' {
+        $m = [pscustomobject]@{ Title = 'T'; Tone = 'good'; Facts = [ordered]@{ a = 'b' } }
+        $j = ConvertTo-TdTeamsBody $m | ConvertTo-Json -Depth 12 -Compress; $c = ($j | ConvertFrom-Json).attachments[0].content
+        Assert-True ($j.Contains('"contentType":"application/vnd.microsoft.card.adaptive","contentUrl":null,"content":{')) $j
+        Assert-Equal $c.version '1.2'; Assert-Equal $c.body[0].size 'Large'; Assert-Equal $c.body[0].weight 'Bolder'
+        Assert-True (-not $j.Contains('"msteams"')) 'nobody to mention'; Assert-Equal @($c.body).Count 2
+    }
     It 'sends the test and the mention through the saved link' {
         Reset-Fake
         try {
