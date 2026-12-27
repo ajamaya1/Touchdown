@@ -17,30 +17,34 @@ function Get-TdProp {
 }
 
 function ConvertTo-TdVersion {
+    <# Always four parts, so 16, 16.0 and 16.0.0 are the same version. Some programs write "5, 1, 0, 0". #>
     param([string]$Text)
     $v = $null
-    if ($Text -match '\d+(\.\d+){1,3}' -and [version]::TryParse($Matches[0], [ref]$v)) { $v } else { $null }
+    if ($Text -notmatch '\d+(\s*[.,]\s*\d+){1,3}' -and $Text -notmatch '\d+') { return }
+    $n = @($Matches[0] -split '\s*[.,]\s*'); while ($n.Count -lt 4) { $n += '0' }
+    if ([version]::TryParse($n -join '.', [ref]$v)) { $v }
 }
 
 function Test-TdVersion {
     param([string]$Found, [string]$Minimum)
     if (-not $Minimum) { return $true }
-    $f = ConvertTo-TdVersion $Found
-    [bool]($f -and $f -ge (ConvertTo-TdVersion $Minimum))
+    $f = ConvertTo-TdVersion $Found; $m = ConvertTo-TdVersion $Minimum
+    [bool]($f -and $m -and $f -ge $m)
 }
 
-function Test-TdSessionProcess {
-    # Only counts programs in this person's own session, not someone else's.
+function Get-TdSessionProcess {
+    # Only programs in this person's own session, not someone else's. The name is taken as it is: * and [ mean nothing special.
     param([string]$Name)
-    $mine = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    [bool](Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mine })
+    if (-not $Name) { return }
+    try { $mine = [Diagnostics.Process]::GetCurrentProcess().SessionId; [Diagnostics.Process]::GetProcessesByName($Name) | Where-Object { $_.SessionId -eq $mine } } catch { }
 }
+
+function Test-TdSessionProcess { param([string]$Name) [bool]@(Get-TdSessionProcess $Name).Count }
 
 function Test-TdAppLoaded {
     <# True once a program's own window is really on screen. A Store app stuck on its start screen, or minimized, has only an empty frame. #>
     param([string]$Name)
-    $mine = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    $ids = @(Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mine } | ForEach-Object { [uint32]$_.Id })
+    $ids = @(Get-TdSessionProcess $Name | ForEach-Object { [uint32]$_.Id })
     if (-not $ids.Count) { return $false }
     if (-not ('Touchdown.AppWindow' -as [type])) {
         Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices;
@@ -181,12 +185,22 @@ function Test-TdRegistry {
     New-TdResult $true
 }
 
+function Get-TdFileVersion {
+    <# The numbers Windows keeps for a file. The text beside them can say anything. It is only used when there are no numbers. #>
+    param($Info)
+    $n = $Info.FileMajorPart, $Info.FileMinorPart, $Info.FileBuildPart, $Info.FilePrivatePart
+    if (@($n | Where-Object { $_ }).Count) { $n -join '.' } elseif ($Info.FileVersion) { $Info.FileVersion } else { [string]$Info.ProductVersion }
+}
+
 function Test-TdFile {
     param($Check)
     $p = [Environment]::ExpandEnvironmentVariables($Check.path)
     if (-not (Test-Path -LiteralPath $p)) { return New-TdResult $false 'Not there yet.' }
     $min = Get-TdProp $Check 'minVersion'
-    if ($min -and -not (Test-TdVersion (Get-Item -LiteralPath $p).VersionInfo.ProductVersion $min)) { return New-TdResult $false "Waiting for version $min." }
+    if ($min) {
+        $v = (Get-Item -LiteralPath $p -Force).VersionInfo          # some programs only keep the version people know in the product version
+        if (-not (Test-TdVersion (Get-TdFileVersion $v) $min) -and -not (Test-TdVersion ([string]$v.ProductVersion) $min)) { return New-TdResult $false "Waiting for version $min." }
+    }
     New-TdResult $true
 }
 
@@ -219,7 +233,7 @@ function Test-TdItem {
                 return New-TdResult $true
             }
             'service'  {
-                $s = Get-Service -Name $c.name -ErrorAction SilentlyContinue
+                $s = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $c.name } | Select-Object -First 1      # not -Name: that would read * and [ as a pattern
                 if (-not $s) { return New-TdResult $false 'Not installed yet.' }
                 if ("$($s.Status)" -ne 'Running') { return New-TdResult $false 'Installed but not running.' }
                 return New-TdResult $true

@@ -8,10 +8,12 @@ if ((Get-TdSetting WEBSITE_AUTH_ENABLED 'False') -ne 'True' -or -not $Request.He
     return
 }
 try {
-    $body = ConvertTo-Json @{ serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); trouble = Get-TdTrouble; runs = @(Get-TdLiveRun -Days 7 -LogRunId ([string]$Request.Query['log']) -All:([string]$Request.Query['all'] -eq '1')) } -Depth 6 -Compress
+    $data = @{ serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); trouble = Get-TdTrouble; runs = @(Get-TdLiveRun -Days 7 -LogRunId ([string]$Request.Query['log']) -All:([string]$Request.Query['all'] -eq '1')) }
+    if (Get-TdPushEndpoint) { $data.push = $true }        # tells the page it can ask for instant updates
+    $body = ConvertTo-Json $data -Depth 6 -Compress
     $code = 200
 } catch {
     Write-Error -ErrorAction Continue "Live view failed: $($_.Exception.Message)"
     $body = '{"message":"Could not read the live status."}'; $code = 503
 }
-Push-OutputBinding -Name Response -Value ([HttpResponseContext]@{ StatusCode = $code; Body = $body; ContentType = 'application/json'; Headers = @{ 'Cache-Control' = 'no-store' } })
+Push-OutputBinding -Name Response -Value ([HttpResponseContext]@{ StatusCode = $code; Body = $body; ContentType = 'application/json'; Headers = @{ 'Cache-Control' = 'no-store'; 'X-Content-Type-Options' = 'nosniff' } })

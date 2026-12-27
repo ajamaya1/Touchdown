@@ -12,10 +12,17 @@ param([string]$Root, [switch]$Force, [switch]$Reset, [switch]$DryRun, [string]$S
 $ErrorActionPreference = 'Stop'
 if (-not $Root) { $Root = $PSScriptRoot }       # Windows PowerShell 5.1 leaves $PSScriptRoot empty inside param() when a task starts this file
 
-trap {      # nobody sees this window's errors, so leave them where IT can find them
-    try { [void](New-Item -ItemType Directory "$env:LOCALAPPDATA\Touchdown" -Force); [IO.File]::WriteAllText("$env:LOCALAPPDATA\Touchdown\error.txt", "$([DateTime]::UtcNow.ToString('o')) $($_ | Out-String)$($_.ScriptStackTrace)") } catch { }
-    break
+$failed = @{}; $inARow = @{}
+function Save-Error {
+    # Nobody sees this window's errors, so leave them where IT can find them. The first one of a run starts the file again.
+    param($Problem)
+    try {
+        [void](New-Item -ItemType Directory "$env:LOCALAPPDATA\Touchdown" -Force); $file = "$env:LOCALAPPDATA\Touchdown\error.txt"
+        $text = "$([DateTime]::UtcNow.ToString('o')) $($Problem | Out-String)$($Problem.ScriptStackTrace)`r`n"
+        if ($failed.Count -le 1) { [IO.File]::WriteAllText($file, $text) } else { [IO.File]::AppendAllText($file, $text) }
+    } catch { }
 }
+trap { $failed['the end'] = $true; Save-Error $_; break }
 
 # Windows uses these accounts during first setup. They are not a person.
 if ($env:USERNAME -match '^(defaultuser\d+|WDAGUtilityAccount)$') { return }
@@ -120,78 +127,105 @@ $takeLinkHash = {
     $state | Add-Member -NotePropertyName policySha256 -NotePropertyValue $sha -Force
 }
 
+$safely = {
+    # One part of the work below. When it fails, the window and the other parts go on, and IT hears about it once.
+    param([string]$Part, [scriptblock]$Do)
+    try { & $Do; $inARow[$Part] = 0 } catch {
+        $inARow[$Part] = 1 + [int]$inARow[$Part]
+        if (-not $failed[$Part]) {
+            $failed[$Part] = $true; Save-Error $_
+            Send-Note ([pscustomobject]@{ type = 'info'; detail = "Touchdown had a problem with $Part. It carries on. $($_.Exception.GetBaseException().Message)" })
+        }
+        # Without these two there is nothing on screen to answer. After 10 seconds, stop: the sender starts a fresh window.
+        if ($Part -in 'drawing the window', 'showing the window' -and $inARow[$Part] -ge 20) { throw }
+    }
+}
+
 $clock = @{ Job = $null; Tries = @{}; Link = $null; Front = $null; Net = $null; Looked = $false; Opened = $false; Seen = $null; Desk = $null; Begin = [DateTime]::UtcNow }
 $tick = {
-    $a = $shared.About
-    if ($a) {
-        $shared.About = $null; Set-TdAbout $a
-        $net = [string]$a.Rows['Network']; $on = if ($net) { $net -ne 'No internet' } else { $clock.Net }      # the network name stays on this computer
-        if ($null -ne $clock.Net -and $on -ne $clock.Net) { Send-Note ([pscustomobject]@{ type = 'info'; detail = $(if ($on) { 'Back online.' } else { 'Lost the internet connection.' }) }) }
-        $clock.Net = $on
-    }
-    $r = $shared.Results
-    if ($r) {
-        $shared.Results = $null
-        $notes = @(Update-TdState -State $state -Config $config -Results $r)
-        if ($state.result -eq 'completed') { foreach ($i in $config.items) { if ($r[$i.id].Ok) { $state.items.($i.id).status = 'ok' } } }   # tidies the finish screen
-        if ($notes.Count) { Save-Progress; foreach ($n in $notes) { Send-Note $n } }
-        foreach ($n in $notes) {
-            $try = if ($n.type -eq 'check' -and $n.status -eq 'ok') { $clock.Tries[$n.itemId] }
-            if ($try -and $try.Count) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "Touchdown did this for them: $(@($config.items | Where-Object { $_.id -eq $n.itemId })[0].name)$(if ($try.Count -gt 1) { " (try $($try.Count))" }). It is open and loaded." }) }
-        }
-        if (-not $clock.Looked) {
-            $clock.Looked = $true; $left = @($config.items | Where-Object { $state.items.($_.id).status -ne 'ok' } | ForEach-Object { $_.name })
-            if ($left.Count) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "First look done. Still waiting for: $($left -join ', ')." }) }
+    & $safely 'the details on the left' {
+        $a = $shared.About
+        if ($a) {
+            $shared.About = $null; Set-TdAbout $a
+            $net = [string]$a.Rows['Network']; $on = if ($net) { $net -ne 'No internet' } else { $clock.Net }      # the network name stays on this computer
+            if ($null -ne $clock.Net -and $on -ne $clock.Net) { Send-Note ([pscustomobject]@{ type = 'info'; detail = $(if ($on) { 'Back online.' } else { 'Lost the internet connection.' }) }) }
+            $clock.Net = $on
         }
     }
-    if ($clock.Opened -and $shared.Ready) {
-        foreach ($i in @($config.items | Where-Object { $_.id -in $shared.Ready })) {
-            $shared.Ready = $null
-            if ($state.items.($i.id).everOk) { continue }          # it has been open and loaded once, so leave it closed
-            $try = $clock.Tries[$i.id]
-            if (-not $try) {
-                $try = $clock.Tries[$i.id] = @{ Count = 0; Next = [DateTime]::MinValue; Said = '' }
+    & $safely 'the results of the checks' {
+        $r = $shared.Results
+        if ($r) {
+            $shared.Results = $null
+            $notes = @(Update-TdState -State $state -Config $config -Results $r)
+            if ($state.result -eq 'completed') { foreach ($i in $config.items) { if ($r[$i.id].Ok) { $state.items.($i.id).status = 'ok' } } }   # tidies the finish screen
+            if ($notes.Count) { Save-Progress; foreach ($n in $notes) { Send-Note $n } }
+            foreach ($n in $notes) {
+                $try = if ($n.type -eq 'check' -and $n.status -eq 'ok') { $clock.Tries[$n.itemId] }
+                if ($try -and $try.Count) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "Touchdown did this for them: $(@($config.items | Where-Object { $_.id -eq $n.itemId })[0].name)$(if ($try.Count -gt 1) { " (try $($try.Count))" }). It is open and loaded." }) }
             }
-            if ([DateTime]::UtcNow -ge $try.Next -and (& $openItem $i $false)) { $try.Count++ }
+            if (-not $clock.Looked) {
+                $clock.Looked = $true; $left = @($config.items | Where-Object { $state.items.($_.id).status -ne 'ok' } | ForEach-Object { $_.name })
+                if ($left.Count) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "First look done. Still waiting for: $($left -join ', ')." }) }
+            }
         }
     }
-    $job = $clock.Job
-    if ($job -and $job.Handle.IsCompleted) {
-        $clock.Job = $null; $name = $job.Item.name
-        try { $did = @($job.Ps.EndInvoke($job.Handle))[-1] } catch { $did = [pscustomobject]@{ Ok = $false; Error = $_.Exception.GetBaseException().Message } }
-        $job.Ps.Dispose(); $job.Space.Dispose()
-        $try = $clock.Tries[$job.Item.id]
-        if ($try) { $wait = Get-TdOpenWait $try.Count $did.Ok; $try.Next = if ($wait -lt 0) { [DateTime]::MaxValue } else { [DateTime]::UtcNow.AddSeconds($wait) } }
-        if ($did.Ok) {
-            $w.Topmost = $true; $clock.Front = [DateTime]::UtcNow          # it may open on top of us
-            if (-not $job.ByHand) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "$name`: Windows started it$(if ($try.Count -gt 1) { " (try $($try.Count))" }). Waiting for it to load." }) }
-        } else {
-            $row = $view.Rows[$job.Item.id]; if ($row) { $row.Note.Text = "It didn't open. Touchdown keeps trying." }
-            $why = if ($did.Error) { "Windows said: $($did.Error)" } else { 'It is not on the computer yet.' }
-            if ($job.ByHand -or -not $try -or $try.Said -ne $why) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "$name did NOT work. $why Trying again." }); if ($try) { $try.Said = $why } }
+    & $safely 'opening things by itself' {
+        if ($clock.Opened -and $shared.Ready) {
+            foreach ($i in @($config.items | Where-Object { $_.id -in $shared.Ready })) {
+                $shared.Ready = $null
+                if ($state.items.($i.id).everOk) { continue }          # it has been open and loaded once, so leave it closed
+                $try = $clock.Tries[$i.id]
+                if (-not $try) {
+                    $try = $clock.Tries[$i.id] = @{ Count = 0; Next = [DateTime]::MinValue; Said = '' }
+                }
+                if ([DateTime]::UtcNow -ge $try.Next -and (& $openItem $i $false)) { $try.Count++ }
+            }
         }
-    } elseif ($job -and -not $job.Slow -and ([DateTime]::UtcNow - $job.Since).TotalSeconds -ge 45) {
-        $job.Slow = $true; Send-Note ([pscustomobject]@{ type = 'info'; detail = "$($job.Item.name): Windows has not answered for 45 seconds. Still waiting." })
-        $row = $view.Rows[$job.Item.id]; if ($row) { $row.Note.Text = 'Windows is still getting this ready. It opens by itself.' }
-    } elseif ($job -and ([DateTime]::UtcNow - $job.Since).TotalSeconds -ge 180) {
-        # That request is stuck for good. Leave it behind and ask again, or nothing would ever be tried a second time.
-        $clock.Job = $null; [void]$job.Ps.BeginStop($null, $null)
-        $try = $clock.Tries[$job.Item.id]; if ($try) { $try.Next = if ($try.Count -ge 10) { [DateTime]::MaxValue } else { [DateTime]::UtcNow } }
-        Send-Note ([pscustomobject]@{ type = 'info'; detail = "$($job.Item.name) did NOT work. Windows did not answer for 3 minutes.$(if (-not $try -or $try.Count -lt 10) { ' Trying again.' })" })
     }
-    if ($clock.Front -and ([DateTime]::UtcNow - $clock.Front).TotalSeconds -ge 12) { $w.Topmost = $false; $clock.Front = $null }
-    & $takeLinkHash 0
+    & $safely 'opening something' {
+        $job = $clock.Job
+        if ($job -and $job.Handle.IsCompleted) {
+            $clock.Job = $null; $name = $job.Item.name
+            try { $did = @($job.Ps.EndInvoke($job.Handle))[-1] } catch { $did = [pscustomobject]@{ Ok = $false; Error = $_.Exception.GetBaseException().Message } }
+            $job.Ps.Dispose(); $job.Space.Dispose()
+            $try = $clock.Tries[$job.Item.id]
+            if ($try) { $wait = Get-TdOpenWait $try.Count $did.Ok; $try.Next = if ($wait -lt 0) { [DateTime]::MaxValue } else { [DateTime]::UtcNow.AddSeconds($wait) } }
+            if ($did.Ok) {
+                $w.Topmost = $true; $clock.Front = [DateTime]::UtcNow          # it may open on top of us
+                if (-not $job.ByHand) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "$name`: Windows started it$(if ($try.Count -gt 1) { " (try $($try.Count))" }). Waiting for it to load." }) }
+            } else {
+                $again = $try -and $wait -ge 0          # only things Touchdown opens by itself are tried again
+                $row = $view.Rows[$job.Item.id]; if ($row) { $row.Note.Text = if ($again) { "It didn't open. Touchdown keeps trying." } else { $script:NotYetNote } }
+                $why = if ($did.Error) { "Windows said: $($did.Error)" } else { 'It is not on the computer yet.' }
+                if ($job.ByHand -or -not $try -or $try.Said -ne $why) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "$name did NOT work. $why$(if ($again) { ' Trying again.' })" }); if ($try) { $try.Said = $why } }
+            }
+        } elseif ($job -and -not $job.Slow -and ([DateTime]::UtcNow - $job.Since).TotalSeconds -ge 45) {
+            $job.Slow = $true; Send-Note ([pscustomobject]@{ type = 'info'; detail = "$($job.Item.name): Windows has not answered for 45 seconds. Still waiting." })
+            $row = $view.Rows[$job.Item.id]; if ($row) { $row.Note.Text = 'Windows is still getting this ready. It opens by itself.' }
+        } elseif ($job -and ([DateTime]::UtcNow - $job.Since).TotalSeconds -ge 180) {
+            # That request is stuck for good. Leave it behind and ask again, or nothing would ever be tried a second time.
+            $clock.Job = $null; [void]$job.Ps.BeginStop($null, $null)
+            $try = $clock.Tries[$job.Item.id]; if ($try) { $try.Next = if ($try.Count -ge 10) { [DateTime]::MaxValue } else { [DateTime]::UtcNow } }
+            $again = $try -and $try.Count -lt 10
+            $row = $view.Rows[$job.Item.id]; if ($row -and -not $again) { $row.Note.Text = "It didn't open. Give it a few minutes and try again." }
+            Send-Note ([pscustomobject]@{ type = 'info'; detail = "$($job.Item.name) did NOT work. Windows did not answer for 3 minutes.$(if ($again) { ' Trying again.' })" })
+        }
+        if ($clock.Front -and ([DateTime]::UtcNow - $clock.Front).TotalSeconds -ge 12) { $w.Topmost = $false; $clock.Front = $null }
+        if (-not $clock.Job) { Clear-TdBusyNote }
+    }
+    & $safely 'the policy file' { & $takeLinkHash 0 }
     if (-not $saved.Ok) { Save-Progress }
-    if (-not $clock.Job) { Clear-TdBusyNote }
-    Update-TdWindow
-    if (-not $clock.Opened) {
-        # Never cover the Windows setup screens. At the desktop, wait for waitForProcess if there is one. If it never opens, show up anyway.
-        $now = [DateTime]::UtcNow
-        if (-not $clock.Desk -and ((Test-TdDesktop) -or ((Test-TdSessionProcess 'explorer') -and ($now - $clock.Begin).TotalMinutes -ge 60))) { $clock.Desk = $now }
-        $wait = $config.timing.waitForProcess
-        if (-not $clock.Seen -and (-not $wait -or (Test-TdSessionProcess $wait))) { $clock.Seen = $now }
-        $ready = $clock.Desk -and $clock.Seen -and ($now - $clock.Seen).TotalSeconds -ge $config.timing.openDelaySeconds
-        if ($Force -or $ready -or ($clock.Desk -and ($now - $clock.Desk).TotalMinutes -ge $config.timing.openAnywayMinutes)) { $clock.Opened = $true; $w.Show(); Send-Note ([pscustomobject]@{ type = 'info'; detail = 'The window is on screen.' }) }
+    & $safely 'drawing the window' { Update-TdWindow }
+    & $safely 'showing the window' {
+        if (-not $clock.Opened) {
+            # Never cover the Windows setup screens. At the desktop, wait for waitForProcess if there is one. If it never opens, show up anyway.
+            $now = [DateTime]::UtcNow
+            & $safely 'finding the desktop' { if (-not $clock.Desk -and ((Test-TdDesktop) -or ((Test-TdSessionProcess 'explorer') -and ($now - $clock.Begin).TotalMinutes -ge 60))) { $clock.Desk = $now } }
+            $wait = $config.timing.waitForProcess
+            & $safely 'the program it waits for' { if (-not $clock.Seen -and (-not $wait -or (Test-TdSessionProcess $wait))) { $clock.Seen = $now } }
+            $ready = $clock.Desk -and $clock.Seen -and ($now - $clock.Seen).TotalSeconds -ge $config.timing.openDelaySeconds
+            if ($Force -or $ready -or ($clock.Desk -and ($now - $clock.Desk).TotalMinutes -ge $config.timing.openAnywayMinutes)) { $w.Show(); $clock.Opened = $true; Send-Note ([pscustomobject]@{ type = 'info'; detail = 'The window is on screen.' }) }
+        }
     }
 }
 

@@ -36,6 +36,7 @@ $configWait = 1
 $step       = ''
 $nextGuard  = [DateTime]::UtcNow.AddMinutes(1)
 
+Save-TdKnownPolicy $paths $built, $config
 Start-TdSetupRun $paths $config
 $done = @(Read-TdRun $paths | Where-Object { $_.result })
 if ($config.runFor -eq 'firstUser' -and $done.Count) { $step = Get-TdNextStep $paths $config $done $false -Active @(Read-TdRun $paths | Where-Object { -not $_.result }) }
@@ -55,7 +56,7 @@ while ($true) {
             if ($new.Config) {
                 # A window that is already open still talks about the old items.
                 $new.Config | Add-Member -NotePropertyName oldIds -NotePropertyValue @(@($config.items | ForEach-Object { $_.id }) + @(Get-TdProp $config 'oldIds' @()) | Select-Object -Unique)
-                $config = $new.Config
+                $config = $new.Config; Save-TdKnownPolicy $paths $config
             }
             if ($new.Say) {
                 $run = @(Read-TdRun $paths | Where-Object { -not (Test-TdRunClosed $config $_) } | Sort-Object firstSeenUtc)[-1]
@@ -75,6 +76,8 @@ while ($true) {
     if ([DateTime]::UtcNow -ge $nextSend) {
         $script:LastSendError = ''
         $sent = Send-TdQueue $paths $config $cert
+        # Only a refused policy answer is left, and that has its own slow retry. The rest goes on as normal. Get-TdNextStep never tidies up while an answer waits.
+        if ($script:OnlyHeld) { $sent = $true }
         if ($sent) { $wait = 5; $lastWarned = '' }
         else {
             # Offline, or Zscaler is not signed in yet. Wait a little longer each time, up to 5 minutes.
@@ -90,7 +93,7 @@ while ($true) {
     $active   = @($runs | Where-Object { -not $_.result })
     $finished = @($runs | Where-Object { $_.result } | Sort-Object finishedUtc)
 
-    if ($sent -and $active.Count -and [DateTime]::UtcNow -ge $nextBeat) { Send-TdHeartbeat $paths $config $cert; $nextBeat = [DateTime]::UtcNow.AddMinutes(2) }
+    if ($sent -and @($runs | Where-Object { -not (Test-TdRunClosed $config $_) }).Count -and [DateTime]::UtcNow -ge $nextBeat) { Send-TdHeartbeat $paths $config $cert; $nextBeat = [DateTime]::UtcNow.AddMinutes(2) }
 
     if ($finished.Count -and -not $NoCleanup -and (Test-Path $marker)) {
         $last = $finished[-1]

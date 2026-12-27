@@ -8,6 +8,7 @@
     2. Is that device in OUR Intune?
     3. Is the report well formed?
     4. Save a record of a policy decision, update the live status, then queue the history and the messages.
+    5. If instant updates are on, tell the open live view pages. Nothing depends on this step.
 
   Touchdown.Records.ps1 has the checklist and the policy records, Touchdown.Messages.ps1 the messages.
 
@@ -18,7 +19,10 @@ $ErrorActionPreference = 'Stop'
 
 $script:Tokens      = @{}
 $script:DeviceCache = @{}
+$script:NotOurs     = @{}                     # computers Intune does not know, and until when to believe that
+$script:BadTimeZone = ''
 $script:HookCache   = $null
+$script:PushPausedUntil = [DateTime]::MinValue
 
 $script:MaxBodyChars  = 60000
 $script:MaxEvents     = 25
@@ -26,14 +30,18 @@ $script:LogColumns    = '', '2', '3', '4', '5', '6'      # one table cell holds 
 $script:MaxLiveLines  = 600                   # sent to the page on every refresh. Older health and progress lines go first. The download has everything
 $script:MaxHealthLines = 20                   # a log that is too long keeps this many of its health lines. There is a new one every 30 seconds
 $script:MaxLogLines   = 1000                  # kept per run and per part (device setup, desktop) for the live view. The full history is in Log Analytics
+$script:UnfinishedRunDays = 365
 $script:EventTypes    = 'setup', 'started', 'check', 'paused', 'resumed', 'overdue', 'completed', 'failed', 'info', 'policy', 'ticked', 'unticked', 'accepted', 'declined', 'done'
 $script:CheckStatuses = 'waiting', 'ok', 'late'
 $script:MaxQueueBytes = 45000                 # a queue message holds 64 KB, and the encoding adds a third
 $script:ClaimSeconds  = 120                   # how long one request may take to pass on its events before another one takes over
-# What one computer may do in 24 hours. Policy answers have their own count, and are always recorded.
-$script:MaxRunsPerDay = 10
+# What one computer may do in 24 hours. Policy answers have their own count. Over the last two limits it hears "try again later", keeps everything and sends it the next day.
+$script:MaxRunsPerDay = 10                    # new runs that send messages. Later ones are saved and shown, but start quietly
+$script:MaxSavedRunsPerDay = 200              # new runs that are saved at all. Nobody gets here by accident
 $script:MaxMessagesPerDay = 30
 $script:MaxDecisionMessagesPerDay = 10
+$script:MaxRecordsPerDay = 40                 # policy records. Nobody can delete one, so a flood must stop before they are made
+$script:MaxEventsPerDay = 5000                # the largest real setup so far had 642, and the computer itself stops at 2000 for each run
 $script:TrustedCa     = $null
 
 . (Join-Path $PSScriptRoot 'Touchdown.Records.ps1')
@@ -49,11 +57,11 @@ function Get-TdSetting {
 }
 
 function Get-TdToken {
-    param([Parameter(Mandatory)][string]$Resource)
+    param([Parameter(Mandatory)][string]$Resource, [int]$TimeoutSec = 15)
     $hit = $script:Tokens[$Resource]
     if ($hit -and $hit.Expires -gt [DateTimeOffset]::UtcNow.AddMinutes(5)) { return $hit.Token }
     $uri = '{0}?api-version=2019-08-01&resource={1}' -f (Get-TdSetting IDENTITY_ENDPOINT), [uri]::EscapeDataString($Resource)
-    $r = Invoke-RestMethod -Uri $uri -Headers @{ 'X-IDENTITY-HEADER' = (Get-TdSetting IDENTITY_HEADER) } -TimeoutSec 15
+    $r = Invoke-RestMethod -Uri $uri -Headers @{ 'X-IDENTITY-HEADER' = (Get-TdSetting IDENTITY_HEADER) } -TimeoutSec $TimeoutSec -OperationTimeoutSeconds $TimeoutSec
     $script:Tokens[$Resource] = @{ Token = $r.access_token; Expires = [DateTimeOffset]::FromUnixTimeSeconds([long]$r.expires_on) }
     $r.access_token
 }
@@ -101,8 +109,13 @@ function Get-TdLocalTime {
     <# A time the way people read it, in the time zone from the relay's settings. #>
     param([string]$Utc, [string]$Format = 'MMM d, yyyy h:mm tt')
     if (-not $Utc) { return '' }
-    $tz = [TimeZoneInfo]::FindSystemTimeZoneById((Get-TdSetting TOUCHDOWN_TIMEZONE 'UTC'))
-    [TimeZoneInfo]::ConvertTime([DateTimeOffset]$Utc, $tz).ToString($Format, [Globalization.CultureInfo]::InvariantCulture)
+    $name = Get-TdSetting TOUCHDOWN_TIMEZONE 'UTC'; $tz = $null; $mark = ''
+    if (-not [TimeZoneInfo]::TryFindSystemTimeZoneById($name, [ref]$tz)) {
+        # A typing mistake in the settings must not stop messages and records. The time then says that it is UTC.
+        $tz = [TimeZoneInfo]::Utc; $mark = ' UTC'
+        if ($script:BadTimeZone -cne $name) { $script:BadTimeZone = $name; Write-Warning "The time zone '$name' in TOUCHDOWN_TIMEZONE is not known. Times are shown in UTC." }
+    }
+    [TimeZoneInfo]::ConvertTime([DateTimeOffset]$Utc, $tz).ToString($Format, [Globalization.CultureInfo]::InvariantCulture) + $mark
 }
 
 function ConvertTo-TdUtc {
@@ -172,11 +185,20 @@ function Get-TdDevice {
     param([Parameter(Mandatory)][string]$DeviceId, [switch]$Fresh)
     $hit = if (-not $Fresh) { $script:DeviceCache[$DeviceId] }
     if ($hit -and $hit.Expires -gt [DateTime]::UtcNow) { return $hit.Device }
+    if (-not $Fresh -and $script:NotOurs[$DeviceId] -gt [DateTime]::UtcNow) { return $null }
     $uri = "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/$DeviceId`?`$select=id,deviceName,serialNumber,userPrincipalName"
     $status = 0
     $r = Invoke-RestMethod -Uri $uri -Headers @{ Authorization = 'Bearer ' + (Get-TdToken 'https://graph.microsoft.com') } -SkipHttpErrorCheck -StatusCodeVariable status -TimeoutSec 20
-    if ($status -eq 404 -or $status -eq 400) { return $null }
+    if ($status -eq 404) {
+        # Remembered for 3 minutes only, because a new computer can call before Intune knows it. Kept apart, so these never push out our own computers.
+        $script:DeviceCache.Remove($DeviceId)
+        if ($script:NotOurs.Count -ge 500) { $script:NotOurs = @{} }
+        $script:NotOurs[$DeviceId] = [DateTime]::UtcNow.AddMinutes(3)
+        return $null
+    }
+    if ($status -eq 400) { return $null }             # refused, but it could be a passing problem, so not remembered
     if ($status -ne 200) { throw "Intune lookup failed with HTTP $status." }
+    $script:NotOurs.Remove($DeviceId)
     if ($script:DeviceCache.Count -gt 500) { $script:DeviceCache = @{} }
     $script:DeviceCache[$DeviceId] = @{ Device = $r; Expires = [DateTime]::UtcNow.AddMinutes(10) }
     $r
@@ -198,7 +220,7 @@ function ConvertFrom-TdAbout {
     param($About)
     $out = [ordered]@{}
     if ($About -isnot [Collections.IDictionary]) { return $out }
-    foreach ($f in @{ email = 120; deviceType = 30; manufacturer = 60; model = 80; windows = 60; build = 40; groupTag = 60; touchdownVersion = 20 }.GetEnumerator()) {
+    foreach ($f in @{ email = 120; deviceType = 30; manufacturer = 60; model = 80; windows = 60; build = 40; groupTag = 128; touchdownVersion = 20 }.GetEnumerator()) {
         $v = Limit-TdText $About[$f.Key] $f.Value; if ($v) { $out[$f.Key] = $v }
     }
     $out
@@ -214,7 +236,7 @@ function ConvertFrom-TdPolicy {
         sha256 = $(if ("$($Policy['sha256'])" -match '\A[0-9a-fA-F]{64}\z') { ([string]$Policy['sha256']).ToLowerInvariant() } else { '' })
         openedUtc = [string](ConvertTo-TdUtc $Policy['openedUtc']); decidedUtc = [string](ConvertTo-TdUtc $Policy['decidedUtc'])
         reason = Limit-TdText $Policy['reason'] 500; timesDeclined = [Math]::Clamp($n, 0, 9999)
-        address = $(if ("$($Policy['address'])" -match '\Ahttps?://\S{1,490}\z') { [string]$Policy['address'] } else { '' })          # the page the person opened, in link mode
+        address = $(if ("$($Policy['address'])" -match '\Ahttps://\S{1,492}\z') { [string]$Policy['address'] } else { '' })          # the page the person opened, in link mode. https only, 500 characters at most, the same as the computer
     }
 }
 function ConvertFrom-TdReport {
@@ -312,9 +334,10 @@ function Update-TdRun {
     }
     # How far the queues got. A row from before these marks was only saved after everything was queued.
     $historySeq = [int]((Get-TdProp $Previous 'HistorySeq') ?? $lastSeq); $messageSeq = [int]((Get-TdProp $Previous 'MessageSeq') ?? $lastSeq)
+    $newsSeq = Get-TdNewsSeq $Previous
     $new = @($Report.Events | Where-Object { $_.Seq -gt $lastSeq })
     foreach ($e in $new) {
-        $lastSeq = $e.Seq
+        $lastSeq = $e.Seq; if (-not (Test-TdHealthLine $e)) { $newsSeq = $e.Seq }
         if ($e.Type -eq 'setup') { $desk = $false } elseif ($e.Type -ne 'check' -and $e.Type -ne 'info') { $desk = $true }      # everything until the person's window starts is device setup
         $line = [ordered]@{ seq = $e.Seq; timeUtc = $e.TimeUtc; type = $e.Type; itemId = $e.ItemId; status = $e.Status; detail = (Limit-TdText $e.Detail 300); phase = $(if ($desk) { 'desktop' } else { 'setup' }) }
         if ($desk) { $log += $line } else { $setupLog += $line }
@@ -345,7 +368,7 @@ function Update-TdRun {
         OsBuild = $Report.OsBuild; AppVersion = $Report.AppVersion
         State = $state; StartedUtc = $Report.StartedUtc; FinishedUtc = $finished; AcceptedUtc = $accepted; LastSeenUtc = $NowUtc
         SetupUtc = $setupUtc; SignedInUtc = $signedIn; DeclinedUtc = $declined; DeclineCount = $declines; Decision = $decision; RecordId = $record; AboutJson = (ConvertTo-Json $about -Compress)
-        LastSeq = $lastSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
+        LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
     }
     foreach ($c in (ConvertTo-TdLogColumn 'LogJson' $log), (ConvertTo-TdLogColumn 'SetupLogJson' $setupLog)) { foreach ($k in $c.Keys) { $run[$k] = $c[$k] } }
     [pscustomobject]@{ New = $new; Run = [pscustomobject]$run }
@@ -413,15 +436,29 @@ function Add-TdHistoryMessage {
 
 # What one computer has done lately. The row sits next to its runs. It has no LastSeenUtc, so the live view never lists it.
 function Get-TdUsage { param([Parameter(Mandatory)][string]$DeviceId) Get-TdRun $DeviceId 'usage' }
-function Save-TdUsage { param([Parameter(Mandatory)]$Usage) [void](Save-TdRun $Usage) }
+function Save-TdUsage { param([Parameter(Mandatory)]$Usage) $tag = [string](Get-TdProp $Usage 'ETag'); [void](Save-TdRun $Usage -ETag $tag -New:(-not $tag)) }      # only when nobody else saved it since it was read
 
 function New-TdUsage {
     <# The counts so far, or fresh ones when the last 24 hours are over. #>
     param($Previous, [Parameter(Mandatory)][string]$DeviceId, [Parameter(Mandatory)][string]$NowUtc)
+    $new = [pscustomobject]@{ PartitionKey = $DeviceId; RowKey = 'usage'; SinceUtc = $NowUtc; RunCount = 0; MessageCount = 0; DecisionCount = 0; EventCount = 0; Records = ''; ETag = [string](Get-TdProp $Previous 'ETag') }
     if ($Previous -and ([DateTimeOffset]$NowUtc - [DateTimeOffset]$Previous.SinceUtc).TotalHours -lt 24) {
-        return [pscustomobject]@{ PartitionKey = $DeviceId; RowKey = 'usage'; SinceUtc = $Previous.SinceUtc; RunCount = [int]$Previous.RunCount; MessageCount = [int]$Previous.MessageCount; DecisionCount = [int]$Previous.DecisionCount }
+        $new.SinceUtc = $Previous.SinceUtc; $new.Records = [string](Get-TdProp $Previous 'Records')
+        foreach ($n in 'RunCount', 'MessageCount', 'DecisionCount', 'EventCount') { $new.$n = [int](Get-TdProp $Previous $n) }      # rows from the version before do not have them all
     }
-    [pscustomobject]@{ PartitionKey = $DeviceId; RowKey = 'usage'; SinceUtc = $NowUtc; RunCount = 0; MessageCount = 0; DecisionCount = 0 }
+    $new
+}
+
+function Update-TdUsage {
+    <# Counts something BEFORE it is done. Change gets the counts and changes them, or returns $false when there is no room, and then nothing is saved.
+       When another request saved the counts first, it is asked again with the new ones, so requests at the same moment cannot all slip through. #>
+    param([Parameter(Mandatory)][string]$DeviceId, [Parameter(Mandatory)][string]$NowUtc, [Parameter(Mandatory)][scriptblock]$Change)
+    for ($turn = 1; ; $turn++) {
+        $usage = New-TdUsage -Previous (Get-TdUsage $DeviceId) -DeviceId $DeviceId -NowUtc $NowUtc
+        $said = & $Change $usage
+        if ($said -is [bool] -and -not $said) { return $false }
+        try { Save-TdUsage $usage; return $said } catch [Data.DBConcurrencyException] { if ($turn -ge 8) { throw }; Start-Sleep -Milliseconds (Get-Random -Minimum 10 -Maximum (60 * $turn)) }
+    }
 }
 
 # ---------------------------------------------------------------- work that could not be done
@@ -445,6 +482,57 @@ function Get-TdTrouble {
     <# For the live page. Not knowing must not take the page down. #>
     try { $t = Get-TdRun 'relay' 'trouble' } catch { Write-Warning $_.Exception.Message; return $null }
     if ($t) { [ordered]@{ history = [int]$t.HistoryCount; notify = [int]$t.NotifyCount; checkedUtc = (ConvertTo-TdUtc $t.CheckedUtc) } }
+}
+
+# ---------------------------------------------------------------- old runs
+# The live page reads through the whole table, so runs nobody has heard from in a long time are taken off it. Policy records and the history are kept somewhere else.
+function Get-TdRunDays {
+    <# How long a run stays. At least 7 days, because that is what the live page shows. #>
+    $text = Get-TdSetting TOUCHDOWN_RUN_DAYS '30'; $n = 0
+    if ([int]::TryParse($text, [ref]$n) -and $n -ge 7 -and $n -le 3650) { return $n }
+    Write-Warning "TOUCHDOWN_RUN_DAYS is '$text'. It should be a number from 7 to 3650. Using 30."
+    30
+}
+
+function Test-TdRunOld {
+    <# True for a run that can go. Never for the usage and trouble rows, or while something still has to be sent. #>
+    param($Run, [Parameter(Mandatory)][string]$SinceUtc)
+    $id = [guid]::Empty; $seen = ConvertTo-TdUtc (Get-TdProp $Run 'LastSeenUtc')
+    if (-not [guid]::TryParse([string](Get-TdProp $Run 'RowKey'), [ref]$id) -or -not $seen -or $seen -ge $SinceUtc) { return $false }
+    # Not finished: perhaps set up in advance and still in its box. Taking it away would lose what device setup did, so it stays a year.
+    $state = [string](Get-TdProp $Run 'State')
+    if ($state -and $state -notin 'completed', 'failed' -and $seen -ge [DateTime]::UtcNow.AddDays(-$script:UnfinishedRunDays).ToString('yyyy-MM-ddTHH:mm:ssZ')) { return $false }
+    if (Get-TdProp $Run 'ClaimedUtc') { return $false }
+    foreach ($n in 'HistorySeq', 'MessageSeq') { $v = Get-TdProp $Run $n; if ($null -ne $v -and [int]$v -lt [int](Get-TdProp $Run 'LastSeq')) { return $false } }      # not there: a row from before these marks, with nothing left to send
+    $true
+}
+
+function Remove-TdOldRun {
+    <# Removes a small batch and says how many. The next turn of the timer does the rest. #>
+    param([int]$Max = 100)
+    $since = [DateTime]::UtcNow.AddDays(-(Get-TdRunDays)).ToString('yyyy-MM-ddTHH:mm:ssZ'); $gone = 0; $next = ''
+    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc lt '$since'") + '&$select=PartitionKey,RowKey,State,LastSeenUtc,LastSeq,HistorySeq,MessageSeq,ClaimedUtc'
+    do {
+        $h = @{}; $page = Invoke-RestMethod -Uri ($base + $next) -Headers (Get-TdStorageHeader) -ResponseHeadersVariable h -TimeoutSec 20
+        foreach ($r in $page.value) {
+            if ($gone -ge $Max) { return $gone }
+            if (-not (Test-TdRunOld $r $since)) { continue }
+            # Read it once more, and only remove it as it was then: the computer may be back.
+            $now = Get-TdRun $r.PartitionKey $r.RowKey
+            if (-not $now -or -not $now.ETag -or -not (Test-TdRunOld $now $since)) { continue }
+            $status = 0
+            [void](Invoke-RestMethod -Method Delete -Uri (Get-TdRunUri $r.PartitionKey $r.RowKey) -Headers ((Get-TdStorageHeader) + @{ 'If-Match' = $now.ETag }) -SkipHttpErrorCheck -StatusCodeVariable status -TimeoutSec 15)
+            if ($status -in 404, 412) { continue }
+            if ($status -ne 204) { throw "Removing an old run failed with HTTP $status." }
+            $gone++
+        }
+        $next = ''
+        if ($h['x-ms-continuation-NextPartitionKey']) {
+            $next = '&NextPartitionKey=' + [uri]::EscapeDataString($h['x-ms-continuation-NextPartitionKey'][0])
+            if ($h['x-ms-continuation-NextRowKey']) { $next += '&NextRowKey=' + [uri]::EscapeDataString($h['x-ms-continuation-NextRowKey'][0]) }
+        }
+    } while ($next)
+    $gone
 }
 
 # ---------------------------------------------------------------- history (Log Analytics)
@@ -486,6 +574,66 @@ function Get-TdWebhook {
     $list
 }
 
+# ---------------------------------------------------------------- instant updates (Azure SignalR, optional)
+function Get-TdPushEndpoint {
+    <# The SignalR address, or $null when instant updates are off. Plain http is only for the pretend service on this computer. #>
+    $u = $null
+    if (-not [uri]::TryCreate((Get-TdSetting TOUCHDOWN_SIGNALR ''), 'Absolute', [ref]$u)) { return $null }
+    if (($u.Scheme -eq 'https' -and $u.Host -like '*.service.signalr.net') -or ($u.Scheme -eq 'http' -and $u.Host -eq 'localhost')) { return $u.GetLeftPart('Authority') }
+    $null
+}
+
+function Test-TdHealthLine {
+    <# There is one every 30 seconds. They are not sent instantly, or they would use up the free size. The page reads them from storage. #>
+    param($Line)
+    $Line.type -eq 'info' -and $Line.detail -like 'Health: *'
+}
+
+function Get-TdNewsSeq {
+    <# The number of the last line that is not a health line. Rows from before this was kept only have LastSeq. #>
+    param($Run)
+    [int]((Get-TdProp $Run 'NewsSeq') ?? (Get-TdProp $Run 'LastSeq'))
+}
+
+function ConvertTo-TdLivePush {
+    <# One change: the run without its log, plus only the new log lines. previousSeq is the news number before this one, so the page can notice a gap. #>
+    param([Parameter(Mandatory)]$Run, [int]$PreviousSeq)
+    $all = @(Read-TdLogColumn $Run 'SetupLogJson') + @(Read-TdLogColumn $Run 'LogJson')      # device setup and desktop
+    $live = @(ConvertTo-TdLiveRun @($Run))[0]; $live.logTotal = $all.Count
+    [ordered]@{ target = 'run'; arguments = @([ordered]@{ version = 1; previousSeq = $PreviousSeq; run = $live; log = @($all | Where-Object { $_.seq -gt $PreviousSeq -and -not (Test-TdHealthLine $_) } | Sort-Object { [int]$_.seq }) }) }
+}
+
+function Send-TdLivePush {
+    <# Best effort. Never throws and gives up after a few seconds. After a failure it rests for a minute, so an outage cannot slow every report. #>
+    param([Parameter(Mandatory)]$Run, [int]$PreviousSeq)
+    try {
+        $to = Get-TdPushEndpoint
+        if (-not $to -or $script:PushPausedUntil -gt [DateTime]::UtcNow) { return }
+        if ((Get-TdNewsSeq $Run) -le $PreviousSeq) { return }      # nothing but health lines
+        $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-TdLivePush -Run $Run -PreviousSeq $PreviousSeq | ConvertTo-Json -Depth 8 -Compress))
+        $h = @{ Authorization = 'Bearer ' + (Get-TdToken 'https://signalr.azure.com' -TimeoutSec 2) }
+        [void](Invoke-RestMethod -Method Post -Uri "$to/api/hubs/touchdown/:send?api-version=2022-11-01" -Headers $h -Body $body -ContentType 'application/json' -TimeoutSec 2 -OperationTimeoutSeconds 2)
+    } catch {
+        $script:PushPausedUntil = [DateTime]::UtcNow.AddSeconds(60)
+        Write-Warning "Instant update not sent, trying again in a minute. The report itself is saved. $($_.Exception.Message)" -WarningAction Continue
+    }
+}
+
+function Get-TdLiveTicket {
+    <# Lets one signed-in browser listen. The ticket must be used within 5 minutes and cannot send anything. #>
+    $to = Get-TdPushEndpoint
+    if (-not $to) { return $null }
+    $r = Invoke-RestMethod -Method Post -Uri "$to/api/hubs/touchdown/:generateToken?api-version=2022-11-01&minutesToExpire=5" -Headers @{ Authorization = 'Bearer ' + (Get-TdToken 'https://signalr.azure.com' -TimeoutSec 4) } -Body '' -ContentType 'application/json' -TimeoutSec 4      # without a content type the real service says 415
+    [ordered]@{ url = "$to/client/?hub=touchdown"; accessToken = $r.token }
+}
+
+function Get-TdPageHeader {
+    <# Security rules for the live view page. It may talk to its own site and, only when instant updates are on, to that one SignalR address. #>
+    $to = Get-TdPushEndpoint
+    $connect = if ($to) { "'self' $to $($to -replace '^http', 'ws')" } else { "'self'" }
+    @{ 'Content-Security-Policy' = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src $connect; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"; 'X-Content-Type-Options' = 'nosniff'; 'Referrer-Policy' = 'no-referrer' }
+}
+
 # ---------------------------------------------------------------- the entry points
 function Invoke-TdIngest {
     param([string]$CertificateHeader, [string]$Body, [Parameter(Mandatory)]$TrustedCa)
@@ -508,6 +656,17 @@ function Invoke-TdIngest {
     $due  = @($report.Events | Where-Object { $_.Seq -gt $u.Run.HistorySeq })
     $loud = @($report.Events | Where-Object { $_.Seq -gt $u.Run.MessageSeq -and $_.Type -in $script:MessageTypes })
 
+    # Every answer becomes a record that nobody can delete, so they are counted first. They are counted by record number, so the same answer sent again is not counted twice.
+    if ($answers.Count) {
+        $ids = @($answers | ForEach-Object { Get-TdRecordId -DeviceId $who.DeviceId -RunId $report.RunId -Seq $_.Seq -TimeUtc $_.TimeUtc })
+        $room = Update-TdUsage -DeviceId $who.DeviceId -NowUtc $now -Change {
+            param($c) $all = @(@($c.Records -split ',') + $ids | Where-Object { $_ } | Select-Object -Unique)
+            if ($all.Count -gt $script:MaxRecordsPerDay) { return $false }
+            $c.Records = $all -join ','; $true
+        }
+        if (-not $room) { Write-Error -ErrorAction Continue "HELD BACK policy answers from $($u.Run.DeviceName) ($($who.DeviceId)): more than $script:MaxRecordsPerDay in 24 hours. The computer keeps them and tries again."; return & $answer 503 'Too many policy answers today. Try again later.' }
+    }
+
     # Policy records first, then the status, then the queues, and last a mark of how far the queues got.
     # The status is only saved when nobody else saved it since we read it. If somebody did, nothing has been
     # queued yet, and the device sends the events again. A record cannot repeat.
@@ -517,11 +676,23 @@ function Invoke-TdIngest {
         foreach ($e in $answers) { Save-TdPolicyRecord (New-TdPolicyRecord -Event $e -Report $report -Run $u.Run -Device $who.Device -Certificate $who.Certificate -Primary $primary -NowUtc $now) }
     }
 
-    # Anyone using a computer can make it start new runs, so there is a limit for each computer. Past it, only policy answers are kept.
-    $usage = if (-not $before -or $loud.Count) { New-TdUsage -Previous (Get-TdUsage $who.DeviceId) -DeviceId $who.DeviceId -NowUtc $now }
-    $full = -not $before -and $usage.RunCount -ge $script:MaxRunsPerDay
-    if ($full) { Write-Warning "Too many new runs from $($who.DeviceId) in 24 hours. Only policy answers are kept." }
-    elseif (-not $before) { $usage.RunCount++ }
+    # Anyone using a computer can make it start new runs, so there are limits for each computer. Past the first, a new run is saved but
+    # starts without a message. Past the second, which only a flood reaches, only policy answers are kept.
+    # Past the limit for events nothing is dropped: the computer keeps them until there is room again.
+    $quiet = $full = $false; $counted = $null
+    if (-not $before -or $u.New.Count) {
+        $counted = Update-TdUsage -DeviceId $who.DeviceId -NowUtc $now -Change {
+            param($c) $r = @{ Runs = 0; Quiet = (-not $before -and $c.RunCount -ge $script:MaxRunsPerDay); Full = (-not $before -and $c.RunCount -ge $script:MaxSavedRunsPerDay) }
+            $r.Events = if ($r.Full) { $answers.Count } else { $u.New.Count }
+            if ($c.EventCount + $r.Events -gt $script:MaxEventsPerDay) { return $false }
+            if (-not $before -and -not $r.Full) { $r.Runs = 1 }
+            $c.EventCount += $r.Events; $c.RunCount += $r.Runs; $r
+        }
+        if (-not $counted) { Write-Error -ErrorAction Continue "HELD BACK events from $($u.Run.DeviceName) ($($who.DeviceId)): more than $script:MaxEventsPerDay in 24 hours. The computer keeps them and tries again."; return & $answer 503 'Too many events today. Try again later.' }
+        $quiet = $counted.Quiet; $full = $counted.Full; if ($quiet) { $u.Run.Quiet = $true }      # remembered, because "started" can come in a later report
+    }
+    if ($full) { Write-Error -ErrorAction Continue "DROPPED run $($report.RunId) from $($u.Run.DeviceName) ($($who.DeviceId)): it already started $script:MaxSavedRunsPerDay runs in 24 hours. Only policy answers are kept." }
+    elseif ($quiet) { Write-Warning "$($who.DeviceId) started more than $script:MaxRunsPerDay runs in 24 hours. Run $($report.RunId) is saved, but starts without a message." }
 
     # Without the list we do not know who wants a message. It is queued without a name, and Send-TdNotification finds out later.
     $hooks = @(); $unread = $false
@@ -531,35 +702,53 @@ function Invoke-TdIngest {
     if (-not $full) {
         if ($work) { $u.Run.ClaimedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
         try { $tag = Save-TdRun $u.Run -ETag ([string](Get-TdProp $before 'ETag')) -New:(-not $before) }
-        catch [Data.DBConcurrencyException] { Write-Warning "$($_.Exception.Message) Run $($report.RunId) is sent again."; return & $answer 503 'Try again later.' }
+        catch {
+            $failed = $_; Write-Warning "$($failed.Exception.Message) Run $($report.RunId) is sent again."
+            # These come again and are counted then.
+            if ($counted) { try { [void](Update-TdUsage -DeviceId $who.DeviceId -NowUtc $now -Change { param($c) $c.RunCount = [Math]::Max(0, $c.RunCount - $counted.Runs); $c.EventCount = [Math]::Max(0, $c.EventCount - $counted.Events) }) } catch { Write-Warning "The daily count could not be put back: $($_.Exception.Message)" } }
+            if ($failed.Exception -isnot [Data.DBConcurrencyException]) { throw $failed }
+            return & $answer 503 'Try again later.'
+        }
     }
 
-    $problem = $null
+    $problem = $null; $plan = @(); $planned = $false
     try {
         $rows = @(if ($full) { $due | Where-Object Type -in 'accepted', 'declined' } else { $due })
         if ($rows.Count) { Add-TdHistoryMessage -Row @(ConvertTo-TdHistoryRow -Run $u.Run -Events $rows -NowUtc $now) }
         if ($due.Count) { $u.Run.HistorySeq = $due[-1].Seq }
-        $small = $u.Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, HistorySeq, MessageSeq, ClaimedUtc      # the log does not fit in a queue message
-        foreach ($e in $loud) {
+        $small = $u.Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, NewsSeq, HistorySeq, MessageSeq, Quiet, ClaimedUtc      # the log does not fit in a queue message
+        # Who gets what, then the count, then the messages.
+        $plan = @(foreach ($e in $loud) {
             $to = @(if ($unread) { '' } else { $hooks | Where-Object { Test-TdHookWants $_ $e.Type } | ForEach-Object { $_.name } }); if (-not $to.Count) { continue }
             $answered = $e.Type -in 'accepted', 'declined'
-            if ($full -and -not $answered) { continue }
-            if ($(if ($answered) { $usage.DecisionCount -ge $script:MaxDecisionMessagesPerDay } else { $usage.MessageCount -ge $script:MaxMessagesPerDay })) { Write-Warning "Too many messages from $($who.DeviceId) in 24 hours. Not sent: $($e.Type)."; continue }
-            if ($answered) { $usage.DecisionCount++ } else { $usage.MessageCount++ }
+            if (($quiet -and -not $answered) -or ($u.Run.Quiet -and $e.Type -eq 'started')) { continue }
+            [pscustomobject]@{ Event = $e; To = $to; Count = $(if ($answered) { 'DecisionCount' } else { 'MessageCount' }); Send = $false; Sent = $false }
+        })
+        if ($plan.Count) {
+            [void](Update-TdUsage -DeviceId $who.DeviceId -NowUtc $now -Change {
+                param($c) foreach ($p in $plan) { $n = $p.Count; $p.Send = $c.$n -lt $(if ($n -eq 'DecisionCount') { $script:MaxDecisionMessagesPerDay } else { $script:MaxMessagesPerDay }); if ($p.Send) { $c.$n++ } }
+            }); $planned = $true
+        }
+        foreach ($p in $plan) {
+            $e = $p.Event; $to = $p.To; $answered = $p.Count -eq 'DecisionCount'
+            if (-not $p.Send) { Write-Warning "Too many messages from $($who.DeviceId) in 24 hours. Not sent: $($e.Type)."; continue }
             $id = if ($answered) { Get-TdRecordId -DeviceId $who.DeviceId -RunId $report.RunId -Seq $e.Seq -TimeUtc $e.TimeUtc } else { '' }
             $info = New-TdMessageInfo -Run $u.Run -Type $e.Type -Seq $e.Seq -Policy $e.Policy -RecordId $id
             foreach ($name in $to) { Add-TdQueueMessage -Queue touchdown-notify -Message @{ Webhook = $name; Type = $e.Type; Detail = $e.Detail; TimeUtc = $e.TimeUtc; Run = $small; Info = $info } }
-            $u.Run.MessageSeq = $e.Seq
+            $u.Run.MessageSeq = $e.Seq; $p.Sent = $true
         }
         if ($report.Events.Count) { $u.Run.MessageSeq = [Math]::Max($u.Run.MessageSeq, $report.Events[-1].Seq) }
     } catch { $problem = $_ }
 
-    if ($usage) { try { Save-TdUsage $usage } catch { Write-Warning "The daily count could not be saved: $($_.Exception.Message)" } }
+    $unsent = @($plan | Where-Object { $planned -and $_.Send -and -not $_.Sent })          # these come again and are counted then
+    if ($unsent.Count) { try { [void](Update-TdUsage -DeviceId $who.DeviceId -NowUtc $now -Change { param($c) foreach ($p in $unsent) { $n = $p.Count; $c.$n = [Math]::Max(0, $c.$n - 1) } }) } catch { Write-Warning "The daily count could not be put back: $($_.Exception.Message)" } }
     if ($work -and -not $full) {
         # The events are on their way, so a problem here must not make the device send them again.
         $u.Run.ClaimedUtc = ''
         try { [void](Save-TdRun $u.Run -ETag $tag) } catch { Write-Warning "Queued, but could not mark it: $($_.Exception.Message)" }
     }
+    # Last, because everything that matters is saved and queued by now. Also when a queue failed: the status is saved, and the page shows that.
+    if (-not $full -and $u.New.Count) { Send-TdLivePush -Run $u.Run -PreviousSeq (Get-TdNewsSeq $before) }
     if ($problem) { throw $problem }
     & $answer 200 'OK' $u.Run.LastSeq
 }
@@ -579,7 +768,7 @@ function Get-TdLiveRun {
     <# Everything the live view shows: runs heard from in the last N days, newest first. The relay's own clock decides, because a new computer's clock can be far off. #>
     param([ValidateRange(1, 30)][int]$Days = 7, [string]$LogRunId, [switch]$All)
     $since = [DateTime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$since'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,LastSeenUtc,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson'
+    $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$since'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,LastSeenUtc,LastSeq,NewsSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson'
     $next = ''; $rows = [Collections.Generic.List[object]]::new()
     do {
         $h = @{}
@@ -603,7 +792,7 @@ function ConvertTo-TdLiveRun {
         $out = [ordered]@{
             runId = $_.RowKey; device = $_.DeviceName; serial = $_.Serial; user = $_.User; state = $_.State
             startedUtc = (ConvertTo-TdUtc $_.StartedUtc); finishedUtc = $_.FinishedUtc; lastSeenUtc = (ConvertTo-TdUtc $_.LastSeenUtc)
-            osBuild = $_.OsBuild; checks = @($_.ChecksJson | ConvertFrom-Json -DateKind String)
+            lastSeq = [int](Get-TdProp $_ 'LastSeq'); newsSeq = (Get-TdNewsSeq $_); osBuild = $_.OsBuild; checks = @($_.ChecksJson | ConvertFrom-Json -DateKind String)
         }
         $r = $_; $what = [string](Get-TdProp $r 'Decision'); if (-not $what -and (Get-TdProp $r 'AcceptedUtc')) { $what = 'accepted' }      # runs from before declining
         $out.decision = if ($what) { [ordered]@{ type = $what; timeUtc = [string](ConvertTo-TdUtc (Get-TdProp $r $(if ($what -eq 'accepted') { 'AcceptedUtc' } else { 'DeclinedUtc' }))); recordId = [string](Get-TdProp $r 'RecordId'); timesDeclined = [int](Get-TdProp $r 'DeclineCount') } }

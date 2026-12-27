@@ -170,7 +170,7 @@ The platform script must be set to run as SYSTEM, in 64-bit PowerShell, with the
 2. If the first person already finished, it only updates the version number and stops.
 3. Checks that the computer is new. New means nobody has signed in yet, or the first person did so less than 24 hours ago. The accounts Windows uses during setup and the built-in Administrator do not count. A computer that is not new gets `Status = skipped` and nothing else.
 4. Protects against a planted folder. A link is removed. A folder with an untrusted owner is renamed to `Touchdown.untrusted-<time>`.
-5. Creates the folders, sets who can open them and copies the files. An update keeps logs and unsent reports.
+5. Creates each folder together with its permissions, so nobody can get in between, and copies the files. An update keeps runs, logs and unsent reports. A folder or file inside `Private` or `Logs` that someone else made is moved to `Touchdown.untrusted-<time>`. Logs that an older version left readable are closed off, also when setup was finished before.
 6. Adds the event log source and the two scheduled tasks, and starts both.
 7. Writes `Version` last, because that is what tells Intune the install worked.
 
@@ -209,12 +209,12 @@ The details on the left of the window (model, memory, network name and so on) ar
 2. Reads new notes from the drop folder.
 3. Every 5 seconds, looks at Windows and Intune for news (`Touchdown.SetupLog.ps1`).
 4. Gives up on runs that are too old.
-5. Sends what is waiting. While a run is active it also says "still here" every 2 minutes.
+5. Sends what is waiting. While a run is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
 6. When the first person is done, writes the result to the registry and cleans up.
 
 With nothing to do for 10 minutes it stops. The task starts it again.
 
-**What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health every 30 seconds. **Left out on purpose:** what scripts print, command lines, location, internet address, Wi-Fi name and names of local accounts.
+**What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health every 30 seconds until setup is finished. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
 
 **When it cleans up:** with `runFor` set to `firstUser`, after the window was closed on the finish screen, the policy was accepted (if there is one), and everything was sent. A failed run is cleaned up once it is sent. Seven days after the result it cleans up regardless, **even if the policy was never accepted**. With `everyUser` it stays installed.
 
@@ -231,11 +231,12 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 | `C:\ProgramData\Touchdown\Private\Queue\<run>` | Reports not sent yet, one file each | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\Runs\<run>.json` | Progress of each run | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\setup-reported` | Remembers that this computer was already reported | Nothing | Removed |
+| `C:\ProgramData\Touchdown\Private\policies.json` | The policies of the checklists used so far, to check what an answer says it was about | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\said.json` | What the detailed log has said, so it does not repeat itself | Nothing | Removed |
-| `C:\ProgramData\Touchdown\Logs\Touchdown.log` | Log for people. Opens in CMTrace. Older part: `Touchdown.lo_` | Read | Kept |
-| `C:\ProgramData\Touchdown\Logs\touchdown-audit.jsonl` | Audit log, one line per action. Older part: `touchdown-audit.old.jsonl` | Read | Kept |
-| `C:\ProgramData\Touchdown\Logs\Touchdown-Certificate-<serial>.html` | A page showing the result | Read | Kept |
-| `C:\ProgramData\Touchdown\Logs\sender-error.txt` | The last crash of the sender, if any | Read | Kept |
+| `C:\ProgramData\Touchdown\Logs\Touchdown.log` | Log for people. Opens in CMTrace. Older part: `Touchdown.lo_` | Nothing | Kept |
+| `C:\ProgramData\Touchdown\Logs\touchdown-audit.jsonl` | Audit log, one line per action. Older part: `touchdown-audit.old.jsonl` | Nothing | Kept |
+| `C:\ProgramData\Touchdown\Logs\Touchdown-Certificate-<serial>.html` | A page showing the result | Nothing | Kept |
+| `C:\ProgramData\Touchdown\Logs\sender-error.txt` | The last crash of the sender, if any | Nothing | Kept |
 | `C:\ProgramData\Touchdown.untrusted-<time>` | A folder that was there before Touchdown and was not trusted | Unchanged | Kept |
 | `%LOCALAPPDATA%\Touchdown\state.json` | This person's progress | Change their own | Kept |
 | `%LOCALAPPDATA%\Touchdown\error.txt` | The last crash of the window, if any | Change their own | Kept |
@@ -268,11 +269,12 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 ### 5.1 From the window to the sender
 
 1. The window writes one small JSON file per event into `Drop` (`Write-TdDrop`).
-2. The sender reads up to 200 at a time, oldest first (`Read-TdDrop`). Links and files over 16 KB are deleted.
-3. The person is taken from **who owns the file**, not from what the file says.
+2. The sender reads up to 200 at a time for each person, oldest first (`Read-TdDrop`). Links and files over 16 KB are deleted.
+3. The person is taken from **who owns the file**, not from what the file says. Windows can give an administrator's file to the Administrators group. Then it only counts for a person when it is their own run, or when they are the only one signed in.
 4. Only known event types and checklist items are accepted, and long text is cut. A bad note is deleted, and the audit log says `ignored`.
 5. A note for a run that belongs to someone else is ignored.
-6. The event gets a number and is saved in `Private\Queue` and in the logs (`Add-TdEvent`).
+6. For a policy answer, the name, mode and wording must fit a checklist this computer has used (`Confirm-TdPolicy`). If they do not, the name starts with "Not confirmed:" and what the window said is kept.
+7. The event gets a number and is saved in `Private\Queue` and in the logs (`Add-TdEvent`).
 
 A run holds up to 2,000 events. Detailed log lines stop at 1,900, so they cannot push out the checklist. There is no limit on how many runs one person can create.
 
@@ -283,7 +285,8 @@ A run holds up to 2,000 events. Detailed log lines stop at 1,900, so they cannot
 | Answer | What the sender does |
 |---|---|
 | Success | Deletes the sent files |
-| `400`, not readable | Deletes them and writes `refused` in the audit log |
+| `400`, not readable | Sends them one by one. Deletes the bad ones and writes `refused` in the audit log. A policy answer is never deleted: it is set aside, the rest goes on, and it is tried again right away, then after 5 minutes, up to an hour apart. |
+| A redirect | Never followed. Tried again like no answer. |
 | Anything else, or no answer | Keeps them. Waits 5 seconds, then doubles the wait each time, up to 5 minutes. New notes from the window are tried at once. |
 
 ### 5.3 How the relay checks the computer
@@ -427,7 +430,7 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 
 | Who | Can | Cannot |
 |---|---|---|
-| Person on the computer | See the window, read the logs, add notes to `Drop` | List `Drop`, open `Private`, change the logs, use the certificate |
+| Person on the computer | See the window, add notes to `Drop` | List `Drop`, open `Private` or the logs, use the certificate |
 | Administrator on the computer | Everything on that computer, including faking reports from it | Report as another device |
 | The sender (SYSTEM) | Everything on that computer | Read anything from Azure. It only sends. |
 | Relay identity | Blobs, queues and tables in the storage account; read secrets; send to Log Analytics; read Intune devices | Change anything in Intune |
@@ -499,7 +502,7 @@ Ready-made history searches are in `Azure\queries.kql`.
 
 **Never turn off "client certificate required" on the relay.** Without it, a caller could fake the certificate.
 
-**How the remediation decides.** `Remediation\Detect-Touchdown.ps1` calls a computer stuck if the run failed, a task is missing, or it is not finished 4 hours after install. That includes a computer waiting on a shelf for its first sign-in.
+**How the remediation decides.** `Remediation\Detect-Touchdown.ps1` calls a computer stuck if the run failed, a task is missing, or it is not finished 4 hours after that person signed in. A computer waiting for its first sign-in is not stuck, and nothing happens while something moved in a person's setup in the last hour. The fix script checks the same again. It also uses nothing from the Touchdown folder unless SYSTEM or an administrator made it.
 
 ---
 

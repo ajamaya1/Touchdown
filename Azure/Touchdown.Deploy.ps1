@@ -25,11 +25,21 @@ function Get-TdDeploySetting {
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
     $rule  = Get-TdArmProperty "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix/blobServices/default/containers/policy-records/immutabilityPolicies/default?api-version=2023-05-01"
     $app   = Get-TdArmProperty "$Group/providers/Microsoft.Web/sites/touchdown-relay-$Suffix/config/appsettings/list?api-version=2023-12-01" -Method POST      # Azure wants a POST to show settings
+    $push  = Invoke-Arm GET "$Group/providers/Microsoft.SignalRService/signalR/touchdown-signalr-${Suffix}?api-version=2023-02-01" -Allow 400, 404, 409      # 400 and 409: never used in this subscription
     $table = Get-TdArmProperty "$Group/providers/Microsoft.OperationalInsights/workspaces/touchdown-logs/tables/TouchdownEvents_CL?api-version=2022-10-01"
     @{
-        timeZone = [string]$app.TOUCHDOWN_TIMEZONE; recordRetentionDays = [int]$rule.immutabilityPeriodSinceCreationInDays
+        timeZone = [string]$app.TOUCHDOWN_TIMEZONE; runDays = $app.TOUCHDOWN_RUN_DAYS -as [int]; recordRetentionDays = [int]$rule.immutabilityPeriodSinceCreationInDays
         retentionDays = [int]$table.retentionInDays; totalRetentionDays = [int]$table.totalRetentionInDays
+        liveUpdates = [bool]$app.TOUCHDOWN_SIGNALR; liveUpdatesSku = [string]$(if ($push.Code -eq 200) { $push.Data.sku.name }); liveUpdatesUnits = [int]$(if ($push.Code -eq 200) { $push.Data.sku.capacity })
     }
+}
+
+function Resolve-TdTimeZone {
+    <# The time zone by the name that works everywhere, or an error in plain words. A wrong one would put wrong times on every message and record. #>
+    param([Parameter(Mandatory)][string]$Name)
+    $tz = $null; $iana = ''
+    if (-not [TimeZoneInfo]::TryFindSystemTimeZoneById($Name, [ref]$tz)) { throw "The time zone '$Name' is not known. Nothing was changed. Use a name like America/Chicago or Europe/Paris, with the same capitals, after -TimeZone." }
+    if (-not $tz.HasIanaId -and [TimeZoneInfo]::TryConvertWindowsIdToIanaId($tz.Id, [ref]$iana)) { $iana } else { $tz.Id }
 }
 
 function Select-TdDeploySetting {
@@ -40,8 +50,42 @@ function Select-TdDeploySetting {
         throw "Policy records are protected for $($Now.recordRetentionDays) days now. $days days is shorter, so nothing was changed. Add -ShortenRecordRetention if you are sure."
     }
     $out = @{ recordRetentionDays = $days; timeZone = $(if ($Given.TimeZone) { $Given.TimeZone } elseif ($Now.timeZone) { $Now.timeZone } else { 'America/Chicago' }) }
+    $out.timeZone = Resolve-TdTimeZone $out.timeZone
+    if ($Given.RunDays) { $out.runDays = [int]$Given.RunDays } elseif ($Now.runDays -ge 7 -and $Now.runDays -le 3650) { $out.runDays = $Now.runDays }      # left out otherwise, and the template has the default
+    # Instant updates stay on once they are on. -LiveUpdates:$false turns them off.
+    if ($(if ($Given.ContainsKey('LiveUpdates')) { $Given.LiveUpdates } else { $Now.liveUpdates })) {
+        $out.liveUpdates = $true; $out.liveUpdatesSku = $(if ($Given.LiveUpdatesSku) { $Given.LiveUpdatesSku } elseif ($Now.liveUpdatesSku) { $Now.liveUpdatesSku } else { 'Free_F1' })
+        if ($out.liveUpdatesSku -notin 'Free_F1', 'Standard_S1') { throw "SignalR has the size $($out.liveUpdatesSku) now, which this script does not know. Nothing was changed. Add -LiveUpdatesSku Standard_S1 or Free_F1 to change it." }
+        if ($out.liveUpdatesSku -eq 'Standard_S1' -and $Now.liveUpdatesSku -eq 'Standard_S1' -and $Now.liveUpdatesUnits -gt 1) { $out.liveUpdatesUnits = $Now.liveUpdatesUnits }
+    }
     foreach ($k in 'retentionDays', 'totalRetentionDays') { if ($Now[$k] -gt 0) { $out[$k] = $Now[$k] } }      # the log. Left out the first time, and the template has the default
     $out
+}
+
+function Register-TdProvider {
+    <# Asks Azure to switch on the services Touchdown needs, and waits until it has. A new subscription takes a minute or two. #>
+    param([Parameter(Mandatory)][string]$Subscription, [Parameter(Mandatory)][string[]]$Name, [int]$Tries = 36, [int]$Seconds = 5)
+    foreach ($p in $Name) { [void](Invoke-Arm POST "$Subscription/providers/$p/register?api-version=2021-04-01") }
+    foreach ($p in $Name) {
+        for ($n = 1; (Invoke-Arm GET "$Subscription/providers/${p}?api-version=2021-04-01").Data.registrationState -ne 'Registered'; $n++) {
+            if ($n -ge $Tries) { throw "Azure is still switching on $p. Run this again in a few minutes." }
+            Start-Sleep $Seconds
+        }
+    }
+}
+
+# ---------------------------------------------------------------- did the code arrive
+function Wait-TdFunctionList {
+    <# Azure can keep its old list of functions after an upload, and then the new ones never run. Gives back the ones still missing after about a minute, or nothing. #>
+    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Folder, [int]$Tries = 6, [int]$Seconds = 10)
+    $want = @(Get-ChildItem -LiteralPath $Folder -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'function.json') } | ForEach-Object Name)
+    for ($n = 1; ; $n++) {
+        $have = @(try { (Invoke-Arm GET "$Site/functions?api-version=2023-12-01").Data.value | ForEach-Object { ($_.name -split '/')[-1] } } catch { })      # no answer yet counts as not listed
+        $missing = @($want | Where-Object { $_ -notin $have })
+        if (-not $missing.Count -or $n -ge $Tries) { return $missing }
+        Start-Sleep $Seconds
+        try { [void](Invoke-Arm POST "$Site/syncfunctiontriggers?api-version=2023-12-01") } catch { }              # the list above is what counts
+    }
 }
 
 # ---------------------------------------------------------------- sign-in for the live view

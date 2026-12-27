@@ -8,6 +8,8 @@
   that can register apps and approve permissions (Privileged Role Administrator).
 
   -CheckOnly   ask Azure if the plan is valid, but build nothing
+  -LiveUpdates also build Azure SignalR, so the live view changes instantly. See Docs\Instant-Updates.md.
+               Left out: what is there now. -LiveUpdates:$false turns it off, and the live view checks every 3 seconds again.
 #>
 [CmdletBinding()]
 param(
@@ -19,6 +21,9 @@ param(
     [string]$TimeZone,                                       # left out: what is there now, or America/Chicago the first time
     [ValidateRange(1, 146000)][int]$RecordRetentionDays,     # policy records cannot be changed or deleted for this long. Left out: what is there now, or 365 the first time. The rule stays unlocked
     [switch]$ShortenRecordRetention,                         # needed to make that shorter than it is now
+    [ValidateRange(7, 3650)][int]$RunDays,                   # a run goes off the live page's table when it was not heard from for this long. Left out: what is there now, or 30 the first time
+    [switch]$LiveUpdates,
+    [ValidateSet('Free_F1', 'Standard_S1')][string]$LiveUpdatesSku,      # Standard costs money. Left out: what is there now, or free
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -26,6 +31,7 @@ $here = $PSScriptRoot
 . "$here\Touchdown.Deploy.ps1"
 function Step($t) { Write-Host "`n$t" -ForegroundColor Cyan }
 
+if ($TimeZone) { $TimeZone = Resolve-TdTimeZone $TimeZone }
 $pem = Get-Content $IntuneCaPath -Raw
 $cas = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new(); $cas.ImportFromPem($pem)
 if (-not ($cas | Where-Object { $_.Subject -eq $_.Issuer })) { throw "$IntuneCaPath has no root certificate. Make it again with Export-IntuneCa.ps1." }
@@ -46,9 +52,13 @@ $rg     = "$sub/resourceGroups/$ResourceGroup"
 $live   = "touchdown-live-$suffix"
 
 Step 'Reading what is there now'
-$given = @{}; foreach ($k in 'TimeZone', 'RecordRetentionDays') { if ($PSBoundParameters.ContainsKey($k)) { $given[$k] = $PSBoundParameters[$k] } }
-$keep = Select-TdDeploySetting -Now (Get-TdDeploySetting -Group $rg -Suffix $suffix) -Given $given -ShortenRecordRetention:$ShortenRecordRetention
+$given = @{}; foreach ($k in 'TimeZone', 'RecordRetentionDays', 'RunDays', 'LiveUpdatesSku') { if ($PSBoundParameters.ContainsKey($k)) { $given[$k] = $PSBoundParameters[$k] } }
+if ($PSBoundParameters.ContainsKey('LiveUpdates')) { $given.LiveUpdates = [bool]$LiveUpdates }
+$there = Get-TdDeploySetting -Group $rg -Suffix $suffix
+$keep = Select-TdDeploySetting -Now $there -Given $given -ShortenRecordRetention:$ShortenRecordRetention
 Write-Host "  Time zone: $($keep.timeZone). Policy records are protected for $($keep.recordRetentionDays) days."
+
+if (-not $keep.liveUpdates -and $there.liveUpdatesSku -like 'Standard*') { Write-Warning "Instant updates are off, but touchdown-signalr-$suffix is still there and costs money. Delete it in the Azure portal if you do not need it." }
 
 $template = Get-Content "$here\azuredeploy.json" -Raw | ConvertFrom-Json -Depth 60 -AsHashtable
 $deployment = {
@@ -70,7 +80,8 @@ if ($CheckOnly) {
 }
 
 Step 'Getting the subscription and resource group ready'
-foreach ($p in 'Microsoft.Web', 'Microsoft.Storage', 'Microsoft.KeyVault', 'Microsoft.OperationalInsights', 'Microsoft.Insights') { [void](Invoke-Arm POST "$sub/providers/$p/register?api-version=2021-04-01") }
+$providers = @('Microsoft.Web', 'Microsoft.Storage', 'Microsoft.KeyVault', 'Microsoft.OperationalInsights', 'Microsoft.Insights') + @(if ($keep.liveUpdates) { 'Microsoft.SignalRService' })
+Register-TdProvider -Subscription $sub -Name $providers
 # A group cannot change region, so keep one that is already there. What is inside it can be in another region.
 if ((Invoke-Arm GET "${rg}?api-version=2021-04-01" -Allow 404).Code -eq 404) { [void](Invoke-Arm PUT "${rg}?api-version=2021-04-01" @{ location = $Location }) }
 
@@ -126,6 +137,8 @@ try {
             catch { if ($try -ge 6) { throw }; Write-Host '  Not ready yet, trying again in 20 seconds'; Start-Sleep 20 }
         }
         [void](Invoke-Arm POST "$rg/providers/Microsoft.Web/sites/$($x.Name)/syncfunctiontriggers?api-version=2023-12-01" -Allow 400, 409, 502, 503)
+        $missing = @(Wait-TdFunctionList -Site "$rg/providers/Microsoft.Web/sites/$($x.Name)" -Folder $stage)
+        if ($missing.Count) { Write-Warning "The code for $($x.Name) is uploaded, but Azure does not list these functions yet: $($missing -join ', '). They will not run until it does. Restart $($x.Name) in the Azure portal, wait a minute, then look under Functions." }
         Write-Host "  $($x.Name)"
     }
 } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }

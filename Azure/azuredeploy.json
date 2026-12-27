@@ -11,7 +11,11 @@
     "retentionDays": { "type": "int", "defaultValue": 365, "minValue": 4, "maxValue": 730 },
     "totalRetentionDays": { "type": "int", "defaultValue": "[parameters('retentionDays')]", "minValue": 4, "maxValue": 4383 },
     "recordRetentionDays": { "type": "int", "defaultValue": 365, "minValue": 1, "maxValue": 146000, "metadata": { "description": "Policy records cannot be changed or deleted for this many days. The rule is made UNLOCKED, for testing. Locking it cannot be undone, so that is never done here." } },
-    "planSku": { "type": "string", "defaultValue": "B1" }
+    "runDays": { "type": "int", "defaultValue": 30, "minValue": 7, "maxValue": 3650, "metadata": { "description": "A run is removed from the live page's table when it was not heard from for this many days. Policy records and the log are not touched." } },
+    "planSku": { "type": "string", "defaultValue": "B1" },
+    "liveUpdates": { "type": "bool", "defaultValue": false, "metadata": { "description": "Adds Azure SignalR, so the live view changes instantly" } },
+    "liveUpdatesSku": { "type": "string", "defaultValue": "Free_F1", "allowedValues": [ "Free_F1", "Standard_S1" ] },
+    "liveUpdatesUnits": { "type": "int", "defaultValue": 1, "metadata": { "description": "Units of SignalR. Free is always 1" } }
   },
   "variables": {
     "storage": "[concat('touchdown', parameters('suffix'))]",
@@ -21,6 +25,7 @@
     "vault": "[concat('touchdown-', parameters('suffix'))]",
     "relay": "[concat('touchdown-relay-', parameters('suffix'))]",
     "live": "[concat('touchdown-live-', parameters('suffix'))]",
+    "signalr": "[concat('touchdown-signalr-', parameters('suffix'))]",
     "plan": "touchdown-plan",
     "workspace": "touchdown-logs",
     "dcr": "touchdown-events",
@@ -49,6 +54,11 @@
       { "app": "[variables('live')]", "role": "[variables('roleBlobOwner')]" },
       { "app": "[variables('live')]", "role": "[variables('roleTableReader')]" }
     ],
+    "signalrRoles": [
+      { "app": "[variables('relay')]", "key": "signalr-send", "name": "Touchdown send updates", "description": "Can only send a message to the open live view pages.", "actions": [ "Microsoft.SignalRService/SignalR/hub/send/action" ] },
+      { "app": "[variables('live')]", "key": "signalr-ticket", "name": "Touchdown listen tickets", "description": "Can make a ticket that lets a browser listen, and get the short-lived key SignalR signs it with.", "actions": [ "Microsoft.SignalRService/SignalR/auth/clientToken/action", "Microsoft.SignalRService/SignalR/clientConnection/generateToken/action", "Microsoft.SignalRService/SignalR/auth/accessKey/action" ] }
+    ],
+    "signalrSettings": "[if(parameters('liveUpdates'), createArray(createObject('name', 'TOUCHDOWN_SIGNALR', 'value', concat('https://', variables('signalr'), '.service.signalr.net'))), createArray())]",
     "commonSettings": [
       { "name": "AzureWebJobsStorage__accountName", "value": "[variables('storage')]" },
       { "name": "FUNCTIONS_EXTENSION_VERSION", "value": "~4" },
@@ -132,7 +142,7 @@
         "httpsOnly": true, "clientCertEnabled": true, "clientCertMode": "Required",
         "siteConfig": {
           "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "http20Enabled": false, "minTlsVersion": "1.2", "ftpsState": "Disabled",
-          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId)))]"
+          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId)), variables('signalrSettings'))]"
         }
       }
     },
@@ -142,7 +152,7 @@
       "dependsOn": [ "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]" ],
       "properties": {
         "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "httpsOnly": true,
-        "siteConfig": { "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "minTlsVersion": "1.2", "ftpsState": "Disabled", "appSettings": "[variables('commonSettings')]" }
+        "siteConfig": { "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "minTlsVersion": "1.2", "ftpsState": "Disabled", "appSettings": "[concat(variables('commonSettings'), variables('signalrSettings'))]" }
       }
     },
     {
@@ -250,6 +260,36 @@
       "properties": {
         "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleMetrics'))]",
         "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('relay')), '2023-12-01', 'Full').identity.principalId]", "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "condition": "[parameters('liveUpdates')]",
+      "type": "Microsoft.SignalRService/signalR", "apiVersion": "2024-03-01", "name": "[variables('signalr')]", "location": "[parameters('location')]",
+      "kind": "SignalR", "sku": { "name": "[parameters('liveUpdatesSku')]", "capacity": "[parameters('liveUpdatesUnits')]" },
+      "properties": {
+        "disableLocalAuth": true, "disableAadAuth": false, "publicNetworkAccess": "Enabled",
+        "features": [ { "flag": "ServiceMode", "value": "Serverless" } ],
+        "cors": { "allowedOrigins": [ "[concat('https://', variables('live'), '.azurewebsites.net')]" ] }
+      }
+    },
+    {
+      "condition": "[parameters('liveUpdates')]",
+      "type": "Microsoft.Authorization/roleDefinitions", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, variables('signalrRoles')[copyIndex()].key)]",
+      "copy": { "name": "signalrRole", "count": "[length(variables('signalrRoles'))]" },
+      "properties": {
+        "roleName": "[concat(variables('signalrRoles')[copyIndex()].name, ' (', parameters('suffix'), ')')]", "description": "[variables('signalrRoles')[copyIndex()].description]", "type": "CustomRole",
+        "permissions": [ { "actions": [], "notActions": [], "dataActions": "[variables('signalrRoles')[copyIndex()].actions]", "notDataActions": [] } ],
+        "assignableScopes": [ "[resourceGroup().id]" ]
+      }
+    },
+    {
+      "condition": "[parameters('liveUpdates')]",
+      "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, variables('signalrRoles')[copyIndex()].key, 'assignment')]", "scope": "[concat('Microsoft.SignalRService/signalR/', variables('signalr'))]",
+      "copy": { "name": "signalrAccess", "count": "[length(variables('signalrRoles'))]" },
+      "dependsOn": [ "[resourceId('Microsoft.SignalRService/signalR', variables('signalr'))]", "signalrRole", "[resourceId('Microsoft.Web/sites', variables('signalrRoles')[copyIndex()].app)]" ],
+      "properties": {
+        "roleDefinitionId": "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, variables('signalrRoles')[copyIndex()].key))]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('signalrRoles')[copyIndex()].app), '2023-12-01', 'Full').identity.principalId]", "principalType": "ServicePrincipal"
       }
     }
   ],

@@ -49,6 +49,7 @@ function Send-TdClick {
 }
 
 $script:BusyNote = 'One moment, still opening something else.'
+$script:NotYetNote = "This isn't on your computer yet. Give it a few minutes and try again."
 function Clear-TdBusyNote {
     <# Nothing is opening any more: the rows that had to wait get their own words back. #>
     foreach ($r in $script:TdView.Rows.Values) { if ($r.Note.Text -eq $script:BusyNote) { $r.Note.Text = $r.Before } }
@@ -170,7 +171,10 @@ function Set-TdTheme {
         $mix = { param($v) [byte][Math]::Round($v + (255 - $v) * 0.55) }
         $map = @{ Bg = '#1C2226'; Side = '#232B30'; Ink = '#F1F5F7'; Soft = '#B3C0C8'; Line = '#36414A'; Track = '#3A464F'; Hover = '#2A3339'; Edge = '#8797A2'; Ok = '#5CC48D'; Bad = '#FF9C92'
                   Accent = [Windows.Media.Color]::FromRgb((& $mix $base.R), (& $mix $base.G), (& $mix $base.B)); Fill = $base; OnFill = '#FFFFFF' }
-    } else { $map = @{ Accent = $base; Fill = $base } }
+    } else {        # the same colors as Touchdown.xaml, so the window can come back from dark or high contrast
+        $map = @{ Bg = '#FFFFFF'; Side = '#F2F6F7'; Ink = '#17232B'; Soft = '#52626C'; Line = '#DDE4E8'; Track = '#E6ECEF'; Hover = '#EEF3F5'; Edge = '#7B8A94'; Ok = '#1B7F4B'; Bad = '#B3261E'
+                  Accent = $base; Fill = $base; OnFill = '#FFFFFF' }
+    }
     foreach ($k in $map.Keys) {
         $color = if ($map[$k] -is [string]) { [Windows.Media.ColorConverter]::ConvertFromString($map[$k]) } else { $map[$k] }
         $b = New-Object Windows.Media.SolidColorBrush $color; $b.Freeze()
@@ -178,9 +182,23 @@ function Set-TdTheme {
     }
 }
 
+function Get-TdLook {
+    <# Changes when Windows changes its look. High contrast themes differ only in their colors, so those are part of it. #>
+    $t = Get-TdTheme; $c = [Windows.SystemColors]
+    if ($t -eq 'Contrast') { "$t|$($c::WindowColor)|$($c::WindowTextColor)|$($c::HighlightColor)|$($c::HighlightTextColor)|$($c::HotTrackColor)|$($c::GrayTextColor)" } else { $t }
+}
+
+function Update-TdLook {
+    <# Follows light, dark and high contrast while the window is open. #>
+    $v = $script:TdView; if (-not $v.Look) { return }          # a look was asked for by name
+    $now = Get-TdLook
+    if ($now -ne $v.Look) { $v.Look = $now; Set-TdTheme -Window $v.Window -Theme $now.Split('|')[0] -Accent $v.Config.brand.accent }
+}
+
 function Send-TdSpoken {
     # Tells screen readers that this text just changed.
     param($Element)
+    if (-not $script:TdView.Window.IsVisible) { return }
     $p = [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($Element)
     if ($p) { $p.RaiseAutomationEvent([Windows.Automation.Peers.AutomationEvents]::LiveRegionChanged) }
 }
@@ -191,10 +209,30 @@ function Update-TdPolicyRead {
     if ($v.PolicyRead -or -not $v.Done -or -not $v.Window.IsVisible -or -not $b.IsVisible -or $b.ViewportHeight -le 0) { return }
     if (-not (Get-TdProp $v.State 'policyOpenedUtc')) { $v.State | Add-Member -NotePropertyName policyOpenedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
     if ($b.VerticalOffset + $b.ViewportHeight -lt $b.ExtentHeight - 4) { return }
+    # On a short screen the box itself can be out of view. Its last line has to be on screen too.
+    $m = $v.Ui.Main; $end = $b.TranslatePoint((New-Object Windows.Point 0, $b.ActualHeight), $m).Y
+    if ($end -gt $m.ViewportHeight + 14 -or $end -lt 20) { return }
     $scrolled = $b.ExtentHeight -gt $b.ViewportHeight + 4
     $v.PolicyRead = $true; $v.Ui.Accept.IsEnabled = $true; $v.Ui.AcceptLink.Visibility = 'Collapsed'
-    $v.Ui.AcceptHint.Margin = '0'; $v.Ui.AcceptHint.Text = 'Tick the box to accept.'; Send-TdSpoken $v.Ui.AcceptHint
+    $v.Ui.AcceptHint.Text = 'Tick the box to accept.'; Send-TdSpoken $v.Ui.AcceptHint
     Send-TdClick 'policy' $(if ($scrolled) { 'Read to the end.' } else { 'It was all on screen.' })
+}
+
+function Set-TdSize {
+    <# Fits the window to this much screen. A very small screen gets the checklist only. #>
+    param([double]$Width, [double]$Height)
+    $v = $script:TdView; $ui = $v.Ui; $small = $Width -lt 920
+    $ui.Side.Visibility = if ($small) { 'Collapsed' } else { 'Visible' }; $ui.Computer.Visibility = if ($small) { 'Visible' } else { 'Collapsed' }
+    $v.Window.Width = if ($small) { 560 } else { 880 }; $v.Window.MaxHeight = $Height - 32
+    $ui.PolicyText.MaxHeight = [Math]::Max(96, [Math]::Min(250, $Height - 480))
+}
+
+function Update-TdFit {
+    <# Too short for the heading, the policy and a few rows? Then everything above the buttons scrolls together. #>
+    $v = $script:TdView; $ui = $v.Ui
+    $need = $ui.Top.DesiredSize.Height + $ui.AcceptArea.DesiredSize.Height + [Math]::Min(120, $ui.RowScroll.ExtentHeight)
+    $to = if ($need -gt $v.Window.MaxHeight - 40 - $ui.Foot.DesiredSize.Height + 1) { 'Auto' } else { 'Disabled' }       # 40: the bar at the top
+    if ("$($ui.Main.VerticalScrollBarVisibility)" -ne $to) { $ui.Main.VerticalScrollBarVisibility = $to }
 }
 
 function Show-TdDecline {
@@ -204,15 +242,21 @@ function Show-TdDecline {
     $ui.PolicyArea.Visibility = if ($On) { 'Collapsed' } else { 'Visible' }; $ui.DeclineArea.Visibility = if ($On) { 'Visible' } else { 'Collapsed' }
     foreach ($b in $ui.Action, $ui.Decline) { $b.Visibility = if ($On) { 'Collapsed' } else { 'Visible' } }
     if ($On) { [void]$ui.Reason.Focus(); Send-TdSpoken $ui.DeclineTitle } else { [void]$ui.Decline.Focus() }
+    # On a short screen, start at the top of what they have to read.
+    $v.Window.UpdateLayout(); $v.Window.UpdateLayout()          # twice: the first can turn scrolling on
+    $top = if ($On) { $ui.DeclineArea } else { $ui.PolicyArea }
+    $ui.Main.ScrollToVerticalOffset($ui.Main.VerticalOffset + $top.TranslatePoint((New-Object Windows.Point 0, 0), $ui.Main).Y - 8)
 }
 
 function New-TdWindow {
-    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$State, [string]$Folder = $PSScriptRoot, [string]$Theme = (Get-TdTheme))
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$State, [string]$Folder = $PSScriptRoot, [string]$Theme, [Windows.Size]$Screen)
+    # Theme and Screen are for trying things out. Left out, the window follows Windows.
     [xml]$xaml = Get-Content -LiteralPath "$PSScriptRoot\Touchdown.xaml" -Raw
     $w = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $xaml))
-    Set-TdTheme -Window $w -Theme $Theme -Accent $Config.brand.accent
+    $look = if ($Theme) { '' } else { Get-TdLook }
+    Set-TdTheme -Window $w -Theme $(if ($Theme) { $Theme } else { $look.Split('|')[0] }) -Accent $Config.brand.accent
     $ui = @{}
-    foreach ($n in 'Page', 'BarClose', 'BarMin', 'Logo', 'Company', 'DoneMark', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
+    foreach ($n in 'Page', 'Main', 'Top', 'Foot', 'RowScroll', 'BarClose', 'BarMin', 'Logo', 'Company', 'DoneMark', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
         'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'PolicyArea', 'PolicyTitle', 'PolicyText', 'Decline', 'DeclineArea', 'DeclineTitle', 'DeclineText', 'Reason', 'DeclineBack', 'DeclineYes', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
     $w.Title = "Touchdown: $($Config.brand.title)"
     $ui.Company.Text = $Config.brand.company; $ui.Heading.Text = $Config.brand.title; $ui.Subtitle.Text = $Config.brand.subtitle
@@ -260,12 +304,12 @@ function New-TdWindow {
         $b = New-Object Windows.Controls.Border -Property @{ Padding = '0,8'; Child = $g }
         $panel = if ($fix) { $ui.YouRows } else { $ui.AutoRows }
         [void]$panel.Children.Add($b)
-        $rows[$i.id] = [pscustomobject]@{ Border = $b; Mark = $mark; Note = $note; Button = $btn; Item = $i; Shown = ''; Before = '' }
+        $rows[$i.id] = [pscustomobject]@{ Border = $b; Mark = $mark; Note = $note; Button = $btn; Item = $i; Shown = ''; Before = ''; Name = $name }
     }
 
     $script:TdView = [pscustomobject]@{
         Window = $w; Ui = $ui; Rows = $rows; Config = $Config; State = $State; Done = $false; Stuck = $false; CopiedAt = $null; About = $null; Report = $null; Open = $null; Opening = ''; Pressed = $false
-        LinkOpened = $null; PolicyRead = $false; Declined = $false; Reason = ''; Answered = $false; TriedToClose = $false
+        LinkOpened = $null; PolicyRead = $false; Declined = $false; Reason = ''; Answered = $false; TriedToClose = $false; Look = $look; Screen = $null
         Animate = [Windows.SystemParameters]::ClientAreaAnimation
     }
     foreach ($r in $rows.Values) {
@@ -280,7 +324,7 @@ function New-TdWindow {
                 }
                 $opened = Open-TdFix $this.Tag.fix
                 Send-TdClick 'info' "Clicked '$($this.Tag.fix.label)' for $($this.Tag.name)$(if (-not $opened) { ', but it is not on the computer yet' })."
-                if (-not $opened) { $script:TdView.Rows[$this.Tag.id].Note.Text = "This isn't on your computer yet. Give it a few minutes and try again." }
+                if (-not $opened) { $script:TdView.Rows[$this.Tag.id].Note.Text = $script:NotYetNote }
             })
         }
     }
@@ -301,14 +345,13 @@ function New-TdWindow {
         if (Test-TdTypedPolicy $acc) {
             if (-not (Get-TdProp $State 'acceptedUtc')) { Clear-TdPolicyOpened $State }          # the wording may have changed since last time
             $ui.PolicyText.Text = $acc.text; $ui.PolicyText.Visibility = 'Visible'
-            $ui.PolicyText.MaxHeight = [Math]::Max(96, [Math]::Min(250, [Windows.SystemParameters]::WorkArea.Height - 480))
             [Windows.Automation.AutomationProperties]::SetName($ui.PolicyText, $ui.PolicyTitle.Text)
             [Windows.Automation.AutomationProperties]::SetHelpText($ui.PolicyText, 'Read to the end to turn on the box below. Control and End takes you there.')
             $ui.Accept.IsEnabled = $false; $ui.AcceptHint.Text = 'Scroll to the end of the policy first.'; $ui.AcceptHint.Visibility = 'Visible'
             $ui.AcceptLink.Content = 'Go to the end'; $ui.AcceptLink.Visibility = 'Visible'
             $ui.PolicyText.AddHandler([Windows.Controls.ScrollViewer]::ScrollChangedEvent, [Windows.Controls.ScrollChangedEventHandler]{ Update-TdPolicyRead })
             # A screen reader can reach the end without scrolling. The cursor at the end counts too.
-            $ui.PolicyText.Add_SelectionChanged({ $b = $script:TdView.Ui.PolicyText; if ($b.Text.Length -and $b.SelectionStart + $b.SelectionLength -ge $b.Text.Length) { $b.ScrollToEnd() } })
+            $ui.PolicyText.Add_SelectionChanged({ $b = $script:TdView.Ui.PolicyText; if ($b.Text.Length -and $b.SelectionStart + $b.SelectionLength -ge $b.Text.Length) { $b.ScrollToEnd(); $b.BringIntoView() } })
         } elseif (Get-TdProp $acc 'linkUrl') {
             if ((Get-TdProp $State 'policyOpenedUrl' $acc.linkUrl) -ne $acc.linkUrl) { Clear-TdPolicyOpened $State }       # a different policy than the one they opened
             $ui.AcceptLink.Content = Get-TdProp $acc 'linkLabel' 'Read it here'; $ui.AcceptLink.Visibility = 'Visible'
@@ -317,7 +360,7 @@ function New-TdWindow {
         }
         $ui.AcceptLink.Add_Click({
             $v = $script:TdView
-            if (Test-TdTypedPolicy $v.Config.accept) { $v.Ui.PolicyText.ScrollToEnd(); [void]$v.Ui.PolicyText.Focus(); return }
+            if (Test-TdTypedPolicy $v.Config.accept) { $v.Ui.PolicyText.ScrollToEnd(); [void]$v.Ui.PolicyText.Focus(); $v.Ui.PolicyText.BringIntoView(); return }
             try { Start-Process -FilePath ([string]$v.Config.accept.linkUrl) } catch { $v.Ui.AcceptHint.Text = "The policy didn't open. Try again."; Send-TdClick 'info' 'Clicked the policy link, but it did not open.'; return }
             if (-not (Get-TdProp $v.State 'policyOpenedUtc')) { $v.State | Add-Member -NotePropertyName policyOpenedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
             $v.State | Add-Member -NotePropertyName policyOpenedUrl -NotePropertyValue ([string]$v.Config.accept.linkUrl) -Force
@@ -358,7 +401,7 @@ function New-TdWindow {
         if ($v.Answered -or $v.Stuck -or -not (Test-TdMustAnswer $v.Config $v.State)) { return }
         $_.Cancel = $true; $v.Pressed = $false
         if (-not $v.TriedToClose) { $v.TriedToClose = $true; Send-TdClick 'info' 'Tried to close the window without answering the policy. It stayed open.' }
-        if ($v.Done -and $v.Ui.AcceptHint.Visibility -ne 'Visible') { $v.Ui.AcceptHint.Text = "Please answer the policy first."; $v.Ui.AcceptHint.Visibility = 'Visible'; Send-TdSpoken $v.Ui.AcceptHint }
+        if ($v.Done -and $v.Ui.AcceptHint.Visibility -ne 'Visible') { $v.Ui.AcceptHint.Text = "Please answer the policy first."; $v.Ui.AcceptHint.Visibility = 'Visible'; $v.Ui.AcceptHint.BringIntoView(); Send-TdSpoken $v.Ui.AcceptHint }
     })
     $ui.Copy.Add_Click({
         $v = $script:TdView
@@ -368,9 +411,19 @@ function New-TdWindow {
     })
     # Until the details arrive, show what is known right away.
     Set-TdAbout ([pscustomobject]@{ Person = $env:USERNAME; Mail = ''; Rows = [ordered]@{ 'Computer name' = $env:COMPUTERNAME } })
-    # A very small screen gets the checklist only.
-    if ([Windows.SystemParameters]::WorkArea.Width -lt 920) { $ui.Side.Visibility = 'Collapsed'; $ui.Computer.Visibility = 'Visible'; $w.Width = 560 }
-    $w.MaxHeight = [Windows.SystemParameters]::WorkArea.Height - 32
+    $script:TdView.Screen = [Windows.SystemParameters]::WorkArea.Size
+    if ($Screen.IsEmpty -or -not $Screen.Width) { $Screen = $script:TdView.Screen }
+    Set-TdSize $Screen.Width $Screen.Height
+    $ui.Main.Add_LayoutUpdated({ Update-TdFit })
+    $ui.Main.Add_ScrollChanged({ Update-TdPolicyRead })
+    $ui.Main.Add_GotKeyboardFocus({ if ($_.OriginalSource -is [Windows.FrameworkElement]) { $_.OriginalSource.BringIntoView() } })          # the Tab key never ends up out of view
+    $ui.Main.Add_PreviewMouseWheel({
+        # The lists and boxes inside keep the wheel to themselves. On a short screen, pass it on when they have nothing left to scroll.
+        $ui = $script:TdView.Ui; $down = $_.Delta -lt 0
+        if ($ui.Main.VerticalScrollBarVisibility -ne 'Auto') { return }
+        foreach ($b in $ui.PolicyText, $ui.Reason) { if ($_.Source -eq $b -and $(if ($down) { $b.VerticalOffset + $b.ViewportHeight -lt $b.ExtentHeight - 1 } else { $b.VerticalOffset -gt 1 })) { return } }
+        $_.Handled = $true; $ui.Main.ScrollToVerticalOffset($ui.Main.VerticalOffset - $_.Delta * 0.4)
+    })
     $w.Add_SizeChanged({ Move-TdWindow })
     $w.Add_StateChanged({ Send-TdClick 'info' $(if ($script:TdView.Window.WindowState -eq 'Minimized') { 'Window minimized.' } else { 'Window back on screen.' }) })
     $script:TdView
@@ -400,6 +453,10 @@ function Update-TdLeftover {
 function Update-TdWindow {
     <# Redraws only what changed. Safe to call as often as you like. #>
     $v = $script:TdView; $ui = $v.Ui; $w = $v.Window; $state = $v.State
+    Update-TdLook
+    # Another screen or another size of text and apps: fit again, or the buttons could end up below the edge.
+    $area = [Windows.SystemParameters]::WorkArea.Size
+    if ($area -ne $v.Screen) { $v.Screen = $area; Set-TdSize $area.Width $area.Height }
     if ($v.CopiedAt -and ([DateTime]::UtcNow - $v.CopiedAt).TotalSeconds -gt 3) { $ui.Copy.Content = 'Copy details'; $v.CopiedAt = $null }
     # The policy has to be answered: no way to close, and once setup is done no way to hide it either. While installing it can be minimized.
     $must = (Test-TdMustAnswer $v.Config $state) -and (Get-TdOutcome $v.Config $state) -ne 'stuck'
@@ -422,7 +479,7 @@ function Update-TdWindow {
         if ($r.Shown -eq $key) { continue }
         $r.Shown = $key
         $r.Mark.Tag = [string]$view.Mark
-        [Windows.Automation.AutomationProperties]::SetName($r.Mark, $view.Word)
+        [Windows.Automation.AutomationProperties]::SetName($r.Name, $(if ($view.Mark -eq 'ok') { $r.Item.name } else { "$($r.Item.name), $($view.Word)" }))        # the mark is only a picture, so the name says it. The note already says Done
         $r.Note.Text = $view.Note
         $r.Note.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $(if ($view.Mark -eq 'late') { 'Bad' } else { 'Soft' }))
         if ($r.Button) {
@@ -435,6 +492,7 @@ function Update-TdWindow {
     $ui.YouTitle.Text = if ($youOpen) { 'For you to do' } else { 'Your part is done' }
     $ui.Progress.Maximum = $required.Count; $ui.Progress.Value = $done
     $count = "$done of $($required.Count) required items done"
+    $moved = $ui.Count.Text -and $ui.Count.Text -ne $count          # the first count is not news
     if ($ui.Count.Text -ne $count) { $ui.Count.Text = $count }
     $time = Format-TdDuration ([DateTime]::UtcNow - ([DateTimeOffset]$state.startedUtc).UtcDateTime).TotalMinutes
     $ui.Elapsed.Text = if ($time -match '\d') { $time } else { '' }
@@ -450,6 +508,7 @@ function Update-TdWindow {
         $ui.Ticket.Visibility = if ($stuck -and (Get-TdProp $b 'ticketUrl')) { 'Visible' } else { 'Collapsed' }
         $ui.Action.Content = if ($stuck) { 'Close for now' } else { 'Finish later' }
         $ui.Support.Text = $b.support
+        $ui.Main.ScrollToHome(); Send-TdSpoken $ui.Heading; $moved = $false
         if ($stuck -and $w.IsVisible) { if ($w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }; [void]$w.Activate() }
     }
     # While stuck, show only what didn't finish.
@@ -465,7 +524,7 @@ function Update-TdWindow {
     } else { $ui.AutoTitle.Text = 'Installing on its own' }
 
     if ($state.result -eq 'completed') {
-        $v.Done = $true; $ui.Action.Visibility = 'Visible'
+        $ui.Action.Visibility = 'Visible'
         $ui.DoneMark.Tag = 'ok'; $ui.Ticket.Visibility = 'Collapsed'; $ui.Support.Text = $v.Config.brand.support
         $ui.Heading.Text = if ($must) { 'One last step' } else { $v.Config.brand.doneTitle }
         $ui.Subtitle.Text = $(if ($must) { 'Your computer is ready. Please answer the policy below to finish.' } else { $v.Config.brand.doneText }) + $(if ($time) { "`nSetup took $time." } else { '' })
@@ -482,6 +541,9 @@ function Update-TdWindow {
             if ($no -or (Get-TdProp $acc 'mode')) { $ui.Action.Content = 'Accept' }
             if ($no) { $ui.Decline.Visibility = 'Visible' }
         }
+        $v.Done = $true          # last: if something above fails, all of it is tried again
+        $ui.Main.ScrollToHome()
         if ($w.IsVisible) { if ($w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }; [void]$w.Activate() }
-    }
+        Send-TdSpoken $ui.Heading
+    } elseif ($moved -and -not $stuck) { Send-TdSpoken $ui.Count }          # one thing at a time: the heading says more than the count
 }

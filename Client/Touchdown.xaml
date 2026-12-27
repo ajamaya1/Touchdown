@@ -86,7 +86,7 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <TextBlock x:Name="T" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" TextDecorations="Underline"/>
+            <TextBlock x:Name="T" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" TextDecorations="Underline" TextWrapping="Wrap"/>
             <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="T" Property="TextDecorations" Value="{x:Null}"/></Trigger></ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -170,10 +170,10 @@
     <!-- Left: who is signed in and what computer this is -->
     <Border x:Name="Side" DockPanel.Dock="Left" Width="288" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
       <DockPanel>
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Height="40" Margin="24,0,16,0">
-          <Image x:Name="Logo" MaxHeight="22" MaxWidth="180" VerticalAlignment="Center" Visibility="Collapsed"/>
-          <TextBlock x:Name="Company" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource Soft}"/>
-        </StackPanel>
+        <Grid DockPanel.Dock="Top" MinHeight="40" Margin="24,0,16,0">
+          <Image x:Name="Logo" MaxHeight="22" MaxWidth="180" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"/>
+          <TextBlock x:Name="Company" FontSize="13" VerticalAlignment="Center" Margin="0,4" Foreground="{DynamicResource Soft}" TextWrapping="Wrap"/>
+        </Grid>
         <Border x:Name="Help" DockPanel.Dock="Bottom" Padding="24,10,16,22">
           <Button x:Name="Copy" Style="{StaticResource Link}" HorizontalAlignment="Left" Content="Copy details" ToolTip="Copies this computer's details so you can paste them to IT."/>
         </Border>
@@ -197,26 +197,7 @@
         <Border/>
       </DockPanel>
 
-      <StackPanel DockPanel.Dock="Top" Margin="28,14,28,0">
-        <ContentControl x:Name="DoneMark" Style="{StaticResource Mark}" Tag="ok" Width="52" Height="52" HorizontalAlignment="Left" Margin="0,4,0,16" Visibility="Collapsed"/>
-        <TextBlock x:Name="Heading" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1"/>
-        <TextBlock x:Name="Subtitle" Margin="0,6,0,0" Foreground="{DynamicResource Soft}" TextWrapping="Wrap" LineHeight="20"/>
-        <StackPanel x:Name="ProgressArea" Margin="0,18,0,0">
-          <ProgressBar x:Name="Progress" Height="6" Minimum="0" Maximum="1" AutomationProperties.Name="Setup progress">
-            <ProgressBar.Template>
-              <ControlTemplate TargetType="ProgressBar">
-                <Grid><Border x:Name="PART_Track" Background="{DynamicResource Track}" CornerRadius="3"/><Border x:Name="PART_Indicator" Background="{DynamicResource Accent}" CornerRadius="3" HorizontalAlignment="Left"/></Grid>
-              </ControlTemplate>
-            </ProgressBar.Template>
-          </ProgressBar>
-          <DockPanel Margin="0,8,0,0">
-            <TextBlock x:Name="Elapsed" DockPanel.Dock="Right" FontSize="13" Foreground="{DynamicResource Soft}"/>
-            <TextBlock x:Name="Count" FontSize="13" Foreground="{DynamicResource Soft}" AutomationProperties.LiveSetting="Polite"/>
-          </DockPanel>
-        </StackPanel>
-      </StackPanel>
-
-      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="28,14,25,14">
+      <Border x:Name="Foot" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="28,14,25,14">
         <DockPanel>
           <Button x:Name="Action" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource PlainButton}" Content="Finish later" ToolTip="This comes back the next time you sign in."/>
           <Button x:Name="Decline" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource PlainButton}" Content="Decline" Visibility="Collapsed"/>
@@ -228,41 +209,65 @@
         </DockPanel>
       </Border>
 
-      <StackPanel x:Name="AcceptArea" DockPanel.Dock="Bottom" Margin="28,0,28,16" Visibility="Collapsed">
-        <StackPanel x:Name="PolicyArea">
-          <TextBlock x:Name="PolicyTitle" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" Margin="0,0,0,8" AutomationProperties.HeadingLevel="Level2" Visibility="Collapsed"/>
-          <TextBox x:Name="PolicyText" Style="{StaticResource Box}" IsReadOnly="True" IsReadOnlyCaretVisible="True" Margin="0,0,0,12" Visibility="Collapsed"/>
-          <CheckBox x:Name="Accept" VerticalContentAlignment="Top" Foreground="{DynamicResource Ink}" FontSize="14">
-            <TextBlock x:Name="AcceptText" TextWrapping="Wrap" Margin="4,-1,0,0"/>
-          </CheckBox>
-          <StackPanel Orientation="Horizontal" Margin="24,6,0,0">
-            <Button x:Name="AcceptLink" Style="{StaticResource Link}" VerticalAlignment="Center" Visibility="Collapsed"/>
-            <TextBlock x:Name="AcceptHint" Text="Open the policy first." FontSize="13" Foreground="{DynamicResource Soft}" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+      <!-- On a short screen all of this scrolls together. Otherwise only the rows do. Update-TdFit decides. -->
+      <ScrollViewer x:Name="Main" VerticalScrollBarVisibility="Disabled" Focusable="False">
+       <DockPanel>
+        <StackPanel x:Name="Top" DockPanel.Dock="Top" Margin="28,14,28,0">
+          <ContentControl x:Name="DoneMark" Style="{StaticResource Mark}" Tag="ok" Width="52" Height="52" HorizontalAlignment="Left" Margin="0,4,0,16" Visibility="Collapsed"/>
+          <TextBlock x:Name="Heading" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="Subtitle" Margin="0,6,0,0" Foreground="{DynamicResource Soft}" TextWrapping="Wrap" LineHeight="20"/>
+          <StackPanel x:Name="ProgressArea" Margin="0,18,0,0">
+            <ProgressBar x:Name="Progress" Height="6" Minimum="0" Maximum="1" AutomationProperties.Name="Setup progress">
+              <ProgressBar.Template>
+                <ControlTemplate TargetType="ProgressBar">
+                  <Grid><Border x:Name="PART_Track" Background="{DynamicResource Track}" CornerRadius="3"/><Border x:Name="PART_Indicator" Background="{DynamicResource Accent}" CornerRadius="3" HorizontalAlignment="Left"/></Grid>
+                </ControlTemplate>
+              </ProgressBar.Template>
+            </ProgressBar>
+            <DockPanel Margin="0,8,0,0">
+              <TextBlock x:Name="Elapsed" DockPanel.Dock="Right" FontSize="13" Foreground="{DynamicResource Soft}"/>
+              <TextBlock x:Name="Count" FontSize="13" Foreground="{DynamicResource Soft}" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
           </StackPanel>
         </StackPanel>
-        <StackPanel x:Name="DeclineArea" Visibility="Collapsed">
-          <TextBlock x:Name="DeclineTitle" Text="Are you sure you want to decline?" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level2" AutomationProperties.LiveSetting="Assertive"/>
-          <TextBlock x:Name="DeclineText" Text="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined." Margin="0,6,0,14" Foreground="{DynamicResource Soft}" TextWrapping="Wrap" LineHeight="20"/>
-          <TextBlock Text="Why? You can leave this empty." FontSize="13" Foreground="{DynamicResource Ink}" Margin="0,0,0,4"/>
-          <TextBox x:Name="Reason" Style="{StaticResource Box}" MaxLength="500" Height="84" AutomationProperties.Name="Are you sure you want to decline? Reason, optional" AutomationProperties.HelpText="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined."/>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,-3,0">
-            <Button x:Name="DeclineBack" Style="{StaticResource PlainButton}" Content="Go back"/>
-            <Button x:Name="DeclineYes" Style="{StaticResource MainButton}" Content="Yes, decline" Margin="12,0,0,0"/>
-          </StackPanel>
-        </StackPanel>
-      </StackPanel>
 
-      <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-        <StackPanel Margin="28,22,28,10">
-          <StackPanel x:Name="YouArea" Margin="0,0,0,14">
-            <TextBlock x:Name="YouTitle" Text="For you to do" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,4" AutomationProperties.HeadingLevel="Level2"/>
-            <StackPanel x:Name="YouRows"/>
+        <StackPanel x:Name="AcceptArea" DockPanel.Dock="Bottom" Margin="28,0,28,16" Visibility="Collapsed">
+          <StackPanel x:Name="PolicyArea">
+            <TextBlock x:Name="PolicyTitle" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" Margin="0,0,0,8" AutomationProperties.HeadingLevel="Level2" Visibility="Collapsed"/>
+            <TextBox x:Name="PolicyText" Style="{StaticResource Box}" IsReadOnly="True" IsReadOnlyCaretVisible="True" Margin="0,0,0,12" Visibility="Collapsed"/>
+            <CheckBox x:Name="Accept" VerticalContentAlignment="Top" Foreground="{DynamicResource Ink}" FontSize="14">
+              <TextBlock x:Name="AcceptText" TextWrapping="Wrap" Margin="4,-1,0,0"/>
+            </CheckBox>
+            <WrapPanel Margin="24,6,0,0">
+              <Button x:Name="AcceptLink" Style="{StaticResource Link}" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed"/>
+              <TextBlock x:Name="AcceptHint" Text="Open the policy first." FontSize="13" Foreground="{DynamicResource Soft}" VerticalAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+            </WrapPanel>
           </StackPanel>
-          <StackPanel x:Name="AutoArea" Margin="0,0,0,8">
-            <TextBlock x:Name="AutoTitle" Text="Installing on its own" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,4" AutomationProperties.HeadingLevel="Level2"/>
-            <StackPanel x:Name="AutoRows"/>
+          <StackPanel x:Name="DeclineArea" Visibility="Collapsed">
+            <TextBlock x:Name="DeclineTitle" Text="Are you sure you want to decline?" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level2" AutomationProperties.LiveSetting="Assertive"/>
+            <TextBlock x:Name="DeclineText" Text="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined." Margin="0,6,0,14" Foreground="{DynamicResource Soft}" TextWrapping="Wrap" LineHeight="20"/>
+            <TextBlock Text="Why? You can leave this empty." FontSize="13" Foreground="{DynamicResource Ink}" Margin="0,0,0,4"/>
+            <TextBox x:Name="Reason" Style="{StaticResource Box}" MaxLength="500" Height="84" AutomationProperties.Name="Are you sure you want to decline? Reason, optional" AutomationProperties.HelpText="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined."/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,-3,0">
+              <Button x:Name="DeclineBack" Style="{StaticResource PlainButton}" Content="Go back"/>
+              <Button x:Name="DeclineYes" Style="{StaticResource MainButton}" Content="Yes, decline" Margin="12,0,0,0"/>
+            </StackPanel>
           </StackPanel>
         </StackPanel>
+
+        <ScrollViewer x:Name="RowScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+          <StackPanel Margin="28,22,28,10">
+            <StackPanel x:Name="YouArea" Margin="0,0,0,14">
+              <TextBlock x:Name="YouTitle" Text="For you to do" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,4" AutomationProperties.HeadingLevel="Level2"/>
+              <StackPanel x:Name="YouRows"/>
+            </StackPanel>
+            <StackPanel x:Name="AutoArea" Margin="0,0,0,8">
+              <TextBlock x:Name="AutoTitle" Text="Installing on its own" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,4" AutomationProperties.HeadingLevel="Level2"/>
+              <StackPanel x:Name="AutoRows"/>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+       </DockPanel>
       </ScrollViewer>
     </DockPanel>
    </DockPanel>

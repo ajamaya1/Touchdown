@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+#Requires -Version 7.5
 #Requires -Modules Az.Accounts
 <#
   Adds, changes, tests or removes a Teams or Slack channel. No redeploy needed.

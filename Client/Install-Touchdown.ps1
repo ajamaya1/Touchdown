@@ -33,9 +33,10 @@ function Stop-TdProcess {
         Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match [regex]::Escape("$root\") + '(Start|Send)-Touchdown\.ps1' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
-function Set-TdAcl {
-    # Replaces the whole permission list. Each rule: who, rights, what it applies to.
-    param([string]$Path, [object[]]$Rules)
+$admins   = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'      # SYSTEM, Administrators, Windows itself
+function New-TdAcl {
+    # A whole permission list. Each rule: who, rights, what it applies to.
+    param([object[]]$Rules)
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
     $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
@@ -44,7 +45,54 @@ function Set-TdAcl {
         $inherit = if ($r[2] -eq 'All') { 'ContainerInherit, ObjectInherit' } else { 'None' }
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier $r[0]), $r[1], $inherit, 'None', 'Allow'))
     }
-    [IO.Directory]::SetAccessControl($Path, $acl)
+    $acl
+}
+function Get-TdTrust {
+    <# none: not there. link: points somewhere else. foreign: someone else made it. ok: ours. #>
+    param([string]$Path, [string[]]$Owners = $admins)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue; if (-not $item) { return 'none' }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'link' }
+    if ($item.GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value -in $Owners) { 'ok' } else { 'foreign' }
+}
+function Move-TdForeign {
+    <# Takes away what is not ours. A link goes, not what it points to. Anything else is moved next to the Touchdown folder, so nothing is lost. #>
+    param([string]$Path, [string]$Trust, [string]$Aside)
+    if ($Trust -eq 'link') { if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($Path) } else { [IO.File]::Delete($Path) } }
+    else { Move-Item -LiteralPath $Path -Destination "$Aside.untrusted-$(Get-Date -Format yyyyMMddHHmmss)-$([guid]::NewGuid().ToString('N').Substring(0, 6))" -Force }
+}
+function Protect-TdFolder {
+    <# Makes a folder and its permissions in one step, so there is no moment when someone else can get in. One that is there already has to be ours. #>
+    param([string]$Path, [object[]]$Rules, [string]$Aside, [string[]]$Owners = $admins)
+    $acl = New-TdAcl $Rules
+    for ($i = 0; $i -lt 5; $i++) {
+        $is = Get-TdTrust $Path $Owners
+        if ($is -eq 'ok') { [IO.Directory]::SetAccessControl($Path, $acl); return }
+        if ($is -ne 'none') { Move-TdForeign $Path $is $Aside }
+        [void][IO.Directory]::CreateDirectory($Path, $acl)          # looked at again: someone can still have been first
+    }
+    throw "The folder $Path could not be made safe."
+}
+function Clear-TdForeign {
+    <# Takes away everything inside a folder that someone else made. Does not look inside links. #>
+    param([string]$Path, [string]$Aside, [string[]]$Owners = $admins)
+    foreach ($x in @(Get-ChildItem -LiteralPath $Path -Force)) {
+        $is = Get-TdTrust $x.FullName $Owners
+        if ($is -in 'link', 'foreign') { Move-TdForeign $x.FullName $is $Aside } elseif ($is -eq 'ok' -and $x.PSIsContainer) { Clear-TdForeign $x.FullName $Aside $Owners }
+    }
+}
+function Protect-TdRoot {
+    <# The Touchdown folder and the ones inside it. Runs, reports that wait and logs stay. #>
+    param([string]$Path, [string[]]$Owners = $admins)
+    $read = @(, @('S-1-5-32-545', 'ReadAndExecute', 'All'))
+    Protect-TdFolder $Path $read $Path $Owners                                       # users: read. First, so nobody can add anything below
+    foreach ($n in 'Logs', 'Private', 'Private\Queue', 'Private\Runs') { Protect-TdFolder "$Path\$n" @() $Path $Owners }      # users: nothing. The logs have names and policy answers
+    Protect-TdFolder "$Path\Drop" @(, @('S-1-5-32-545', 'CreateFiles, Traverse, ReadAttributes, Synchronize', 'Here')) $Path $Owners      # users: post only
+    foreach ($n in 'Logs', 'Private') { Clear-TdForeign "$Path\$n" $Path $Owners }
+}
+function Protect-TdLogs {
+    <# Older versions let everyone read the logs, and they stay after clean-up. #>
+    param([string]$Path, [string[]]$Owners = $admins)
+    if ((Get-TdTrust $Path $Owners) -eq 'ok' -and (Get-TdTrust "$Path\Logs" $Owners) -eq 'ok') { [IO.Directory]::SetAccessControl("$Path\Logs", (New-TdAcl @())) }
 }
 
 try {
@@ -68,6 +116,8 @@ try {
     $was = Get-ItemProperty $marker -ErrorAction SilentlyContinue
     # Intune can still run an older script after a newer app. The version we note never goes down, or Intune would install the app again.
     $note = if (Test-TdNewer (Get-TdProp $was 'Version') $config.version) { $was.Version } else { $config.version }
+
+    try { Protect-TdLogs $root } catch { Write-Output "The logs could not be closed off: $($_.Exception.Message)" }
 
     # Already done here, and this is only a new version: note the version and leave the person alone.
     if ($config.runFor -eq 'firstUser' -and $was -and (Get-TdProp $was 'Status') -eq 'completed') {
@@ -107,28 +157,9 @@ try {
     Remove-TdTask; Stop-TdProcess
 
     # Any user can create folders in ProgramData. Make sure nobody got here first with a trick folder.
-    $admins = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
-    foreach ($d in @($root)) {
-        $item = Get-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
-        if ($item) {
-            $owner = $item.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value
-            $isLink = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
-            if ($isLink) { [IO.Directory]::Delete($d) }                                   # removes the link, not what it points to
-            elseif ($owner -notin $admins) { Rename-Item -LiteralPath $d -NewName "$(Split-Path $d -Leaf).untrusted-$(Get-Date -Format yyyyMMddHHmmss)" }
-        }
-        if (-not (Test-Path -LiteralPath $d)) {
-            [void](New-Item -ItemType Directory -Path $d)
-            Set-TdAcl $d @(, @('S-1-5-32-545', 'ReadAndExecute', 'All'))
-        }
-    }
+    Protect-TdRoot $root
     # An update replaces the program files but keeps logs and unsent reports.
     Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -notin 'Logs', 'Private', 'Drop' } | Remove-Item -Recurse -Force
-    foreach ($n in 'Logs', 'Private', 'Drop') { if (-not (Test-Path -LiteralPath "$root\$n")) { [void](New-Item -ItemType Directory -Path "$root\$n") } }
-
-    Set-TdAcl $root           @(, @('S-1-5-32-545', 'ReadAndExecute', 'All'))          # users: read
-    Set-TdAcl "$root\Logs"    @(, @('S-1-5-32-545', 'ReadAndExecute', 'All'))          # users: read
-    Set-TdAcl "$root\Private" @()                                                      # users: nothing
-    Set-TdAcl "$root\Drop"    @(, @('S-1-5-32-545', 'CreateFiles, Traverse, ReadAttributes, Synchronize', 'Here'))   # users: post only
 
     foreach ($f in $files) {
         Copy-Item -LiteralPath "$PSScriptRoot\$f" -Destination $root -Force

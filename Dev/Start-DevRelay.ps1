@@ -4,10 +4,12 @@
   data in a folder instead of Azure, and writes Teams/Slack messages to a file
   instead of posting them. It hands the relay a made-up Intune certificate.
   Live view: http://localhost:8787/board
+  -LiveUpdates also starts a pretend Azure SignalR, so the page changes instantly. See Start-DevSignalR.ps1.
 #>
 param(
     [int]$Port = 8787, [string]$DataFolder = "$PSScriptRoot\data",
-    [string]$Checklist = "$PSScriptRoot\..\touchdown.json"      # what it hands out at /api/config. A missing file acts like nothing was uploaded
+    [string]$Checklist = "$PSScriptRoot\..\touchdown.json",      # what it hands out at /api/config. A missing file acts like nothing was uploaded
+    [switch]$LiveUpdates, [int]$SignalRPort = 8788
 )
 $ErrorActionPreference = 'Stop'
 [void](New-Item -ItemType Directory $DataFolder -Force)
@@ -46,11 +48,17 @@ $pki = New-TestIntunePki
     }
 } $DataFolder $Checklist
 
+$env:TOUCHDOWN_SIGNALR = ''; $push = $null
+if ($LiveUpdates) {
+    $env:TOUCHDOWN_SIGNALR = "http://localhost:$SignalRPort"; $env:IDENTITY_ENDPOINT = "http://localhost:$SignalRPort/msi"; $env:IDENTITY_HEADER = 'dev'
+    $push = Start-ThreadJob -FilePath "$PSScriptRoot\Start-DevSignalR.ps1" -ArgumentList $SignalRPort, "http://localhost:$Port"
+    Write-Host "Pretend SignalR on http://localhost:$SignalRPort"
+}
 $listener = [Net.HttpListener]::new(); $listener.Prefixes.Add("http://localhost:$Port/"); $listener.Start()
 Write-Host "Pretend relay on http://localhost:$Port  (live view: /board)"
 try {
     while ($listener.IsListening) {
-        $ctx = $listener.GetContext(); $code = 200; $type = 'application/json'
+        $ctx = $listener.GetContext(); $code = 200; $type = 'application/json'; $headers = @{}
         try {
             switch -Regex ("$($ctx.Request.HttpMethod) $($ctx.Request.Url.AbsolutePath)") {
                 '^GET /api/config$' {
@@ -65,14 +73,23 @@ try {
                 }
                 '^GET /live$' {
                     $rows = @(Get-ChildItem $DataFolder -Filter 'run-*.json' | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json -DateKind String })
-                    $out = @{ serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); runs = @(ConvertTo-TdLiveRun $rows $ctx.Request.QueryString['log'] -All:($ctx.Request.QueryString['all'] -eq '1')) } | ConvertTo-Json -Depth 6 -Compress; break
+                    $data = @{ serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); runs = @(ConvertTo-TdLiveRun $rows $ctx.Request.QueryString['log'] -All:($ctx.Request.QueryString['all'] -eq '1')) }
+                    if (Get-TdPushEndpoint) { $data.push = $true }
+                    $out = $data | ConvertTo-Json -Depth 6 -Compress; break
                 }
-                '^GET /board$' { $type = 'text/html; charset=utf-8'; $out = Get-Content "$PSScriptRoot\..\LiveView\Page\index.html" -Raw }
+                '^POST /negotiate$' { $ticket = Get-TdLiveTicket; if ($ticket) { $out = $ticket | ConvertTo-Json -Compress } else { $code = 404; $out = '{}' }; break }
+                '^GET /board$' { $type = 'text/html; charset=utf-8'; $headers = Get-TdPageHeader; $out = Get-Content "$PSScriptRoot\..\LiveView\Page\index.html" -Raw }
                 default { $code = 404; $out = '{}' }
             }
         } catch { $code = 500; $out = '{"message":"error"}'; Write-Warning "$_ $($_.ScriptStackTrace)" }
-        $bytes = [Text.Encoding]::UTF8.GetBytes($out)
-        $ctx.Response.StatusCode = $code; $ctx.Response.ContentType = $type
-        if ($code -ne 304) { $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length) }; $ctx.Response.Close()
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes("$out")
+            $ctx.Response.StatusCode = $code; $ctx.Response.ContentType = $type
+            foreach ($h in $headers.GetEnumerator()) { $ctx.Response.Headers[$h.Key] = $h.Value }
+            if ($code -ne 304) { $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length) }; $ctx.Response.Close()
+        } catch { $ctx.Response.Abort(); Write-Host '  the browser left before the answer was sent' }          # a closed tab must not end the relay
     }
-} finally { $listener.Stop() }
+} finally {
+    $listener.Stop()
+    if ($push) { $push | Stop-Job -PassThru | Remove-Job -Force; $env:TOUCHDOWN_SIGNALR = $env:IDENTITY_ENDPOINT = $env:IDENTITY_HEADER = $null }
+}

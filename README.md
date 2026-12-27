@@ -7,7 +7,7 @@ When someone gets a new laptop and reaches the desktop, a small window shows wha
 1. **The window** runs as the person. It checks the items in `touchdown.json` every 5 seconds.
 2. **The sender** runs in the background as SYSTEM. It writes the audit log and sends news to the relay within about 3 seconds. If the laptop is offline it saves everything and tries again.
 3. **The relay** runs in your Azure. It only accepts laptops with a certificate from Intune that are also in *your* Intune. It updates the live view, the history and the channels.
-4. **The live view** is a web page that refreshes every 3 seconds. Only people you add can open it.
+4. **The live view** is a web page that refreshes every 3 seconds. Only people you add can open it. It can also change instantly, which is off by default: see `Docs\Instant-Updates.md`.
 
 No webhook address or password is ever on a laptop.
 
@@ -45,11 +45,15 @@ Do these in order.
    It prints the relay address, the live view address and the Key Vault name.
 
    You can run it again at any time. The time zone and how long policy records are protected stay as they are, unless you give `-TimeZone` or `-RecordRetentionDays`. The first time they are `America/Chicago` and 365 days. To protect records for a shorter time than now, also add `-ShortenRecordRetention`.
+
+   Runs not heard from for 30 days are taken off the live page's table, in small batches. Use `-RunDays` for another number. Policy records and the history in Log Analytics are not touched.
+
+   If it warns that Azure does not list a function, restart that app in the Azure portal.
 3. **Add a channel.** In Teams, make a Workflows webhook for a channel. This asks for the address and hides it as you paste.
    ```powershell
    .\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind teams
    ```
-   Send a test with `-Name it-team -Test`. For failures only, add `-Events failed`.
+   Send a test with `-Name it-team -Test`. For failures only, add `-Events failed`. This script needs PowerShell 7.5.
 4. **Edit the checklist and build.** Make sure the items match what you really install.
    ```powershell
    .\Build-TouchdownPackage.ps1 -Edit -RelayUrl https://touchdown-relay-xxxx.azurewebsites.net -Upload -TenantId <test tenant>
@@ -109,7 +113,7 @@ Production gets its own relay, live view, channels and history. Nothing is share
 
 | What | Where |
 |---|---|
-| Log, audit log and certificate | `C:\ProgramData\Touchdown\Logs` (open `Touchdown.log` in CMTrace) |
+| Log, audit log and certificate | `C:\ProgramData\Touchdown\Logs` (open `Touchdown.log` in CMTrace, as an administrator) |
 | Event Viewer | Application log, source Touchdown, IDs 1000 started, 1001 done, 1002 slow, 1003 failed |
 | Installed marker | `HKLM\SOFTWARE\Touchdown` |
 
@@ -135,9 +139,22 @@ To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To
 | Stuck on one laptop | Run the remediation on that device. The checklist starts over. |
 | Nothing reaches the relay | Look for `send-delayed` in the audit log. `HTTP 403` means the certificate was refused. No code means the network or Zscaler. |
 | Relay refuses real laptops | In `touchdown-logs`, search `FunctionAppLogs` for "Refused". It says why. If it names an issuer you have not saved, run `Export-IntuneCa.ps1` on that laptop, add the result to `intune-ca.pem` and deploy again. |
-| A message never reached Teams | Messages are tried 8 times, then kept in the `touchdown-notify-poison` queue. |
+| A message never reached Teams | Messages are tried 8 times, then kept in the `touchdown-notify-poison` queue. One computer also sends at most 30 messages in 24 hours, and no start message after 10 new runs. |
+| A run from one computer is missing | After 200 new runs in 24 hours the relay drops the rest, except policy answers. Search `FunctionAppLogs` for "DROPPED". |
+| A computer gets `HTTP 503` for hours | It passed 40 policy answers or 5,000 events in 24 hours. Search `FunctionAppLogs` for "HELD BACK". Nothing is lost: it keeps everything and sends it when the 24 hours are over. No normal setup comes near this. |
+| Times say UTC | The time zone in the relay's settings is not known. Run the deploy script again with `-TimeZone`. |
 
 **Never turn off "client certificate required" on the relay app.** Without it, a caller could fake the certificate.
+
+## Change the checklist without a rebuild
+
+```powershell
+.\Azure\Set-TouchdownChecklist.ps1 -StorageName <records account>
+```
+
+Add `-CheckOnly` instead of `-StorageName` to only check it. Computers refuse an online checklist that opens a program, opens something by itself or starts a task that the built-in one does not have. The script compares the two and says what would be refused. It takes the built-in one from the last package you built here. If your computers have another one, point to it with `-BuiltInPath`.
+
+If the policy is a document behind a link, upload it with `-PolicyFile` so each record can keep a copy. Use PDF or Word: a web page (.html) never gets a fingerprint, so no copy is kept.
 
 ## Good to know
 

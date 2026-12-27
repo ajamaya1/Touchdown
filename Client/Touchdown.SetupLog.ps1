@@ -4,7 +4,8 @@
   Only reads. Script output is never sent, because it can hold secrets.
   Where it looks: Intune's own logs (IntuneManagementExtension.log, AppWorkload.log), the setup screen's
   status in the registry, and the Windows event logs (Hello, updates, restarts, Autopilot).
-  Left out on purpose because they are private: location, internet address, Wi-Fi name, and names of local accounts.
+  Left out on purpose because they are private: location, internet address, Wi-Fi and VPN names, names of local accounts,
+  and every value in an install command.
   Windows PowerShell 5.1. Keep this file plain ASCII.
 #>
 
@@ -16,6 +17,7 @@ $script:NextComputerLook = [DateTime]::MinValue
 $script:Pace         = @{}      # how far each download was, to work out its speed
 $script:HealthSlot   = ''
 $script:HealthLast   = $null
+$script:BootKnown    = $false   # looked at the start time of the computer since this program started
 $script:Running      = @{}      # programs Intune started that are still going
 $script:ImeLogFolder = 'C:\ProgramData\Microsoft\IntuneManagementExtension\Logs'
 
@@ -64,6 +66,17 @@ function ConvertFrom-TdImeText {
         $zone = [Math]::Round(($WrittenUtc - $last).TotalMinutes / 15) * 15
         foreach ($m in $all) { if ($m.TimeUtc -gt [DateTime]::MinValue) { $m.TimeUtc = $m.TimeUtc.AddMinutes($zone) } }
     }
+    # The order in the file is the real order. A line that seems later than the one after it was written in another time zone.
+    # So go back from the end, and move it and everything before it.
+    $next = [DateTime]::MaxValue; $move = 0
+    for ($i = $all.Count - 1; $i -ge 0; $i--) {
+        $m = $all[$i]
+        if ($m.TimeUtc -eq [DateTime]::MinValue) { if ($next -lt [DateTime]::MaxValue) { $m.TimeUtc = $next }; continue }
+        $t = $m.TimeUtc.AddMinutes(-$move)
+        if ($t -gt $next) { $back = [Math]::Round(($t - $next).TotalMinutes / 15) * 15; $move += $back; $t = $t.AddMinutes(-$back); if ($t -gt $next) { $t = $next } }
+        $m.TimeUtc = $t; $next = $t
+    }
+    for ($i = 1; $i -lt $all.Count; $i++) { if ($all[$i].TimeUtc -lt $all[$i - 1].TimeUtc) { $all[$i].TimeUtc = $all[$i - 1].TimeUtc } }      # lines without a time at the end
     $all
 }
 
@@ -76,11 +89,76 @@ function Get-TdIntuneName {
 }
 
 function Hide-TdSecret {
-    <# An install command without passwords, keys and tokens. #>
+    <# A sentence without passwords, keys and tokens. For any line we send. Install commands get ConvertTo-TdSafeCommand first. #>
     param([string]$Text)
-    $t = [regex]::Replace($Text, '(?i)([\w-]*(?:passw|pwd|secret|token|key|credential|passphrase|sas|sig|auth)[\w-]*["'']?\s*[=:]\s*|[-/][\w-]*(?:passw|pwd|secret|token|key|credential|passphrase|sas|auth)[\w-]*\s+)("[^"]*"|''[^'']*''|[^\s"''&;]+)', '$1***')
-    $t = [regex]::Replace($t, '(?i)(://)[^/\s:@]+:[^/\s@]+@', '$1***@')
-    [regex]::Replace($t, '(?<![\\\w+/=-])[\w+/=-]{40,}(?![\\\w.])', '***')          # long random text is probably a key
+    $value = '(?:"[^"]*(?:"|$)|''[^'']*(?:''|$)|[^\s"''])+'
+    $loose = 'pass(?!ive)|pwd|secret|token|key|credential|sas|sig|auth|licen[cs]e|serial|activation'      # anywhere in a name
+    $whole = '(?:[\w-]*[_-])?(?:pw|pin|psk|otp|cid)\d*'                                                      # too short for that: only as a word of its own
+    $t = [regex]::Replace($Text, '(?i)(\bnet(?:\.exe)?\s+use\s+)(?=\S*[:\\*]).*', '$1***')
+    $t = [regex]::Replace($t, "(?i)((?:[\w-]*(?:$loose)[\w-]*|(?<![\w-])$whole)[`"']?(?:\s*=\s*|:(?![\s\\]|//)))$value", '$1***')          # NAME=x and name:x
+    $t = [regex]::Replace($t, "(?i)([\w-]*(?:passw|passphrase|pwd|secret|api[_ -]?key|token)[\w-]*[`"']?\s*:\s+)$value", '$1***')        # Password: x
+    $t = [regex]::Replace($t, "(?i)(?<!\S)([`"']?[-/]{1,2}(?:[\w-]*(?:$loose)[\w-]*|$whole|p(?!\s+\S+\.msp\b))[`"']?\s+)$value", '$1***')      # -Password x and -p x
+    $t = [regex]::Replace($t, '(?i)(://)[^/\s@]+@', '$1***@')
+    # Long random text is probably a key. IDs and setting addresses are long too, but not random.
+    [regex]::Replace($t, '(?<![\\\w+/=-])(?>[\w+/=-]{32,})(?![\\.]\w)', [Text.RegularExpressions.MatchEvaluator]{
+        param($m) $x = $m.Value; if ($x -match $script:GuidPattern) { return $x }
+        foreach ($part in $x -split '/') { $n = ($part -replace '\D').Length; if (($part.Length -ge 40 -and $n) -or ($part.Length -ge 24 -and $n -ge 3 -and $part -cmatch '[a-z]' -and $part -cmatch '[A-Z]')) { return '***' } }
+        $x
+    })
+}
+
+function ConvertTo-TdSafeCommand {
+    <# An install command for IT: the program, the package file, and the names of switches and properties. Every value becomes ***, because any of them can be a secret.
+       When it is not clear what a word is, it counts as a value. #>
+    param([string]$Text)
+    $kinds = 'msi|msp|mst|msix|msixbundle|appx|appxbundle|exe|ps1|cmd|bat|vbs|js|com|reg|inf|zip|cab'
+    $file = {
+        param([string]$Word)
+        $n = ($Word -split '[\\/]')[-1]
+        if ($n.Length -le 100 -and $n -match "^(?!.* [-/])(?!.*\.(?:$kinds) )[\w .+()\[\]-]+\.(?:$kinds)$") { if ($n -match ' ') { "`"$n`"" } else { $n } }
+    }
+    if ($Text.Trim() -notmatch '(?s)^(?:"([^"]+)"|((?:[A-Za-z]:|%[^%\s]+%|\\\\)[^"/=:*?<>|]*?\.(?:exe|com|cmd|bat|ps1|msi|vbs))(?=\s|$)|([^\s"]+))(.*)$') { return $(if ($Text.Trim()) { '***' } else { '' }) }
+    $word = "$($Matches[1])$($Matches[2])$($Matches[3])"; $rest = $Matches[4]
+    $program = & $file $word; if (-not $program) { $n = ($word -split '\\')[-1]; $program = if ($word -notmatch '=' -and $n -match '^[\w.+()-]{1,60}$') { $n } else { '***' } }
+    $out = @($program); $hide = $false; $before = ''
+    foreach ($m in [regex]::Matches($rest, '(?:"[^"]*(?:"|$)|''[^'']*(?:''|$)|[^\s"''])+')) {
+        $w = $m.Value -replace '^"([^"]*)"$', '$1' -replace "^'([^']*)'$", '$1'; $was = $hide; $hide = $false; $patch = $before -match '^[-/]p$' -and $w -match '\.msp$'; $before = $w
+        if ($was -and -not $patch) { $out += '***'; continue }                               # what comes after -Password, whatever it looks like
+        if ($w -match '^([-/]{1,2})([A-Za-z?][\w*+!?-]{0,39})(?:([:=])(.*)|(["''].*))?$') {
+            $dash = $Matches[1]; $name = $Matches[2]; $sign = [string]$Matches[3]; $has = [bool]"$($Matches[4])$($Matches[5])"
+            # -pSecret and -key12345 have the value stuck to the name.
+            if ($dash.Length -eq 1 -and $name -match '^p.' -and $name -notmatch '^p(ass(ive|word|wd|phrase|code|key)?|w|wd|sk|in|ath|ackage|roduct|rop(erty|erties)|rofile|roxy|ort|olicy|atch|rint|latform|refix|aram(eter)?s?)[A-Za-z_-]*$') { $name = $name[0]; $has = $true }
+            elseif ($name -match '\d' -and $name -notmatch '^\D*(x64|x86|amd64|arm64|win32|win64|32|64|32bit|64bit|32-bit|64-bit)$') { $name = $name[0]; $has = $true }
+            $hide = -not $has -and $name -match '^(p|pw|pin|psk|otp|cid)$|pass(?!ive)|pwd|secret|token|key|credential|licen[cs]e|serial|auth|activation|code'
+            $out += "$dash$name$sign$(if ($has) { '***' })"; continue
+        }
+        if ($w -match '^([A-Za-z_][\w.-]{0,59})=(.*)$') { $out += $(if ($Matches[2] -notmatch '^=*$') { "$($Matches[1])=***" } elseif (-not $Matches[2] -and $Matches[1] -cmatch '^[A-Z_][A-Z0-9_]*$' -and $Matches[1].Length -le 30) { "$($Matches[1])=" } else { '***' }); continue }      # one that ends in = is a key, not a name
+        $f = & $file $w; $out += $(if ($f) { $f } else { '***' })
+    }
+    ($out -join ' ') -replace '\*\*\*(?: \*\*\*)+(?= |$)', '***'
+}
+
+function Get-TdOwnLog {
+    <# Where an install command says its own log goes. Only a real path to a file, or nothing. #>
+    param([string]$Text)
+    if ($Text -notmatch '(?i)\s[/-]+(?:l[iwearucmopvx*!+]{0,14}|log(?!in|on)[a-z-]*)(?:\s+|[=:]|(?="))("[^"]+"|[^\s"]+)') { return }
+    $p = $Matches[1].Trim('"')
+    if ($p -match '^(?:[A-Za-z]:|%[\w()]+%)\\[^:*?"<>|=;&@]+$' -or $p -match '^[^:*?"<>|=;&@/]*\\[^:*?"<>|=;&@/]+\.(?:log|txt)$') { Hide-TdSecret $p }
+}
+
+function Get-TdSafeSetting {
+    <# The address of a Windows setting, cut off where the name of a Wi-Fi network, a VPN or a local account would come. #>
+    param([string]$Address)
+    [regex]::Replace($Address, '(?is)([/\\](?:Wi-?Fi(?:[/\\]Profile)?|WLAN\w*(?:[/\\]Profile)?|VPN(?:v2)?|Accounts[/\\]Users|LocalUsersAndGroups[/\\]Configure|CM_CellularEntries))[/\\].*$', '$1/...')
+}
+
+function Test-TdRestart {
+    <# True when the computer really started again since last time. Windows works its start time out from the clock, so when the clock is set, that time moves too.
+       A restart also ends this program, so only its first look can find one. #>
+    param([Parameter(Mandatory)][hashtable]$Seen, [Parameter(Mandatory)][DateTime]$BootUtc)
+    $was = $null; if ($Seen['bootUtc']) { try { $was = ([DateTimeOffset]$Seen['bootUtc']).UtcDateTime } catch { } }
+    $Seen['bootUtc'] = $BootUtc.ToString('o'); $first = -not $script:BootKnown; $script:BootKnown = $true
+    [bool]($first -and $was -and ($BootUtc - $was).TotalMinutes -gt 3)
 }
 
 function Get-TdExitWords {
@@ -134,13 +212,13 @@ function Read-TdPolicyList {
         $x = $ids[$i].Groups[1].Value.ToLower(); $from = $ids[$i].Index; $to = if ($i + 1 -lt $ids.Count) { $ids[$i + 1].Index } else { $Message.Length }
         $name = Limit-TdText (& $plain $ids[$i].Groups[2].Value) 80; if ($name) { $Seen["name:$x"] = $name }
         $c = [regex]::Match($Message.Substring($from, $to - $from), '"InstallCommandLine":"((?:\\.|[^"\\])*)"')
-        if ($c.Success) { $Seen["cmd:$x"] = Hide-TdSecret (& $plain $c.Groups[1].Value) }
+        if ($c.Success) { $raw = & $plain $c.Groups[1].Value; $Seen["command:$x"] = ConvertTo-TdSafeCommand $raw; $Seen["logfile:$x"] = [string](Get-TdOwnLog $raw) }      # the whole command is never kept
     }
 }
 
 function ConvertFrom-TdImeMessage {
     <# One Intune log message in, usually at most one key and sentence out. The start of an install can give three. #>
-    param([string]$Message, $Config, [hashtable]$Seen, [DateTime]$TimeUtc = [DateTime]::MinValue)
+    param([string]$Message, $Config, [hashtable]$Seen, [DateTime]$TimeUtc = [DateTime]::MinValue, [string]$File = '')
     if ($Message -notmatch 'Get policies = |Win32App|WinGet|StatusService|Agent version|Decryption|^\[HS\]|Policies\\Scripts|AAD token|DO TEL|^Powershell execution is done') { return }
     $g = $script:GuidPattern
     if ($Message -match 'Get policies = ') { Read-TdPolicyList $Message $Seen; return }
@@ -150,14 +228,15 @@ function ConvertFrom-TdImeMessage {
     $start = {
         param($Id)
         & $say $Id 'is installing.'
-        $x = $Id.ToLower(); $cmd = [string]$Seen["cmd:$x"]; if (-not $cmd) { return }
-        & $say $Id "install command: $(Limit-TdText $cmd 170)" 'saidcmd'
-        if ($cmd -match '(?i)\s[/-]+(?:l[a-z*!+]*|log)(?:\s+|=|:)?("[^"]+"|[^\s"]*[\\%][^\s"]*)') { & $say $Id "writes its own log here: $($Matches[1].Trim('"'))" 'ownlog' }
+        $x = $Id.ToLower(); $cmd = [string]$Seen["command:$x"]; if (-not $cmd) { return }
+        & $say $Id "install command: $(Limit-TdText $cmd 170)" 'saidcommand'
+        $own = [string]$Seen["logfile:$x"]; if ($own) { & $say $Id "writes its own log here: $own" 'ownlog' }
     }
 
     if ($Message -match '^Agent version is: ([\d.]+)') { return [pscustomobject]@{ Key = 'ime'; Text = "Intune's helper is running, version $($Matches[1])." } }
-    if ($Message -match "Policies\\Scripts\\.*_($g)\.ps1 is generated") { $x = $Matches[1].ToLower(); $Seen['script'] = $x; return [pscustomobject]@{ Key = "run:$x"; Text = "Script '$(Get-TdIntuneName $Config $Seen $x 'Script')' started." } }
-    if ($Message -match '^Powershell execution is done, exitCode = (-?\d+)' -and $Seen['script']) { $x = [string]$Seen['script']; return [pscustomobject]@{ Key = "code:$x"; Text = "Script '$(Get-TdIntuneName $Config $Seen $x 'Script')' ended with code $($Matches[1])." } }
+    if ($Message -match "Policies\\Scripts\\.*_($g)\.ps1 is generated") { $x = $Matches[1].ToLower(); $Seen["lastscript:$File"] = $x; return [pscustomobject]@{ Key = "run:$x"; Text = "Script '$(Get-TdIntuneName $Config $Seen $x 'Script')' started." } }
+    # This line does not say which script. It is the one that started last in the same file, and only once. Health scripts write the same line in their own file.
+    if ($Message -match '^Powershell execution is done, exitCode = (-?\d+)') { $x = [string]$Seen["lastscript:$File"]; if (-not $x) { return }; $Seen["lastscript:$File"] = ''; return [pscustomobject]@{ Key = "code:$x"; Text = "Script '$(Get-TdIntuneName $Config $Seen $x 'Script')' ended with code $($Matches[1])." } }
     if ($Message -match "^\[HS\] the (pre|post)?.*detection script (?:compliance )?result for ($g) is (True|False)") {
         $x = $Matches[2].ToLower(); $good = $Matches[3] -eq 'True'; $after = $Matches[1] -eq 'post'
         return [pscustomobject]@{ Key = "health:$x"; Text = "Health script '$(Get-TdIntuneName $Config $Seen $x 'Script')': $(if ($good) { if ($after) { 'fixed the problem' } else { 'all good' } } else { if ($after) { 'the problem is still there' } else { 'found a problem' } })." }
@@ -217,7 +296,7 @@ function Get-TdImeNews {
     $all = foreach ($f in 'IntuneManagementExtension.log', 'AppWorkload.log', 'HealthScripts.log') { try { $p = Join-Path $Folder $f; ConvertFrom-TdImeText (Read-TdNewText $p $Seen) ([IO.File]::GetLastWriteTimeUtc($p)) | Add-Member -NotePropertyName File -NotePropertyValue $p -PassThru } catch { } }
     $n = 0
     foreach ($m in @($all | ForEach-Object { $_ | Add-Member -NotePropertyName Order -NotePropertyValue ($n++) -PassThru } | Sort-Object TimeUtc, Order)) {
-        foreach ($x in @(ConvertFrom-TdImeMessage $m.Message $Config $Seen $m.TimeUtc)) {
+        foreach ($x in @(ConvertFrom-TdImeMessage $m.Message $Config $Seen $m.TimeUtc ([IO.Path]::GetFileName($m.File)))) {
             if (-not $x -or $Seen[$x.Key] -eq $x.Text) { continue }
             $Seen[$x.Key] = $x.Text; [pscustomobject]@{ Text = $x.Text; TimeUtc = $m.TimeUtc; Source = $m.File }
         }
@@ -292,7 +371,13 @@ function Get-TdSetupFact {
             if ($e.Id -eq 62404 -and $e.Message -notmatch 'AADHello|NGC') { continue }      # other setup pages use the same number
             $facts["hello:$($e.Id):$($e.RecordId)"] = $say[[int]$e.Id]; $script:FactTime["hello:$($e.Id):$($e.RecordId)"] = $e.TimeCreated.ToUniversalTime()
         }
-        try { $facts['boot'] = "The computer restarted at $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('HH:mm')) (computer time)." } catch { }
+        try {
+            $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime()
+            if (Test-TdRestart $Seen $boot) {
+                foreach ($k in @($Seen.Keys | Where-Object { $_ -eq 'boot' -or $_ -like 'desk:*' })) { $Seen.Remove($k) }      # new sign-ins from here on
+                [TimeZoneInfo]::ClearCachedData(); $facts['boot'] = "The computer restarted at $($boot.ToLocalTime().ToString('HH:mm')) (computer time)."
+            }
+        } catch { }
     }
     $facts
 }
@@ -411,7 +496,7 @@ function Get-TdWindowsFact {
     foreach ($e in @($all | Where-Object { $_ } | Sort-Object TimeCreated)) {
         $one = if ($e.Properties.Count) { Limit-TdText $e.Properties[0].Value 90 } else { '' }
         $who = [IO.Path]::GetFileName(($one -split ' \(')[0])
-        $setting = if ($e.Id -eq 404 -and $e.Message -match 'CSP URI: \((.+?)\)') { Limit-TdText $Matches[1] 160 }
+        $setting = if ($e.Id -eq 404 -and $e.Message -match 'CSP URI: \((.+?)\)') { Limit-TdText (Get-TdSafeSetting $Matches[1]) 160 }
         $code = if ($e.Id -in 1033, 1034 -and $e.Properties.Count -gt 3) { $e.Properties[3].Value }
         $t = switch ([int]$e.Id) {
             1033 { "Windows Installer finished: $one $(Limit-TdText $e.Properties[1].Value 30), code $code." } 1034 { "Windows Installer removed: $one, code $code." }
@@ -439,20 +524,31 @@ function Update-TdSetupLog {
         param($c, $s, $t, $seen)
         $x = Get-TdSetupFact $c $s $t $seen; $more = @(Get-TdWindowsFact $t)
         if ([DateTime]::UtcNow -ge $script:NextComputerLook) { $more += Get-TdComputerFact -Again:($script:NextComputerLook -ne [DateTime]::MinValue); $script:NextComputerLook = [DateTime]::UtcNow.AddMinutes(1) }
-        $more += Get-TdHealthFact; $more += Get-TdInstallerFact; $more += Get-TdProgramFact
+        if (-not $run.result) { $more += Get-TdHealthFact }; $more += Get-TdInstallerFact; $more += Get-TdProgramFact
         foreach ($m in $more) { if ($m) { foreach ($k in $m.Keys) { $x[$k] = $m[$k] } } }
         $x
     })
     $run = Read-TdRun $Paths | Where-Object { $_.result -ne 'failed' -and -not (Test-TdRunClosed $Config $_) } | Sort-Object firstSeenUtc | Select-Object -Last 1
     if (-not $run) { return }
     $file = Join-Path (Split-Path $Paths.Runs) 'said.json'; $said = @{}; $first = $true
-    if (Test-Path -LiteralPath $file) { try { (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $said[$_.Name] = $_.Value }; $first = $false } catch { $said = @{} } }
-    $now = [DateTime]::UtcNow; $news = @($script:DesktopNews | Select-Object -Unique | ForEach-Object { [pscustomobject]@{ Text = $_; TimeUtc = $now } }); $script:DesktopNews = @()
-    $news += @(Get-TdImeNews $Config $said $Folder)
+    if (Test-Path -LiteralPath $file) { try { (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { if ($_.Name -notmatch '^(cmd|saidcmd):') { $said[$_.Name] = $_.Value } }; $first = $false } catch { $said = @{} } }      # an older Touchdown kept install commands with less hidden
+    $now = [DateTime]::UtcNow; $ime = @(Get-TdImeNews $Config $said $Folder)
+    # The clock can also be wrong early in setup, so a time in the future or from long ago is not trusted.
+    # In Intune's files such a line gets the time of the next good one, so the order stays right.
+    $next = @{}
+    for ($i = $ime.Count - 1; $i -ge 0; $i--) { $x = $ime[$i]; if ($x.TimeUtc -gt $now -or ($now - $x.TimeUtc).TotalHours -gt 4) { $x.TimeUtc = $(if ($next[$x.Source]) { $next[$x.Source] } else { $now }) }; $next[$x.Source] = $x.TimeUtc }
     # Before anyone is at the desktop, look further back: setup was going on before Touchdown arrived.
     $script:FactTime = @{}
     $facts = & $Look $Config $run.sid ([DateTimeOffset]$run.firstSeenUtc).UtcDateTime.AddMinutes($(if ($run.sid -eq $script:SetupSid) { -60 } else { -5 })) $said
-    foreach ($k in $facts.Keys) { if ($said[$k] -ne $facts[$k]) { $said[$k] = $facts[$k]; if (-not $first -or $k -notmatch '^(boot$|prog:)') { $news += [pscustomobject]@{ Text = $facts[$k]; Source = (Get-TdLogSource $k); TimeUtc = $(if ($script:FactTime[$k]) { $script:FactTime[$k] } else { $now }) } } } }
+    # Once for each sign-in, also when the desktop itself restarts or this program does.
+    $news = @(); $desk = @($script:DesktopNews); $script:DesktopNews = @()
+    foreach ($d in $desk) {
+        $text = [string](Get-TdProp $d 'Text' $d); $key = "desk:$(Get-TdProp $d 'Key' $text)"
+        if (($d -is [string] -and @($news | Where-Object { $_.Text -eq $text }).Count) -or ($d -isnot [string] -and $said[$key])) { continue }
+        if ($d -isnot [string]) { $said[$key] = 'yes' }; $news += [pscustomobject]@{ Text = $text; TimeUtc = $now }
+    }
+    $news += $ime
+    foreach ($k in $facts.Keys) { if ($run.result -and $k -like 'health:*') { continue }; if ($said[$k] -ne $facts[$k]) { $said[$k] = $facts[$k]; if (-not $first -or $k -notmatch '^(boot$|prog:)') { $news += [pscustomobject]@{ Text = $facts[$k]; Source = (Get-TdLogSource $k); TimeUtc = $(if ($script:FactTime[$k]) { $script:FactTime[$k] } else { $now }) } } } }
     if ($run.sid -eq $script:SetupSid -and -not $said['all']) {
         $can = @($Config.items | Where-Object { Test-TdSetupItem $_ }); $ok = @($can | Where-Object { $run.checks.($_.id) -eq 'ok' })
         if ($can.Count -and $ok.Count -eq $can.Count) { $said['all'] = 'yes'; $news += [pscustomobject]@{ Text = "All $($can.Count) of $($can.Count) apps are installed. Device setup is done."; TimeUtc = $now } }
@@ -465,10 +561,9 @@ function Update-TdSetupLog {
     }
     # Written first: if sending breaks halfway, nothing is said twice.
     [IO.File]::WriteAllText($file, ($said | ConvertTo-Json -Compress))
-    # The clock can also be wrong early in setup, so a time in the future or from long ago is not trusted.
     foreach ($x in $news) { if ($x.TimeUtc -gt $now -or ($now - $x.TimeUtc).TotalHours -gt 4) { $x.TimeUtc = $now } }
     $n = 0; foreach ($x in @($news | ForEach-Object { $_ | Add-Member -NotePropertyName Order -NotePropertyValue ($n++) -PassThru } | Sort-Object TimeUtc, Order)) {
         $t = $x.TimeUtc
-        Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $run.runId; sid = $run.sid; startedUtc = $run.startedUtc; type = 'info'; timeUtc = $t.ToString('yyyy-MM-ddTHH:mm:ssZ'); itemId = ''; status = ''; detail = (Join-TdSource $x.Text (Get-TdProp $x 'Source')) })
+        Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $run.runId; sid = $run.sid; startedUtc = $run.startedUtc; type = 'info'; timeUtc = $t.ToString('yyyy-MM-ddTHH:mm:ssZ'); itemId = ''; status = ''; detail = (Join-TdSource (Hide-TdSecret $x.Text) (Get-TdProp $x 'Source')) })
     }
 }

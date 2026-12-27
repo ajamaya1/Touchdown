@@ -6,11 +6,12 @@
     ... -Stage policy | decline                                                         the policy question, and "Are you sure?"
     ... -Policy Typed | Short | Link                                                    with another kind of policy than the checklist has
     ... -Theme Light | Dark | Contrast                                                   instead of what Windows is set to
+    ... -Screen 960x492                                                                  as if the screen had this much room (1080p at 200%)
     ... -ThisComputer                                                                    your real name and computer instead of made-up ones
     ... -ConfigPath .\touchdown.test.json                                                another checklist instead of touchdown.json
     ... -Stage done -SaveAs done.png                                                     saves a picture instead of showing it
 #>
-param([ValidateSet('play', 'start', 'working', 'attention', 'stuck', 'done', 'done-background', 'policy', 'decline')][string]$Stage = 'play', [ValidateSet('Typed', 'Short', 'Link')][string]$Policy, [switch]$ToEnd, [string]$Theme, [string]$SaveAs, [switch]$ThisComputer, [string]$ConfigPath = "$PSScriptRoot\..\touchdown.json")
+param([ValidateSet('play', 'start', 'working', 'attention', 'stuck', 'done', 'done-background', 'policy', 'decline')][string]$Stage = 'play', [ValidateSet('Typed', 'Short', 'Link')][string]$Policy, [switch]$ToEnd, [string]$Theme, [string]$Screen, [string]$SaveAs, [switch]$ThisComputer, [string]$ConfigPath = "$PSScriptRoot\..\touchdown.json")
 $ErrorActionPreference = 'Stop'
 $client = "$PSScriptRoot\..\Client"
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
@@ -41,7 +42,7 @@ $auto = @($all | Where-Object { $_ -notin $you })
 switch ($Stage) {
     'working'         { Set-Pretend -Ok (@($you | Select-Object -First 1) + @($auto | Select-Object -Last 1)) -Minutes 12 }
     'attention'       { Set-Pretend -Ok ($you + @($auto | Select-Object -Skip 1)) -Late @($auto | Select-Object -First 1) -Minutes 74 }
-    'stuck'           { Set-Pretend -Ok @($all | Where-Object { $_ -ne 'office' }) -Late 'office' -Minutes 124 }
+    'stuck'           { Set-Pretend -Ok @($all | Where-Object { $_ -ne $must[0] }) -Late $must[0] -Minutes 124 }
     { $_ -in 'done', 'policy', 'decline' } { Set-Pretend -Ok $all -Minutes 23 }
     'done-background' { Set-Pretend -Ok $must -Minutes 23 }
     default           { Set-Pretend -Minutes 0 }
@@ -49,6 +50,7 @@ switch ($Stage) {
 
 $a = @{ Config = $config; State = $state; Folder = $client }
 if ($Theme) { $a.Theme = $Theme }
+if ($Screen) { $s = $Screen.Split('x'); $a.Screen = New-Object Windows.Size $s[0], $s[1] }
 $view = New-TdWindow @a; $w = $view.Window
 Set-TdAbout $(if ($ThisComputer) { Get-TdAbout } else {
     [pscustomobject]@{ Person = 'Jordan Lee'; Mail = 'jordan.lee@contoso.com'; Rows = [ordered]@{

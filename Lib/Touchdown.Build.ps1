@@ -27,9 +27,36 @@ function Get-TdNextVersion {
     }
 }
 
+function Get-TdBuiltInText {
+    <# The checklist inside what computers already have: touchdown.json itself, or a Touchdown-PlatformScript.ps1 that was built before. Nothing is run. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $Path = (Resolve-Path -LiteralPath $Path).Path; $text = [IO.File]::ReadAllText($Path)
+    if ($Path -notlike '*.ps1') { return $text }
+    if ($text -notmatch "(?m)^\`$data = '([A-Za-z0-9+/=]+)'") { throw "$Path was not made by Build-TouchdownPackage.ps1." }
+    $zip = [IO.Compression.ZipArchive]::new([IO.MemoryStream]::new([Convert]::FromBase64String($Matches[1])))
+    try {
+        $file = $zip.GetEntry('touchdown.json'); if (-not $file) { throw "There is no checklist in $Path." }
+        $read = [IO.StreamReader]::new($file.Open()); try { $read.ReadToEnd() } finally { $read.Dispose() }
+    } finally { $zip.Dispose() }
+}
+
+function Select-TdBuiltInPath {
+    <# What to compare an online checklist with: what was asked for, else the last package built here, else touchdown.json. Same is true when that is the very file being checked. #>
+    param([Parameter(Mandatory)][string]$Path, [string]$BuiltInPath, [Parameter(Mandatory)][string]$Root)
+    $use = if ($BuiltInPath) { $BuiltInPath } elseif (Test-Path -LiteralPath "$Root\Output\Touchdown-PlatformScript.ps1") { "$Root\Output\Touchdown-PlatformScript.ps1" } else { "$Root\touchdown.json" }
+    $use = (Resolve-Path -LiteralPath $use).Path
+    [pscustomobject]@{ Path = $use; Same = $use -eq (Resolve-Path -LiteralPath $Path).Path }
+}
+
+function Get-TdPolicyFileNote {
+    <# What to say about a policy document before it is uploaded, or nothing. #>
+    param([Parameter(Mandatory)][string]$Path)
+    if ($Path -match '\.html?$') { 'This is a web page. Computers never make a fingerprint of a web page, so no policy record will get a copy of it. Only the address is kept. Use a PDF or Word file if you want a copy with each record.' }
+}
+
 function Test-TdConfigText {
-    <# Returns a list of problems in plain words. Empty means good. #>
-    param([string]$Text, [string]$SchemaPath, [string]$ChecksFolder)
+    <# Returns a list of problems in plain words. Empty means good. With -BuiltInText it is an online checklist, and computers allow less in those. #>
+    param([string]$Text, [string]$SchemaPath, [string]$ChecksFolder, [string]$BuiltInText)
     try { $c = $Text | ConvertFrom-Json } catch { return "The file is not valid JSON: $($_.Exception.Message)" }
     $errs = $null
     if (-not (Test-Json -Json $Text -SchemaFile $SchemaPath -ErrorAction SilentlyContinue -ErrorVariable errs)) {
@@ -38,7 +65,12 @@ function Test-TdConfigText {
     if ($c.relayUrl -match 'CHANGE-ME') { 'relayUrl is still the placeholder. Run again with -RelayUrl and the address from Deploy-TouchdownRelay.ps1.' }
     # The same rules the computers use.
     . "$PSScriptRoot\..\Client\Touchdown.Checks.ps1"; . "$PSScriptRoot\..\Client\Touchdown.Config.ps1"
-    Test-TdChecklistRule $c $ChecksFolder
+    if ($BuiltInText) {
+        # The very check a computer does after it downloads one.
+        try { $built = $BuiltInText | ConvertFrom-Json } catch { return "The built-in checklist is not valid JSON: $($_.Exception.Message)" }
+        foreach ($p in (ConvertFrom-TdChecklist -Text $Text -BuiltIn $built -Root "$PSScriptRoot\..\Client").Problems) { 'Every computer would refuse this: ' + $p.Replace('hidden characters are not allowed.', 'line breaks and other hidden characters are not allowed here.') }
+    }
+    else { Test-TdChecklistRule $c $ChecksFolder }
     if ((Get-FileHash $SchemaPath).Hash -ne (Get-FileHash "$PSScriptRoot\..\Client\touchdown.schema.json").Hash) { 'Client\touchdown.schema.json is not the same as touchdown.schema.json. Copy it over again.' }
 }
 

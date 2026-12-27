@@ -84,7 +84,15 @@ function New-TdMessageInfo {
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Type, [int]$Seq = [int]::MaxValue, $Policy, [string]$RecordId)
     $checks = @($Run.ChecksJson | ConvertFrom-Json -DateKind String); $names = @{}; $version = @{}; $tries = @{}; $bad = [ordered]@{}; $health = $null; $retries = 0
     foreach ($c in $checks) { $names[$c.id] = $c.name }
-    $log = @(@(Read-TdLogColumn $Run 'SetupLogJson') + @(Read-TdLogColumn $Run 'LogJson') | Where-Object { [int]$_.seq -lt $Seq } | Sort-Object { [int]$_.seq })
+    $all = @(@(Read-TdLogColumn $Run 'SetupLogJson') + @(Read-TdLogColumn $Run 'LogJson') | Sort-Object { [int]$_.seq })
+    $log = @($all | Where-Object { [int]$_.seq -lt $Seq }); $after = @($all | Where-Object { [int]$_.seq -gt $Seq -and $_.type -eq 'check' })
+    # The run has the checks as they are now. One that changed after this event goes back to how it was then.
+    foreach ($c in $checks) {
+        $later = $after | Where-Object itemId -eq $c.id | Select-Object -First 1; if (-not $later) { continue }
+        $was = $log | Where-Object { $_.type -eq 'check' -and $_.itemId -eq $c.id } | Select-Object -Last 1
+        # No earlier line: it was still waiting. Unless old lines are gone and it went back to waiting later, because then it was done.
+        $c.status = if ($was) { $was.status } elseif ($later.status -eq 'waiting' -and $log.Count -lt $Seq - 1) { 'ok' } else { 'waiting' }
+    }
     foreach ($l in $log) {
         $d = $l.detail = Remove-TdLogSource $l.detail
         if ($l.type -eq 'check') { if ($l.status -eq 'ok' -and $names[$l.itemId] -and $d -match '^Version (\S+)') { $version[$names[$l.itemId]] = $Matches[1] }; continue }

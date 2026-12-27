@@ -27,6 +27,19 @@ function Get-TdTextHash {
     try { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))).Replace('-', '').ToLower() } finally { $sha.Dispose() }
 }
 
+function Get-TdPolicyFact {
+    <# What a window with this checklist shows as the policy. Has to give the same as Get-TdPolicyDetail in Touchdown.Window.ps1. #>
+    param($Accept)
+    if (-not $Accept) { return }
+    $mode = Get-TdProp $Accept 'mode'; $typed = $mode -eq 'text'
+    if (-not $mode) { $mode = if (Get-TdProp $Accept 'linkUrl') { 'link' } else { 'text' } }
+    [pscustomobject]@{
+        name = [string](Get-TdProp $Accept 'title' 'Policy'); mode = $mode
+        wording = $(if ($typed) { "I have read and agree to: $(Get-TdProp $Accept 'title' 'the policy above')" } else { [string]$Accept.text })
+        sha256 = $(if ($mode -eq 'text') { Get-TdTextHash $Accept.text } else { '' }); address = $(if ($mode -eq 'link') { [string](Get-TdProp $Accept 'linkUrl' '') } else { '' })
+    }
+}
+
 function Get-TdLinkHash {
     <# Fingerprint of the file behind a policy link. '' when it can't be read, or when it is a web page: a sign-in page is not the policy. #>
     param([string]$Url, [int]$Seconds = 30, [long]$MaxBytes = 25MB)

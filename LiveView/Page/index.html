@@ -321,16 +321,63 @@ function draw() {
   if (log && log.isConnected) { const at = seen.find(x => x[0].isConnected); const to = at ? log.scrollTop + y(at[0]) - at[1] : 0; if (to !== log.scrollTop) log.scrollTop = to; }
 }
 
-async function load() {
-  clearTimeout(timer); const mine = ++turn;
+// <merge> Plain functions that decide what wins when loads and instant updates cross. Tests run this part on its own.
+// lastSeq counts every line. newsSeq leaves out health lines, which are never sent instantly, so only newsSeq can show that something was missed.
+// "at" is the number of the last instant update that touched a run. Storage wins, unless something newer arrived while it was being read.
+const LOG_MAX = 600;                 // the same as MaxLiveLines in the relay
+const newestFirst = list => list.sort((a, b) => a.startedUtc < b.startedUtc ? 1 : a.startedUtc > b.startedUtc ? -1 : 0);
+function joinLog(a, b) {
+  const seen = new Map(); for (const e of [...a, ...b]) if (!seen.has(e.seq)) seen.set(e.seq, e);
+  const all = [...seen.values()].sort((x, y) => x.seq - y.seq), old = all.length - 300;      // like the relay: older health and progress lines go first
+  return all.filter((e, i) => i >= old || !/^Health: |is downloading: \d+%/.test(e.detail)).slice(-LOG_MAX);
+}
+function mergeLoad(have, loaded, since) {
+  const old = new Map(have.map(r => [r.runId, r])), out = [];
+  for (const n of loaded) {
+    const o = old.get(n.runId), fresh = o && o.at > since; old.delete(n.runId);
+    const r = fresh && o.lastSeq > n.lastSeq ? { ...o } : { ...n, at: o ? o.at : 0 };
+    if (n.log) r.log = fresh && o.log ? joinLog(n.log, o.log.filter(e => e.seq > n.lastSeq)) : n.log; else delete r.log;
+    out.push(r);
+  }
+  for (const o of old.values()) if (o.at > since) out.push(o);
+  return newestFirst(out);
+}
+function mergePush(have, m, at) {
+  const o = have.find(r => r.runId === m.run.runId), lines = m.log || [];
+  if (!o) return { runs: newestFirst([...have, { ...m.run, at }]), gap: m.previousSeq > 0 };
+  const newer = m.run.lastSeq > o.lastSeq, r = newer ? { ...m.run, at } : { ...o, at };
+  if (o.log) r.log = joinLog(o.log, lines);
+  return { runs: newestFirst(have.map(x => x === o ? r : x)), gap: newer && m.previousSeq > o.newsSeq };
+}
+// </merge>
+
+const SLOW = 3000, BACKUP = 10000, RESTING = 30000, SIGNED_OUT = 'Your sign-in has expired. Refresh the page.';
+let pushOn = false, linked = false, pushWorks = true, pushNo = 0, tries = 0, gapTimer = 0, retryTimer = 0, sleepTimer = 0, sock = null, joining = 0;
+const owed = new Map();               // changes storage had first. If their instant update never comes, go back to checking every 3 seconds.
+const instant = () => linked && pushWorks;
+
+function say(text, bad) {
+  $('fresh').className = bad ? 'bad' : '';
+  if ($('fresh').textContent !== text) $('fresh').textContent = text;
+}
+const sayLive = () => say(instant() ? 'Live. Updates appear instantly.' : pushOn ? 'Updates every 3 seconds. Instant updates are not connected right now.' : 'Live. Updates every 3 seconds.');
+
+async function load(first) {
+  clearTimeout(timer); const mine = ++turn, since = pushNo, wasLinked = linked;
   try {
     const r = await fetch('live' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''), { cache: 'no-store', redirect: 'manual' });
-    if (r.status === 401 || r.type === 'opaqueredirect') throw new Error('Your sign-in has expired. Refresh the page.');
+    if (r.status === 401 || r.type === 'opaqueredirect') { unlink(); throw new Error(SIGNED_OUT); }
     if (!r.ok) throw new Error('Cannot reach the relay. Trying again.');
     const d = await r.json();
     if (mine !== turn) return;          // a newer request is already on its way
-    d.runs.forEach(splitSource); runs = d.runs; skew = Date.parse(d.serverUtc) - Date.now(); lastGood = Date.now();
-    $('fresh').className = ''; $('fresh').textContent = 'Live. Updates every 3 seconds.';
+    if (wasLinked && linked && first !== true) for (const n of d.runs) {
+      const o = runs.find(x => x.runId === n.runId);
+      if (o && n.newsSeq > o.newsSeq && !owed.has(n.runId)) owed.set(n.runId, { seq: n.newsSeq, by: Date.now() + 8000 });
+    }
+    d.runs.forEach(splitSource); runs = mergeLoad(runs, d.runs, since); skew = Date.parse(d.serverUtc) - Date.now(); lastGood = Date.now();
+    pushOn = !!d.push;
+    if (!pushOn) unlink(); else if (!sock && !joining && !retryTimer && !document.hidden) join();
+    sayLive();
     const lost = asked && !runs.some(r => r.runId === asked), w = d.trouble || {};
     const stuck = [w.history && w.history + ' set(s) of log lines could not be saved', w.notify && w.notify + ' message(s) could not be sent'].filter(Boolean);
     $('gone').hidden = !lost; $('gone').textContent = lost ? 'The computer in this link is not here. This page shows the last 7 days.' : '';
@@ -339,12 +386,81 @@ async function load() {
     if (asked && !lost && !jumped) { jumped = true; const at = [...document.querySelectorAll('[data-run]')].find(x => x.dataset.run === asked); if (at) at.closest('.run').scrollIntoView(); }
   } catch (e) {
     if (mine !== turn) return;
-    $('fresh').className = 'bad';
-    $('fresh').textContent = (e instanceof TypeError ? 'No connection. Trying again.' : e.message) + (lastGood ? ' Last update ' + new Date(lastGood).toLocaleTimeString() + '.' : '');
+    say((e instanceof TypeError ? 'No connection. Trying again.' : e.message) + (lastGood ? ' Last update ' + new Date(lastGood).toLocaleTimeString() + '.' : ''), true);
+    timer = setTimeout(load, document.hidden ? RESTING : SLOW); return;
   }
-  timer = setTimeout(load, document.hidden ? 30000 : 3000);
+  timer = setTimeout(load, document.hidden ? RESTING : instant() ? BACKUP : SLOW);      // BACKUP catches anything an instant update missed
 }
 
+// ---- instant updates. Speaks the SignalR JSON protocol over the browser's own WebSocket, so no outside script is needed.
+function onPush(m) {
+  if (!m || m.version !== 1 || !m.run || !m.run.runId) return;
+  const o = owed.get(m.run.runId); if (o && m.run.newsSeq >= o.seq) owed.delete(m.run.runId);
+  if (!pushWorks) { pushWorks = true; owed.clear(); clearTimeout(timer); timer = setTimeout(() => load(true), 1000); }
+  splitSource(m); const r = mergePush(runs, m, ++pushNo); runs = r.runs; lastGood = Date.now();
+  if (r.gap) { clearTimeout(gapTimer); gapTimer = setTimeout(load, 500); }      // something in between was missed, so read it all again
+  sayLive(); draw();
+}
+
+setInterval(() => {
+  if (!instant() || ![...owed.values()].some(o => Date.now() > o.by)) return;
+  pushWorks = false; owed.clear(); load();
+}, 2000);
+
+function unlink() {
+  joining = 0; clearTimeout(retryTimer); retryTimer = 0; owed.clear();
+  const s = sock; sock = null; linked = false;
+  if (s) { clearInterval(s.beat); s.onclose = s.onmessage = s.onopen = null; s.close(); }
+}
+
+function dropped() {
+  const was = linked; unlink();
+  if (!pushOn || document.hidden) return;
+  const wait = Math.min(60000, 1000 * 2 ** tries++) * (0.75 + Math.random() / 2);
+  retryTimer = setTimeout(() => { retryTimer = 0; join(); }, wait);
+  if (was) load();                      // straight back to checking every 3 seconds
+}
+
+async function join() {
+  const me = joining = Date.now() + Math.random();
+  try {
+    const post = (url, headers) => fetch(url, { method: 'POST', headers, cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(10000) }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    const ticket = await post('negotiate');
+    const at = new URL(ticket.url), ask = new URL(at);
+    ask.pathname = at.pathname.replace(/\/?$/, '/negotiate'); ask.searchParams.set('negotiateVersion', '1');
+    const seat = await post(ask, { Authorization: 'Bearer ' + ticket.accessToken });
+    if (joining !== me) return;
+    if (seat.error || !(seat.connectionToken || seat.connectionId)) throw new Error('refused');
+    at.protocol = at.protocol.replace('http', 'ws');
+    at.searchParams.set('id', seat.connectionToken || seat.connectionId); at.searchParams.set('access_token', ticket.accessToken);
+    listen(new WebSocket(at));
+  } catch (e) { if (joining === me) dropped(); }
+}
+
+function listen(s) {
+  const END = '\x1e'; let part = '', ready = false, heard = Date.now();
+  joining = 0; sock = s;
+  s.onopen = () => s.send('{"protocol":"json","version":1}' + END);
+  s.onclose = dropped;
+  s.onmessage = ev => {
+    heard = Date.now(); const bits = (part + ev.data).split(END); part = bits.pop();
+    for (const bit of bits) {
+      if (sock !== s) return;
+      let m; try { m = JSON.parse(bit); } catch (e) { return dropped(); }
+      if (!ready) { if (m.error) return dropped(); ready = linked = pushWorks = true; load(true); }     // read everything once, in case something was missed
+      else if (m.type === 1 && m.target === 'run') { tries = 0; onPush((m.arguments || [])[0]); }
+      else if (m.type === 6) tries = 0;
+      else if (m.type === 7) return dropped();
+    }
+  };
+  s.beat = setInterval(() => { if (Date.now() - heard > 35000) dropped(); else if (ready) s.send('{"type":6}' + END); }, 10000);
+}
+
+// A tab nobody has looked at for 4 minutes gives its place back and catches up when it is opened again.
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(sleepTimer);
+  if (document.hidden) sleepTimer = setTimeout(unlink, 240000); else load();
+});
 for (const t in tabs) { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.onclick = () => { tab = t; openRun = ''; asked = ''; $('gone').hidden = true; draw(); }; $('tabs').append(b); }
 $('find').oninput = draw;
 draw(); load();

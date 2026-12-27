@@ -7,18 +7,21 @@
 
   In the VM window: click the password box, then Clipboard > Type clipboard text, then Enter.
 
-  -WhatIf   check everything, but make nothing
+  -ProductionTenantId   your real tenant, if you have one. The script refuses to run there
+  -WhatIf               check everything, but make nothing
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][guid]$TenantId,
     [Parameter(Mandatory)][ValidatePattern('^[^@\s]+@[^@\s]+$')][string]$User,
+    [guid]$ProductionTenantId,
     [ValidateRange(10, 480)][int]$Minutes = 60,
     [ValidateRange(10, 600)][int]$ClipboardSeconds = 120
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\..\Lib\Touchdown.Lab.ps1"
 if (-not (Get-MgContext) -or (Get-MgContext).TenantId -ne "$TenantId") { Connect-MgGraph -TenantId $TenantId -NoWelcome -Scopes 'UserAuthenticationMethod.ReadWrite.All' }
-if ((Get-MgContext).TenantId -ne "$TenantId") { throw 'Signed in to the wrong tenant. Nothing was changed.' }
+Assert-TdTestTenant (Get-MgContext).TenantId $TenantId $(if ($ProductionTenantId -and $ProductionTenantId -ne [guid]::Empty) { $ProductionTenantId })
 
 $u = "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($User))/authentication/temporaryAccessPassMethods"
 $old = @((Invoke-MgGraphRequest GET $u -OutputType PSObject).value)
