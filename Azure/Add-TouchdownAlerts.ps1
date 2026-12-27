@@ -37,10 +37,11 @@ if ($do -eq 'test') {
     $name = (Read-TdChoice 'Which one?' $old { $_.name }).name
 } else {
     $what = Read-TdChoice 'Which alerts?' @(
+        @{ Text = 'Everything: start, finish, problems and policy answers'; Types = 'started', 'completed', 'overdue', 'failed', 'accepted', 'declined' }
         @{ Text = 'Start and finish'; Types = 'started', 'completed' }, @{ Text = 'Only problems'; Types = 'overdue', 'failed' }
         @{ Text = 'Start, finish and problems'; Types = 'started', 'completed', 'overdue', 'failed' }
         @{ Text = 'Policy answers, without technical details (for HR)'; Types = 'accepted', 'declined' }) { $_.Text }
-    $entry = [ordered]@{ name = ''; kind = ''; types = @($what.Types); details = $what.Types -notcontains 'declined' }
+    $entry = [ordered]@{ name = ''; kind = ''; types = @($what.Types); details = $what.Types -contains 'failed' -or $what.Types -contains 'started' }
 }
 
 if ($do -eq 'teams') {
