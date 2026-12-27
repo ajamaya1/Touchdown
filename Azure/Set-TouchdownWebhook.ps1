@@ -6,6 +6,7 @@
 
   Add:     Set-TouchdownWebhook.ps1 -VaultName touchdown-ab12 -Name it-team -Kind teams
   Only some messages:  ... -Name service-desk -Kind slack -Types failed, overdue
+  started comes during Autopilot. completed comes when the person has finished or closed the window.
   For HR, no technical details:  ... -Name hr -Kind teams -Types accepted, declined -HideDetails
   A reason for declining can be private, so a channel only gets declined when you ask for it.
   Test:    ... -Name it-team -Test

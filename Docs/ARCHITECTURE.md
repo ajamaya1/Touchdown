@@ -345,7 +345,7 @@ A local administrator controls everything on their own computer, so boundary 1 d
 
 1. Compares it with the saved run and keeps only events with a new number.
 2. Puts the new events in the history queue.
-3. For `started`, `overdue`, `completed`, `failed` and `accepted`, puts one message per matching channel in the notify queue.
+3. Puts one message per matching channel in the notify queue. `started` goes out with the first `setup` event, during Autopilot (or at the desktop when there was none). `completed` goes out with `done`, when the person finishes or closes the window. `overdue`, `failed`, `accepted` and `declined` go out right away.
 4. Saves the run in the `Runs` table, **last**.
 
 Because the table is saved last, a crash halfway can repeat something but should not lose it.

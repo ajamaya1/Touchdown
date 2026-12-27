@@ -92,10 +92,10 @@ Describe 'Reports' {
         $row = [pscustomobject]@{ RowKey = 'x'; DeviceName = 'd'; Serial = 's'; User = ''; State = 'setup'; StartedUtc = '2026-12-26T15:00:00Z'; FinishedUtc = ''; LastSeenUtc = '2026-12-26T15:00:00Z'; OsBuild = ''; ChecksJson = '[]'; SetupLogJson = (ConvertTo-Json $lines -Compress) }
         $l = @(ConvertTo-TdLiveRun @($row) 'x')[0]; Assert-Equal $l.log.Count 350; Assert-Equal $l.logTotal 400; Assert-Equal $l.log[0].seq 2
     }
-    It 'shows a computer that is still in Windows setup, without telling the channel' {
-        $r3 = [guid]::NewGuid().ToString(); [void](Invoke-TdIngest $good.DeviceHeader (New-Report (Ev 1 setup) $r3) $good.Ca); Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 0
+    It 'shows a computer that is still in Windows setup, and tells the channel once, right then' {
+        $r3 = [guid]::NewGuid().ToString(); [void](Invoke-TdIngest $good.DeviceHeader (New-Report (Ev 1 setup) $r3) $good.Ca); Assert-Equal (@((Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object { $_.Message.Type }) -join ',') 'started'
         $row = & $mod { param($r) $script:Db.Values | Where-Object RowKey -eq $r } $r3; Assert-Equal $row.State 'setup'
-        [void](Invoke-TdIngest $good.DeviceHeader (New-Report (Ev 2 started) $r3) $good.Ca); [void](Get-Sent); $row = & $mod { param($r) $script:Db.Values | Where-Object RowKey -eq $r } $r3; Assert-Equal $row.State 'active'
+        [void](Invoke-TdIngest $good.DeviceHeader (New-Report (Ev 2 started) $r3) $good.Ca); Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 0 'not again at the desktop'; $row = & $mod { param($r) $script:Db.Values | Where-Object RowKey -eq $r } $r3; Assert-Equal $row.State 'active'
     }
     It 'keeps device setup and the desktop apart, and an old run still shows both' {
         $r6 = [guid]::NewGuid().ToString(); $get = { & $mod { param($r) $script:Db.Values | Where-Object RowKey -eq $r } $r6 }
@@ -106,11 +106,12 @@ Describe 'Reports' {
         Assert-Equal (@(ConvertTo-TdLiveRun @($row) $r6)[0].log.phase -join ',') 'setup,setup,setup,setup,desktop,desktop,desktop'
     }
     It 'logs the policy clicks after setup, and finished stays finished' {
-        $r4 = [guid]::NewGuid().ToString(); [void](Invoke-TdIngest $good.DeviceHeader (New-Report @((Ev 1 started), (Ev 2 completed)) $r4) $good.Ca); [void](Get-Sent)
+        $r4 = [guid]::NewGuid().ToString(); [void](Invoke-TdIngest $good.DeviceHeader (New-Report @((Ev 1 started), (Ev 2 completed)) $r4) $good.Ca); Assert-Equal (@((Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object { $_.Message.Type }) -join ',') 'started' 'the window is still open'
         Assert-Equal (Invoke-TdIngest $good.DeviceHeader (New-Report @((Ev 3 policy), (Ev 4 ticked), (Ev 5 unticked), (Ev 6 paused), (Ev 7 resumed), (Ev 8 accepted), (Ev 9 done)) $r4) $good.Ca).StatusCode 200
-        Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 1 'only the agreement is a message'
+        Assert-Equal (@((Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object { $_.Message.Type }) -join ',') 'accepted,completed' 'the agreement, and the finish once the window is closed'
         $row = & $mod { param($r) $script:Db.Values | Where-Object RowKey -eq $r } $r4; Assert-Equal $row.State 'completed'; Assert-True ([bool]$row.AcceptedUtc)
         Assert-Equal (@(ConvertTo-TdLiveRun @($row) $r4)[0].log.type -join ',') 'started,completed,policy,ticked,unticked,paused,resumed,accepted,done'
+        [void](Invoke-TdIngest $good.DeviceHeader (New-Report @((Ev 10 resumed), (Ev 11 done)) $r4) $good.Ca); Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 0 'and only once'
     }
     It 'keeps a very wordy log small enough to save' {
         $r5 = [guid]::NewGuid().ToString(); foreach ($n in 0..4) { [void](Invoke-TdIngest $good.DeviceHeader (New-Report @(1..20 | ForEach-Object { $e = Ev ($n * 20 + $_) info; $e.detail = '"' * 300; $e }) $r5) $good.Ca) }; [void](Get-Sent)
@@ -365,7 +366,7 @@ Describe 'The six messages' {
         $facts = { param($Type) $q = @((Get-Sent) | Where-Object { $_.Queue -eq 'touchdown-notify' -and $_.Message.Type -eq $Type })[0].Message; (Get-TdMessage -Run $q.Run -Type $Type -TimeUtc $q.TimeUtc -Info $q.Info).Facts }
         Reset-Fake; [void](Send-Report @((Ev 1 started), (Ev 2 check ok), (Ev 3 overdue), (& $b 4 ok)) ([guid]::NewGuid().ToString()) $two)
         $f = & $facts overdue; Assert-Equal $f['Checks'] '1 of 2 done'; Assert-Equal $f['Done'] 'Item A'; Assert-True ($f['Still open'] -like 'Item B (*')
-        Reset-Fake; [void](Send-Report @((Ev 1 started), (& $b 2 late), (Ev 3 check ok), (Ev 4 overdue), (Ev 5 check waiting), (& $b 6 ok), (Ev 7 completed)) ([guid]::NewGuid().ToString()) $two)
+        Reset-Fake; [void](Send-Report @((Ev 1 started), (& $b 2 late), (Ev 3 check ok), (Ev 4 overdue), (Ev 5 check waiting), (& $b 6 ok), (Ev 7 completed), (Ev 8 done)) ([guid]::NewGuid().ToString()) $two)
         $q = Get-Sent; $i = @($q | Where-Object { $_.Message.Type -eq 'overdue' })[0].Message.Info; Assert-Equal ($i.checks.status -join ',') 'ok,late'; $i = @($q | Where-Object { $_.Message.Type -eq 'completed' })[0].Message.Info; Assert-Equal ($i.checks.status -join ',') 'waiting,ok'
     }
     It 'gets the checks right when the older lines are no longer kept' {
@@ -385,7 +386,7 @@ Describe 'Size limits' {
         foreach ($n in 0..43) { [void](Send-Report @(1..25 | ForEach-Object { $e = Ev ($n * 25 + $_) info; $e.detail = ('"' + $wide) * 150; $e }) $id $more) }
         $row = Get-Row $id; Assert-Equal $row.LastSeq 1100; [void](Get-Sent)
         $p2 = $policy + @{}; $p2.reason = $wide * 500; $p2.wording = '"' * 500; $p2.name = $wide * 120
-        [void](Send-Report @((Ev 1101 started), (Ev 1102 overdue), (Ev 1103 failed), (Ev 1104 completed), (New-Answer 1105 accepted $p2)) $id $more)
+        [void](Send-Report @((Ev 1101 started), (Ev 1102 overdue), (Ev 1103 failed), (Ev 1104 completed), (New-Answer 1105 accepted $p2), (Ev 1106 done)) $id $more)
         $q = @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify'); Assert-Equal $q.Count 7
         foreach ($m in $q) { $size = & $encoded $m.Message; Assert-True ($size -lt 65536) "$($m.Message.Type) is $size"; Assert-True (-not $m.Message.Run.PSObject.Properties['LogJson']) }
         Assert-Equal @($q | Where-Object { $_.Message.Type -eq 'failed' })[0].Message.Info.lines.Count 10
@@ -410,9 +411,9 @@ Describe 'One computer cannot flood the channel' {
         [void](Send-Report (Ev 2 failed) $ids[11] 3>$null); Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 2 'bad news about a quiet run still arrives'
     }
     It 'stays quiet when a run begins with device setup and the person starts later' {
-        Reset-Fake; $ids = @(1..12 | ForEach-Object { [guid]::NewGuid().ToString() }); foreach ($id in $ids) { [void](Send-Report (Ev 1 setup) $id 3>$null) }; [void](Get-Sent)
-        foreach ($id in $ids) { [void](Send-Report (Ev 2 started) $id 3>$null) }; Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 10
-        [void](Send-Report (Ev 3 completed) $ids[11] 3>$null); Assert-Equal (@((Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object { $_.Message.Type } | Select-Object -Unique) -join ',') 'completed' 'the result still arrives'
+        Reset-Fake; $ids = @(1..12 | ForEach-Object { [guid]::NewGuid().ToString() }); foreach ($id in $ids) { [void](Send-Report (Ev 1 setup) $id 3>$null) }; Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 10
+        foreach ($id in $ids) { [void](Send-Report (Ev 2 started) $id 3>$null) }; Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 0
+        [void](Send-Report @((Ev 3 completed), (Ev 4 done)) $ids[11] 3>$null); Assert-Equal (@((Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object { $_.Message.Type } | Select-Object -Unique) -join ',') 'completed' 'the result still arrives'
     }
     It 'does not count events that could not be saved' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); & $mod { $script:KeepSave = ${function:script:Save-TdRun}; function script:Save-TdRun { throw 'Saving the live status failed with HTTP 500.' } }
@@ -430,10 +431,10 @@ Describe 'One computer cannot flood the channel' {
         [void](Send-Report @((Ev 1 started), (New-Answer 2 accepted $policy)) $id 2>$null); Assert-Equal @(Get-Blob '*.json').Count 1 'still one record'
     }
     It 'limits messages inside one run, records every answer, and starts over after a day' {
-        Reset-Fake; $id = [guid]::NewGuid().ToString(); foreach ($n in 0..1) { [void](Send-Report @(1..20 | ForEach-Object { Ev ($n * 20 + $_) started }) $id 3>$null) }
-        Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 30
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); foreach ($n in 0..1) { [void](Send-Report @(1..20 | ForEach-Object { Ev ($n * 20 + $_) failed }) $id 3>$null) }
+        Assert-Equal @((Get-Sent) | Where-Object { $_.Queue -eq 'touchdown-notify' -and $_.Message.Webhook -eq 'it' }).Count 30
         [void](Send-Report @(41..55 | ForEach-Object { New-Answer $_ accepted $policy }) $id 3>$null); Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 10; Assert-Equal @(Get-Blob '*.json').Count 15
-        & $mod { foreach ($u in $script:Usage.Values) { $u.SinceUtc = [DateTime]::UtcNow.AddHours(-25).ToString('yyyy-MM-ddTHH:mm:ssZ') } }; [void](Send-Report (Ev 56 started) $id); Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 1
+        & $mod { foreach ($u in $script:Usage.Values) { $u.SinceUtc = [DateTime]::UtcNow.AddHours(-25).ToString('yyyy-MM-ddTHH:mm:ssZ') } }; [void](Send-Report (Ev 56 failed) $id); Assert-Equal @((Get-Sent) | Where-Object { $_.Queue -eq 'touchdown-notify' -and $_.Message.Webhook -eq 'it' }).Count 1
     }
 }
 function Get-Queued { param($What) $s = Get-Sent; [pscustomobject]@{ History = @($s | Where-Object Queue -eq 'touchdown-history' | ForEach-Object { $_.Message.rows } | ForEach-Object { $_.Seq }) -join ','; Messages = @($s | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object { "$($_.Message.Type)>$($_.Message.Webhook)" }) -join ',' } }
@@ -526,12 +527,12 @@ Describe 'Two requests at once' {
     Reset-Fake; Use-Table
     It 'refuses to save over a newer row, and the retry repeats nothing and loses nothing' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](Send-Report (Ev 1 started) $id); [void](Get-Sent)
-        $first = @((Ev 2 check ok), (New-Answer 3 accepted $policy)); $ahead = $first + @((Ev 4 completed))
+        $first = @((Ev 2 check ok), (New-Answer 3 accepted $policy)); $ahead = $first + @((Ev 4 completed), (Ev 5 done))
         & $mod { param($m) $script:Meanwhile = $m } { [void](Send-Report $ahead $id) }
         $slow = Send-Report $first $id 3>$null; Assert-Equal $slow.StatusCode 503
-        $r = Get-TableRow $id; Assert-Equal $r.LastSeq 4; Assert-Equal $r.State 'completed' 'the late one must not undo this'
-        $q = Get-Queued; Assert-Equal $q.History '2,3,4' 'only the fast one queued'; Assert-Equal $q.Messages 'accepted>it,completed>it'; Assert-Equal @(Get-Blob '*.json').Count 1
-        Assert-Equal (Send-Report $first $id).StatusCode 200; $q = Get-Queued; Assert-Equal "$($q.History)$($q.Messages)" ''; Assert-Equal @(Get-Blob '*').Count 2; Assert-Equal (Get-TableRow $id).LastSeq 4
+        $r = Get-TableRow $id; Assert-Equal $r.LastSeq 5; Assert-Equal $r.State 'completed' 'the late one must not undo this'
+        $q = Get-Queued; Assert-Equal $q.History '2,3,4,5' 'only the fast one queued'; Assert-Equal $q.Messages 'accepted>it,completed>it'; Assert-Equal @(Get-Blob '*.json').Count 1
+        Assert-Equal (Send-Report $first $id).StatusCode 200; $q = Get-Queued; Assert-Equal "$($q.History)$($q.Messages)" ''; Assert-Equal @(Get-Blob '*').Count 2; Assert-Equal (Get-TableRow $id).LastSeq 5
     }
     It 'lets only one request make a new row, and the other keeps its events' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); & $mod { param($m) $script:Meanwhile = $m } { [void](Send-Report (Ev 1 started) $id) }
@@ -556,7 +557,7 @@ Describe 'Two requests at once' {
     It 'does not ask for the events again when they are queued but the mark cannot be saved' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); & $mod { $script:SavesLeft = 1 }; $r = Send-Report (Ev 1 started) $id 3>$null; & $mod { $script:SavesLeft = 1000 }
         Assert-Equal $r.StatusCode 200; Assert-Equal (Get-Queued).Messages 'started>it'
-        Set-TableRow $id @{ ClaimedUtc = '2026-12-19T15:00:00Z' }; [void](Send-Report (Ev 2 completed) $id); $q = Get-Queued; Assert-Equal $q.History '2'; Assert-Equal $q.Messages 'completed>it'
+        Set-TableRow $id @{ ClaimedUtc = '2026-12-19T15:00:00Z' }; [void](Send-Report @((Ev 2 completed), (Ev 3 done)) $id); $q = Get-Queued; Assert-Equal $q.History '2,3'; Assert-Equal $q.Messages 'completed>it'
     }
     It 'counts requests at the same moment one by one, so they cannot all pass the limit' {
         Reset-Fake; & $mod { $script:UGet = ${function:script:Get-TdUsage}; $script:USave = ${function:script:Save-TdUsage}; Set-Item function:script:Get-TdUsage $script:RealUsageGet; Set-Item function:script:Save-TdUsage $script:RealUsageSave; $script:Rows.Remove('usage'); $script:WasMax = $script:MaxRecordsPerDay; $script:MaxRecordsPerDay = 1 }
@@ -575,8 +576,12 @@ Describe 'Two requests at once' {
     }
     It 'takes over a row saved by the version before' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](Send-Report @((Ev 1 started), (Ev 2 check ok)) $id); [void](Get-Sent)
-        & $mod { param($k) $j = $script:Rows[$k].Json | ConvertFrom-Json -AsHashtable -DateKind String; foreach ($n in 'HistorySeq', 'MessageSeq', 'ClaimedUtc') { $j.Remove($n) }; $script:Rows[$k].Json = $j | ConvertTo-Json } $id
-        [void](Send-Report @((Ev 1 started), (Ev 2 check ok), (Ev 3 completed)) $id); $q = Get-Queued; Assert-Equal $q.History '3'; Assert-Equal $q.Messages 'completed>it'
+        & $mod { param($k) $j = $script:Rows[$k].Json | ConvertFrom-Json -AsHashtable -DateKind String; foreach ($n in 'HistorySeq', 'MessageSeq', 'ClaimedUtc', 'StartSeq', 'DoneSeq') { $j.Remove($n) }; $script:Rows[$k].Json = $j | ConvertTo-Json } $id
+        [void](Send-Report @((Ev 1 started), (Ev 2 check ok), (Ev 3 completed), (Ev 4 done)) $id); $q = Get-Queued; Assert-Equal $q.History '3,4'; Assert-Equal $q.Messages 'completed>it' 'no second start message'
+        # One that was still in device setup never sent its start message, so it goes out at the desktop.
+        $id = [guid]::NewGuid().ToString(); [void](Send-Report (Ev 1 setup) $id); [void](Get-Sent)
+        & $mod { param($k) $j = $script:Rows[$k].Json | ConvertFrom-Json -AsHashtable -DateKind String; foreach ($n in 'StartSeq', 'DoneSeq') { $j.Remove($n) }; $script:Rows[$k].Json = $j | ConvertTo-Json } $id
+        [void](Send-Report (Ev 2 started) $id); Assert-Equal (Get-Queued).Messages 'started>it'
     }
     It 'lists computers by when the relay last heard from them, and never the counting rows' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](Send-Report (Ev 1 started) $id @{ startedUtc = '2020-01-01T00:00:00Z' }); [void](Get-Sent)

@@ -1,6 +1,6 @@
 # Touchdown
 
-When someone gets a new laptop and reaches the desktop, a small window shows what is left to do. Items turn green as they finish. IT sees every setup live, gets a Teams or Slack message when one starts, finishes or fails, and keeps a permanent history in Azure.
+When someone gets a new laptop and reaches the desktop, a small window shows what is left to do. Items turn green as they finish. IT sees every setup live, gets a Teams or Slack message when one starts (during Autopilot), finishes (the person is done and closes the window) or fails, and keeps a permanent history in Azure.
 
 ## How the pieces fit
 
@@ -139,7 +139,7 @@ To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To
 | Stuck on one laptop | Run the remediation on that device. The checklist starts over. |
 | Nothing reaches the relay | Look for `send-delayed` in the audit log. `HTTP 403` means the certificate was refused. No code means the network or Zscaler. |
 | Relay refuses real laptops | In `touchdown-logs`, search `FunctionAppLogs` for "Refused". It says why. If it names an issuer you have not saved, run `Export-IntuneCa.ps1` on that laptop, add the result to `intune-ca.pem` and deploy again. |
-| A message never reached Teams | Messages are tried 8 times, then kept in the `touchdown-notify-poison` queue. One computer also sends at most 30 messages in 24 hours, and no start message after 10 new runs. |
+| A message never reached Teams | The finish message waits until the person finishes or closes the window. If the computer is shut down with the window still open, it may not be sent. Messages are tried 8 times, then kept in the `touchdown-notify-poison` queue. One computer also sends at most 30 messages in 24 hours, and no start message after 10 new runs. |
 | A run from one computer is missing | After 200 new runs in 24 hours the relay drops the rest, except policy answers. Search `FunctionAppLogs` for "DROPPED". |
 | A computer gets `HTTP 503` for hours | It passed 40 policy answers or 5,000 events in 24 hours. Search `FunctionAppLogs` for "HELD BACK". Nothing is lost: it keeps everything and sends it when the 24 hours are over. No normal setup comes near this. |
 | Times say UTC | The time zone in the relay's settings is not known. Run the deploy script again with `-TimeZone`. |

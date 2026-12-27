@@ -26,6 +26,14 @@ $script:ErrorHelp = @{
 }
 
 # ---------------------------------------------------------------- who gets what
+function Get-TdMessageType {
+    <# Which message an event sends, or nothing. "Started" goes out when Touchdown lands on the computer, during Autopilot, or at the desktop when it was
+       installed later than that. "Completed" goes out when everything is done and the person has finished or closed the window. Each goes out once. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Event)
+    if ($Event.Seq -eq $Run.StartSeq) { return 'started' }
+    if ($Event.Seq -eq $Run.DoneSeq) { return 'completed' }
+    if ($Event.Type -in $script:MessageTypes -and $Event.Type -notin 'started', 'completed') { $Event.Type }
+}
 function ConvertFrom-TdWebhookList {
     param([string]$Json)
     if (-not $Json) { return }

@@ -335,6 +335,7 @@ function Update-TdRun {
     # How far the queues got. A row from before these marks was only saved after everything was queued.
     $historySeq = [int]((Get-TdProp $Previous 'HistorySeq') ?? $lastSeq); $messageSeq = [int]((Get-TdProp $Previous 'MessageSeq') ?? $lastSeq)
     $newsSeq = Get-TdNewsSeq $Previous
+    $startSeq = [int](Get-TdProp $Previous 'StartSeq'); $doneSeq = [int](Get-TdProp $Previous 'DoneSeq')      # which events the start and finish messages belong to. See Get-TdMessageType
     $new = @($Report.Events | Where-Object { $_.Seq -gt $lastSeq })
     foreach ($e in $new) {
         $lastSeq = $e.Seq; if (-not (Test-TdHealthLine $e)) { $newsSeq = $e.Seq }
@@ -343,6 +344,8 @@ function Update-TdRun {
         if ($desk) { $log += $line } else { $setupLog += $line }
         if ($e.About) { foreach ($k in $e.About.Keys) { $about[$k] = $e.About[$k] } }
         if ($e.Type -in 'accepted', 'declined') { $decision = $e.Type; $record = Get-TdRecordId -DeviceId $DeviceId -RunId $Report.RunId -Seq $e.Seq -TimeUtc $e.TimeUtc }
+        if ($e.Type -in 'setup', 'started' -and -not $startSeq -and -not $signedIn) { $startSeq = $e.Seq }
+        if ($e.Type -eq 'done' -and $state -eq 'completed' -and -not $doneSeq) { $doneSeq = $e.Seq }
         if ($e.Type -eq 'setup' -and -not $setupUtc) { $setupUtc = $e.TimeUtc }
         if ($e.Type -eq 'started' -and -not $signedIn) { $signedIn = $e.TimeUtc }
         switch ($e.Type) {
@@ -368,7 +371,7 @@ function Update-TdRun {
         OsBuild = $Report.OsBuild; AppVersion = $Report.AppVersion
         State = $state; StartedUtc = $Report.StartedUtc; FinishedUtc = $finished; AcceptedUtc = $accepted; LastSeenUtc = $NowUtc
         SetupUtc = $setupUtc; SignedInUtc = $signedIn; DeclinedUtc = $declined; DeclineCount = $declines; Decision = $decision; RecordId = $record; AboutJson = (ConvertTo-Json $about -Compress)
-        LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
+        LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; StartSeq = $startSeq; DoneSeq = $doneSeq; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
     }
     foreach ($c in (ConvertTo-TdLogColumn 'LogJson' $log), (ConvertTo-TdLogColumn 'SetupLogJson' $setupLog)) { foreach ($k in $c.Keys) { $run[$k] = $c[$k] } }
     [pscustomobject]@{ New = $new; Run = [pscustomobject]$run }
@@ -631,7 +634,7 @@ function Get-TdPageHeader {
     <# Security rules for the live view page. It may talk to its own site and, only when instant updates are on, to that one SignalR address. #>
     $to = Get-TdPushEndpoint
     $connect = if ($to) { "'self' $to $($to -replace '^http', 'ws')" } else { "'self'" }
-    @{ 'Content-Security-Policy' = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src $connect; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"; 'X-Content-Type-Options' = 'nosniff'; 'Referrer-Policy' = 'no-referrer' }
+    @{ 'Content-Security-Policy' = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src $connect; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"; 'X-Content-Type-Options' = 'nosniff'; 'Referrer-Policy' = 'same-origin' }      # not no-referrer: the page's request for a ticket would then carry no origin, and Azure's sign-in answers 403
 }
 
 # ---------------------------------------------------------------- the entry points
@@ -654,7 +657,7 @@ function Invoke-TdIngest {
     $answers = @($u.New | Where-Object Type -in 'accepted', 'declined')
     # Usually the same as the new events. More when an earlier try saved the status but could not queue everything.
     $due  = @($report.Events | Where-Object { $_.Seq -gt $u.Run.HistorySeq })
-    $loud = @($report.Events | Where-Object { $_.Seq -gt $u.Run.MessageSeq -and $_.Type -in $script:MessageTypes })
+    $loud = @($report.Events | Where-Object { $_.Seq -gt $u.Run.MessageSeq -and (Get-TdMessageType $u.Run $_) })
 
     # Every answer becomes a record that nobody can delete, so they are counted first. They are counted by record number, so the same answer sent again is not counted twice.
     if ($answers.Count) {
@@ -716,13 +719,14 @@ function Invoke-TdIngest {
         $rows = @(if ($full) { $due | Where-Object Type -in 'accepted', 'declined' } else { $due })
         if ($rows.Count) { Add-TdHistoryMessage -Row @(ConvertTo-TdHistoryRow -Run $u.Run -Events $rows -NowUtc $now) }
         if ($due.Count) { $u.Run.HistorySeq = $due[-1].Seq }
-        $small = $u.Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, NewsSeq, HistorySeq, MessageSeq, Quiet, ClaimedUtc      # the log does not fit in a queue message
+        $small = $u.Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Quiet, ClaimedUtc      # the log does not fit in a queue message
         # Who gets what, then the count, then the messages.
         $plan = @(foreach ($e in $loud) {
-            $to = @(if ($unread) { '' } else { $hooks | Where-Object { Test-TdHookWants $_ $e.Type } | ForEach-Object { $_.name } }); if (-not $to.Count) { continue }
+            $type = Get-TdMessageType $u.Run $e
+            $to = @(if ($unread) { '' } else { $hooks | Where-Object { Test-TdHookWants $_ $type } | ForEach-Object { $_.name } }); if (-not $to.Count) { continue }
             $answered = $e.Type -in 'accepted', 'declined'
-            if (($quiet -and -not $answered) -or ($u.Run.Quiet -and $e.Type -eq 'started')) { continue }
-            [pscustomobject]@{ Event = $e; To = $to; Count = $(if ($answered) { 'DecisionCount' } else { 'MessageCount' }); Send = $false; Sent = $false }
+            if (($quiet -and -not $answered) -or ($u.Run.Quiet -and $type -eq 'started')) { continue }
+            [pscustomobject]@{ Event = $e; Type = $type; To = $to; Count = $(if ($answered) { 'DecisionCount' } else { 'MessageCount' }); Send = $false; Sent = $false }
         })
         if ($plan.Count) {
             [void](Update-TdUsage -DeviceId $who.DeviceId -NowUtc $now -Change {
@@ -731,10 +735,10 @@ function Invoke-TdIngest {
         }
         foreach ($p in $plan) {
             $e = $p.Event; $to = $p.To; $answered = $p.Count -eq 'DecisionCount'
-            if (-not $p.Send) { Write-Warning "Too many messages from $($who.DeviceId) in 24 hours. Not sent: $($e.Type)."; continue }
+            if (-not $p.Send) { Write-Warning "Too many messages from $($who.DeviceId) in 24 hours. Not sent: $($p.Type)."; continue }
             $id = if ($answered) { Get-TdRecordId -DeviceId $who.DeviceId -RunId $report.RunId -Seq $e.Seq -TimeUtc $e.TimeUtc } else { '' }
-            $info = New-TdMessageInfo -Run $u.Run -Type $e.Type -Seq $e.Seq -Policy $e.Policy -RecordId $id
-            foreach ($name in $to) { Add-TdQueueMessage -Queue touchdown-notify -Message @{ Webhook = $name; Type = $e.Type; Detail = $e.Detail; TimeUtc = $e.TimeUtc; Run = $small; Info = $info } }
+            $info = New-TdMessageInfo -Run $u.Run -Type $p.Type -Seq $e.Seq -Policy $e.Policy -RecordId $id
+            foreach ($name in $to) { Add-TdQueueMessage -Queue touchdown-notify -Message @{ Webhook = $name; Type = $p.Type; Detail = $e.Detail; TimeUtc = $e.TimeUtc; Run = $small; Info = $info } }
             $u.Run.MessageSeq = $e.Seq; $p.Sent = $true
         }
         if ($report.Events.Count) { $u.Run.MessageSeq = [Math]::Max($u.Run.MessageSeq, $report.Events[-1].Seq) }

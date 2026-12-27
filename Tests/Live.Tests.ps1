@@ -63,6 +63,7 @@ Describe 'Instant updates are off' {
         foreach ($bad in 'nonsense', 'http://x.service.signalr.net', 'https://evil.example', 'https://x.service.signalr.net.evil.example', 'http://localhost.evil.example') { $env:TOUCHDOWN_SIGNALR = $bad; Assert-True ($null -eq (Get-TdPushEndpoint)) $bad }
         $env:TOUCHDOWN_SIGNALR = 'https://x.service.signalr.net/'; Assert-Equal (Get-TdPushEndpoint) 'https://x.service.signalr.net'
         Assert-True ((Get-TdPageHeader)['Content-Security-Policy'].Contains("connect-src 'self' https://x.service.signalr.net wss://x.service.signalr.net;"))
+        Assert-True ((Get-TdPageHeader)['Referrer-Policy'] -eq 'same-origin')      # with no-referrer Azure's sign-in refuses the ticket request
     }
 }
 Describe 'Who may listen' {
