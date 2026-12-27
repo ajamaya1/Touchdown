@@ -15,6 +15,8 @@
     "planSku": { "type": "string", "defaultValue": "B1" },
     "liveUpdates": { "type": "bool", "defaultValue": false, "metadata": { "description": "Adds Azure SignalR, so the live view changes instantly" } },
     "liveUpdatesSku": { "type": "string", "defaultValue": "Free_F1", "allowedValues": [ "Free_F1", "Standard_S1" ] },
+    "botId": { "type": "string", "defaultValue": "", "metadata": { "description": "The Touchdown Teams bot, when Add-TouchdownAlerts.ps1 has made one" } },
+    "botIdentity": { "type": "string", "defaultValue": "" },
     "liveUpdatesUnits": { "type": "int", "defaultValue": 1, "metadata": { "description": "Units of SignalR. Free is always 1" } }
   },
   "variables": {
@@ -59,6 +61,8 @@
       { "app": "[variables('live')]", "key": "signalr-ticket", "name": "Touchdown listen tickets", "description": "Can make a ticket that lets a browser listen, and get the short-lived key SignalR signs it with.", "actions": [ "Microsoft.SignalRService/SignalR/auth/clientToken/action", "Microsoft.SignalRService/SignalR/clientConnection/generateToken/action", "Microsoft.SignalRService/SignalR/auth/accessKey/action" ] }
     ],
     "signalrSettings": "[if(parameters('liveUpdates'), createArray(createObject('name', 'TOUCHDOWN_SIGNALR', 'value', concat('https://', variables('signalr'), '.service.signalr.net'))), createArray())]",
+    "botSettings": "[if(empty(parameters('botId')), createArray(), createArray(createObject('name', 'TOUCHDOWN_BOT_ID', 'value', parameters('botId')), createObject('name', 'TOUCHDOWN_BOT_TENANT', 'value', subscription().tenantId)))]",
+    "relayIdentity": "[if(empty(parameters('botIdentity')), createObject('type', 'SystemAssigned'), createObject('type', 'SystemAssigned, UserAssigned', 'userAssignedIdentities', createObject(parameters('botIdentity'), json('{}'))))]",
     "commonSettings": [
       { "name": "AzureWebJobsStorage__accountName", "value": "[variables('storage')]" },
       { "name": "FUNCTIONS_EXTENSION_VERSION", "value": "~4" },
@@ -132,7 +136,7 @@
     },
     {
       "type": "Microsoft.Web/sites", "apiVersion": "2023-12-01", "name": "[variables('relay')]", "location": "[parameters('location')]", "kind": "functionapp,linux",
-      "identity": { "type": "SystemAssigned" },
+      "identity": "[variables('relayIdentity')]",
       "dependsOn": [
         "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]",
         "[resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr'))]"
@@ -142,7 +146,7 @@
         "httpsOnly": true, "clientCertEnabled": true, "clientCertMode": "Required",
         "siteConfig": {
           "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "http20Enabled": false, "minTlsVersion": "1.2", "ftpsState": "Disabled",
-          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId)), variables('signalrSettings'))]"
+          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId)), variables('signalrSettings'), variables('botSettings'))]"
         }
       }
     },

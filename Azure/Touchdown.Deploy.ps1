@@ -30,6 +30,7 @@ function Get-TdDeploySetting {
     @{
         timeZone = [string]$app.TOUCHDOWN_TIMEZONE; runDays = $app.TOUCHDOWN_RUN_DAYS -as [int]; recordRetentionDays = [int]$rule.immutabilityPeriodSinceCreationInDays
         retentionDays = [int]$table.retentionInDays; totalRetentionDays = [int]$table.totalRetentionInDays
+        botId = [string]$app.TOUCHDOWN_BOT_ID; botIdentity = $(if ($app.TOUCHDOWN_BOT_ID) { "$Group/providers/Microsoft.ManagedIdentity/userAssignedIdentities/touchdown-bot-$Suffix" } else { '' })
         liveUpdates = [bool]$app.TOUCHDOWN_SIGNALR; liveUpdatesSku = [string]$(if ($push.Code -eq 200) { $push.Data.sku.name }); liveUpdatesUnits = [int]$(if ($push.Code -eq 200) { $push.Data.sku.capacity })
     }
 }
@@ -58,6 +59,7 @@ function Select-TdDeploySetting {
         if ($out.liveUpdatesSku -notin 'Free_F1', 'Standard_S1') { throw "SignalR has the size $($out.liveUpdatesSku) now, which this script does not know. Nothing was changed. Add -LiveUpdatesSku Standard_S1 or Free_F1 to change it." }
         if ($out.liveUpdatesSku -eq 'Standard_S1' -and $Now.liveUpdatesSku -eq 'Standard_S1' -and $Now.liveUpdatesUnits -gt 1) { $out.liveUpdatesUnits = $Now.liveUpdatesUnits }
     }
+    if ($Now.botId) { $out.botId = $Now.botId; $out.botIdentity = $Now.botIdentity }          # the Teams bot stays
     foreach ($k in 'retentionDays', 'totalRetentionDays') { if ($Now[$k] -gt 0) { $out[$k] = $Now[$k] } }      # the log. Left out the first time, and the template has the default
     $out
 }

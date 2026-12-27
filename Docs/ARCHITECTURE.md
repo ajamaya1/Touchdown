@@ -433,7 +433,8 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Person on the computer | See the window, add notes to `Drop` | List `Drop`, open `Private` or the logs, use the certificate |
 | Administrator on the computer | Everything on that computer, including faking reports from it | Report as another device |
 | The sender (SYSTEM) | Everything on that computer | Read anything from Azure. It only sends. |
-| Relay identity | Blobs, queues and tables in the storage account; read secrets; send to Log Analytics; read Intune devices | Change anything in Intune |
+| Relay identity | Blobs, queues and tables in the storage account; read secrets; send to Log Analytics; read Intune devices; send email from the one alert mailbox, if you set that up | Change anything in Intune, send from any other mailbox |
+| Touchdown bot, if you set it up | Post in the teams it was added to. It has no password. Only the relay can use it. | Read messages, or be chatted with |
 | Live page identity | Read tables; blobs in the storage account, which the app needs to run | Queues, Key Vault, Intune, changing tables |
 | People assigned to the live page | See all runs from the last 7 days and download logs | Change anything. The page has no actions. |
 | The person who ran the setup | Read and change secrets in Key Vault, open the live page | |
@@ -492,7 +493,7 @@ Start with `C:\ProgramData\Touchdown\Logs\Touchdown.log`. CMTrace shows problems
 | `send-delayed` with another message | Network and proxy | Turn off SSL inspection for the relay address. If `hasCertificate` is `false`, Intune enrollment is not finished. |
 | `send-delayed` with `HTTP 503` | `FunctionAppLogs`, search "Report failed" | The relay could not reach Intune, storage or Key Vault. It can also be the long-log problem in [Known weak points](#known-weak-points). |
 | The page says "Gone quiet" | Is the computer on and online? | It is off, asleep, offline or was reset |
-| No Teams or Slack messages | `Set-TouchdownWebhook.ps1 -VaultName <name> -List`, then `-Name <channel> -Test` | If the test works, check which events the channel gets, then look in `touchdown-notify-poison` |
+| No alerts | `Add-TouchdownAlerts.ps1`, and pick the test | If the test works, check which events the channel gets, then look in `touchdown-notify-poison` |
 | Events missing from the history | `touchdown-history-poison` | Log Analytics refused them or was unavailable. New events can also take a few minutes to show. |
 | Someone cannot open the live page | Enterprise application `Touchdown live view`, Users and groups | Add them there |
 | One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Save the logs first if you need unsent reports. |
@@ -533,7 +534,9 @@ Touchdown works without these. Each is added to Intune on its own.
 | `Build-TouchdownPackage.ps1` | Checks the checklist, raises the version, signs if asked, and makes the platform script and the app package. `-Upload` puts the app in Intune but does not assign it. |
 | `Azure\Deploy-TouchdownRelay.ps1` | Builds or updates everything in Azure. `-CheckOnly` only asks Azure whether the plan is valid. |
 | `Azure\Export-IntuneCa.ps1` | Saves the public Intune certificates the relay trusts |
-| `Azure\Set-TouchdownWebhook.ps1` | Adds, lists, tests or removes a channel |
+| `Azure\Add-TouchdownAlerts.ps1` | Sets up alerts in Teams or by email. It asks questions and sends a test. |
+| `Azure\Set-TouchdownMailbox.ps1` | Lets the relay send from one mailbox only. The script above runs it. |
+| `Azure\Set-TouchdownWebhook.ps1` | Adds, lists, tests or removes a Slack or Teams address |
 | `Dev\Show-Window.ps1` | Shows the window with pretend progress |
 | `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder |
 | `Tests\Run-Tests.ps1` | Checks every script for typing mistakes, then runs the client tests in Windows PowerShell 5.1 and the relay and lab tests in PowerShell 7 |

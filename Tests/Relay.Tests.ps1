@@ -24,6 +24,7 @@ $mod = Get-Module Touchdown.Relay
         $say = { param($code, $bytes = @()) [pscustomobject]@{ StatusCode = $code; RawContentStream = [IO.MemoryStream]::new([byte[]]$bytes); Headers = @{} } }
         if ($Uri -notlike 'https://recs.blob.core.windows.net/*') { return & $say 200 }
         if ($Method -eq 'Put') {
+            if ($Body -isnot [byte[]]) { throw 'A file must be sent as bytes. Anything else is saved as a row of numbers.' }
             if ($Headers['If-None-Match'] -ne '*') { throw 'A file must never be written without If-None-Match.' }
             if ($script:Blobs.ContainsKey($Uri)) { return & $say 403 }              # what an add-only role can get back for a file that exists
             if ($script:PutAnswer) { return & $say $script:PutAnswer }
@@ -355,6 +356,45 @@ Describe 'The six messages' {
         $web = @(& $mod { $script:Web.ToArray() } | Where-Object Uri -like 'https://hook.example/*'); Assert-Equal $web.Count 2
         $s = [Text.Encoding]::UTF8.GetString($web[0].Body); $tm = [Text.Encoding]::UTF8.GetString($web[1].Body); Assert-True ($s -notmatch 'SN1' -and $s -match '/record/TD-202612-'); Assert-True ($tm -match 'SN1' -and $tm -match 'Action.OpenUrl'); Assert-True ($tm -notmatch '[^\\]\[link'); Assert-True ($s -notmatch 'mrkdwn[^}]*<!channel')
         & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook }
+    }
+    It 'sends email from the one mailbox, with the relay''s own identity, and makes device text safe' {
+        Reset-Fake; & $mod { $script:Web.Clear(); $script:Tokens['https://graph.microsoft.com'] = @{ Token = 'T1'; Expires = [DateTimeOffset]::UtcNow.AddHours(1) }; $script:OldHook = ${function:script:Get-TdWebhook}; function script:Get-TdWebhook { ConvertFrom-TdWebhookList '[{"name":"mail","kind":"email","from":"touchdown@x.com","to":["it@x.com","desk@x.com"],"types":["accepted"]}]' } }
+        $item = @{ Webhook = 'mail'; Type = 'accepted'; Detail = '<img src=x>'; TimeUtc = '2026-12-19T16:00:00Z'; Run = @{ PartitionKey = 'd'; RowKey = 'r'; DeviceName = 'PC<b>'; Serial = 'S'; User = 'u'; OsBuild = '1'; AppVersion = '1'; State = 'completed'; StartedUtc = '2026-12-19T15:00:00Z'; ChecksJson = '[]'; LogJson = '[]' } }
+        try {
+        Assert-Equal (Send-TdNotification $item) $true; $w = @(& $mod { $script:Web.ToArray() })[-1]
+        Assert-Equal $w.Uri 'https://graph.microsoft.com/v1.0/users/touchdown%40x.com/sendMail'; Assert-Equal $w.Headers.Authorization 'Bearer T1'; Assert-Equal $w.Method 'Post'
+        $b = [Text.Encoding]::UTF8.GetString($w.Body) | ConvertFrom-Json; Assert-Equal (@($b.message.toRecipients | ForEach-Object { $_.emailAddress.address }) -join ',') 'it@x.com,desk@x.com'
+        Assert-True ($b.message.subject -match 'Policy accepted: PC<b>') $b.message.subject; Assert-True ($b.message.body.content -notmatch '<b>|<img' -and $b.message.body.content -match 'PC&lt;b&gt;')
+        } finally { & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook; $script:Tokens.Remove('https://graph.microsoft.com') } }
+    }
+    It 'posts as the Touchdown bot, with its own identity, and mentions people safely' {
+        Reset-Fake; $env:TOUCHDOWN_BOT_ID = 'BOT'; $env:TOUCHDOWN_BOT_TENANT = 'TEN'
+        try {
+            & $mod { $script:Web.Clear(); $script:Tokens['https://api.botframework.comBOT'] = @{ Token = 'B1'; Expires = [DateTimeOffset]::UtcNow.AddHours(1) }; $script:OldHook = ${function:script:Get-TdWebhook}; function script:Get-TdWebhook { ConvertFrom-TdWebhookList '[{"name":"b","kind":"bot","channel":"19:abc_1@thread.tacv2","mention":[{"id":"u1","name":"Al <b>"}],"types":["started"]}]' } }
+            Assert-Equal (Send-TdNotification @{ Webhook = 'b'; Type = 'test' }) $true; $w = @(& $mod { $script:Web.ToArray() })[-1]
+            Assert-Equal $w.Uri 'https://smba.trafficmanager.net/teams/v3/conversations'; Assert-Equal $w.Headers.Authorization 'Bearer B1'
+            $b = [Text.Encoding]::UTF8.GetString($w.Body) | ConvertFrom-Json; $card = $b.activity.attachments[0].content
+            Assert-Equal "$($b.isGroup)|$($b.bot.id)|$($b.tenantId)|$($b.channelData.channel.id)" 'True|28:BOT|TEN|19:abc_1@thread.tacv2'; Assert-True ($b.activity.summary -match 'alerts are working')
+            Assert-Equal $card.msteams.entities[0].mentioned.id 'u1'; Assert-Equal $card.msteams.entities[0].text $card.body[-1].text; Assert-Equal $card.body[-1].text '<at>Al b</at>'
+        } finally { & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook; $script:Tokens.Remove('https://api.botframework.comBOT') }; $env:TOUCHDOWN_BOT_ID = $env:TOUCHDOWN_BOT_TENANT = $null }
+    }
+    It 'only takes a bot entry with a real Teams channel' {
+        foreach ($c in '19:abc@thread.tacv2/../x', 'https://x', '', '29:abc') { Assert-Equal @(& $mod { param($j) ConvertFrom-TdWebhookList $j } "[{`"name`":`"b`",`"kind`":`"bot`",`"channel`":`"$c`"}]").Count 0 $c }
+    }
+    It 'makes a Teams app that can only post, and keeps the other places alerts go' {
+        . "$root\Azure\Touchdown.Alerts.ps1"; $id = [guid]::NewGuid(); $zip = Join-Path ([IO.Path]::GetTempPath()) "td-$id.zip"
+        try {
+            New-TdTeamsPackage -BotId $id -Site 'https://live.example' -Path $zip; $z = [IO.Compression.ZipFile]::OpenRead($zip)
+            try { Assert-Equal ((@($z.Entries.FullName) | Sort-Object) -join ',') 'color.png,manifest.json,outline.png'; $r = [IO.StreamReader]::new($z.GetEntry('manifest.json').Open()); $m = $r.ReadToEnd() | ConvertFrom-Json; $r.Dispose() } finally { $z.Dispose() }
+        } finally { Remove-Item $zip -ErrorAction SilentlyContinue }
+        Assert-Equal "$($m.bots[0].botId)|$($m.bots[0].scopes -join ',')|$($m.bots[0].isNotificationOnly)" "$id|team|True"; Assert-True ($m.name.short.Length -le 30 -and $m.description.short.Length -le 80); Assert-True (-not $m.authorization) 'it asks for no extra rights'
+        Assert-Equal (New-TdAlertName bot 'IT & Ops - Touchdown!') 'bot-it-ops-touchdown'
+        $all = Join-TdAlert @([pscustomobject]@{ name = 'a'; url = 'keep' }, [pscustomobject]@{ name = 'b'; kind = 'old' }) ([ordered]@{ name = 'b'; kind = 'bot' }); Assert-Equal (@($all | ForEach-Object { "$($_.name)$($_.kind)$($_.url)" }) -join ',') 'akeep,bbot'; Assert-Equal @(Join-TdAlert @() ([ordered]@{ name = 'b' })).Count 1
+    }
+    It 'only takes an email entry with real addresses' {
+        $n = { param($j) @(& $mod { param($j) ConvertFrom-TdWebhookList $j } $j).Count }
+        Assert-Equal (& $n '[{"name":"m","kind":"email","from":"a@x.com","to":["b@x.com"]}]') 1; Assert-Equal (& $n '[{"name":"m","kind":"email","from":"a@x.com","to":"b@x.com"}]') 1
+        foreach ($bad in '"from":"a@x.com"', '"from":"a@x.com","to":[]', '"from":"a@x.com","to":["b@x.com","nope"]', '"from":"../me","to":["b@x.com"]', '"to":["b@x.com"]') { Assert-Equal (& $n "[{`"name`":`"m`",`"kind`":`"email`",$bad}]") 0 $bad }
     }
     It 'still sends a message that was queued by the version before' {
         $old = @{ Webhook = 'it'; Type = 'completed'; Detail = ''; TimeUtc = '2026-12-19T16:00:00Z'; Run = @{ PartitionKey = 'd'; RowKey = 'r'; DeviceName = 'PC'; Serial = 'S'; User = 'u'; OsBuild = '1'; AppVersion = '1'; State = 'completed'; StartedUtc = '2026-12-19T15:00:00Z'; ChecksJson = '[]'; LogJson = '[]' } }

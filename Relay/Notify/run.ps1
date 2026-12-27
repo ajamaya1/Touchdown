@@ -1,7 +1,7 @@
-# Posts one message to one Teams or Slack channel. An error makes the queue try again.
+# Sends one message to one Teams or Slack channel, or by email. An error makes the queue try again.
 param($Item, $TriggerMetadata)
 Import-Module Touchdown.Relay
-if (Send-TdNotification -Item $Item) {
+if ((Send-TdNotification -Item $Item) -and $Item.Type -ne 'test') {
     # Record that it was sent. If only this part fails, do not post the message twice.
     try {
         Add-TdQueueMessage -Queue touchdown-history -Message @{ rows = @(@{

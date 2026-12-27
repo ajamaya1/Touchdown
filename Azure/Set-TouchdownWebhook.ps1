@@ -1,7 +1,8 @@
 #Requires -Version 7.5
 #Requires -Modules Az.Accounts
 <#
-  Adds, changes, tests or removes a Teams or Slack channel. No redeploy needed.
+  Adds, changes, tests or removes a Teams or Slack channel, or an email. No redeploy needed.
+  For Teams with Touchdown's own bot, or for email, Add-TouchdownAlerts.ps1 is easier: it only asks questions.
   The address is typed in hidden and stored in Key Vault. The relay picks it up within 5 minutes.
 
   Add:     Set-TouchdownWebhook.ps1 -VaultName touchdown-ab12 -Name it-team -Kind teams
@@ -9,7 +10,9 @@
   started comes during Autopilot. completed comes when the person has finished or closed the window.
   For HR, no technical details:  ... -Name hr -Kind teams -Types accepted, declined -HideDetails
   A reason for declining can be private, so a channel only gets declined when you ask for it.
-  Test:    ... -Name it-team -Test
+  Email:   ... -Name it-mail -Kind email -From touchdown@contoso.com -To servicedesk@contoso.com
+           Run Set-TouchdownMailbox.ps1 first. It lets the relay send from that one mailbox.
+  Test:    ... -Name it-team -Test          (not for the bot or email: use Add-TouchdownAlerts.ps1)
   List:    ... -List
   Remove:  ... -Name it-team -Remove
 #>
@@ -18,7 +21,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9-]{3,24}$')][string]$VaultName,
     [Parameter(Mandatory, ParameterSetName = 'Set')][Parameter(Mandatory, ParameterSetName = 'Remove')][Parameter(Mandatory, ParameterSetName = 'Test')]
     [ValidatePattern('^[a-z0-9-]{2,40}$')][string]$Name,
-    [Parameter(Mandatory, ParameterSetName = 'Set')][ValidateSet('teams', 'slack')][string]$Kind,
+    [Parameter(Mandatory, ParameterSetName = 'Set')][ValidateSet('teams', 'slack', 'email')][string]$Kind,
+    [Parameter(ParameterSetName = 'Set')][string]$From, [Parameter(ParameterSetName = 'Set')][string[]]$To,          # only for email
     [Parameter(ParameterSetName = 'Set')][Alias('Events')][ValidateSet('started', 'completed', 'overdue', 'failed', 'accepted', 'declined')][string[]]$Types = @('started', 'completed', 'overdue', 'failed', 'accepted'),
     [Parameter(ParameterSetName = 'Set')][switch]$HideDetails,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove,
@@ -26,6 +30,10 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'List')][switch]$List
 )
 $ErrorActionPreference = 'Stop'
+if ($PSCmdlet.ParameterSetName -eq 'Set') {
+    if (($Kind -eq 'email') -ne [bool]($From -and $To)) { throw 'Email needs -From and -To. Teams and Slack do not use them.' }
+    foreach ($x in @($From) + @($To) | Where-Object { $_ }) { if ($x -notmatch '\A[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+\z') { throw "That is not an email address: $x" } }
+}
 if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
 $tok = (Get-AzAccessToken -ResourceUrl 'https://vault.azure.net').Token
 if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
@@ -45,6 +53,7 @@ switch ($PSCmdlet.ParameterSetName) {
     'Remove' { $all = @($all | Where-Object name -ne $Name); Save; "Removed $Name." }
     'Test' {
         $h = $all | Where-Object name -eq $Name; if (-not $h) { throw "There is no channel called $Name." }
+        if ($h.kind -in 'email', 'bot') { throw 'Only the relay can send this one. Run Add-TouchdownAlerts.ps1 and pick the test.' }
         Import-Module "$PSScriptRoot\..\Relay\Modules\Touchdown.Relay" -Force
         $m = [pscustomobject]@{ Title = 'Touchdown test message'; Tone = 'accent'; Facts = [ordered]@{ Channel = $Name; Gets = (Get-HookType $h) -join ', ' } }
         $b = if ($h.kind -eq 'slack') { ConvertTo-TdSlackBody $m } else { ConvertTo-TdTeamsBody $m }
@@ -52,6 +61,10 @@ switch ($PSCmdlet.ParameterSetName) {
         "Sent. Check the channel."
     }
     'Set' {
+        if ($Kind -eq 'email') {
+            $all = @($all | Where-Object name -ne $Name) + [pscustomobject]@{ name = $Name; kind = 'email'; from = $From; to = @($To); types = @($Types); details = -not $HideDetails }
+            Save; "Saved $Name. From $From to $($To -join ', '). It gets: $($Types -join ', ')$(if ($HideDetails) { ', without technical details' })."; break
+        }
         $secret = Read-Host "Paste the $Kind webhook address (it stays hidden)" -AsSecureString
         $url = ConvertFrom-SecureString $secret -AsPlainText
         $u = $null

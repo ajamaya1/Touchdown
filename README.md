@@ -49,11 +49,14 @@ Do these in order.
    Runs not heard from for 30 days are taken off the live page's table, in small batches. Use `-RunDays` for another number. Policy records and the history in Log Analytics are not touched.
 
    If it warns that Azure does not list a function, restart that app in the Azure portal.
-3. **Add a channel.** In Teams, make a Workflows webhook for a channel. This asks for the address and hides it as you paste.
+3. **Set up alerts.** Run this and answer the questions. It ends with a test message.
    ```powershell
-   .\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind teams
+   .\Azure\Add-TouchdownAlerts.ps1
    ```
-   Send a test with `-Name it-team -Test`. For failures only, add `-Events failed`. This script needs PowerShell 7.5.
+   - **Teams:** messages come from Touchdown's own bot. You need to be a Teams Administrator, and in the team. Without that role, it makes a file for your Teams admin to upload.
+   - **Email:** messages come from one mailbox you pick, and Touchdown cannot send from any other. You need to be an Exchange Administrator.
+
+   For Slack, or a Teams Workflows address you already have, use `.\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind slack`. It asks for the address and hides it as you paste.
 4. **Edit the checklist and build.** Make sure the items match what you really install.
    ```powershell
    .\Build-TouchdownPackage.ps1 -Edit -RelayUrl https://touchdown-relay-xxxx.azurewebsites.net -Upload -TenantId <test tenant>

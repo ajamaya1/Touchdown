@@ -46,7 +46,7 @@ function Get-TdBlobList {
 function Add-TdBlobOnce {
     <# Saves a new file. $true when it was saved, $false when one was already there. Never overwrites. #>
     param([Parameter(Mandatory)][string]$Container, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Content, [Parameter(Mandatory)][string]$ContentType, [int]$TimeoutSec = 15)
-    $bytes = if ($Content -is [byte[]]) { $Content } else { [Text.Encoding]::UTF8.GetBytes([string]$Content) }
+    [byte[]]$bytes = if ($Content -is [byte[]]) { $Content } else { [Text.Encoding]::UTF8.GetBytes([string]$Content) }          # without [byte[]] the "if" makes a plain list of it, and the file is saved as a row of numbers
     $h = Get-TdStorageHeader
     $h['x-ms-blob-type'] = 'BlockBlob'; $h['If-None-Match'] = '*'
     $r = Invoke-WebRequest -Method Put -Uri (Get-TdBlobUri $Container $Name) -Headers $h -Body $bytes -ContentType $ContentType -SkipHttpErrorCheck -TimeoutSec $TimeoutSec
