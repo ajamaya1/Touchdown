@@ -176,6 +176,17 @@ console.log('good');
 '@
         Assert-Equal ("$code`n$checks" | & $node -) 'good'
     }
+    It 'puts every computer in one labeled group on the same page' -Skip:(-not $node) {
+        $html = Get-Content "$root\LiveView\Page\index.html" -Raw
+        $code = [regex]::Match($html, '(?s)const kind = r.*?const GROUPS = [^\r\n]*').Value; Assert-True ([bool]$code)
+        $ask = @"
+const QUIET_MIN = 10, now = () => Date.now();
+$code
+const r = (state, min, status) => groupOf({ state, lastSeenUtc: new Date(Date.now() - min * 60000).toISOString(), checks: [{ status: status || 'ok' }] });
+console.log([r('active', 1), r('setup', 1), r('paused', 60), r('active', 30), r('setup', 30), r('active', 1, 'late'), r('overdue', 1), r('failed', 1), r('completed', 900), GROUPS.map(g => g[0]).join('+')].join(' '));
+"@
+        Assert-Equal ($ask | & $node -) 'now now now help help help help help done help+now+done'
+    }
     It 'loads nothing from another site' { Assert-True ((Get-Content "$root\LiveView\Page\index.html" -Raw) -notmatch '(?i)<script[^>]+src|<link|https?://') }
 }
 Describe 'The Azure plan' {

@@ -15,14 +15,19 @@ h1{font-size:28px;font-weight:600;margin:0}
 #fresh{color:var(--soft);font-size:14px}
 #fresh.bad{color:var(--bad);font-weight:600}
 .bar{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0 16px;align-items:center}
-.tabs{display:flex;flex-wrap:wrap;gap:4px}
-.tabs button{font:inherit;color:var(--soft);background:none;border:0;border-bottom:3px solid transparent;padding:8px 12px;cursor:pointer}
-.tabs button[aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--accent)}
-input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 12px;margin-left:auto;width:260px;max-width:100%}
+input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 12px;width:320px;max-width:100%}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#list{background:var(--panel);border:1px solid var(--line);border-radius:6px;list-style:none;margin:0;padding:0}
-.run{display:grid;grid-template-columns:minmax(180px,1.3fr) minmax(130px,.7fr) minmax(260px,2fr);gap:8px 24px;padding:16px 20px;border-top:1px solid var(--line)}
-.run:first-child{border-top:0}
+#list{list-style:none;margin:0;padding:0}
+.group{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;margin:28px 0 8px}
+.group:first-child{margin-top:0}
+.group h2{font-size:18px;font-weight:600;margin:0}
+.group.help.some h2{color:var(--bad)}
+.group .sub{font-size:14px}
+.rest{margin:8px 0 0}
+.run{display:grid;grid-template-columns:minmax(180px,1.3fr) minmax(130px,.7fr) minmax(260px,2fr);gap:8px 24px;padding:16px 20px;background:var(--panel);border:1px solid var(--line)}
+.run+.run{border-top:0}
+.group+.run{border-top-left-radius:6px;border-top-right-radius:6px}
+.run:last-child,.run:has(+.group),.run:has(+.rest){border-bottom-left-radius:6px;border-bottom-right-radius:6px}
 .run>div{min-width:0}
 .name{font-weight:600;font-size:16px;overflow-wrap:anywhere}
 .sub{color:var(--soft);font-size:13px;overflow-wrap:anywhere}
@@ -69,14 +74,13 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 .note{margin:0 0 16px;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:4px}
 .said{font-size:13px;overflow-wrap:anywhere}.said.accepted{color:var(--ok)}.said.declined{color:var(--warn)}.said a{color:inherit}
 .empty{padding:48px 20px;text-align:center;color:var(--soft)}
-@media (max-width:760px){.log li{grid-template-columns:80px 1fr}.log em{display:none}.run{grid-template-columns:1fr}input{margin-left:0;width:100%}}
+@media (max-width:760px){.log li{grid-template-columns:80px 1fr}.log em{display:none}.run{grid-template-columns:1fr}input{width:100%}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header><h1>Touchdown live view</h1><div id="fresh" role="status">Loading</div></header>
   <div class="bar">
-    <div class="tabs" id="tabs"></div>
     <input id="find" type="search" placeholder="Find a person, device or serial" aria-label="Find a person, device or serial">
   </div>
   <p id="gone" class="note" role="status" hidden></p>
@@ -85,11 +89,11 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 </div>
 <script>
 const QUIET_MIN = 10;
-const tabs = { now: 'Setting up now', help: 'Needs attention', done: 'Finished', all: 'Last 7 days' };
-let runs = [], skew = 0, tab = 'now', lastGood = 0, openRun = '', timer = 0, turn = 0, show = 'all', jumped = false;
+const FEW = 25;                       // finished computers shown before "Show all"
+let runs = [], skew = 0, allDone = false, lastGood = 0, openRun = '', timer = 0, turn = 0, show = 'all', jumped = false;
 // A link in a message opens one computer: board?run=<number>. Anything that is not such a number is ignored.
 let asked = (new URLSearchParams(location.search).get('run') || '').toLowerCase();
-if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked)) { openRun = asked; tab = 'all'; } else asked = '';
+if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked)) openRun = asked; else asked = '';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const now = () => Date.now() + skew;
@@ -99,12 +103,9 @@ const when = s => new Date(s).toLocaleString([], { weekday: 'short', hour: 'nume
 // A laptop that stops talking is shown as quiet instead of "setting up".
 const kind = r => ['active', 'setup'].includes(r.state) && now() - Date.parse(r.lastSeenUtc) > QUIET_MIN * 60000 ? 'quiet' : r.state;
 const open = r => !['completed', 'failed'].includes(r.state);
-const inTab = {
-  now: r => open(r),
-  help: r => ['overdue', 'failed'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')),
-  done: r => r.state === 'completed',
-  all: () => true
-};
+// Everything is on one page. Each computer is in one group, in this order.
+const groupOf = r => r.state === 'completed' ? 'done' : ['overdue', 'failed', 'quiet'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')) ? 'help' : 'now';
+const GROUPS = [['help', 'Needs attention', 'Nothing needs attention.', 'Late, failed or gone quiet'], ['now', 'Setting up now', 'Nobody is setting up a laptop right now.', ''], ['done', 'Finished', 'Nobody has finished in the last 7 days.', 'Last 7 days']];
 
 // Touchdown puts where a line came from behind it: "… (Log: C:\…\AppWorkload.log)". Take that apart, so the sentence can be read on its own.
 function splitSource(run) {
@@ -307,17 +308,19 @@ function fill(box, fresh) {
 }
 
 function draw() {
-  for (const b of $('tabs').children) {
-    b.textContent = tabs[b.dataset.t] + ' (' + runs.filter(inTab[b.dataset.t]).length + ')';
-    b.setAttribute('aria-pressed', b.dataset.t === tab);
+  const q = $('find').value.trim().toLowerCase(), out = [];
+  const hits = runs.filter(r => !q || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(q));
+  for (const [g, name, none, note] of GROUPS) {
+    const list = hits.filter(r => groupOf(r) === g); if (q && !list.length) continue;      // a search shows only the groups with a match
+    const head = keyed(el('li', 'group ' + g + (list.length ? ' some' : '')), 'group-' + g); head.append(el('h2', '', name + ' (' + list.length + ')'), el('span', 'sub', list.length ? note : none)); out.push(head);
+    const cut = g === 'done' && !q && !allDone && list.length > FEW;
+    out.push(...list.filter((r, i) => !cut || i < FEW || r.runId === openRun).map(row));
+    if (cut) { const li = keyed(el('li', 'rest'), 'rest'), b = el('button', 'more', 'Show all ' + list.length + ' finished'); b.type = 'button'; b.onclick = () => { allDone = true; draw(); }; li.append(b); out.push(li); }
   }
-  const q = $('find').value.trim().toLowerCase();
-  const hits = runs.filter(r => inTab[tab](r) || r.runId === openRun).filter(r => !q || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(q));
-  const none = { now: 'Nobody is setting up a laptop right now.', help: 'Nothing needs attention.', done: 'Nobody has finished in the last 7 days.', all: 'No setups in the last 7 days.' };
   // Stay at the newest line, unless someone scrolled down to read. Then keep the line they are on in place while new lines come in above.
   const log = document.querySelector('.log'), y = n => n.getBoundingClientRect().top - log.getBoundingClientRect().top;
   const seen = log && log.scrollTop > 24 ? [...log.querySelectorAll('li:not(.part)')].map(n => [n, y(n)]).filter(x => x[1] + x[0].offsetHeight > 0) : [];
-  fill($('list'), hits.length ? hits.map(row) : [el('li', 'empty', q ? 'No match for "' + q + '".' : none[tab])]);
+  fill($('list'), out.length ? out : [el('li', 'empty', 'No match for "' + q + '".')]);
   if (log && log.isConnected) { const at = seen.find(x => x[0].isConnected); const to = at ? log.scrollTop + y(at[0]) - at[1] : 0; if (to !== log.scrollTop) log.scrollTop = to; }
 }
 
@@ -461,7 +464,6 @@ document.addEventListener('visibilitychange', () => {
   clearTimeout(sleepTimer);
   if (document.hidden) sleepTimer = setTimeout(unlink, 240000); else load();
 });
-for (const t in tabs) { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.onclick = () => { tab = t; openRun = ''; asked = ''; $('gone').hidden = true; draw(); }; $('tabs').append(b); }
 $('find').oninput = draw;
 draw(); load();
 </script>
