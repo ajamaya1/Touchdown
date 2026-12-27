@@ -317,10 +317,11 @@ function draw() {
     out.push(...list.filter((r, i) => !cut || i < FEW || r.runId === openRun).map(row));
     if (cut) { const li = keyed(el('li', 'rest'), 'rest'), b = el('button', 'more', 'Show all ' + list.length + ' finished'); b.type = 'button'; b.onclick = () => { allDone = true; draw(); }; li.append(b); out.push(li); }
   }
+  // Until the first answer is in, the page says Loading and no group claims to be empty.
   // Stay at the newest line, unless someone scrolled down to read. Then keep the line they are on in place while new lines come in above.
   const log = document.querySelector('.log'), y = n => n.getBoundingClientRect().top - log.getBoundingClientRect().top;
   const seen = log && log.scrollTop > 24 ? [...log.querySelectorAll('li:not(.part)')].map(n => [n, y(n)]).filter(x => x[1] + x[0].offsetHeight > 0) : [];
-  fill($('list'), out.length ? out : [el('li', 'empty', 'No match for "' + q + '".')]);
+  fill($('list'), !lastGood ? [] : out.length ? out : [el('li', 'empty', 'No match for "' + q + '".')]);
   if (log && log.isConnected) { const at = seen.find(x => x[0].isConnected); const to = at ? log.scrollTop + y(at[0]) - at[1] : 0; if (to !== log.scrollTop) log.scrollTop = to; }
 }
 
