@@ -37,13 +37,12 @@ function Get-TdMessageType {
 function Test-TdMailAddress { param($Address) $Address -is [string] -and $Address.Length -le 254 -and $Address -match '\A[A-Za-z0-9.!#$%&''*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\z' }
 
 function ConvertFrom-TdWebhookList {
-    <# Teams and Slack channels have an address in "url". The Touchdown bot has a Teams channel in "channel". Email has a mailbox in "from" and people in "to". Only an administrator can fill these in, never a computer. #>
+    <# Teams and Slack channels have an address in "url", and Teams can have people to alert in "mention". Email has a mailbox in "from" and people in "to". Only an administrator can fill these in, never a computer. #>
     param([string]$Json)
     if (-not $Json) { return }
     foreach ($w in @($Json | ConvertFrom-Json)) {
         $u = $null
         if ((Get-TdProp $w 'name') -and (Get-TdProp $w 'kind') -eq 'email') { if ((Test-TdMailAddress (Get-TdProp $w 'from')) -and @(Get-TdProp $w 'to').Count -and -not @(@(Get-TdProp $w 'to') | Where-Object { -not (Test-TdMailAddress $_) }).Count) { $w } }
-        elseif ((Get-TdProp $w 'name') -and (Get-TdProp $w 'kind') -eq 'bot') { if ([string](Get-TdProp $w 'channel') -match '\A19:[A-Za-z0-9._-]+@thread\.(tacv2|skype)\z') { $w } }
         elseif ((Get-TdProp $w 'name') -and (Get-TdProp $w 'kind') -in 'teams', 'slack' -and [uri]::TryCreate([string](Get-TdProp $w 'url'), 'Absolute', [ref]$u) -and $u.Scheme -eq 'https') { $w }
     }
 }
@@ -258,7 +257,8 @@ function Get-TdMessage {
 
 # ---------------------------------------------------------------- Teams and Slack
 function ConvertTo-TdTeamsBody {
-    param([Parameter(Mandatory)]$Message)
+    <# Mention: email addresses. Teams alerts those people, whatever their settings for the channel are. #>
+    param([Parameter(Mandatory)]$Message, [string[]]$Mention)
     # Teams reads markdown in cards, so text from devices is escaped.
     $esc = { param($t) [string]$t -replace '([\\*_\[\]~`#<>])', '\$1' }
     $body = Get-TdProp $Message 'Body'; $lines = @(Get-TdProp $Message 'Lines' | Where-Object { $_ }); $links = Get-TdProp $Message 'Links'
@@ -274,23 +274,13 @@ function ConvertTo-TdTeamsBody {
             }
         )
     }
+    $who = @($Mention | Where-Object { $_ -and (Test-TdMailAddress $_) } | Select-Object -Unique | ForEach-Object { @{ id = $_; name = (($_ -split '@')[0] -replace '[^A-Za-z0-9]+', ' ').Trim() } } | Where-Object { $_.name })
+    if ($who.Count) {
+        $content.body += @{ type = 'TextBlock'; text = (@($who | ForEach-Object { "<at>$($_.name)</at>" }) -join ' '); wrap = $true }
+        $content.msteams = @{ entities = @($who | ForEach-Object { @{ type = 'mention'; text = "<at>$($_.name)</at>"; mentioned = $_ } }) }
+    }
     if ($links -and $links.Count) { $content.actions = @($links.GetEnumerator() | ForEach-Object { @{ type = 'Action.OpenUrl'; title = $_.Key; url = $_.Value } }) }
     [ordered]@{ type = 'message'; attachments = @(@{ contentType = 'application/vnd.microsoft.card.adaptive'; content = $content }) }
-}
-
-function ConvertTo-TdBotBody {
-    <# The same card, posted by Touchdown's own bot as a new post in one channel. People in Mention get a pop-up, whatever their channel settings are. #>
-    param([Parameter(Mandatory)]$Message, [Parameter(Mandatory)][string]$Channel, $Mention, [Parameter(Mandatory)][string]$BotId, [Parameter(Mandatory)][string]$TenantId)
-    $card = (ConvertTo-TdTeamsBody $Message).attachments[0]
-    $who = @($Mention | Where-Object { $_ -and (Get-TdProp $_ 'id') } | ForEach-Object { [pscustomobject]@{ id = [string]$_.id; name = ((Limit-TdText $_.name 80) -replace '[<>&]', '') } })
-    if ($who.Count) {
-        $card.content.body = @($card.content.body) + @{ type = 'TextBlock'; text = (@($who | ForEach-Object { "<at>$($_.name)</at>" }) -join ' '); wrap = $true }
-        $card.content.msteams = @{ entities = @($who | ForEach-Object { @{ type = 'mention'; text = "<at>$($_.name)</at>"; mentioned = @{ id = $_.id; name = $_.name } } }) }
-    }
-    [ordered]@{
-        isGroup = $true; tenantId = $TenantId; bot = @{ id = "28:$BotId" }; channelData = @{ channel = @{ id = $Channel }; tenant = @{ id = $TenantId } }
-        activity = [ordered]@{ type = 'message'; summary = (Limit-TdText $Message.Title 200); attachments = @($card) }
-    }
 }
 
 function ConvertTo-TdSlackBody {
@@ -345,17 +335,16 @@ function Send-TdNotification {
     $hook = @(Get-TdWebhook | Where-Object name -eq $Item.Webhook)[0]
     if (-not $hook) { Write-Warning "Webhook '$($Item.Webhook)' no longer exists. Message dropped."; return $false }
     $m = if ($test) { [pscustomobject]@{ Title = 'Touchdown alerts are working'; Body = 'This is a test. The next message comes when a computer starts its setup.'; Tone = 'good'; Facts = [ordered]@{ Channel = $hook.name; Gets = @(Get-TdProp $hook 'types') -join ', ' }; Lines = @(); Links = $null } } else { Get-TdMessage -Run $Item.Run -Type $Item.Type -Detail $Item.Detail -TimeUtc $Item.TimeUtc -Info (Get-TdProp $Item 'Info') -Wording (Get-TdWording $Item.Type) -Details ((Get-TdProp $hook 'details') -ne $false) }
-    $b = switch ($hook.kind) { 'slack' { ConvertTo-TdSlackBody $m } 'email' { ConvertTo-TdEmailBody $m @($hook.to) } 'bot' { ConvertTo-TdBotBody $m $hook.channel (Get-TdProp $hook 'mention') (Get-TdSetting TOUCHDOWN_BOT_ID) (Get-TdSetting TOUCHDOWN_BOT_TENANT) } default { ConvertTo-TdTeamsBody $m } }
+    $b = switch ($hook.kind) { 'slack' { ConvertTo-TdSlackBody $m } 'email' { ConvertTo-TdEmailBody $m @($hook.to) } default { ConvertTo-TdTeamsBody $m @(Get-TdProp $hook 'mention') } }
     # Email leaves from one mailbox, with the relay's own identity. Exchange decides which mailbox that may be. See Azure\Set-TouchdownMailbox.ps1.
     $where = if ($hook.kind -eq 'email') { @{ Uri = "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($hook.from))/sendMail"; Headers = @{ Authorization = 'Bearer ' + (Get-TdToken 'https://graph.microsoft.com') } } }
-        elseif ($hook.kind -eq 'bot') { @{ Uri = 'https://smba.trafficmanager.net/teams/v3/conversations'; Headers = @{ Authorization = 'Bearer ' + (Get-TdToken 'https://api.botframework.com' -ClientId (Get-TdSetting TOUCHDOWN_BOT_ID)) } } }
         else { @{ Uri = $hook.url } }
     try {
         [void](Invoke-WebRequest -Method Post @where -Body ([Text.Encoding]::UTF8.GetBytes(($b | ConvertTo-Json -Depth 12 -Compress))) -ContentType 'application/json; charset=utf-8' -TimeoutSec 20)
     } catch {
         # The raw error can contain the webhook address, so it is not logged.
         $code = if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 'no answer' }
-        throw "Posting to webhook '$($hook.name)' failed ($code).$(if ($hook.kind -eq 'email' -and $code -in 403, 404) { ' Run Set-TouchdownMailbox.ps1 again. A new permission can take 2 hours to start working.' } elseif ($hook.kind -eq 'bot' -and $code -in 401, 403, 404) { ' Is the Touchdown app still in that team? Run Add-TouchdownAlerts.ps1 again.' })"
+        throw "Posting to webhook '$($hook.name)' failed ($code).$(if ($hook.kind -eq 'email' -and $code -in 403, 404) { ' Run Set-TouchdownMailbox.ps1 again. A new permission can take 2 hours to start working.' })"
     }
     $true
 }

@@ -57,14 +57,12 @@ function Get-TdSetting {
 }
 
 function Get-TdToken {
-    <# A sign-in for one Azure service, as the relay itself. ClientId: as the Touchdown bot, which has its own identity. #>
-    param([Parameter(Mandatory)][string]$Resource, [int]$TimeoutSec = 15, [string]$ClientId)
-    $key = "$Resource$ClientId"; $hit = $script:Tokens[$key]
+    param([Parameter(Mandatory)][string]$Resource, [int]$TimeoutSec = 15)
+    $hit = $script:Tokens[$Resource]
     if ($hit -and $hit.Expires -gt [DateTimeOffset]::UtcNow.AddMinutes(5)) { return $hit.Token }
     $uri = '{0}?api-version=2019-08-01&resource={1}' -f (Get-TdSetting IDENTITY_ENDPOINT), [uri]::EscapeDataString($Resource)
-    if ($ClientId) { $uri += '&client_id=' + [uri]::EscapeDataString($ClientId) }
     $r = Invoke-RestMethod -Uri $uri -Headers @{ 'X-IDENTITY-HEADER' = (Get-TdSetting IDENTITY_HEADER) } -TimeoutSec $TimeoutSec -OperationTimeoutSeconds $TimeoutSec
-    $script:Tokens[$key] = @{ Token = $r.access_token; Expires = [DateTimeOffset]::FromUnixTimeSeconds([long]$r.expires_on) }
+    $script:Tokens[$Resource] = @{ Token = $r.access_token; Expires = [DateTimeOffset]::FromUnixTimeSeconds([long]$r.expires_on) }
     $r.access_token
 }
 

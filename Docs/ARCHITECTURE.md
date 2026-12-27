@@ -434,7 +434,6 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Administrator on the computer | Everything on that computer, including faking reports from it | Report as another device |
 | The sender (SYSTEM) | Everything on that computer | Read anything from Azure. It only sends. |
 | Relay identity | Blobs, queues and tables in the storage account; read secrets; send to Log Analytics; read Intune devices; send email from the one alert mailbox, if you set that up | Change anything in Intune, send from any other mailbox |
-| Touchdown bot, if you set it up | Post in the teams it was added to. It has no password. Only the relay can use it. | Read messages, or be chatted with |
 | Live page identity | Read tables; blobs in the storage account, which the app needs to run | Queues, Key Vault, Intune, changing tables |
 | People assigned to the live page | See all runs from the last 7 days and download logs | Change anything. The page has no actions. |
 | The person who ran the setup | Read and change secrets in Key Vault, open the live page | |

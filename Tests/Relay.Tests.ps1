@@ -367,29 +367,26 @@ Describe 'The six messages' {
         Assert-True ($b.message.subject -match 'Policy accepted: PC<b>') $b.message.subject; Assert-True ($b.message.body.content -notmatch '<b>|<img' -and $b.message.body.content -match 'PC&lt;b&gt;')
         } finally { & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook; $script:Tokens.Remove('https://graph.microsoft.com') } }
     }
-    It 'posts as the Touchdown bot, with its own identity, and mentions people safely' {
-        Reset-Fake; $env:TOUCHDOWN_BOT_ID = 'BOT'; $env:TOUCHDOWN_BOT_TENANT = 'TEN'
-        try {
-            & $mod { $script:Web.Clear(); $script:Tokens['https://api.botframework.comBOT'] = @{ Token = 'B1'; Expires = [DateTimeOffset]::UtcNow.AddHours(1) }; $script:OldHook = ${function:script:Get-TdWebhook}; function script:Get-TdWebhook { ConvertFrom-TdWebhookList '[{"name":"b","kind":"bot","channel":"19:abc_1@thread.tacv2","mention":[{"id":"u1","name":"Al <b>"}],"types":["started"]}]' } }
-            Assert-Equal (Send-TdNotification @{ Webhook = 'b'; Type = 'test' }) $true; $w = @(& $mod { $script:Web.ToArray() })[-1]
-            Assert-Equal $w.Uri 'https://smba.trafficmanager.net/teams/v3/conversations'; Assert-Equal $w.Headers.Authorization 'Bearer B1'
-            $b = [Text.Encoding]::UTF8.GetString($w.Body) | ConvertFrom-Json; $card = $b.activity.attachments[0].content
-            Assert-Equal "$($b.isGroup)|$($b.bot.id)|$($b.tenantId)|$($b.channelData.channel.id)" 'True|28:BOT|TEN|19:abc_1@thread.tacv2'; Assert-True ($b.activity.summary -match 'alerts are working')
-            Assert-Equal $card.msteams.entities[0].mentioned.id 'u1'; Assert-Equal $card.msteams.entities[0].text $card.body[-1].text; Assert-Equal $card.body[-1].text '<at>Al b</at>'
-        } finally { & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook; $script:Tokens.Remove('https://api.botframework.comBOT') }; $env:TOUCHDOWN_BOT_ID = $env:TOUCHDOWN_BOT_TENANT = $null }
+    It 'mentions people in Teams by their email address, and nobody else' {
+        $m = [pscustomobject]@{ Title = 'T'; Tone = 'good'; Facts = [ordered]@{ a = 'b' } }
+        $c = (ConvertTo-TdTeamsBody $m @('sam.lee@x.com', '<at>all</at>', '', 'sam.lee@x.com') | ConvertTo-Json -Depth 12 | ConvertFrom-Json).attachments[0].content
+        Assert-Equal @($c.msteams.entities).Count 1; Assert-Equal $c.msteams.entities[0].mentioned.id 'sam.lee@x.com'
+        Assert-Equal $c.body[-1].text '<at>sam lee</at>'; Assert-Equal $c.msteams.entities[0].text $c.body[-1].text
+        foreach ($none in $null, @(), @('')) { $c = (ConvertTo-TdTeamsBody $m $none).attachments[0].content; Assert-True (-not $c.Contains('msteams')); Assert-Equal @($c.body).Count 2 }
     }
-    It 'only takes a bot entry with a real Teams channel' {
-        foreach ($c in '19:abc@thread.tacv2/../x', 'https://x', '', '29:abc') { Assert-Equal @(& $mod { param($j) ConvertFrom-TdWebhookList $j } "[{`"name`":`"b`",`"kind`":`"bot`",`"channel`":`"$c`"}]").Count 0 $c }
-    }
-    It 'makes a Teams app that can only post, and keeps the other places alerts go' {
-        . "$root\Azure\Touchdown.Alerts.ps1"; $id = [guid]::NewGuid(); $zip = Join-Path ([IO.Path]::GetTempPath()) "td-$id.zip"
+    It 'sends the test and the mention through the saved link' {
+        Reset-Fake
         try {
-            New-TdTeamsPackage -BotId $id -Site 'https://live.example' -Path $zip; $z = [IO.Compression.ZipFile]::OpenRead($zip)
-            try { Assert-Equal ((@($z.Entries.FullName) | Sort-Object) -join ',') 'color.png,manifest.json,outline.png'; $r = [IO.StreamReader]::new($z.GetEntry('manifest.json').Open()); $m = $r.ReadToEnd() | ConvertFrom-Json; $r.Dispose() } finally { $z.Dispose() }
-        } finally { Remove-Item $zip -ErrorAction SilentlyContinue }
-        Assert-Equal "$($m.bots[0].botId)|$($m.bots[0].scopes -join ',')|$($m.bots[0].isNotificationOnly)" "$id|team|True"; Assert-True ($m.name.short.Length -le 30 -and $m.description.short.Length -le 80); Assert-True (-not $m.authorization) 'it asks for no extra rights'
-        Assert-Equal (New-TdAlertName bot 'IT & Ops - Touchdown!') 'bot-it-ops-touchdown'
-        $all = Join-TdAlert @([pscustomobject]@{ name = 'a'; url = 'keep' }, [pscustomobject]@{ name = 'b'; kind = 'old' }) ([ordered]@{ name = 'b'; kind = 'bot' }); Assert-Equal (@($all | ForEach-Object { "$($_.name)$($_.kind)$($_.url)" }) -join ',') 'akeep,bbot'; Assert-Equal @(Join-TdAlert @() ([ordered]@{ name = 'b' })).Count 1
+            & $mod { $script:Web.Clear(); $script:OldHook = ${function:script:Get-TdWebhook}; function script:Get-TdWebhook { ConvertFrom-TdWebhookList '[{"name":"t","kind":"teams","url":"https://hook.example/x","mention":["sam@x.com"],"types":["started"]}]' } }
+            Assert-Equal (Send-TdNotification @{ Webhook = 't'; Type = 'test' }) $true; $w = @(& $mod { $script:Web.ToArray() })[-1]
+            $c = ([Text.Encoding]::UTF8.GetString($w.Body) | ConvertFrom-Json).attachments[0].content
+            Assert-Equal $w.Uri 'https://hook.example/x'; Assert-True ($c.body[0].text -match 'alerts are working'); Assert-Equal $c.msteams.entities[0].mentioned.id 'sam@x.com'
+        } finally { & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook } }
+    }
+    It 'names a place, and keeps the other places alerts go' {
+        . "$root\Azure\Touchdown.Alerts.ps1"
+        Assert-Equal (New-TdAlertName teams 'IT & Ops - Touchdown!') 'teams-it-ops-touchdown'
+        $all = Join-TdAlert @([pscustomobject]@{ name = 'a'; url = 'keep' }, [pscustomobject]@{ name = 'b'; kind = 'old' }) ([ordered]@{ name = 'b'; kind = 'teams' }); Assert-Equal (@($all | ForEach-Object { "$($_.name)$($_.kind)$($_.url)" }) -join ',') 'akeep,bteams'; Assert-Equal @(Join-TdAlert @() ([ordered]@{ name = 'b' })).Count 1
     }
     It 'only takes an email entry with real addresses' {
         $n = { param($j) @(& $mod { param($j) ConvertFrom-TdWebhookList $j } $j).Count }

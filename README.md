@@ -53,7 +53,7 @@ Do these in order.
    ```powershell
    .\Azure\Add-TouchdownAlerts.ps1
    ```
-   - **Teams:** messages come from Touchdown's own bot. You need to be a Teams Administrator, and in the team. Without that role, it makes a file for your Teams admin to upload.
+   - **Teams:** you paste a link you make in the channel (Workflows, **Send webhook alerts to a channel**). Touchdown gets no permissions in Teams. Add your email address when it asks, and Teams mentions you in each message.
    - **Email:** messages come from one mailbox you pick, and Touchdown cannot send from any other. You need to be an Exchange Administrator.
 
    For Slack, or a Teams Workflows address you already have, use `.\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind slack`. It asks for the address and hides it as you paste.

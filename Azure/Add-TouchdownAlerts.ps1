@@ -1,16 +1,16 @@
 #Requires -Version 7.4
-#Requires -Modules Az.Accounts, Microsoft.Graph.Authentication
+#Requires -Modules Az.Accounts
 <#
-  Sets up Touchdown alerts. Run it and answer the questions. There are no IDs or addresses to copy.
+  Sets up Touchdown alerts. Run it and answer the questions. The only thing to copy is a link from Teams.
 
       .\Azure\Add-TouchdownAlerts.ps1
 
-  Teams: messages come from "Touchdown", its own bot, not from a person.
+  Teams: messages go to a link you make in one channel. Touchdown gets no permissions in Teams and can only post there.
   Email: messages come from one mailbox you pick. Touchdown cannot send from any other.
 
   Who can run it
     Both:   Owner or Contributor on the Touchdown resource group, and Key Vault Secrets Officer (whoever installed Touchdown has it)
-    Teams:  Teams Administrator, and an owner of the team. Without the admin role it makes a file for your Teams admin to upload
+    Teams:  someone in the team who can add a workflow to the channel
     Email:  Exchange Administrator
 #>
 [CmdletBinding()]
@@ -30,6 +30,7 @@ if (-not $relays.Count) { throw 'There is no Touchdown in the subscriptions you 
 $relay = if ($relays.Count -eq 1) { $relays[0] } else { Read-TdChoice 'Which Touchdown?' $relays { "$($_.Name) in $($_.Subscription)" } }
 $set = Get-TdRelaySetting $relay; $vault = $set.TOUCHDOWN_VAULT; Write-Host "  $($relay.Name)"
 $old = @(Get-TdAlert $vault); $entry = $null
+$ok = '\A[^@\s,;<>"'']+@[^@\s,;<>"'']+\.[^@\s,;<>"'']+\z'          # an email address
 
 $do = (Read-TdChoice 'What would you like to do?' @(@{ Do = 'teams'; Text = 'Send alerts to a Teams channel' }, @{ Do = 'email'; Text = 'Send alerts by email' }, @{ Do = 'test'; Text = 'Send a test to a place that is already set up' }) { $_.Text }).Do
 if ($do -eq 'test') {
@@ -45,36 +46,19 @@ if ($do -eq 'test') {
 }
 
 if ($do -eq 'teams') {
-    Step 'Signing in to Teams'
-    Connect-MgGraph -TenantId $c.Tenant.Id -NoWelcome -Scopes 'Team.ReadBasic.All', 'Channel.ReadBasic.All', 'AppCatalog.ReadWrite.All', 'TeamsAppInstallation.ReadWriteForTeam', 'User.ReadBasic.All'
-    $g = 'https://graph.microsoft.com/v1.0'
-    $teams = @((Invoke-MgGraphRequest GET "$g/me/joinedTeams?`$select=id,displayName" -OutputType PSObject).value | Sort-Object displayName)
-    if (-not $teams.Count) { throw 'You are not in any team. Ask to be added to the team first.' }
-    $team = Read-TdChoice 'Which team?' $teams { $_.displayName }
-    # Private and shared channels have extra rules for bots, so they are not in the list.
-    $channels = @((Invoke-MgGraphRequest GET "$g/teams/$($team.id)/channels?`$select=id,displayName,membershipType" -OutputType PSObject).value | Where-Object membershipType -eq 'standard' | Sort-Object displayName)
-    $channel = Read-TdChoice 'Which channel? (private and shared channels are not in this list)' $channels { $_.displayName }
-    $who = @()
-    while ($mail = "$(Read-Host "`nWho should be mentioned by name, so Teams alerts them? Type an email address, or press Enter to go on")".Trim()) {
-        $status = 0; $u = Invoke-MgGraphRequest GET "$g/users/$([uri]::EscapeDataString($mail))?`$select=id,displayName" -OutputType PSObject -SkipHttpErrorCheck -StatusCodeVariable status
-        if ($status -eq 200) { $who += [ordered]@{ id = $u.id; name = $u.displayName }; Write-Host "  Added $($u.displayName)" } else { Write-Host '  Nobody here has that address.' }
-    }
-
-    Step 'Making the Touchdown bot (free)'
-    $bot = Install-TdBot $relay
-    $zip = Join-Path $PWD 'Touchdown-Teams-app.zip'; New-TdTeamsPackage -BotId $bot -Site $set.TOUCHDOWN_LIVE_URL -Path $zip
-    Step 'Adding the Touchdown app to your team'
-    $app = Publish-TdTeamsApp -BotId $bot -Package $zip
-    if (-not $app) {
-        Write-Warning "This one step needs a Teams Administrator. Send them this file: $zip"
-        Write-Host '  In the Teams admin center they open Teams apps, Manage apps, Upload new app, and pick the file. Then run this again.'; return
-    }
-    [void](Add-TdTeamApp -TeamId $team.id -AppId $app); Remove-Item $zip -ErrorAction SilentlyContinue
-    $entry.name = New-TdAlertName bot "$($team.displayName)-$($channel.displayName)"; $entry.kind = 'bot'; $entry.channel = $channel.id; $entry.mention = $who
+    Write-Host "`nYou need a link from Teams. To make one:" -ForegroundColor Cyan
+    Write-Host '  1. In Teams, open the menu (...) next to the channel, then Workflows.'
+    Write-Host '  2. Pick "Send webhook alerts to a channel" and follow the steps.'
+    Write-Host '  3. Copy the link it gives you.'
+    do {
+        $u = $null; $link = "$(ConvertFrom-SecureString (Read-Host 'Paste the link here (it stays hidden)' -AsSecureString) -AsPlainText)".Trim()
+        $good = [uri]::TryCreate($link, 'Absolute', [ref]$u) -and $u.Scheme -eq 'https'; if (-not $good) { Write-Host '  That is not a link that starts with https.' }
+    } until ($good)
+    do { $label = New-TdAlertName teams (Read-Host 'What should we call this channel? For example IT alerts') } until ($label -ne 'teams')
+    do { $who = @("$(Read-Host 'Who should Teams alert by name? Email addresses with a comma between, or press Enter for nobody')" -split ',' | ForEach-Object Trim | Where-Object { $_ }) } until (-not @($who | Where-Object { $_ -notmatch $ok }).Count)
+    $entry.name = $label; $entry.kind = 'teams'; $entry.url = $link; $entry.mention = $who
 }
-
 if ($do -eq 'email') {
-    $ok = '\A[^@\s,;<>"'']+@[^@\s,;<>"'']+\.[^@\s,;<>"'']+\z'
     do { $from = "$(Read-Host "`nWhich mailbox should alerts come from? For example touchdown@yourcompany.com. If it does not exist, it can be made for you")".Trim() } until ($from -match $ok)
     do { $to = @("$(Read-Host 'Who should get them? Put a comma between addresses')" -split ',' | ForEach-Object Trim | Where-Object { $_ }) } until ($to.Count -and -not @($to | Where-Object { $_ -notmatch $ok }).Count)
     $oid = (Invoke-Arm GET "$($relay.Id)?api-version=2023-12-01").Data.identity.principalId

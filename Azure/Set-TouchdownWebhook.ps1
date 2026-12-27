@@ -2,17 +2,18 @@
 #Requires -Modules Az.Accounts
 <#
   Adds, changes, tests or removes a Teams or Slack channel, or an email. No redeploy needed.
-  For Teams with Touchdown's own bot, or for email, Add-TouchdownAlerts.ps1 is easier: it only asks questions.
+  Add-TouchdownAlerts.ps1 is easier for Teams and email: it only asks questions.
   The address is typed in hidden and stored in Key Vault. The relay picks it up within 5 minutes.
 
   Add:     Set-TouchdownWebhook.ps1 -VaultName touchdown-ab12 -Name it-team -Kind teams
   Only some messages:  ... -Name service-desk -Kind slack -Types failed, overdue
+  Alert people by name in Teams:  ... -Name it-team -Kind teams -Mention sam@contoso.com
   started comes during Autopilot. completed comes when the person has finished or closed the window.
   For HR, no technical details:  ... -Name hr -Kind teams -Types accepted, declined -HideDetails
   A reason for declining can be private, so a channel only gets declined when you ask for it.
   Email:   ... -Name it-mail -Kind email -From touchdown@contoso.com -To servicedesk@contoso.com
            Run Set-TouchdownMailbox.ps1 first. It lets the relay send from that one mailbox.
-  Test:    ... -Name it-team -Test          (not for the bot or email: use Add-TouchdownAlerts.ps1)
+  Test:    ... -Name it-team -Test          (not for email: use Add-TouchdownAlerts.ps1)
   List:    ... -List
   Remove:  ... -Name it-team -Remove
 #>
@@ -23,6 +24,7 @@ param(
     [ValidatePattern('^[a-z0-9-]{2,40}$')][string]$Name,
     [Parameter(Mandatory, ParameterSetName = 'Set')][ValidateSet('teams', 'slack', 'email')][string]$Kind,
     [Parameter(ParameterSetName = 'Set')][string]$From, [Parameter(ParameterSetName = 'Set')][string[]]$To,          # only for email
+    [Parameter(ParameterSetName = 'Set')][string[]]$Mention,          # only for Teams
     [Parameter(ParameterSetName = 'Set')][Alias('Events')][ValidateSet('started', 'completed', 'overdue', 'failed', 'accepted', 'declined')][string[]]$Types = @('started', 'completed', 'overdue', 'failed', 'accepted'),
     [Parameter(ParameterSetName = 'Set')][switch]$HideDetails,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove,
@@ -32,7 +34,8 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PSCmdlet.ParameterSetName -eq 'Set') {
     if (($Kind -eq 'email') -ne [bool]($From -and $To)) { throw 'Email needs -From and -To. Teams and Slack do not use them.' }
-    foreach ($x in @($From) + @($To) | Where-Object { $_ }) { if ($x -notmatch '\A[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+\z') { throw "That is not an email address: $x" } }
+    if ($Mention -and $Kind -ne 'teams') { throw 'Only Teams can use -Mention.' }
+    foreach ($x in @($From) + @($To) + @($Mention) | Where-Object { $_ }) { if ($x -notmatch '\A[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+\z') { throw "That is not an email address: $x" } }
 }
 if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
 $tok = (Get-AzAccessToken -ResourceUrl 'https://vault.azure.net').Token
@@ -53,10 +56,10 @@ switch ($PSCmdlet.ParameterSetName) {
     'Remove' { $all = @($all | Where-Object name -ne $Name); Save; "Removed $Name." }
     'Test' {
         $h = $all | Where-Object name -eq $Name; if (-not $h) { throw "There is no channel called $Name." }
-        if ($h.kind -in 'email', 'bot') { throw 'Only the relay can send this one. Run Add-TouchdownAlerts.ps1 and pick the test.' }
+        if ($h.kind -eq 'email') { throw 'Only the relay can send email. Run Add-TouchdownAlerts.ps1 and pick the test.' }
         Import-Module "$PSScriptRoot\..\Relay\Modules\Touchdown.Relay" -Force
         $m = [pscustomobject]@{ Title = 'Touchdown test message'; Tone = 'accent'; Facts = [ordered]@{ Channel = $Name; Gets = (Get-HookType $h) -join ', ' } }
-        $b = if ($h.kind -eq 'slack') { ConvertTo-TdSlackBody $m } else { ConvertTo-TdTeamsBody $m }
+        $b = if ($h.kind -eq 'slack') { ConvertTo-TdSlackBody $m } else { ConvertTo-TdTeamsBody $m @($h.mention) }
         Invoke-WebRequest $h.url -Method Post -ContentType 'application/json; charset=utf-8' -Body ($b | ConvertTo-Json -Depth 12) | Out-Null
         "Sent. Check the channel."
     }
@@ -70,6 +73,7 @@ switch ($PSCmdlet.ParameterSetName) {
         $u = $null
         if (-not [uri]::TryCreate($url.Trim(), 'Absolute', [ref]$u) -or $u.Scheme -ne 'https') { throw 'That is not an https address.' }
         $all = @($all | Where-Object name -ne $Name) + [pscustomobject]@{ name = $Name; kind = $Kind; url = $url.Trim(); types = @($Types); details = -not $HideDetails }
+        if ($Mention) { $all[-1] | Add-Member mention @($Mention) }
         Save; "Saved $Name. It gets: $($Types -join ', ')$(if ($HideDetails) { ', without technical details' })."
     }
 }
