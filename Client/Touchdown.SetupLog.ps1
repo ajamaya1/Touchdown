@@ -52,8 +52,9 @@ function Read-TdNewText {
 function ConvertFrom-TdImeText {
     <# Splits Intune's log format into messages with a time.
        The log does not say which time zone it uses, and Windows can change zones during setup. WrittenUtc, when the file was
-       last written, is the true time of the last message, so the difference between the two is the time zone. #>
-    param([string]$Text, [DateTime]$WrittenUtc = [DateTime]::MinValue)
+       last written, is the true time of the last message, so the difference between the two is the time zone.
+       NotBeforeUtc is a time all of these messages came after. It shows which ones were written before Windows changed zones. #>
+    param([string]$Text, [DateTime]$WrittenUtc = [DateTime]::MinValue, [DateTime]$NotBeforeUtc = [DateTime]::MinValue)
     $all = @(
     foreach ($m in [regex]::Matches($Text, '(?s)<!\[LOG\[(.*?)\]LOG\]!><time="(\d{1,2}:\d{2}:\d{2})[^"]*" date="(\d{1,2}-\d{1,2}-\d{4})"')) {
         $t = [DateTime]::MinValue
@@ -77,6 +78,13 @@ function ConvertFrom-TdImeText {
         $m.TimeUtc = $t; $next = $t
     }
     for ($i = 1; $i -lt $all.Count; $i++) { if ($all[$i].TimeUtc -lt $all[$i - 1].TimeUtc) { $all[$i].TimeUtc = $all[$i - 1].TimeUtc } }      # lines without a time at the end
+    # Too early to be true: Windows changed zones after those lines, and the biggest jump in time is where. Move everything before it.
+    for ($try = 0; $try -lt 3 -and $NotBeforeUtc -le $WrittenUtc -and $all[0].TimeUtc -gt [DateTime]::MinValue -and $all[0].TimeUtc.AddMinutes(10) -lt $NotBeforeUtc; $try++) {
+        $at = 0; $gap = 0
+        for ($i = 1; $i -lt $all.Count; $i++) { $g = ($all[$i].TimeUtc - $all[$i - 1].TimeUtc).TotalMinutes; if ($g -gt $gap) { $gap = $g; $at = $i } }
+        $zone = [Math]::Round($gap / 15) * 15; if ($zone -lt 30) { break }
+        for ($i = 0; $i -lt $at; $i++) { $t = $all[$i].TimeUtc.AddMinutes($zone); $all[$i].TimeUtc = $(if ($t -gt $all[$at].TimeUtc) { $all[$at].TimeUtc } else { $t }) }
+    }
     $all
 }
 
@@ -293,7 +301,12 @@ function ConvertFrom-TdImeMessage {
 function Get-TdImeNews {
     <# Everything new in Intune's logs, oldest first. #>
     param($Config, [hashtable]$Seen, [string]$Folder = $script:ImeLogFolder)
-    $all = foreach ($f in 'IntuneManagementExtension.log', 'AppWorkload.log', 'HealthScripts.log') { try { $p = Join-Path $Folder $f; ConvertFrom-TdImeText (Read-TdNewText $p $Seen) ([IO.File]::GetLastWriteTimeUtc($p)) | Add-Member -NotePropertyName File -NotePropertyValue $p -PassThru } catch { } }
+    $all = foreach ($f in 'IntuneManagementExtension.log', 'AppWorkload.log', 'HealthScripts.log') { try {
+        # New lines came after the last one we read, and the first ones came after the file was made.
+        $p = Join-Path $Folder $f; $after = if ($Seen["at:$f"]) { ([DateTimeOffset]$Seen["at:$f"]).UtcDateTime } elseif (-not $Seen["pos:$f"]) { [IO.File]::GetCreationTimeUtc($p) } else { [DateTime]::MinValue }
+        $new = @(ConvertFrom-TdImeText (Read-TdNewText $p $Seen) ([IO.File]::GetLastWriteTimeUtc($p)) $after)
+        if ($new.Count) { $Seen["at:$f"] = $new[-1].TimeUtc.ToString('o'); $new | Add-Member -NotePropertyName File -NotePropertyValue $p -PassThru }
+    } catch { } }
     $n = 0
     foreach ($m in @($all | ForEach-Object { $_ | Add-Member -NotePropertyName Order -NotePropertyValue ($n++) -PassThru } | Sort-Object TimeUtc, Order)) {
         foreach ($x in @(ConvertFrom-TdImeMessage $m.Message $Config $Seen $m.TimeUtc ([IO.Path]::GetFileName($m.File)))) {

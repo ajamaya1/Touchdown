@@ -430,6 +430,22 @@ Describe 'The detailed log' {
             foreach ($n in 'Google Chrome', 'App aaaaaaaa') { $from = $e.IndexOf("$n is downloading."); Assert-True ($from -ge 0 -and $e.IndexOf("$n finished installing.") -gt $from) "$n : $($e -join '|')" }
         } finally { Remove-Item $b.Root, $d -Recurse -Force }
     }
+    It 'is not hours early when Windows moves to a later time zone during setup' {
+        $now = [DateTime]::UtcNow; $mins = { param($x) (@($x | ForEach-Object { [Math]::Round(($now - $_.TimeUtc).TotalMinutes) }) -join ',') }
+        # Two lines in Pacific time, then two in Central. Without help the first two look 2 hours too early.
+        $text = (Line 'a' $now.AddMinutes(-126)) + (Line 'b' $now.AddMinutes(-124)) + (Line 'c' $now.AddMinutes(-3)) + (Line 'd' $now)
+        Assert-Equal (& $mins @(ConvertFrom-TdImeText $text $now $now.AddMinutes(-7))) '6,4,3,0'
+        Assert-Equal (& $mins @(ConvertFrom-TdImeText $text $now $now.AddMinutes(-130))) '126,124,3,0' 'a real quiet time stays'
+        Assert-Equal (& $mins @(ConvertFrom-TdImeText $text $now $now.AddMinutes(60))) '126,124,3,0' 'a start time in the future is not trusted'
+        # The same over two looks at a real file: the second look knows when the first one ended.
+        $d = NewLogs; $f = "$d\IntuneManagementExtension.log"; $seen = @{}; $go = { param($Id) "[WinGetMessageProcessor] Processing Progress for app = $Id and user = 0 - Operation Phase = Installing" }
+        try {
+            [IO.File]::WriteAllText($f, (Line (& $go $a1) $now.AddMinutes(-126)) + (Line 'x' $now.AddMinutes(-125))); [IO.File]::SetCreationTimeUtc($f, $now.AddMinutes(-7)); [IO.File]::SetLastWriteTimeUtc($f, $now.AddMinutes(-5))
+            Assert-Equal (& $mins @(Get-TdImeNews $named $seen $d)[0]) '6'
+            [IO.File]::AppendAllText($f, (Line (& $go $a2) $now.AddMinutes(-124)) + (Line 'y' $now)); [IO.File]::SetLastWriteTimeUtc($f, $now)
+            Assert-Equal (& $mins @(Get-TdImeNews $named $seen $d)[0]) '4'
+        } finally { Remove-Item $d -Recurse -Force }
+    }
     It 'says which file a line came from, how an app is installed, and never shows a secret' {
         $script:DesktopNews = @(); $b = New-Box; $d = NewLogs
         try {
