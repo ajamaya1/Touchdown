@@ -3,16 +3,25 @@
 
     powershell -STA -ExecutionPolicy Bypass -File .\Dev\Show-Window.ps1                  plays a whole setup, one step every 2 seconds
     ... -Stage start | working | attention | stuck | done | done-background                   one moment, held still
+    ... -Stage policy | decline                                                         the policy question, and "Are you sure?"
+    ... -Policy Typed | Short | Link                                                    with another kind of policy than the checklist has
     ... -Theme Light | Dark | Contrast                                                   instead of what Windows is set to
     ... -ThisComputer                                                                    your real name and computer instead of made-up ones
+    ... -ConfigPath .\touchdown.test.json                                                another checklist instead of touchdown.json
     ... -Stage done -SaveAs done.png                                                     saves a picture instead of showing it
 #>
-param([ValidateSet('play', 'start', 'working', 'attention', 'stuck', 'done', 'done-background')][string]$Stage = 'play', [string]$Theme, [string]$SaveAs, [switch]$ThisComputer)
+param([ValidateSet('play', 'start', 'working', 'attention', 'stuck', 'done', 'done-background', 'policy', 'decline')][string]$Stage = 'play', [ValidateSet('Typed', 'Short', 'Link')][string]$Policy, [switch]$ToEnd, [string]$Theme, [string]$SaveAs, [switch]$ThisComputer, [string]$ConfigPath = "$PSScriptRoot\..\touchdown.json")
 $ErrorActionPreference = 'Stop'
 $client = "$PSScriptRoot\..\Client"
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-. "$client\Touchdown.Checks.ps1"; . "$client\Touchdown.Window.ps1"
-$config = Read-TdConfig "$PSScriptRoot\..\touchdown.json"
+. "$client\Touchdown.Checks.ps1"; . "$client\Touchdown.Config.ps1"; . "$client\Touchdown.Window.ps1"
+$config = Read-TdConfig $ConfigPath
+if ($Policy) {
+    $p = [pscustomobject]@{ mode = 'text'; title = 'Computer use policy'; text = 'Keep your password to yourself, and tell IT if this computer is lost or stolen.'; allowDecline = $true }
+    if ($Policy -eq 'Typed') { $p.text = [IO.File]::ReadAllText("$PSScriptRoot\sample-policy.txt") }
+    if ($Policy -eq 'Link') { $p.mode = 'link'; $p.text = 'I have read and agree to the computer use policy.'; $p | Add-Member linkUrl 'https://www.microsoft.com'; $p | Add-Member linkLabel 'Read the policy' }
+    $config | Add-Member accept $p -Force
+}
 $state  = New-TdState -Config $config
 
 function Set-Pretend {
@@ -33,7 +42,7 @@ switch ($Stage) {
     'working'         { Set-Pretend -Ok (@($you | Select-Object -First 1) + @($auto | Select-Object -Last 1)) -Minutes 12 }
     'attention'       { Set-Pretend -Ok ($you + @($auto | Select-Object -Skip 1)) -Late @($auto | Select-Object -First 1) -Minutes 74 }
     'stuck'           { Set-Pretend -Ok @($all | Where-Object { $_ -ne 'office' }) -Late 'office' -Minutes 124 }
-    'done'            { Set-Pretend -Ok $all -Minutes 23 }
+    { $_ -in 'done', 'policy', 'decline' } { Set-Pretend -Ok $all -Minutes 23 }
     'done-background' { Set-Pretend -Ok $must -Minutes 23 }
     default           { Set-Pretend -Minutes 0 }
 }
@@ -63,7 +72,7 @@ if ($SaveAs) {
         $png = New-Object Windows.Media.Imaging.PngBitmapEncoder; $png.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
         $fs = [IO.File]::Create($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SaveAs))
         try { $png.Save($fs) } finally { $fs.Dispose() }
-        $w.Close()
+        $view.Answered = $true; $w.Close()
     })
 } else {
     $script:ticks = 0; $script:step = 0
@@ -79,4 +88,6 @@ if ($SaveAs) {
     })
 }
 $timer.Start(); $w.Show()
+if ($ToEnd) { $view.Ui.PolicyText.ScrollToEnd(); $view.Ui.Accept.IsChecked = $true }
+if ($Stage -eq 'decline') { Show-TdDecline $true }
 [Windows.Threading.Dispatcher]::Run()

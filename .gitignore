@@ -1,3 +1,9 @@
 *.intunewin
+Output/
 out/
 *.log
+# Belongs to one tenant: keep out of GitHub
+*.pem
+*.pfx
+touchdown.test.json
+Lab/data/

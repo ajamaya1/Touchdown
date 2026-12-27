@@ -27,12 +27,49 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 .name{font-weight:600;font-size:16px;overflow-wrap:anywhere}
 .sub{color:var(--soft);font-size:13px;overflow-wrap:anywhere}
 .state{font-weight:600}
-.completed .state{color:var(--ok)}.failed .state,.overdue .state{color:var(--bad)}.paused .state,.quiet .state{color:var(--warn)}.active .state{color:var(--accent)}
+.completed .state{color:var(--ok)}.failed .state,.overdue .state{color:var(--bad)}.paused .state,.quiet .state{color:var(--warn)}.active .state,.setup .state{color:var(--accent)}
 .segs{display:flex;gap:4px;margin:6px 0 8px}
 .segs i{flex:1;height:8px;border-radius:2px;background:var(--idle);opacity:.55}
 .segs i.ok{background:var(--ok);opacity:1}.segs i.late{background:var(--bad);opacity:1}
+.more{font:inherit;font-size:13px;color:var(--accent);background:none;border:0;padding:4px 0;cursor:pointer;text-decoration:underline}
+.more[aria-disabled=true]{color:var(--soft);cursor:default;text-decoration:none}
+.log{overflow-anchor:none;grid-column:1/-1;list-style:none;margin:0;padding:0 12px 8px;height:460px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;font-size:13px}
+.log li.part{position:sticky;top:0;display:flex;justify-content:space-between;gap:12px;margin:0 -12px 4px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:14px;font-weight:600}
+.log li.part:not(:first-child){margin-top:12px;border-top:1px solid var(--line)}
+.log li.part span{font-weight:400;color:var(--soft)}
+.log li.part .good{color:var(--ok);font-weight:600}
+.log li{display:grid;grid-template-columns:86px 72px 1fr;gap:12px;padding:3px 0;overflow-wrap:anywhere}
+.log li.sub{display:block}
+.ready.setup .state{color:var(--ok)}
+.log em{font-style:normal;color:var(--soft)}
+.log .src{display:block;color:var(--soft);font-size:12px}
+.log time{color:var(--soft);font-variant-numeric:tabular-nums}
+.log .ok{color:var(--ok)}.log .bad{color:var(--bad)}.log .warn{color:var(--warn)}
+.more+.more{margin-left:16px}
+.cut{grid-column:1/-1}
+.whole{grid-column:1/-1;display:grid;gap:16px;margin-top:8px}
+.steps{display:flex;flex-wrap:wrap;gap:8px 4px;list-style:none;margin:0;padding:0}
+.steps li{flex:1 1 110px;border-top:4px solid var(--idle);padding:6px 4px 0 0;font-size:13px;color:var(--soft)}
+.steps li b{display:block;font-weight:600;color:var(--ink)}
+.steps .ok{border-color:var(--ok)}.steps .now{border-color:var(--accent)}.steps .bad{border-color:var(--bad)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 20px;margin:0}
+.facts div{min-width:0}.facts dt{color:var(--soft);font-size:12px}.facts dd{margin:0;font-size:14px;overflow-wrap:anywhere}
+.meter{display:block;height:5px;margin-top:4px;border-radius:2px;background:var(--line);overflow:hidden}.meter i{display:block;height:100%;background:var(--accent)}.meter .bad{background:var(--bad)}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px 28px}
+.pair h3,.line h3{font-size:14px;font-weight:600;margin:0 0 4px}
+.pair table{width:100%;border-collapse:collapse;font-size:13px}
+.pair td{padding:5px 8px 5px 0;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.pair td:last-child{text-align:right;padding-right:0;white-space:nowrap;color:var(--soft);font-variant-numeric:tabular-nums}
+.pair td:nth-child(2){min-width:84px}
+.pair .ok{color:var(--ok)}.pair .bad{color:var(--bad)}.pair .warn{color:var(--warn)}.pair .go{color:var(--accent)}
+.line{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:space-between}
+.pick button{font:inherit;font-size:13px;color:var(--soft);background:none;border:1px solid var(--line);padding:4px 10px;cursor:pointer}
+.pick button:first-child{border-radius:4px 0 0 4px}.pick button:last-child{border-radius:0 4px 4px 0}.pick button+button{border-left:0}
+.pick button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--panel);font-weight:600}
+.note{margin:0 0 16px;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:4px}
+.said{font-size:13px;overflow-wrap:anywhere}.said.accepted{color:var(--ok)}.said.declined{color:var(--warn)}.said a{color:inherit}
 .empty{padding:48px 20px;text-align:center;color:var(--soft)}
-@media (max-width:760px){.run{grid-template-columns:1fr}input{margin-left:0;width:100%}}
+@media (max-width:760px){.log li{grid-template-columns:80px 1fr}.log em{display:none}.run{grid-template-columns:1fr}input{margin-left:0;width:100%}}
 </style>
 </head>
 <body>
@@ -42,12 +79,17 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
     <div class="tabs" id="tabs"></div>
     <input id="find" type="search" placeholder="Find a person, device or serial" aria-label="Find a person, device or serial">
   </div>
+  <p id="gone" class="note" role="status" hidden></p>
+  <p id="trouble" class="note" role="status" hidden></p>
   <ul id="list"></ul>
 </div>
 <script>
 const QUIET_MIN = 10;
 const tabs = { now: 'Setting up now', help: 'Needs attention', done: 'Finished', all: 'Last 7 days' };
-let runs = [], skew = 0, tab = 'now', lastGood = 0;
+let runs = [], skew = 0, tab = 'now', lastGood = 0, openRun = '', timer = 0, turn = 0, show = 'all', jumped = false;
+// A link in a message opens one computer: board?run=<number>. Anything that is not such a number is ignored.
+let asked = (new URLSearchParams(location.search).get('run') || '').toLowerCase();
+if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked)) { openRun = asked; tab = 'all'; } else asked = '';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const now = () => Date.now() + skew;
@@ -55,7 +97,7 @@ const span = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 6
 const when = s => new Date(s).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 // A laptop that stops talking is shown as quiet instead of "setting up".
-const kind = r => r.state === 'active' && now() - Date.parse(r.lastSeenUtc) > QUIET_MIN * 60000 ? 'quiet' : r.state;
+const kind = r => ['active', 'setup'].includes(r.state) && now() - Date.parse(r.lastSeenUtc) > QUIET_MIN * 60000 ? 'quiet' : r.state;
 const open = r => !['completed', 'failed'].includes(r.state);
 const inTab = {
   now: r => open(r),
@@ -64,20 +106,204 @@ const inTab = {
   all: () => true
 };
 
+// Touchdown puts where a line came from behind it: "… (Log: C:\…\AppWorkload.log)". Take that apart, so the sentence can be read on its own.
+function splitSource(run) {
+  for (const e of (run && run.log) || []) { const m = / \(Log: ([^()]*(?:\([^()]*\)[^()]*)*)\)$/.exec(e.detail || ''); if (m) { e.source = m[1]; e.detail = e.detail.slice(0, m.index); } }
+  return run;
+}
+// One log line in plain words, its color, and any extra detail.
+function logText(e, r) {
+  if (e.type === 'info') return [e.detail, /FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|Nothing has moved|properly/.test(e.detail) ? 'bad' : /^A setting was not accepted|ended with code (?!(?:0|3010|1641)\b)/.test(e.detail) ? 'warn' : /finished installing|is done\.|set up and registered/.test(e.detail) ? 'ok' : '', ''];
+  const item = (r.checks.find(c => c.id === e.itemId) || {}).name || e.itemId;
+  const [text, cls] = {
+    setup: ['Device setup started', ''], started: ['Signed in, checklist started', ''], resumed: ['Setup picked up again', ''], paused: ['Window closed', 'warn'],
+    overdue: ['Taking too long', 'bad'], completed: ['Everything is done', 'ok'], failed: ['Setup did not finish', 'bad'], accepted: ['Policy accepted', 'ok'], declined: ['Policy declined', 'warn'],
+    policy: ['Policy link clicked', ''], ticked: ['Policy box checked', ''], unticked: ['Policy box unchecked', 'warn'], done: ['Done, window closed', 'ok'],
+    check: { ok: [item + ' is done', 'ok'], late: [item + ' is late', 'bad'], waiting: [item + ' is waiting again', 'warn'] }[e.status] || [item + ': ' + e.status, '']
+  }[e.type] || [e.type, ''];
+  return [text, cls, e.detail || ''];
+}
+// What a line is about, from how the sentence starts or ends. The sentences come from Touchdown.SetupLog.ps1.
+const APP = /^(.+?) (is not on the computer yet|is installing|is downloading(?:: (\d+)% of ([\d.,]+ MB)(?: at [\d.,]+ MB\/s)?)?|has downloaded \(([\d.,]+ MB)\)|finished installing|is installed and needs a restart|FAILED to (?:install|download|unpack).*|was found on the computer|version (\S+) is on the computer|does not apply to this computer.*|took too long to install.*|is in line to install|is downloading or installing|failed earlier.*|installer ended with code (-?\d+)(?: \([^)]*\))?)\.$/;
+const SCRIPT = /^(?:Health script|Script) '(.+)'(?: started|: | finished: | ended with code )/;
+function about(e) {
+  if (e.type === 'check') return 'App'; if (e.type !== 'info') return 'Person';
+  const d = e.detail;
+  return SCRIPT.test(d) ? 'Script' : /^Setup screen/.test(d) ? 'Setup' : /^Health:/.test(d) ? 'Health' : /^(Windows Hello|Signed in|The desktop|The window|Do Not Disturb|Turning off Do)/.test(d) ? 'Person'
+    : /^(Intune|A setting)/.test(d) ? 'Intune' : /^(Windows update|Autopilot|A restart|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
+}
+// Key steps leaves out the small print. Problems keeps only what went wrong.
+function wanted(e, r) {
+  if (show === 'all') return true;
+  const cls = logText(e, r)[1]; if (show === 'bad') return cls === 'bad' || cls === 'warn';
+  return e.type !== 'info' || cls !== '' || ['Person', 'Script'].includes(about(e)) || /is installing\.$|finished\.$|restart/.test(e.detail);
+}
+const byTime = log => log.map((e, i) => [Date.parse(e.timeUtc), e.seq, i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]).map(x => x[3]);
+const took = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min ' + s % 60 + ' s' : span(ms); };
+
+// Reads the log into apps, scripts, health and facts.
+function digest(r) {
+  const apps = new Map(), scripts = new Map(), x = { apps, scripts, facts: {}, restarts: 0, prep: '' }; let m;
+  for (const e of byTime(r.log || [])) {
+    if (e.type !== 'info') continue;
+    const d = e.detail, at = Date.parse(e.timeUtc);
+    if (m = SCRIPT.exec(d)) {
+      const s = scripts.get(m[1]) || {}; scripts.set(m[1], s);
+      if (/ started\.$/.test(d)) { s.from = at; s.text = 'Running'; s.cls = 'go'; } else if (/ ended with code -?\d+\.$/.test(d)) s.code = d.slice(m[0].length).replace(/\.$/, ''); else { s.to = at; s.text = d.slice(m[0].length).replace(/\.$/, ''); s.cls = /fail|problem/i.test(s.text) && !/fixed/.test(s.text) ? 'bad' : 'ok'; }
+    } else if (m = /^Health: processor (\d+)%, memory (\d+)% used, (\d[\d.,'’\s]*) GB disk free(?:, network ([\d.,]+) Mbps down and ([\d.,]+) Mbps up)?(?:, busiest program (.+))?\.$/.exec(d)) x.health = { cpu: +m[1], mem: +m[2], disk: m[3], down: m[4], up: m[5], top: m[6] };
+    else if (m = /^Computer: (.+), (\d[\d.,'’\s]* GB) memory, (.+)\.$/.exec(d)) { x.facts.Computer = m[1]; x.facts.Memory = m[2]; }
+    else if (m = /^Windows: (.+)\.$/.exec(d)) x.facts.Windows = m[1];
+    else if (m = /^Setup screen, preparing the computer: (finished|FAILED)/.exec(d)) x.prep = m[1];
+    else if (/^The computer restarted at/.test(d)) x.restarts++;
+    else if (/^All \d+ of/.test(d)) continue;
+    else if ((m = APP.exec(d)) && !/^(Intune|Windows)/.test(m[1])) {
+      const a = apps.get(m[1]) || {}, w = m[2]; apps.set(m[1], a);
+      a.size = m[5] || m[4] || a.size; a.version = m[6] || a.version;
+      if (/^(is installing|is downloading)/.test(w)) { if (!a.from || a.end) { a.from = at; a.end = 0; } a.text = w.startsWith('is installing') ? 'Installing' : 'Downloading' + (m[3] ? ' ' + m[3] + '%' : ''); a.cls = 'go'; }
+      else if (/^has downloaded/.test(w)) { if (!a.end) { a.text = 'Downloaded'; a.cls = 'go'; } }
+      else if (/^(finished|was found|version|is installed)/.test(w)) { a.end = a.end || at; a.text = /restart/.test(w) ? 'Installed, needs a restart' : a.from ? 'Installed' : 'Already there'; a.cls = 'ok'; }
+      else if (/^(FAILED|took too long)/.test(w)) { a.end = at; a.text = w.startsWith('took') ? 'Took too long' : w.replace('FAILED', 'Failed'); a.cls = 'bad'; }
+      else if (/^failed earlier/.test(w)) { a.text = 'Failed, will try again'; a.cls = 'bad'; }
+      else if (/^does not apply/.test(w)) { a.text = 'Not needed here'; a.cls = ''; }
+      else if (/^installer ended/.test(w)) { if (+m[7] && !['3010', '1641'].includes(m[7])) { a.text = 'Installer ended with code ' + m[7]; a.cls = 'warn'; } }
+      else if (!a.text) { a.text = 'Waiting'; a.cls = ''; }
+    }
+  }
+  return x;
+}
+
+// The apps that decide if device setup is done: the required ones, or all of them when none is required.
+const needed = r => { const can = r.checks.filter(c => c.setup !== false), must = can.filter(c => c.required); return must.length ? must : can; };
+// The whole picture: steps, computer, apps and scripts.
+function whole(r, ready) {
+  const x = digest(r), box = el('div', 'whole'), desk = r.state !== 'setup', shut = (r.log || []).some(e => e.type === 'done'), over = r.state === 'completed';
+  const must = needed(r), steps = el('ol', 'steps');
+  const list = [['Computer prepared', x.prep === 'FAILED' ? 'bad' : 'ok', x.prep === 'FAILED' ? 'Failed' : 'Done'],
+    ['Apps installed', ready || over ? 'ok' : 'now', over ? 'Done' : must.filter(c => c.status === 'ok').length + ' of ' + must.length], ['Signed in', desk ? 'ok' : ready ? 'now' : '', desk ? 'Done' : ready ? 'Next' : 'Waiting'],
+    ['Checklist', over ? 'ok' : r.state === 'failed' ? 'bad' : desk ? 'now' : '', over ? 'Done' : r.state === 'failed' ? 'Not finished' : desk ? r.checks.filter(c => c.status === 'ok').length + ' of ' + r.checks.length : 'Waiting'],
+    ['Policy and Done', shut ? 'ok' : over ? 'now' : '', r.decision && r.decision.type === 'declined' ? 'Declined' : shut ? 'Done' : over ? 'Next' : 'Waiting']];
+  for (const [name, cls, text] of list) { const li = el('li', cls); li.append(el('b', '', name), text); steps.append(li); }
+  const facts = el('dl', 'facts'), add = (name, text, pct, high) => {
+    const d = el('div'), v = el('dd', '', text); d.append(el('dt', '', name), v);
+    if (pct != null) { const b = el('span', 'meter'), i = el('i', high ? 'bad' : ''); i.style.width = Math.min(100, pct) + '%'; b.append(i); v.append(b); } facts.append(d);
+  };
+  const a = r.about || {}, make = [a.manufacturer, a.model].filter(Boolean).join(' '), win = [a.windows, a.build && 'build ' + a.build].filter(Boolean).join(', ');
+  if (a.email) add('Email', a.email); if (a.deviceType) add('Type', a.deviceType); if (make || x.facts.Computer) add('Computer', make || x.facts.Computer);
+  if (win || x.facts.Windows) add('Windows', win || x.facts.Windows); if (x.facts.Memory) add('Memory', x.facts.Memory);
+  if (a.groupTag) add('Group tag', a.groupTag); if (a.touchdownVersion) add('Touchdown version', a.touchdownVersion);
+  add('Restarts seen', String(x.restarts));
+  if (x.health) { add('Processor', x.health.cpu + '%', x.health.cpu, x.health.cpu > 95); add('Memory in use', x.health.mem + '%', x.health.mem, x.health.mem > 95); add('Disk free', x.health.disk + ' GB'); if (x.health.down) add('Network', x.health.down + ' Mbps down, ' + x.health.up + ' up'); if (x.health.top) add('Busiest program', x.health.top); }
+  const pair = el('div', 'pair'), table = (title, rows, none) => {
+    const d = el('div'), t = el('table'), b = el('tbody'); d.append(el('h3', '', title));
+    for (const [name, cls, text, more, time] of rows) { const tr = el('tr'), a = el('td', '', name); if (more) a.append(el('div', 'sub', more)); tr.append(a, el('td', cls, text), el('td', '', time)); b.append(tr); }
+    t.append(b); d.append(rows.length ? t : el('div', 'sub', none)); pair.append(d);
+  };
+  const clock = (from, to) => !from ? '' : to ? to >= from ? took(to - from) : '' : kind(r) === 'quiet' || over ? '' : took(now() - from);
+  table('Apps from Intune', [...x.apps].map(([n, a]) => [n, a.cls, a.text, [a.version && 'Version ' + a.version, a.size].filter(Boolean).join(', '), clock(a.from, a.end)]), 'Nothing yet');
+  table('Setup scripts', [...x.scripts].map(([n, s]) => [n, s.cls, s.text, s.code == null ? '' : 'Ended with code ' + s.code, s.from && s.to ? clock(s.from, s.to) : '']), 'Nothing yet');
+  const bar = el('div', 'line'), pick = el('div', 'pick'); bar.append(el('h3', '', 'Timeline'), pick);
+  for (const [k, name] of [['all', 'Everything'], ['key', 'Key steps'], ['bad', 'Problems']]) { const b = el('button', '', name); b.type = 'button'; b.dataset.run = 'show-' + k; b.setAttribute('aria-pressed', show === k); b.onclick = () => { show = k; draw(); }; pick.append(b); }
+  box.append(steps, facts, pair, bar); return box;
+}
+function logLine(e, r) {
+  const [text, cls, more] = logText(e, r), li = el('li'), t = el('time', '', new Date(e.timeUtc).toLocaleTimeString()), b = el('span'); keyed(li, e.phase + '-' + e.seq);
+  t.dateTime = e.timeUtc; b.append(el('span', cls, text)); if (more) b.append(' - ' + more);
+  if (e.source) b.append(el('span', 'src', e.source));
+  li.append(t, el('em', '', about(e)), b); return li;
+}
+
+const PARTS = [['setup', 'Device portion'], ['desktop', 'Desktop experience portion']];
+const stamp = s => { const d = new Date(s), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); };
+
+// One line the way Microsoft's CMTrace reads it: text, component, date and time, thread, and 1 normal, 2 warning, 3 error.
+function traceLine(text, part, cls, time, thread) {
+  const d = new Date(time), p = (n, w = 2) => String(n).padStart(w, '0'), off = d.getTimezoneOffset();
+  return '<![LOG[' + text.replace(/\]LOG\]/g, ']LOG)') + ']LOG]!><time="' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '.' + p(d.getMilliseconds(), 3) + (off < 0 ? '-' : '+') + p(Math.abs(off), 3)
+    + '" date="' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '-' + d.getFullYear() + '" component="' + part + '" context="" type="' + ({ bad: 3, warn: 2 }[cls] || 1) + '" thread="' + thread + '" file="">';
+}
+// The whole log of one computer, for CMTrace. The thread column holds the line number.
+function traceLog(r) {
+  const log = byTime(r.log), first = log.length ? log[0].timeUtc : r.startedUtc, last = log.length ? log[log.length - 1].timeUtc : r.startedUtc, out = [], sum = (text, cls, at) => out.push(traceLine(text, 'Summary', cls, at || first, 0));
+  sum('Computer: ' + r.device); sum('Serial: ' + r.serial); sum('Person: ' + (r.user || 'Nobody signed in yet')); sum('Windows: ' + (r.osBuild || 'unknown'));
+  for (const e of log) { const [text, cls, more] = logText(e, r); out.push(traceLine(text + (more ? ' - ' + more : '') + (e.source ? ' (Log: ' + e.source + ')' : ''), about(e), cls, e.timeUtc, e.seq)); }
+  for (const c of r.checks) sum('Checklist: ' + c.name + ' is ' + (c.status === 'ok' ? 'done' : c.status), c.status === 'ok' ? '' : c.status === 'late' ? 'bad' : 'warn', last);
+  sum('Status when downloaded: ' + r.state + (r.finishedUtc ? ', finished ' + stamp(r.finishedUtc) : ''), '', last);
+  return out.join('\r\n') + '\r\n';
+}
+// What each Download log button says, by computer, so an update does not wipe it. The button stays focusable while it is busy.
+const saves = new Map();
+async function download(id) {
+  if ((saves.get(id) || {}).busy) return;
+  const say = (text, busy) => { const s = { text, busy }; saves.set(id, s); draw(); return s; };
+  say('Getting the log', true);
+  try {
+    const a = await fetch('live?all=1&log=' + encodeURIComponent(id), { cache: 'no-store', redirect: 'manual' });
+    if (!a.ok) throw new Error();
+    const r = splitSource((await a.json()).runs.find(x => x.runId === id));
+    const link = el('a'); link.href = URL.createObjectURL(new Blob([traceLog(r)], { type: 'text/plain;charset=utf-8' }));
+    link.download = ('Touchdown-' + r.device + '-' + stamp(r.startedUtc).slice(0, 16).replace(/[ :]/g, '-') + '.log').replace(/[^\w.-]/g, '_');
+    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    const s = say('Downloaded'); setTimeout(() => { if (saves.get(id) === s) { saves.delete(id); draw(); } }, 10000);
+  } catch { say('Could not get the log. Try again'); }
+}
 function row(r) {
-  const k = kind(r), li = el('li', 'run ' + k);
-  const a = el('div'); a.append(el('div', 'name', r.user || 'Unknown person'), el('div', 'sub', [r.device, r.serial].filter(Boolean).join(', ')));
+  // During device setup only the installs count. What the person has to do comes later.
+  const k = kind(r), li = keyed(el('li', 'run ' + k), r.runId), can = r.checks.filter(x => x.setup !== false), list = r.state === 'setup' ? can : r.checks;
+  const must = needed(r), ready = must.length > 0 && must.every(x => x.status === 'ok');
+  if (r.state === 'setup' && ready) li.classList.add('ready');
+  const a = el('div'); a.append(el('div', 'name', r.user || (r.state === 'setup' ? 'Nobody signed in yet' : 'Unknown person')), el('div', 'sub', [r.device, r.serial].filter(Boolean).join(', ')));
   const b = el('div');
-  b.append(el('div', 'state', { active: 'Setting up', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
+  b.append(el('div', 'state', { setup: ready ? 'Device setup done' : 'Device setup', active: 'Setting up', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
   const t = k === 'quiet' ? 'Last heard from ' + span(now() - Date.parse(r.lastSeenUtc)) + ' ago'
     : r.finishedUtc ? 'Took ' + span(Date.parse(r.finishedUtc) - Date.parse(r.startedUtc)) : span(now() - Date.parse(r.startedUtc)) + ' so far';
   b.append(el('div', 'sub', t), el('div', 'sub', 'Started ' + when(r.startedUtc)));
-  const c = el('div'), ok = r.checks.filter(x => x.status === 'ok').length, segs = el('div', 'segs');
+  if (r.decision) {
+    const d = r.decision, no = d.type === 'declined', p = el('div', 'said ' + (no ? 'declined' : 'accepted'), (no ? 'Policy declined ' : 'Policy accepted ') + when(d.timeUtc) + (no && d.timesDeclined > 1 ? ', ' + d.timesDeclined + ' times' : ''));
+    if (/^TD-\d{6}-[0-9A-F]{20}$/.test(d.recordId)) { const link = el('a', '', 'Record'); link.href = 'record/' + d.recordId; link.target = '_blank'; link.rel = 'noopener'; p.append(' ', link); }
+    b.append(p);
+  }
+  const c = el('div'), ok = list.filter(x => x.status === 'ok').length, segs = el('div', 'segs');
   segs.setAttribute('aria-hidden', 'true');
-  for (const x of r.checks) { const i = el('i', x.status); i.title = x.name; segs.append(i); }
-  const left = r.checks.filter(x => x.status !== 'ok').map(x => x.name + (x.status === 'late' ? ' (late)' : '') + (x.required ? '' : ' (optional)'));
-  c.append(el('div', null, ok + ' of ' + r.checks.length + ' done'), segs, el('div', 'sub', left.length ? 'Still open: ' + left.join(', ') : 'Everything is done'));
-  li.append(a, b, c); return li;
+  for (const x of list) { const i = el('i', x.status); i.title = x.name; segs.append(i); }
+  const left = list.filter(x => x.status !== 'ok').map(x => x.name + (x.status === 'late' ? ' (late)' : '') + (x.required ? '' : ' (optional)'));
+  c.append(el('div', null, ok + ' of ' + list.length + ' done'), segs, el('div', 'sub', left.length ? 'Still open: ' + left.join(', ') : 'Everything is done'));
+  const shown = r.runId === openRun, more = el('button', 'more', shown ? 'Hide details' : 'Show details');
+  more.type = 'button'; more.dataset.run = r.runId; more.setAttribute('aria-expanded', shown);
+  more.onclick = () => { openRun = shown ? '' : r.runId; draw(); if (openRun) load(); };
+  const s = saves.get(r.runId) || {}, save = el('button', 'more', s.text || 'Download log'); save.type = 'button'; save.dataset.save = r.runId; save.setAttribute('aria-disabled', !!s.busy); save.onclick = () => download(r.runId);
+  c.append(more, save); li.append(a, b, c);
+  if (shown) {
+    // One log, newest first, in two parts. The desktop part goes on top once someone has signed in.
+    const log = el('ul', 'log'), n = must.filter(x => x.status === 'ok').length, later = r.checks.filter(x => x.setup === false);
+    log.tabIndex = 0; log.setAttribute('aria-label', 'Live log, newest first');
+    for (const [phase, title] of r.state === 'setup' ? PARTS : [...PARTS].reverse()) {
+      const lines = r.log && byTime(r.log.filter(e => e.phase === phase && wanted(e, r))).reverse(), h = keyed(el('li', 'part', title), phase);
+      h.append(phase === 'setup' ? el('span', ready || r.state === 'completed' ? 'good' : '', r.state === 'completed' ? 'Finished' : n + ' of ' + must.length + ' installed')
+        : el('span', r.state === 'completed' ? 'good' : '', r.state === 'setup' ? 'Not started' : r.state === 'completed' ? 'Finished' : later.length ? later.filter(x => x.status === 'ok').length + ' of ' + later.length + ' done' : 'In progress'));
+      log.append(h, ...(!lines ? [el('li', 'sub', 'Loading')] : lines.length ? lines.map(e => logLine(e, r)) : [el('li', 'sub', show !== 'all' && r.log.some(e => e.phase === phase) ? 'Nothing here with this filter' : phase === 'setup' ? 'No log lines yet' : 'Starts when the person signs in')]));
+    }
+    li.append(whole(r, ready), log);
+    if (r.log && r.logTotal > r.log.length) li.append(el('div', 'sub cut', 'Showing ' + r.log.length + ' of ' + r.logTotal + ' lines. Download the log to see all of them.'));
+  }
+  return li;
+}
+
+// Every update builds the list again, then changes only what is different on the page. What someone has selected, focused, scrolled or is clicking stays as it was.
+const keyed = (e, key) => { e.dataset.key = key; return e; }, keyOf = n => n.dataset && n.dataset.key;
+function patch(old, fresh) {
+  if (old.nodeType === 3) { if (old.data !== fresh.data) old.data = fresh.data; return; }
+  for (const a of [...old.attributes]) if (!fresh.hasAttribute(a.name)) old.removeAttribute(a.name);
+  for (const a of fresh.attributes) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+  old.onclick = fresh.onclick; fill(old, [...fresh.childNodes]);
+}
+function fill(box, fresh) {
+  const old = [...box.childNodes], named = new Map(old.filter(keyOf).map(n => [keyOf(n), n])), loose = old.filter(n => !keyOf(n));
+  const list = fresh.map(f => {
+    const key = keyOf(f), o = key ? named.get(key) : loose.shift(); if (key) named.delete(key);
+    if (!o || o.nodeName !== f.nodeName) return f; patch(o, f); return o;
+  }), keep = new Set(list);
+  for (const n of old) if (!keep.has(n)) n.remove();
+  list.forEach((n, i) => { const at = box.childNodes[i]; if (at !== n) box.insertBefore(n, at || null); });
 }
 
 function draw() {
@@ -86,28 +312,40 @@ function draw() {
     b.setAttribute('aria-pressed', b.dataset.t === tab);
   }
   const q = $('find').value.trim().toLowerCase();
-  const hits = runs.filter(inTab[tab]).filter(r => !q || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(q));
+  const hits = runs.filter(r => inTab[tab](r) || r.runId === openRun).filter(r => !q || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(q));
   const none = { now: 'Nobody is setting up a laptop right now.', help: 'Nothing needs attention.', done: 'Nobody has finished in the last 7 days.', all: 'No setups in the last 7 days.' };
-  $('list').replaceChildren(...(hits.length ? hits.map(row) : [el('li', 'empty', q ? 'No match for "' + q + '".' : none[tab])]));
+  // Stay at the newest line, unless someone scrolled down to read. Then keep the line they are on in place while new lines come in above.
+  const log = document.querySelector('.log'), y = n => n.getBoundingClientRect().top - log.getBoundingClientRect().top;
+  const seen = log && log.scrollTop > 24 ? [...log.querySelectorAll('li:not(.part)')].map(n => [n, y(n)]).filter(x => x[1] + x[0].offsetHeight > 0) : [];
+  fill($('list'), hits.length ? hits.map(row) : [el('li', 'empty', q ? 'No match for "' + q + '".' : none[tab])]);
+  if (log && log.isConnected) { const at = seen.find(x => x[0].isConnected); const to = at ? log.scrollTop + y(at[0]) - at[1] : 0; if (to !== log.scrollTop) log.scrollTop = to; }
 }
 
 async function load() {
+  clearTimeout(timer); const mine = ++turn;
   try {
-    const r = await fetch('live', { cache: 'no-store', redirect: 'manual' });
+    const r = await fetch('live' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''), { cache: 'no-store', redirect: 'manual' });
     if (r.status === 401 || r.type === 'opaqueredirect') throw new Error('Your sign-in has expired. Refresh the page.');
     if (!r.ok) throw new Error('Cannot reach the relay. Trying again.');
     const d = await r.json();
-    runs = d.runs; skew = Date.parse(d.serverUtc) - Date.now(); lastGood = Date.now();
+    if (mine !== turn) return;          // a newer request is already on its way
+    d.runs.forEach(splitSource); runs = d.runs; skew = Date.parse(d.serverUtc) - Date.now(); lastGood = Date.now();
     $('fresh').className = ''; $('fresh').textContent = 'Live. Updates every 3 seconds.';
+    const lost = asked && !runs.some(r => r.runId === asked), w = d.trouble || {};
+    const stuck = [w.history && w.history + ' set(s) of log lines could not be saved', w.notify && w.notify + ' message(s) could not be sent'].filter(Boolean);
+    $('gone').hidden = !lost; $('gone').textContent = lost ? 'The computer in this link is not here. This page shows the last 7 days.' : '';
+    $('trouble').hidden = !stuck.length; $('trouble').textContent = stuck.length ? 'Needs attention: ' + stuck.join(', and ') + '. They are kept for up to 7 days. Tell whoever looks after the relay. Checked ' + when(w.checkedUtc) + '.' : '';
     draw();
+    if (asked && !lost && !jumped) { jumped = true; const at = [...document.querySelectorAll('[data-run]')].find(x => x.dataset.run === asked); if (at) at.closest('.run').scrollIntoView(); }
   } catch (e) {
+    if (mine !== turn) return;
     $('fresh').className = 'bad';
     $('fresh').textContent = (e instanceof TypeError ? 'No connection. Trying again.' : e.message) + (lastGood ? ' Last update ' + new Date(lastGood).toLocaleTimeString() + '.' : '');
   }
-  setTimeout(load, document.hidden ? 30000 : 3000);
+  timer = setTimeout(load, document.hidden ? 30000 : 3000);
 }
 
-for (const t in tabs) { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.onclick = () => { tab = t; draw(); }; $('tabs').append(b); }
+for (const t in tabs) { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.onclick = () => { tab = t; openRun = ''; asked = ''; $('gone').hidden = true; draw(); }; $('tabs').append(b); }
 $('find').oninput = draw;
 draw(); load();
 </script>

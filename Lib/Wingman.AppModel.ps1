@@ -331,7 +331,7 @@ function Find-WingmanRelatableApp {
         $safe = $Query.Replace("'", "''")
         $filter += " and contains(displayName,'$safe')"
     }
-    $uri = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?`$filter=$([uri]::EscapeDataString($filter))&`$select=id,displayName,displayVersion&`$top=$Top"
+    $uri = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?`$filter=$([uri]::EscapeDataString($filter))&`$select=id,displayName&`$top=$Top"
     (Invoke-WingmanGraph -Method GET -Uri $uri).value
 }
 

@@ -12,9 +12,14 @@
     "accent": "#0B5C6B"
   },
   "accept": {
+    "mode": "link",
+    "title": "Computer use policy",
     "text": "I have read and agree to the computer use policy.",
     "linkLabel": "Read the policy",
-    "linkUrl": "https://CHANGE-ME.sharepoint.com/sites/IT/policy"
+    "linkUrl": "https://CHANGE-ME.sharepoint.com/sites/IT/policy",
+    "allowDecline": true,
+    "mustAnswer": true,
+    "signOutOnDecline": true
   },
   "relayUrl": "https://CHANGE-ME.azurewebsites.net",
   "runFor": "firstUser",
@@ -34,8 +39,8 @@
       "help": "Open it once. Your work apps come from here.",
       "required": true,
       "latch": true,
-      "check": { "type": "process", "name": "CompanyPortal" },
-      "fix": { "label": "Open", "open": ["companyportal:"] }
+      "check": { "type": "process", "name": "CompanyPortal", "loaded": true },
+      "fix": { "label": "Open", "open": ["shell:AppsFolder\\Microsoft.CompanyPortal_8wekyb3d8bbwe!App"] }
     },
     {
       "id": "onedrive",

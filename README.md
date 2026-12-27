@@ -43,6 +43,8 @@ Do these in order.
    .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <test tenant> -SubscriptionId <id> -IntuneCaPath .\intune-ca.pem
    ```
    It prints the relay address, the live view address and the Key Vault name.
+
+   You can run it again at any time. The time zone and how long policy records are protected stay as they are, unless you give `-TimeZone` or `-RecordRetentionDays`. The first time they are `America/Chicago` and 365 days. To protect records for a shorter time than now, also add `-ShortenRecordRetention`.
 3. **Add a channel.** In Teams, make a Workflows webhook for a channel. This asks for the address and hides it as you paste.
    ```powershell
    .\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind teams
@@ -63,7 +65,13 @@ Do these in order.
 .\Lab\New-TouchdownLab.ps1 -TenantId <test tenant> -ProductionTenantId <production tenant> -IsoPath C:\path\your.iso -GroupTag <tag> -Count 2 -VMFolder C:\VMs
 ```
 
-It builds the machines, waits for your ISO to upload the hash, sets your group tag, waits for the profile, and restarts each one into setup. You sign in as a test user.
+Then let this run the test. It answers the installer questions, lowers the memory, types the email at sign-in and prints PASS or FAIL for each part. You enter the pass and PIN when it says YOUR TURN. Add `-New 2` and the options above to make the machines too.
+
+```powershell
+.\Lab\Start-TouchdownTest.ps1 -User <test user> -SubscriptionId <id>
+```
+
+`New-TouchdownLab.ps1` builds the machines, waits for your ISO to upload the hash, sets your group tag, waits for the profile, and restarts each one into setup. You sign in as a test user.
 
 - **Your ISO must point at the test tenant.** The tenant is set inside its upload script, not here. If the ISO shows a tag menu, pick no tag. The lab sets the right one afterwards. A wrong tag could bring in the wrong profile first.
 - **Production uses classic Autopilot with group tags**, so that is the default and the only path the readiness check asks for. `-Mode DevicePrep` (v2, plain Windows 11 ISO) is there if you ever want to try it.
@@ -101,7 +109,7 @@ Production gets its own relay, live view, channels and history. Nothing is share
 
 | What | Where |
 |---|---|
-| Audit log and certificate | `C:\ProgramData\Touchdown\Logs` |
+| Log, audit log and certificate | `C:\ProgramData\Touchdown\Logs` (open `Touchdown.log` in CMTrace) |
 | Event Viewer | Application log, source Touchdown, IDs 1000 started, 1001 done, 1002 slow, 1003 failed |
 | Installed marker | `HKLM\SOFTWARE\Touchdown` |
 

@@ -1,6 +1,12 @@
 #Requires -Version 7.4
 # Helpers for Build-TouchdownPackage.ps1.
 
+function Resolve-TdPath {
+    <# The full path, seen from the folder PowerShell is in. Windows itself keeps another current folder, which cd does not change. #>
+    param([string]$Path)
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+}
+
 function Set-TdJsonText {
     <# Changes one top-level text value and leaves the rest of the file exactly as you wrote it. #>
     param([string]$Text, [string]$Name, [string]$Value)
@@ -30,10 +36,10 @@ function Test-TdConfigText {
         return @($errs | ForEach-Object { $_.Exception.Message } | Select-Object -Unique)
     }
     if ($c.relayUrl -match 'CHANGE-ME') { 'relayUrl is still the placeholder. Run again with -RelayUrl and the address from Deploy-TouchdownRelay.ps1.' }
-    foreach ($d in $c.items | Group-Object id | Where-Object Count -gt 1) { "Two items share the id '$($d.Name)'." }
-    foreach ($i in $c.items | Where-Object { $_.check.type -eq 'script' }) {
-        if (-not (Test-Path -LiteralPath (Join-Path $ChecksFolder $i.check.file))) { "'$($i.name)' uses $($i.check.file), which is not in Client\Checks." }
-    }
+    # The same rules the computers use.
+    . "$PSScriptRoot\..\Client\Touchdown.Checks.ps1"; . "$PSScriptRoot\..\Client\Touchdown.Config.ps1"
+    Test-TdChecklistRule $c $ChecksFolder
+    if ((Get-FileHash $SchemaPath).Hash -ne (Get-FileHash "$PSScriptRoot\..\Client\touchdown.schema.json").Hash) { 'Client\touchdown.schema.json is not the same as touchdown.schema.json. Copy it over again.' }
 }
 
 function Get-TdIntuneSetting {
@@ -60,6 +66,56 @@ function New-TdAppBody {
         -InstallCommand $s.'Install command' -UninstallCommand $s.'Uninstall command' -SetupFile 'Install-Touchdown.ps1' -MaxRunTimeMinutes 15 -DetectionRule $rule
     $b.minimumSupportedWindowsRelease = 'Windows11_22H2'
     $b
+}
+
+function New-TdPlatformScript {
+    <# One file with the whole package inside. Intune runs platform scripts before apps, so Touchdown lands early. #>
+    param([Parameter(Mandatory)][string]$SourceFolder, [Parameter(Mandatory)][string]$OutFile, [Parameter(Mandatory)][string]$Version)
+    $SourceFolder = Resolve-TdPath $SourceFolder; $OutFile = Resolve-TdPath $OutFile
+    $zip = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid()).zip"
+    try {
+        [IO.Compression.ZipFile]::CreateFromDirectory($SourceFolder, $zip)
+        $bytes = [IO.File]::ReadAllBytes($zip)
+    } finally { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
+    $text = @'
+# Installs Touchdown __VERSION__. Made by Build-TouchdownPackage.ps1. Do not edit: build it again instead.
+# Intune settings: run as the signed-in user = No, check signature = No, 64-bit PowerShell = Yes.
+param([string]$ExtractTo)      # testing: only unpack the files here
+$ErrorActionPreference = 'Stop'
+$hash = '__HASH__'
+$data = '__DATA__'
+$dir = $ExtractTo; $code = 1
+try {
+    $bytes = [Convert]::FromBase64String($data)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    if ([BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') -ne $hash) { throw 'The package inside this script is damaged.' }
+    if (-not $ExtractTo) {
+        # A folder only SYSTEM and administrators can open, so nobody can swap the files before they run.
+        $dir = Join-Path $env:SystemRoot "Temp\Touchdown-$([guid]::NewGuid())"
+        $acl = New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')) }
+        [void][IO.Directory]::CreateDirectory($dir, $acl)
+    }
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zip = New-Object IO.Compression.ZipArchive (New-Object IO.MemoryStream (, $bytes))
+    [IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $dir); $zip.Dispose()
+    if ($ExtractTo) { exit 0 }
+    & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$dir\Install-Touchdown.ps1" -InstalledBy script
+    $code = $LASTEXITCODE
+    Write-Output "Touchdown __VERSION__ install finished with code $code."
+} catch {
+    Write-Output "Touchdown script failed: $($_.Exception.Message)"
+} finally {
+    if (-not $ExtractTo -and $dir -and (Test-Path -LiteralPath $dir)) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit $code
+'@
+    $text = $text.Replace('__VERSION__', $Version).Replace('__HASH__', [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))).Replace('__DATA__', [Convert]::ToBase64String($bytes))
+    if ($text.Length -ge 200KB) { throw "The script is $([Math]::Round($text.Length / 1KB)) KB. Intune allows less than 200 KB. A smaller logo usually fixes this." }
+    [void](New-Item -ItemType Directory (Split-Path $OutFile) -Force)
+    [IO.File]::WriteAllText($OutFile, $text)
+    Get-Item $OutFile
 }
 
 function Publish-TdApp {

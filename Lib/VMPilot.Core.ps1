@@ -98,7 +98,8 @@ function New-PilotVM {
         [bool]$EnableTpm = $true,
         [bool]$EnableSecureBoot = $true,
         [bool]$DisableAutoCheckpoints = $true,
-        [bool]$DynamicMemory = $false
+        [bool]$DynamicMemory = $false,
+        [bool]$FixedDisk = $false
     )
 
     if (-not (Test-Path -LiteralPath $IsoPath)) { throw "ISO not found: $IsoPath" }
@@ -107,9 +108,12 @@ function New-PilotVM {
     if (Test-Path -LiteralPath $vhdPath) { throw "A VHDX already exists at $vhdPath" }
 
     Write-Log "Creating '$TempName' (Gen2, ${CpuCount}vCPU, ${MemoryMB}MB, ${DiskGB}GB)..."
+    if ($FixedDisk) { Write-Log 'Making a fixed-size disk. This can take a few minutes.' }
+    $diskType = if ($FixedDisk) { @{ Fixed = $true } } else { @{ Dynamic = $true } }
+    [void](New-VHD -Path $vhdPath -SizeBytes ($DiskGB * 1GB) @diskType -ErrorAction Stop)
     $vm = New-VM -Name $TempName -Generation 2 `
         -MemoryStartupBytes ($MemoryMB * 1MB) `
-        -NewVHDPath $vhdPath -NewVHDSizeBytes ($DiskGB * 1GB) `
+        -VHDPath $vhdPath `
         -Path $vmPath -SwitchName $SwitchName -ErrorAction Stop
     Sync-UI
 

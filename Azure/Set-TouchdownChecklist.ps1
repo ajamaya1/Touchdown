@@ -1,0 +1,72 @@
+#Requires -Version 7.4
+#Requires -Modules Az.Accounts
+<#
+  Checks a checklist and puts it online. Computers pick it up the next time they ask. No rebuild needed.
+  The one it replaces is kept in the same container, under history. To go back, download that copy and upload it again.
+
+  Check only:  Set-TouchdownChecklist.ps1 -CheckOnly
+  Upload:      Set-TouchdownChecklist.ps1 -StorageName touchdownrecab12cd34
+  Use this script instead of editing the file in the Azure portal: only this keeps the copy that lets a policy record show the exact text later.
+
+  Policy is a document behind a link? Upload the same file here too, so each record can keep a copy of it:
+               Set-TouchdownChecklist.ps1 -StorageName touchdownrecab12cd34 -PolicyFile .\Policy.pdf
+#>
+[CmdletBinding(DefaultParameterSetName = 'Upload')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Upload')][Parameter(Mandatory, ParameterSetName = 'Policy')][ValidatePattern('^[a-z0-9]{3,24}$')][string]$StorageName,      # "Records" at the end of Deploy-TouchdownRelay.ps1
+    [Parameter(ParameterSetName = 'Upload')][Parameter(ParameterSetName = 'Check')][string]$Path = "$PSScriptRoot\..\touchdown.json",
+    [Parameter(Mandatory, ParameterSetName = 'Policy')][ValidatePattern('\.(pdf|docx|doc|html|htm|txt)$')][string]$PolicyFile,
+    [Parameter(Mandatory, ParameterSetName = 'Check')][switch]$CheckOnly
+)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\..\Lib\Touchdown.Build.ps1"
+
+if (-not $PolicyFile) {
+    $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path)
+    # Computers ignore the relay address in an online checklist, so that placeholder does not matter here.
+    $problems = @(Test-TdConfigText $text "$PSScriptRoot\..\touchdown.schema.json" "$PSScriptRoot\..\Client\Checks" | Where-Object { $_ -notlike 'relayUrl is still the placeholder*' })
+    if (($text -replace '(?m)^\s*"relayUrl".*$') -match 'CHANGE-ME') { $problems += 'A web address still says CHANGE-ME.' }
+    if ($text.Length -gt 200KB) { $problems += 'The file is larger than 200 KB.' }
+    if ($problems.Count) { $problems | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }; throw 'The checklist has problems. Nothing was uploaded.' }
+    Write-Host 'The checklist is good.'
+    if ($CheckOnly) { return }
+}
+
+if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
+$tok = (Get-AzAccessToken -ResourceUrl 'https://storage.azure.com/').Token
+if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
+$base = "https://$StorageName.blob.core.windows.net/touchdown-config"
+function Invoke-Blob($Method, $Name, $Header = @{}, $Body) {
+    $a = @{ Method = $Method; Uri = "$base/$Name"; Authentication = 'Bearer'; Token = $tok; SkipHttpErrorCheck = $true; Headers = @{ 'x-ms-version' = '2020-12-06' } + $Header }
+    if ($null -ne $Body) { $a.Body = $Body; $a.ContentType = 'application/json; charset=utf-8'; $a.Headers['x-ms-blob-type'] = 'BlockBlob' }
+    Invoke-WebRequest @a
+}
+
+if ($PolicyFile) {
+    $file = Get-Item -LiteralPath $PolicyFile
+    if ($file.Length -gt 20MB) { throw 'The document is larger than 20 MB.' }
+    $bytes = [IO.File]::ReadAllBytes($file.FullName)
+    $name = 'policies/' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() + $file.Extension.ToLowerInvariant()
+    $r = Invoke-Blob Put $name @{ 'If-None-Match' = '*' } $bytes
+    if ($r.StatusCode -notin 201, 409) { throw "The upload failed (HTTP $($r.StatusCode))." }
+    "The document is online as $name."; return
+}
+
+$bytes = [Text.Encoding]::UTF8.GetBytes($text)
+$now = Invoke-Blob Get 'touchdown.json'
+if ($now.StatusCode -eq 200) {
+    $old = $now.RawContentStream.ToArray()
+    if ([Convert]::ToBase64String($old) -ceq [Convert]::ToBase64String($bytes)) { 'This checklist is already online. Nothing to do.'; return }
+    # Named by when it was uploaded and its contents, so running this twice keeps one copy.
+    $copy = 'history/touchdown-{0}-{1}.json' -f ([DateTimeOffset]::Parse([string]@($now.Headers['Last-Modified'])[0], [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime.ToString('yyyyMMdd-HHmmss'), [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($old)).Substring(0, 8).ToLowerInvariant()
+    $r = Invoke-Blob Put $copy @{ 'If-None-Match' = '*' } $old
+    if ($r.StatusCode -notin 201, 409) { throw "Could not keep a copy of the current checklist (HTTP $($r.StatusCode)). Nothing was changed." }
+    $only = @{ 'If-Match' = [string]@($now.Headers['ETag'])[0] }          # stops if someone else changed it in between
+}
+elseif ($now.StatusCode -eq 404) { $copy = ''; $only = @{ 'If-None-Match' = '*' } }
+else { throw "Azure said no (HTTP $($now.StatusCode)). New permissions can take a few minutes to start working." }
+
+$r = Invoke-Blob Put 'touchdown.json' $only $bytes
+if ($r.StatusCode -in 409, 412) { throw 'Someone else changed the checklist just now. Nothing was changed. Run this again.' }
+if ($r.StatusCode -ne 201) { throw "The upload failed (HTTP $($r.StatusCode))." }
+"Uploaded. Computers get it the next time they ask, after a minute at most.$(if ($copy) { " The one before is kept as $copy." })"

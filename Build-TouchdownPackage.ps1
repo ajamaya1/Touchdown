@@ -2,6 +2,7 @@
 <#
   Turns touchdown.json and the Client folder into Touchdown.intunewin.
   Change the checklist, run this again, and you get a new package.
+  It also makes Touchdown-PlatformScript.ps1, which installs the same thing as an Intune platform script.
 
   -Edit                  open the checklist in Notepad first
   -RelayUrl              save the relay's address into the checklist
@@ -24,6 +25,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Lib\Touchdown.Build.ps1"
 . "$PSScriptRoot\Lib\Wingman.Package.ps1"
+$ConfigPath = Resolve-TdPath $ConfigPath; $OutputFolder = Resolve-TdPath $OutputFolder
 
 if ($Edit) { Write-Host 'Save and close Notepad to carry on.'; Start-Process notepad.exe $ConfigPath -Wait }
 
@@ -52,12 +54,14 @@ try {
             if ($s.Status -ne 'Valid') { throw "Could not sign $($f.Name): $($s.StatusMessage)" }
         }
     }
+    $script = New-TdPlatformScript -SourceFolder $stage -OutFile "$OutputFolder\Touchdown-PlatformScript.ps1" -Version $new
     $pkg = New-WingmanIntuneWin -SourceFolder $stage -SetupFile 'Install-Touchdown.ps1' -OutputFolder $OutputFolder -PackageName 'Touchdown'
 } finally { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
 
 # Only now is the checklist saved, so a failed build never uses up a version number.
 [IO.File]::WriteAllText($ConfigPath, $text)
 Write-Host "`nBuilt Touchdown $new ($([Math]::Round($pkg.Size / 1KB)) KB): $($pkg.Path)" -ForegroundColor Green
+Write-Host "Early install script ($([Math]::Round($script.Length / 1KB)) KB): $($script.FullName)"
 if (-not $CertificateThumbprint) { Write-Host 'Not signed. Fine for testing. Sign it before production.' -ForegroundColor Yellow }
 
 $settings = Get-TdIntuneSetting -Version $new

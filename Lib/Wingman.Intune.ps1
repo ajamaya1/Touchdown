@@ -362,7 +362,7 @@ function Publish-WingmanApp {
         Wait-WingmanFileState -AppId $app.id -ContentVersionId $cv.id -FileId $file.id -State 'commitFileSuccess' | Out-Null
 
         & $OnStep 'activate' $null
-        Invoke-WingmanGraph -Method PATCH -Uri $appUri -Body @{ '@odata.type' = '#microsoft.graph.win32LobApp'; committedContentVersion = $cv.id } | Out-Null
+        Invoke-WingmanGraph -Method PATCH -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($app.id)" -Body @{ '@odata.type' = '#microsoft.graph.win32LobApp'; committedContentVersion = $cv.id } | Out-Null
 
         if ($CategoryId.Count) {
             & $OnStep 'categories' $CategoryId.Count
@@ -398,6 +398,6 @@ function Find-WingmanIntuneApp {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$DisplayName)
     $safe = $DisplayName.Replace("'", "''")
-    $uri = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?`$filter=isof('microsoft.graph.win32LobApp') and displayName eq '$safe'&`$select=id,displayName,displayVersion,createdDateTime"
+    $uri = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?`$filter=isof('microsoft.graph.win32LobApp') and displayName eq '$safe'&`$select=id,displayName,createdDateTime"
     (Invoke-WingmanGraph -Method GET -Uri $uri).value
 }

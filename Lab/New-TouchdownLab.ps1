@@ -10,7 +10,7 @@
                      tags, so use a plain Windows 11 ISO.
 
   -HashCsv           Classic only: import hashes from this file, if the ISO does not upload them
-  -Resume            carry on with machines already made
+  -Resume            carry on with machines already made. Without it, only the new machines are touched
   -Remove            delete the lab machines and their Autopilot records
 
   Example:
@@ -26,7 +26,8 @@ param(
     [string]$GroupTag,
     [Parameter(ParameterSetName = 'New')][ValidateRange(1, 5)][int]$Count = 2,
     [string]$SwitchName = 'Default Switch',
-    [int]$MemoryMB = 8192,
+    [int]$MemoryMB = 4096,
+    [ValidateRange(40, 500)][int]$DiskGB = 40,
     [string]$HashCsv,
     [int]$WaitMinutes = 90,
     [Parameter(Mandatory, ParameterSetName = 'Resume')][switch]$Resume,
@@ -56,6 +57,23 @@ function Get-Record {
     Select-TdAutopilotRecord @($r.value) $Serial
 }
 
+function Select-TdLabMachine {
+    <# The machines this run may touch. Only is the ones it just made. $null means all of them. #>
+    param([object[]]$Machines, $Only)
+    $Machines | Where-Object { $_ -and ($null -eq $Only -or $_.vmId -in $Only) }
+}
+function Get-TdWindowsStep {
+    <# The profile is ready. What about Windows on this machine?
+       early    not installed yet, so it will find the profile by itself. Remembered in lab.json
+       ready    nothing to do
+       wait     it may still be installing
+       restart  Windows got there first: restart it once so it looks again #>
+    param([string]$Guest, [bool]$Early, [double]$UptimeMinutes)
+    if (-not $Guest -or $Guest -match '^(MININT|MINWINPC)') { return 'early' }
+    if ($Early) { return 'ready' }
+    if ($UptimeMinutes -lt 10) { 'wait' } else { 'restart' }          # a restart while Windows installs breaks it
+}
+
 if ($Remove) {
     foreach ($m in @($lab.machines)) {
         if (-not $PSCmdlet.ShouldProcess("$($m.name) (serial $($m.serial))", 'Delete the machine, its disk and its Autopilot record. This cannot be undone')) { continue }
@@ -75,13 +93,17 @@ if ($Remove) {
     return
 }
 
+$only = $null
 if ($PSCmdlet.ParameterSetName -eq 'New') {
+    $only = @()          # older machines may be in use by someone
     for ($i = 1; $i -le $Count; $i++) {
         $name = Get-UniqueVMName ('TD-{0}-{1:MMdd}-{2}' -f $(if ($Mode -eq 'Classic') { 'AP' } else { 'DP' }), (Get-Date), $i)
-        $vm = New-PilotVM -TempName $name -IsoPath $IsoPath -RootPath $VMFolder -SwitchName $SwitchName -MemoryMB $MemoryMB -DiskGB 80
+        $vm = New-PilotVM -TempName $name -IsoPath $IsoPath -RootPath $VMFolder -SwitchName $SwitchName -MemoryMB $MemoryMB -DiskGB $DiskGB -FixedDisk $true
+        if (-not (Get-VMSecurity -VM $vm).TpmEnabled -or (Get-VMFirmware -VM $vm).SecureBoot -ne 'On') { throw "$name was made without a TPM or Secure Boot, so it was not started." }
         $serial = Get-VMBiosSerial -VMName $name
         if (-not $serial) { throw "Could not read the serial of $name." }
-        $lab.machines = @($lab.machines) + [pscustomobject]@{ name = $name; vmId = "$($vm.Id)"; serial = $serial; mode = $Mode; state = 'created' }
+        $lab.machines = @($lab.machines) + [pscustomobject]@{ name = $name; vmId = "$($vm.Id)"; serial = $serial; mode = $Mode; state = 'created'; early = $false }
+        $only += "$($vm.Id)"
         Save-TdLab $lab $file
         Start-VM -VM $vm
         Start-Process vmconnect.exe -ArgumentList 'localhost', "`"$name`""
@@ -90,7 +112,7 @@ if ($PSCmdlet.ParameterSetName -eq 'New') {
 }
 
 if ($Mode -eq 'DevicePrep') {
-    foreach ($m in $lab.machines | Where-Object mode -eq 'DevicePrep') {
+    foreach ($m in Select-TdLabMachine $lab.machines $only | Where-Object mode -eq 'DevicePrep') {
         if (Get-Record $m.serial) { Write-Warning "$($m.name) is registered for classic Autopilot, which wins over device preparation. Delete that record first." }
     }
     Write-Host "`nInstall Windows in each window, then sign in as a user in your device preparation user group."
@@ -101,7 +123,7 @@ if ($Mode -eq 'DevicePrep') {
 if ($HashCsv) {
     foreach ($row in Import-Csv $HashCsv) {
         $serial = $row.'Device Serial Number'
-        if ($serial -notin $lab.machines.serial) { Write-Warning "Skipped $serial. It is not a lab machine."; continue }
+        if ($serial -notin @(Select-TdLabMachine $lab.machines $only | ForEach-Object serial)) { Write-Warning "Skipped $serial. It is not a machine this run looks after."; continue }
         if (Get-Record $serial) { continue }
         [void](Invoke-Lab POST "$g/importedWindowsAutopilotDeviceIdentities" @{ '@odata.type' = '#microsoft.graph.importedWindowsAutopilotDeviceIdentity'; serialNumber = $serial; hardwareIdentifier = $row.'Hardware Hash'; groupTag = $GroupTag })
         Write-Host "Imported the hash for $serial"
@@ -111,7 +133,7 @@ if ($HashCsv) {
 Write-Host "`nWaiting for each hash, then the tag and the profile. This often takes 15 to 30 minutes." -ForegroundColor Cyan
 $end = (Get-Date).AddMinutes($WaitMinutes); $shown = @{}; $tagged = @{}
 do {
-    $open = @($lab.machines | Where-Object { $_.mode -eq 'Classic' -and $_.state -ne 'ready' })
+    $open = @(Select-TdLabMachine $lab.machines $only | Where-Object { $_.mode -eq 'Classic' -and $_.state -ne 'ready' })
     foreach ($m in $open) {
         $rec = Get-Record $m.serial
         $step = Get-TdClassicStep $rec $GroupTag
@@ -119,10 +141,15 @@ do {
             [void](Invoke-Lab POST "$g/windowsAutopilotDeviceIdentities/$($rec.id)/updateDeviceProperties" @{ groupTag = $GroupTag }); $tagged[$m.serial] = Get-Date
         }
         if ($step -eq 'ready') {
-            # Windows reads its profile when setup starts. If it got there first, restart it once so it looks again.
-            $guest = Get-VMGuestHostname -VMName $m.name
-            if (-not $guest -or $guest -match '^(MININT|MINWINPC)') { $step = 'wait-for-windows' }
-            else { Restart-VM -Name $m.name -Force; $m.state = 'ready'; Save-TdLab $lab $file }
+            # Windows reads its profile when setup starts. If the profile came first, there is nothing to do.
+            # If Windows got there first, restart it once so it looks again.
+            $early = [bool]($m.PSObject.Properties['early'] -and $m.early)
+            switch (Get-TdWindowsStep (Get-VMGuestHostname -VMName $m.name) $early (Get-VM -Name $m.name).Uptime.TotalMinutes) {
+                'early'   { $step = 'wait-for-windows'; if (-not $early) { $m | Add-Member -NotePropertyName early -NotePropertyValue $true -Force; Save-TdLab $lab $file } }
+                'wait'    { $step = 'wait-for-windows' }
+                'ready'   { $m.state = 'ready'; Save-TdLab $lab $file }
+                'restart' { Restart-VM -Name $m.name -Force; $m.state = 'ready'; Save-TdLab $lab $file }
+            }
         }
         if ($shown[$m.serial] -ne $step) {
             $shown[$m.serial] = $step
@@ -130,7 +157,7 @@ do {
             Write-Host ("{0:HH:mm}  {1}: {2}" -f (Get-Date), $m.name, $text)
         }
     }
-    $left = @($lab.machines | Where-Object { $_.mode -eq 'Classic' -and $_.state -ne 'ready' }).Count
+    $left = @(Select-TdLabMachine $lab.machines $only | Where-Object { $_.mode -eq 'Classic' -and $_.state -ne 'ready' }).Count
     if ($left) { Start-Sleep 30 }
 } while ($left -and (Get-Date) -lt $end)
 if ($left) { Write-Warning "$left machine(s) not ready after $WaitMinutes minutes. Run again with -Resume to keep waiting." }

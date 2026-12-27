@@ -1,0 +1,21 @@
+This is a sample policy for testing. It is not a real one.
+
+1. Your account
+Keep your password and sign-in codes to yourself. Lock your computer when you step away.
+
+2. Your work
+Save work files in OneDrive so they are backed up. Do not copy them to personal accounts or drives.
+
+3. Apps
+Install apps from Company Portal. Ask IT if something you need is missing.
+
+4. Staying safe
+Do not turn off the security software. Tell IT right away about strange messages, or a lost or stolen computer.
+
+5. What the company can see
+IT can see which apps are installed and whether the computer is up to date.
+
+6. Leaving
+Return this computer when you leave the company.
+
+This is the end of the sample policy.

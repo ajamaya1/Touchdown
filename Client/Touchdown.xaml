@@ -39,6 +39,7 @@
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="F" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.45"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -56,6 +57,7 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.88"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.45"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="F" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -86,6 +88,32 @@
           <ControlTemplate TargetType="Button">
             <TextBlock x:Name="T" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" TextDecorations="Underline"/>
             <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="T" Property="TextDecorations" Value="{x:Null}"/></Trigger></ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- The policy text and the reason box -->
+    <Style x:Key="Box" TargetType="TextBox">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
+      <Setter Property="SelectionBrush" Value="{DynamicResource Fill}"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="AcceptsReturn" Value="True"/>
+      <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="F" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent" Padding="1" Margin="-3,0">
+              <Border Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="4" Padding="10,8,2,8">
+                <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="F" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+            </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -188,19 +216,10 @@
         </StackPanel>
       </StackPanel>
 
-      <StackPanel x:Name="AcceptArea" DockPanel.Dock="Bottom" Margin="28,0,28,16" Visibility="Collapsed">
-        <CheckBox x:Name="Accept" VerticalContentAlignment="Top" Foreground="{DynamicResource Ink}" FontSize="14">
-          <TextBlock x:Name="AcceptText" TextWrapping="Wrap" Margin="4,-1,0,0"/>
-        </CheckBox>
-        <StackPanel Orientation="Horizontal" Margin="24,6,0,0">
-          <Button x:Name="AcceptLink" Style="{StaticResource Link}" VerticalAlignment="Center" Visibility="Collapsed"/>
-          <TextBlock x:Name="AcceptHint" Text="Open the policy first." FontSize="13" Foreground="{DynamicResource Soft}" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed"/>
-        </StackPanel>
-      </StackPanel>
-
       <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="28,14,25,14">
         <DockPanel>
           <Button x:Name="Action" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource PlainButton}" Content="Finish later" ToolTip="This comes back the next time you sign in."/>
+          <Button x:Name="Decline" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource PlainButton}" Content="Decline" Visibility="Collapsed"/>
           <Button x:Name="Ticket" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource MainButton}" Content="Open a ticket" Visibility="Collapsed" ToolTip="Copies your details and opens the IT help desk website."/>
           <StackPanel VerticalAlignment="Center">
             <TextBlock x:Name="Support" FontSize="13" Foreground="{DynamicResource Soft}" TextWrapping="Wrap"/>
@@ -208,6 +227,30 @@
           </StackPanel>
         </DockPanel>
       </Border>
+
+      <StackPanel x:Name="AcceptArea" DockPanel.Dock="Bottom" Margin="28,0,28,16" Visibility="Collapsed">
+        <StackPanel x:Name="PolicyArea">
+          <TextBlock x:Name="PolicyTitle" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" Margin="0,0,0,8" AutomationProperties.HeadingLevel="Level2" Visibility="Collapsed"/>
+          <TextBox x:Name="PolicyText" Style="{StaticResource Box}" IsReadOnly="True" IsReadOnlyCaretVisible="True" Margin="0,0,0,12" Visibility="Collapsed"/>
+          <CheckBox x:Name="Accept" VerticalContentAlignment="Top" Foreground="{DynamicResource Ink}" FontSize="14">
+            <TextBlock x:Name="AcceptText" TextWrapping="Wrap" Margin="4,-1,0,0"/>
+          </CheckBox>
+          <StackPanel Orientation="Horizontal" Margin="24,6,0,0">
+            <Button x:Name="AcceptLink" Style="{StaticResource Link}" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <TextBlock x:Name="AcceptHint" Text="Open the policy first." FontSize="13" Foreground="{DynamicResource Soft}" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel x:Name="DeclineArea" Visibility="Collapsed">
+          <TextBlock x:Name="DeclineTitle" Text="Are you sure you want to decline?" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level2" AutomationProperties.LiveSetting="Assertive"/>
+          <TextBlock x:Name="DeclineText" Text="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined." Margin="0,6,0,14" Foreground="{DynamicResource Soft}" TextWrapping="Wrap" LineHeight="20"/>
+          <TextBlock Text="Why? You can leave this empty." FontSize="13" Foreground="{DynamicResource Ink}" Margin="0,0,0,4"/>
+          <TextBox x:Name="Reason" Style="{StaticResource Box}" MaxLength="500" Height="84" AutomationProperties.Name="Are you sure you want to decline? Reason, optional" AutomationProperties.HelpText="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined."/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,-3,0">
+            <Button x:Name="DeclineBack" Style="{StaticResource PlainButton}" Content="Go back"/>
+            <Button x:Name="DeclineYes" Style="{StaticResource MainButton}" Content="Yes, decline" Margin="12,0,0,0"/>
+          </StackPanel>
+        </StackPanel>
+      </StackPanel>
 
       <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
         <StackPanel Margin="28,22,28,10">

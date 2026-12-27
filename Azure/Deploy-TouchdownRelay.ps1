@@ -2,6 +2,7 @@
 #Requires -Modules Az.Accounts, Microsoft.Graph.Authentication
 <#
   Builds the relay and the live view in your Azure. Safe to run again: it updates what is there.
+  The time zone and how long things are kept stay as they are, unless you say otherwise.
 
   You need: Owner on the resource group (or rights to create one), and an Entra role
   that can register apps and approve permissions (Privileged Role Administrator).
@@ -15,21 +16,15 @@ param(
     [Parameter(Mandatory)][string]$IntuneCaPath,
     [string]$ResourceGroup = 'rg-touchdown',
     [string]$Location = 'southcentralus',
-    [string]$TimeZone = 'America/Chicago',
+    [string]$TimeZone,                                       # left out: what is there now, or America/Chicago the first time
+    [ValidateRange(1, 146000)][int]$RecordRetentionDays,     # policy records cannot be changed or deleted for this long. Left out: what is there now, or 365 the first time. The rule stays unlocked
+    [switch]$ShortenRecordRetention,                         # needed to make that shorter than it is now
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+. "$here\Touchdown.Deploy.ps1"
 function Step($t) { Write-Host "`n$t" -ForegroundColor Cyan }
-
-function Invoke-Arm {
-    param([string]$Method, [string]$Path, $Body, [int[]]$Allow = @())
-    $a = @{ Method = $Method; Path = $Path }
-    if ($null -ne $Body) { $a.Payload = $Body | ConvertTo-Json -Depth 60 -Compress }
-    $r = Invoke-AzRestMethod @a
-    if ($r.StatusCode -ge 400 -and $r.StatusCode -notin $Allow) { throw "Azure said no ($($r.StatusCode)): $($r.Content)" }
-    [pscustomobject]@{ Code = $r.StatusCode; Data = $(if ($r.Content) { $r.Content | ConvertFrom-Json -Depth 60 }) }
-}
 
 $pem = Get-Content $IntuneCaPath -Raw
 $cas = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new(); $cas.ImportFromPem($pem)
@@ -49,13 +44,21 @@ $suffix = [Convert]::ToHexString($hash).Substring(0, 8).ToLowerInvariant()
 $sub    = "/subscriptions/$SubscriptionId"
 $rg     = "$sub/resourceGroups/$ResourceGroup"
 $live   = "touchdown-live-$suffix"
+
+Step 'Reading what is there now'
+$given = @{}; foreach ($k in 'TimeZone', 'RecordRetentionDays') { if ($PSBoundParameters.ContainsKey($k)) { $given[$k] = $PSBoundParameters[$k] } }
+$keep = Select-TdDeploySetting -Now (Get-TdDeploySetting -Group $rg -Suffix $suffix) -Given $given -ShortenRecordRetention:$ShortenRecordRetention
+Write-Host "  Time zone: $($keep.timeZone). Policy records are protected for $($keep.recordRetentionDays) days."
+
 $template = Get-Content "$here\azuredeploy.json" -Raw | ConvertFrom-Json -Depth 60 -AsHashtable
 $deployment = {
     param($clientId)
-    @{ properties = @{ mode = 'Incremental'; template = $template; parameters = @{
+    $p = @{
         location = @{ value = $Location }; suffix = @{ value = $suffix }; deployerObjectId = @{ value = $me.id }; liveClientId = @{ value = $clientId }
-        timeZone = @{ value = $TimeZone }; intuneCa = @{ value = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pem)) }
-    } } }
+        intuneCa = @{ value = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pem)) }
+    }
+    foreach ($k in $keep.Keys) { $p[$k] = @{ value = $keep[$k] } }
+    @{ properties = @{ mode = 'Incremental'; template = $template; parameters = $p } }
 }
 
 if ($CheckOnly) {
@@ -68,19 +71,28 @@ if ($CheckOnly) {
 
 Step 'Getting the subscription and resource group ready'
 foreach ($p in 'Microsoft.Web', 'Microsoft.Storage', 'Microsoft.KeyVault', 'Microsoft.OperationalInsights', 'Microsoft.Insights') { [void](Invoke-Arm POST "$sub/providers/$p/register?api-version=2021-04-01") }
-[void](Invoke-Arm PUT "${rg}?api-version=2021-04-01" @{ location = $Location })
+# A group cannot change region, so keep one that is already there. What is inside it can be in another region.
+if ((Invoke-Arm GET "${rg}?api-version=2021-04-01" -Allow 404).Code -eq 404) { [void](Invoke-Arm PUT "${rg}?api-version=2021-04-01" @{ location = $Location }) }
 
 Step 'Setting up sign-in for the live view'
 $g = 'https://graph.microsoft.com/v1.0'
 $app = (Invoke-MgGraphRequest GET "$g/applications?`$filter=displayName eq 'Touchdown live view'" -OutputType PSObject).value | Select-Object -First 1
-$appBody = @{ displayName = 'Touchdown live view'; signInAudience = 'AzureADMyOrg'; web = @{ redirectUris = @("https://$live.azurewebsites.net/.auth/login/aad/callback"); implicitGrantSettings = @{ enableIdTokenIssuance = $true } } }
+$appBody = New-TdSignInBody -App $app -Address "https://$live.azurewebsites.net/.auth/login/aad/callback"
 if ($app) { Invoke-MgGraphRequest PATCH "$g/applications/$($app.id)" -Body ($appBody | ConvertTo-Json -Depth 5) -ContentType 'application/json' | Out-Null }
 else { $app = Invoke-MgGraphRequest POST "$g/applications" -Body ($appBody | ConvertTo-Json -Depth 5) -ContentType 'application/json' -OutputType PSObject }
 $sp = (Invoke-MgGraphRequest GET "$g/servicePrincipals?`$filter=appId eq '$($app.appId)'" -OutputType PSObject).value | Select-Object -First 1
-if (-not $sp) {
-    # Only people you add can open the live view. You are added to start with.
+$isNew = -not $sp
+if ($isNew) {
+    # Only people you add can open the live view.
     $sp = Invoke-MgGraphRequest POST "$g/servicePrincipals" -Body (@{ appId = $app.appId; appRoleAssignmentRequired = $true } | ConvertTo-Json) -ContentType 'application/json' -OutputType PSObject
-    Invoke-MgGraphRequest POST "$g/servicePrincipals/$($sp.id)/appRoleAssignedTo" -Body (@{ principalId = $me.id; resourceId = $sp.id; appRoleId = [guid]::Empty.ToString() } | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+}
+# Checked every time, because an earlier run may have stopped before this. You are added before the door closes, so you keep your way in.
+if (Add-TdLiveViewer -Graph $g -AppId $sp.id -UserId $me.id) { Write-Host '  You are added to the live view.' }
+if ($isNew -or $sp.appRoleAssignmentRequired) { Write-Host '  Only people you add can open the live view.' }
+else {
+    # Made some other way, or switched off since: everyone in the company could open it.
+    Invoke-MgGraphRequest PATCH "$g/servicePrincipals/$($sp.id)" -Body (@{ appRoleAssignmentRequired = $true } | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+    Write-Warning 'The live view was open to everyone in your company. Fixed: only people you add can open it now. Add the others in Entra, under Enterprise applications, Touchdown live view, Users and groups.'
 }
 
 Step 'Building in Azure (a few minutes)'
@@ -123,5 +135,7 @@ Step 'Done'
     RelayUrl = "https://$($out.relayName.value).azurewebsites.net"
     LiveView = "https://$($out.liveName.value).azurewebsites.net/board"
     KeyVault = $out.vaultName.value
+    Records  = $out.recordsName.value
 } | Format-List
 Write-Host "Next: add a Teams or Slack channel with Set-TouchdownWebhook.ps1 -VaultName $($out.vaultName.value)"
+Write-Host "Then: put your checklist online with Set-TouchdownChecklist.ps1 -StorageName $($out.recordsName.value)"

@@ -4,16 +4,17 @@
   no switch    install or update
   -Uninstall   remove everything, including logs
   -AnyDevice   for testing: install even if this computer is already in use
+  -InstalledBy app or script: how Intune delivered it, so Fix-Touchdown.ps1 knows if it can come back
   -Cleanup     what Touchdown does when finished: keep the logs and the "installed" marker, remove the rest
 #>
 [CmdletBinding()]
-param([switch]$Uninstall, [switch]$Cleanup, [switch]$AnyDevice)
+param([switch]$Uninstall, [switch]$Cleanup, [switch]$AnyDevice, [ValidateSet('app', 'script')][string]$InstalledBy = 'app')
 $ErrorActionPreference = 'Stop'
 
 # Intune starts a 32-bit PowerShell. Switch to 64-bit so the registry marker lands in the right place.
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
-    if ($Uninstall) { $a += '-Uninstall' }; if ($Cleanup) { $a += '-Cleanup' }; if ($AnyDevice) { $a += '-AnyDevice' }
+    if ($Uninstall) { $a += '-Uninstall' }; if ($Cleanup) { $a += '-Cleanup' }; if ($AnyDevice) { $a += '-AnyDevice' }; $a += '-InstalledBy', $InstalledBy
     $p = Start-Process "$env:WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList $a -Wait -PassThru -WindowStyle Hidden
     exit $p.ExitCode
 }
@@ -22,6 +23,7 @@ $root     = "$env:ProgramData\Touchdown"
 $marker   = 'HKLM:\SOFTWARE\Touchdown'
 $taskPath = '\Touchdown\'
 $tasks    = 'Touchdown Window', 'Touchdown Sender'
+$files    = 'Start-Touchdown.ps1', 'Send-Touchdown.ps1', 'Touchdown.Checks.ps1', 'Touchdown.Config.ps1', 'Touchdown.Sender.ps1', 'Touchdown.SetupLog.ps1', 'Touchdown.Window.ps1', 'Touchdown.xaml', 'Install-Touchdown.ps1', 'touchdown.json', 'touchdown.schema.json'
 
 function Remove-TdTask {
     foreach ($t in $tasks) { Get-ScheduledTask -TaskPath $taskPath -TaskName $t -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
@@ -62,26 +64,46 @@ try {
 
     $config = Get-Content -LiteralPath "$PSScriptRoot\touchdown.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 
-    # Already done here, and this is only a new version: note the version and leave the person alone.
+    . "$PSScriptRoot\Touchdown.Checks.ps1"
     $was = Get-ItemProperty $marker -ErrorAction SilentlyContinue
-    if ($config.runFor -eq 'firstUser' -and $was -and $was.Status -eq 'completed') {
-        Set-ItemProperty $marker -Name Version -Value $config.version
+    # Intune can still run an older script after a newer app. The version we note never goes down, or Intune would install the app again.
+    $note = if (Test-TdNewer (Get-TdProp $was 'Version') $config.version) { $was.Version } else { $config.version }
+
+    # Already done here, and this is only a new version: note the version and leave the person alone.
+    if ($config.runFor -eq 'firstUser' -and $was -and (Get-TdProp $was 'Status') -eq 'completed') {
+        Set-ItemProperty $marker -Name Version -Value $note
         exit 0
     }
 
     # Brand-new computers only. Decided once and remembered. A computer already in use gets a note in the
     # registry, so Intune counts it as installed, and nothing else: no files, no tasks, no window.
-    . "$PSScriptRoot\Touchdown.Checks.ps1"
     $accepted = (Get-TdProp $was 'NewDevice') -or (Get-TdProp $was 'ResetToken') -or (Get-TdProp $was 'Status') -eq 'Installed'
     if ((Get-TdProp $config 'newDevicesOnly' $true) -and -not $AnyDevice -and -not $accepted -and -not (Test-TdNewDevice)) {
         if (-not (Test-Path $marker)) { [void](New-Item $marker -Force) }
         Set-ItemProperty $marker -Name Status -Value 'skipped'
-        Set-ItemProperty $marker -Name Version -Value $config.version
+        Set-ItemProperty $marker -Name Version -Value $note
         Write-Output 'Skipped: this computer is already in use.'
+        exit 0
+    }
+    # What is here already? An older script must not replace a newer Touchdown, unless that one is broken.
+    $ready = @($tasks | Where-Object { Get-ScheduledTask -TaskPath $taskPath -TaskName $_ -ErrorAction SilentlyContinue })
+    $step = Get-TdInstallStep $was $config.version ($ready.Count -eq $tasks.Count) $PSScriptRoot $root $files
+    if ($step -eq 'newer') {
+        Start-ScheduledTask -TaskPath $taskPath -TaskName $tasks[1] -ErrorAction SilentlyContinue          # does nothing if it is already running
+        Write-Output "A newer Touchdown ($($was.Version)) is already installed. Nothing changed."
         exit 0
     }
     if (-not (Test-Path $marker)) { [void](New-Item $marker -Force) }
     Set-ItemProperty $marker -Name NewDevice -Value 1
+    Set-ItemProperty $marker -Name InstalledBy -Value $InstalledBy
+
+    # Intune can run this again right after someone signs in. If this exact version is already here, leave it alone:
+    # installing again would close the window in the middle of helping them. Also when someone before them has finished.
+    if ($step -eq 'same') {
+        Start-ScheduledTask -TaskPath $taskPath -TaskName $tasks[1] -ErrorAction SilentlyContinue          # does nothing if it is already running
+        Write-Output "Touchdown $($config.version) is already installed. Nothing changed."
+        exit 0
+    }
     Remove-TdTask; Stop-TdProcess
 
     # Any user can create folders in ProgramData. Make sure nobody got here first with a trick folder.
@@ -108,7 +130,7 @@ try {
     Set-TdAcl "$root\Private" @()                                                      # users: nothing
     Set-TdAcl "$root\Drop"    @(, @('S-1-5-32-545', 'CreateFiles, Traverse, ReadAttributes, Synchronize', 'Here'))   # users: post only
 
-    foreach ($f in 'Start-Touchdown.ps1', 'Send-Touchdown.ps1', 'Touchdown.Checks.ps1', 'Touchdown.Sender.ps1', 'Touchdown.Window.ps1', 'Touchdown.xaml', 'Install-Touchdown.ps1', 'touchdown.json') {
+    foreach ($f in $files) {
         Copy-Item -LiteralPath "$PSScriptRoot\$f" -Destination $root -Force
     }
     if (Test-Path -LiteralPath "$PSScriptRoot\logo.png") { Copy-Item -LiteralPath "$PSScriptRoot\logo.png" -Destination $root -Force }
@@ -119,7 +141,7 @@ try {
     # Signed scripts: Windows refuses to run them if anyone changes them.
     $policy = if ((Get-AuthenticodeSignature "$root\Start-Touchdown.ps1").Status -eq 'Valid') { 'AllSigned' } else { 'RemoteSigned' }
     $ps     = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $common = @{ AllowStartIfOnBatteries = $true; DontStopIfGoingOnBatteries = $true; ExecutionTimeLimit = [TimeSpan]::Zero; StartWhenAvailable = $true }
+    $common = @{ AllowStartIfOnBatteries = $true; DontStopIfGoingOnBatteries = $true; ExecutionTimeLimit = [TimeSpan]::Zero; StartWhenAvailable = $true; Priority = 4 }      # tasks run at low priority unless told otherwise, which is slow at a first sign-in
 
     $window = @{
         TaskName = $tasks[0]; TaskPath = $taskPath; Force = $true
@@ -131,15 +153,15 @@ try {
     $sender = @{
         TaskName = $tasks[1]; TaskPath = $taskPath; Force = $true
         Action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy $policy -File `"$root\Send-Touchdown.ps1`""
-        Trigger = @((New-ScheduledTaskTrigger -AtLogOn), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 15)))
+        Trigger = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 15)))
         Principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
         Settings = New-ScheduledTaskSettingsSet @common -MultipleInstances IgnoreNew
     }
     [void](Register-ScheduledTask @window); [void](Register-ScheduledTask @sender)
 
-    # Already at the desktop? Start now instead of waiting for the next sign-in.
-    $person = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User } | Where-Object { $_ -and $_ -notmatch '^defaultuser\d+$' }
-    if ($person) { foreach ($t in $tasks) { Start-ScheduledTask -TaskPath $taskPath -TaskName $t } }
+    # Start now. The sender reports during the Windows setup screens. The window closes itself if nobody has signed in yet,
+    # and waits for the desktop if someone has.
+    foreach ($t in $tasks) { Start-ScheduledTask -TaskPath $taskPath -TaskName $t -ErrorAction SilentlyContinue }
 
     # Written last: Intune reads Version to decide the install worked.
     Set-ItemProperty $marker -Name Status -Value 'Installed'

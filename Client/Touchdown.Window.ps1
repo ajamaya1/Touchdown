@@ -42,18 +42,76 @@ function Get-TdOutcome {
     'working'
 }
 
+function Send-TdClick {
+    <# Tells IT what the person just did. Start-Touchdown.ps1 fills in Report. #>
+    param([string]$Type, [string]$Detail = '')
+    if ($script:TdView.Report) { & $script:TdView.Report ([pscustomobject]@{ type = $Type; detail = $Detail }) }
+}
+
+$script:BusyNote = 'One moment, still opening something else.'
+function Clear-TdBusyNote {
+    <# Nothing is opening any more: the rows that had to wait get their own words back. #>
+    foreach ($r in $script:TdView.Rows.Values) { if ($r.Note.Text -eq $script:BusyNote) { $r.Note.Text = $r.Before } }
+}
+
 function Test-TdNeedsAccept {
     <# True when the checklist asks people to agree and this person has not yet. #>
     param($Config, $State)
     [bool]((Get-TdProp $Config 'accept') -and -not (Get-TdProp $State 'acceptedUtc'))
 }
 
+function Get-TdPolicyMode {
+    <# text: the policy itself is typed in the checklist. link: it opens somewhere else. Older checklists don't say, and work the way they always did. #>
+    param($Accept)
+    $m = Get-TdProp $Accept 'mode'
+    if ($m) { $m } elseif (Get-TdProp $Accept 'linkUrl') { 'link' } else { 'text' }
+}
+function Test-TdMustAnswer {
+    <# True when the window has to stay until the policy is accepted or declined. #>
+    param($Config, $State)
+    [bool]((Test-TdNeedsAccept $Config $State) -and (Get-TdProp $Config.accept 'mustAnswer' $false))
+}
+function Test-TdTypedPolicy { param($Accept) (Get-TdProp $Accept 'mode') -eq 'text' }
+
+function Get-TdPolicyWording {
+    <# The sentence beside the box. With a typed policy, 'text' is the policy, so the sentence is made from its title. #>
+    param($Accept)
+    if (Test-TdTypedPolicy $Accept) { "I have read and agree to: $(Get-TdProp $Accept 'title' 'the policy above')" } else { [string]$Accept.text }
+}
+
+function Get-TdPolicyDetail {
+    <# The policy part of an accept or decline. #>
+    param($Config, $State, [string]$Reason = '')
+    $a = $Config.accept; $mode = Get-TdPolicyMode $a
+    if ($Reason.Length -gt 500) { $Reason = $Reason.Substring(0, 500) }
+    [pscustomobject][ordered]@{
+        name = [string](Get-TdProp $a 'title' 'Policy'); mode = $mode; wording = (Get-TdPolicyWording $a)
+        address = $(if ($mode -eq 'link') { [string](Get-TdProp $State 'policyOpenedUrl' '') } else { '' })      # what they really opened, empty if they never did
+        sha256 = $(if ($mode -eq 'text') { Get-TdTextHash $a.text } else { [string](Get-TdProp $State 'policySha256' '') })
+        openedUtc = [string](Get-TdProp $State 'policyOpenedUtc' ''); decidedUtc = [string](Get-TdProp $State 'acceptedUtc' (Get-TdProp $State 'declinedUtc' ''))
+        reason = $Reason; timesDeclined = [int](Get-TdProp $State 'timesDeclined' 0)
+    }
+}
+
+function Clear-TdPolicyOpened {
+    # Next time they read it again before the box turns on.
+    param($State)
+    foreach ($n in 'policyOpenedUtc', 'policyOpenedUrl', 'policySha256') { $State.PSObject.Properties.Remove($n) }
+}
+
+function Get-TdDeclineNote {
+    <# For the log, which other people on this computer can read. So it does not repeat the reason. #>
+    param($Config, $State)
+    $n = [int](Get-TdProp $State 'timesDeclined' 1)
+    "Declined: $(Get-TdProp $Config.accept 'title' 'the policy')$(if ($n -gt 1) { ", $n times now" }). $(if (Test-TdSignOutOnDecline $Config) { 'They are being signed out. ' })It comes back at the next sign-in."
+}
+
 function Get-TdAcceptNote {
     <# What goes in the log and the message when someone agrees. #>
     param($Config, $State)
     $opened = Get-TdProp $State 'policyOpenedUtc'
-    $first = if ($opened) { "Opened the policy at $(([DateTimeOffset]$opened).UtcDateTime.ToString('yyyy-MM-dd HH:mm')) UTC." } elseif (Get-TdProp $Config.accept 'linkUrl') { 'Did not open the policy.' } else { '' }
-    ("$first Agreed: $($Config.accept.text)").Trim()
+    $first = if ($opened) { "Opened the policy at $(([DateTimeOffset]$opened).UtcDateTime.ToString('yyyy-MM-dd HH:mm')) UTC." } elseif ((Get-TdPolicyMode $Config.accept) -eq 'link') { 'Did not open the policy.' } else { '' }
+    ("$first Agreed: $(Get-TdPolicyWording $Config.accept)").Trim()
 }
 
 function Get-TdInitials {
@@ -120,6 +178,34 @@ function Set-TdTheme {
     }
 }
 
+function Send-TdSpoken {
+    # Tells screen readers that this text just changed.
+    param($Element)
+    $p = [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($Element)
+    if ($p) { $p.RaiseAutomationEvent([Windows.Automation.Peers.AutomationEvents]::LiveRegionChanged) }
+}
+
+function Update-TdPolicyRead {
+    <# Typed policy: turns the box on once the end has been on screen. Text that fits needs no scrolling. #>
+    $v = $script:TdView; $b = $v.Ui.PolicyText
+    if ($v.PolicyRead -or -not $v.Done -or -not $v.Window.IsVisible -or -not $b.IsVisible -or $b.ViewportHeight -le 0) { return }
+    if (-not (Get-TdProp $v.State 'policyOpenedUtc')) { $v.State | Add-Member -NotePropertyName policyOpenedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
+    if ($b.VerticalOffset + $b.ViewportHeight -lt $b.ExtentHeight - 4) { return }
+    $scrolled = $b.ExtentHeight -gt $b.ViewportHeight + 4
+    $v.PolicyRead = $true; $v.Ui.Accept.IsEnabled = $true; $v.Ui.AcceptLink.Visibility = 'Collapsed'
+    $v.Ui.AcceptHint.Margin = '0'; $v.Ui.AcceptHint.Text = 'Tick the box to accept.'; Send-TdSpoken $v.Ui.AcceptHint
+    Send-TdClick 'policy' $(if ($scrolled) { 'Read to the end.' } else { 'It was all on screen.' })
+}
+
+function Show-TdDecline {
+    <# Swaps the policy for "Are you sure?", or back. #>
+    param([bool]$On)
+    $v = $script:TdView; $ui = $v.Ui
+    $ui.PolicyArea.Visibility = if ($On) { 'Collapsed' } else { 'Visible' }; $ui.DeclineArea.Visibility = if ($On) { 'Visible' } else { 'Collapsed' }
+    foreach ($b in $ui.Action, $ui.Decline) { $b.Visibility = if ($On) { 'Collapsed' } else { 'Visible' } }
+    if ($On) { [void]$ui.Reason.Focus(); Send-TdSpoken $ui.DeclineTitle } else { [void]$ui.Decline.Focus() }
+}
+
 function New-TdWindow {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$State, [string]$Folder = $PSScriptRoot, [string]$Theme = (Get-TdTheme))
     [xml]$xaml = Get-Content -LiteralPath "$PSScriptRoot\Touchdown.xaml" -Raw
@@ -127,7 +213,7 @@ function New-TdWindow {
     Set-TdTheme -Window $w -Theme $Theme -Accent $Config.brand.accent
     $ui = @{}
     foreach ($n in 'Page', 'BarClose', 'BarMin', 'Logo', 'Company', 'DoneMark', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
-        'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
+        'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'PolicyArea', 'PolicyTitle', 'PolicyText', 'Decline', 'DeclineArea', 'DeclineTitle', 'DeclineText', 'Reason', 'DeclineBack', 'DeclineYes', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
     $w.Title = "Touchdown: $($Config.brand.title)"
     $ui.Company.Text = $Config.brand.company; $ui.Heading.Text = $Config.brand.title; $ui.Subtitle.Text = $Config.brand.subtitle
     $ui.Support.Text = $Config.brand.support; $ui.Computer.Text = "This computer: $env:COMPUTERNAME"
@@ -174,17 +260,27 @@ function New-TdWindow {
         $b = New-Object Windows.Controls.Border -Property @{ Padding = '0,8'; Child = $g }
         $panel = if ($fix) { $ui.YouRows } else { $ui.AutoRows }
         [void]$panel.Children.Add($b)
-        $rows[$i.id] = [pscustomobject]@{ Border = $b; Mark = $mark; Note = $note; Button = $btn; Item = $i; Shown = '' }
+        $rows[$i.id] = [pscustomobject]@{ Border = $b; Mark = $mark; Note = $note; Button = $btn; Item = $i; Shown = ''; Before = '' }
     }
 
     $script:TdView = [pscustomobject]@{
-        Window = $w; Ui = $ui; Rows = $rows; Config = $Config; State = $State; Done = $false; Stuck = $false; CopiedAt = $null; About = $null
+        Window = $w; Ui = $ui; Rows = $rows; Config = $Config; State = $State; Done = $false; Stuck = $false; CopiedAt = $null; About = $null; Report = $null; Open = $null; Opening = ''; Pressed = $false
+        LinkOpened = $null; PolicyRead = $false; Declined = $false; Reason = ''; Answered = $false; TriedToClose = $false
         Animate = [Windows.SystemParameters]::ClientAreaAnimation
     }
     foreach ($r in $rows.Values) {
         if ($r.Button) {
             $r.Button.Add_Click({
-                if (-not (Open-TdFix $this.Tag.fix)) { $script:TdView.Rows[$this.Tag.id].Note.Text = "This isn't on your computer yet. Give it a few minutes and try again." }
+                $v = $script:TdView; $row = $v.Rows[$this.Tag.id]
+                if ($v.Open) {          # opened on its own thread: Windows can take a minute, and the window must not freeze
+                    if (& $v.Open $this.Tag $true) { Send-TdClick 'info' "Clicked '$($this.Tag.fix.label)' for $($this.Tag.name)."; $row.Note.Text = 'Opening. This can take a minute.' }
+                    elseif ($v.Opening -eq $this.Tag.id) { $row.Note.Text = 'Opening. This can take a minute.' }
+                    elseif ($row.Note.Text -ne $script:BusyNote) { $row.Before = $row.Note.Text; $row.Note.Text = $script:BusyNote }
+                    return
+                }
+                $opened = Open-TdFix $this.Tag.fix
+                Send-TdClick 'info' "Clicked '$($this.Tag.fix.label)' for $($this.Tag.name)$(if (-not $opened) { ', but it is not on the computer yet' })."
+                if (-not $opened) { $script:TdView.Rows[$this.Tag.id].Note.Text = "This isn't on your computer yet. Give it a few minutes and try again." }
             })
         }
     }
@@ -192,37 +288,83 @@ function New-TdWindow {
         $v = $script:TdView
         try { [Windows.Clipboard]::SetText((Get-TdSupportText $v.Config $v.State $v.About)); $copied = $true } catch { $copied = $false }
         try { Start-Process -FilePath ([string]$v.Config.brand.ticketUrl); $opened = $true } catch { $opened = $false }
+        Send-TdClick 'info' "Clicked 'Open a ticket'$(if (-not $opened) { ', but the help desk website did not open' })."
         $v.Ui.Support.Text = if (-not $opened) { "The help desk website didn't open. $($v.Config.brand.support)" }
                              elseif ($copied) { 'Your details are copied. Paste them into the ticket.' } else { $v.Config.brand.support }
     })
-    # Optional "I agree" box. Close stays off until it is ticked.
+    # Optional policy. The button stays off until the box is ticked, and the box stays off until the policy was read or opened.
     $acc = Get-TdProp $Config 'accept'
     if ($acc) {
-        $ui.AcceptText.Text = $acc.text
-        if (Get-TdProp $acc 'linkUrl') {
+        $ui.AcceptText.Text = Get-TdPolicyWording $acc
+        [Windows.Automation.AutomationProperties]::SetName($ui.Accept, $ui.AcceptText.Text)
+        if (Get-TdProp $acc 'mode') { $ui.PolicyTitle.Text = Get-TdProp $acc 'title' 'Please read this policy'; $ui.PolicyTitle.Visibility = 'Visible' }
+        if (Test-TdTypedPolicy $acc) {
+            if (-not (Get-TdProp $State 'acceptedUtc')) { Clear-TdPolicyOpened $State }          # the wording may have changed since last time
+            $ui.PolicyText.Text = $acc.text; $ui.PolicyText.Visibility = 'Visible'
+            $ui.PolicyText.MaxHeight = [Math]::Max(96, [Math]::Min(250, [Windows.SystemParameters]::WorkArea.Height - 480))
+            [Windows.Automation.AutomationProperties]::SetName($ui.PolicyText, $ui.PolicyTitle.Text)
+            [Windows.Automation.AutomationProperties]::SetHelpText($ui.PolicyText, 'Read to the end to turn on the box below. Control and End takes you there.')
+            $ui.Accept.IsEnabled = $false; $ui.AcceptHint.Text = 'Scroll to the end of the policy first.'; $ui.AcceptHint.Visibility = 'Visible'
+            $ui.AcceptLink.Content = 'Go to the end'; $ui.AcceptLink.Visibility = 'Visible'
+            $ui.PolicyText.AddHandler([Windows.Controls.ScrollViewer]::ScrollChangedEvent, [Windows.Controls.ScrollChangedEventHandler]{ Update-TdPolicyRead })
+            # A screen reader can reach the end without scrolling. The cursor at the end counts too.
+            $ui.PolicyText.Add_SelectionChanged({ $b = $script:TdView.Ui.PolicyText; if ($b.Text.Length -and $b.SelectionStart + $b.SelectionLength -ge $b.Text.Length) { $b.ScrollToEnd() } })
+        } elseif (Get-TdProp $acc 'linkUrl') {
+            if ((Get-TdProp $State 'policyOpenedUrl' $acc.linkUrl) -ne $acc.linkUrl) { Clear-TdPolicyOpened $State }       # a different policy than the one they opened
             $ui.AcceptLink.Content = Get-TdProp $acc 'linkLabel' 'Read it here'; $ui.AcceptLink.Visibility = 'Visible'
             # The box only turns on once the policy has been opened.
             if (-not (Get-TdProp $State 'policyOpenedUtc')) { $ui.Accept.IsEnabled = $false; $ui.AcceptHint.Visibility = 'Visible' }
         }
         $ui.AcceptLink.Add_Click({
             $v = $script:TdView
-            try { Start-Process -FilePath ([string]$v.Config.accept.linkUrl) } catch { $v.Ui.AcceptHint.Text = "The policy didn't open. Try again."; return }
+            if (Test-TdTypedPolicy $v.Config.accept) { $v.Ui.PolicyText.ScrollToEnd(); [void]$v.Ui.PolicyText.Focus(); return }
+            try { Start-Process -FilePath ([string]$v.Config.accept.linkUrl) } catch { $v.Ui.AcceptHint.Text = "The policy didn't open. Try again."; Send-TdClick 'info' 'Clicked the policy link, but it did not open.'; return }
             if (-not (Get-TdProp $v.State 'policyOpenedUtc')) { $v.State | Add-Member -NotePropertyName policyOpenedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
+            $v.State | Add-Member -NotePropertyName policyOpenedUrl -NotePropertyValue ([string]$v.Config.accept.linkUrl) -Force
+            if ($v.LinkOpened) { & $v.LinkOpened $v.Config.accept.linkUrl }
             $v.Ui.Accept.IsEnabled = $true; $v.Ui.AcceptHint.Visibility = 'Collapsed'
+            Send-TdClick 'policy'
         })
-        $ui.Accept.Add_Click({ $v = $script:TdView; if ($v.Done) { $v.Ui.Action.IsEnabled = [bool]$v.Ui.Accept.IsChecked } })
+        $tick = { $v = $script:TdView; if ($v.Done) { $on = [bool]$v.Ui.Accept.IsChecked; $v.Ui.Action.IsEnabled = $on; Send-TdClick $(if ($on) { 'ticked' } else { 'unticked' }) } }
+        $ui.Accept.Add_Checked($tick); $ui.Accept.Add_Unchecked($tick)      # not Click: screen readers tick the box without one
+        if (Test-TdSignOutOnDecline $Config) {
+            $ui.DeclineText.Text = "You'll be signed out of this computer right away, so save your work first. We'll ask you again the next time you sign in. Your company will see that you declined."
+            $ui.DeclineYes.Content = 'Decline and sign out'
+            [Windows.Automation.AutomationProperties]::SetHelpText($ui.Reason, $ui.DeclineText.Text)
+        }
+        $ui.Decline.Add_Click({ Show-TdDecline $true })
+        $ui.DeclineBack.Add_Click({ Show-TdDecline $false })
+        $ui.DeclineArea.Add_PreviewKeyDown({ if ($_.Key -eq 'Escape') { $_.Handled = $true; Show-TdDecline $false } })
+        $ui.DeclineYes.Add_Click({
+            $v = $script:TdView; $s = $v.State
+            $s | Add-Member -NotePropertyName declinedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+            $s | Add-Member -NotePropertyName timesDeclined -NotePropertyValue (1 + [int](Get-TdProp $s 'timesDeclined' 0)) -Force
+            $v.Reason = $v.Ui.Reason.Text.Trim(); $v.Declined = $true; $v.Answered = $true; $v.Pressed = $true
+            $v.Window.Close()
+        })
     }
     $ui.BarMin.Add_Click({ $script:TdView.Window.WindowState = 'Minimized' })
     $ui.BarClose.Add_Click({ $script:TdView.Window.Close() })
     $ui.Action.Add_Click({
         $v = $script:TdView
         if ($v.Done -and $v.Ui.AcceptArea.Visibility -eq 'Visible' -and $v.Ui.Accept.IsChecked) { $v.State | Add-Member -NotePropertyName acceptedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
+        $v.Pressed = $true
         $v.Window.Close()
+    })
+    # When the policy has to be answered, nothing else closes the window: not the X, not Alt+F4, not the taskbar.
+    # If setup itself is stuck there is no policy to answer yet, so then they can close it.
+    $w.Add_Closing({
+        $v = $script:TdView
+        if ($v.Answered -or $v.Stuck -or -not (Test-TdMustAnswer $v.Config $v.State)) { return }
+        $_.Cancel = $true; $v.Pressed = $false
+        if (-not $v.TriedToClose) { $v.TriedToClose = $true; Send-TdClick 'info' 'Tried to close the window without answering the policy. It stayed open.' }
+        if ($v.Done -and $v.Ui.AcceptHint.Visibility -ne 'Visible') { $v.Ui.AcceptHint.Text = "Please answer the policy first."; $v.Ui.AcceptHint.Visibility = 'Visible'; Send-TdSpoken $v.Ui.AcceptHint }
     })
     $ui.Copy.Add_Click({
         $v = $script:TdView
         try { [Windows.Clipboard]::SetText((Get-TdSupportText $v.Config $v.State $v.About)); $v.Ui.Copy.Content = 'Copied' } catch { $v.Ui.Copy.Content = 'Try again' }
         $v.CopiedAt = [DateTime]::UtcNow
+        Send-TdClick 'info' "Clicked 'Copy details'."
     })
     # Until the details arrive, show what is known right away.
     Set-TdAbout ([pscustomobject]@{ Person = $env:USERNAME; Mail = ''; Rows = [ordered]@{ 'Computer name' = $env:COMPUTERNAME } })
@@ -230,6 +372,7 @@ function New-TdWindow {
     if ([Windows.SystemParameters]::WorkArea.Width -lt 920) { $ui.Side.Visibility = 'Collapsed'; $ui.Computer.Visibility = 'Visible'; $w.Width = 560 }
     $w.MaxHeight = [Windows.SystemParameters]::WorkArea.Height - 32
     $w.Add_SizeChanged({ Move-TdWindow })
+    $w.Add_StateChanged({ Send-TdClick 'info' $(if ($script:TdView.Window.WindowState -eq 'Minimized') { 'Window minimized.' } else { 'Window back on screen.' }) })
     $script:TdView
 }
 
@@ -258,6 +401,12 @@ function Update-TdWindow {
     <# Redraws only what changed. Safe to call as often as you like. #>
     $v = $script:TdView; $ui = $v.Ui; $w = $v.Window; $state = $v.State
     if ($v.CopiedAt -and ([DateTime]::UtcNow - $v.CopiedAt).TotalSeconds -gt 3) { $ui.Copy.Content = 'Copy details'; $v.CopiedAt = $null }
+    # The policy has to be answered: no way to close, and once setup is done no way to hide it either. While installing it can be minimized.
+    $must = (Test-TdMustAnswer $v.Config $state) -and (Get-TdOutcome $v.Config $state) -ne 'stuck'
+    $ui.BarClose.Visibility = if ($must) { 'Collapsed' } else { 'Visible' }
+    $ui.BarMin.Visibility = if ($must -and $state.result -eq 'completed') { 'Collapsed' } else { 'Visible' }
+    if ($state.result -ne 'completed') { $ui.Action.Visibility = if ($must) { 'Collapsed' } else { 'Visible' } }
+    elseif ($must -and $w.IsVisible -and $w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }
     if ($v.Done) { Update-TdLeftover; return }
 
     $required = @($v.Config.items | Where-Object { $_.required }); $done = 0; $next = $true; $youOpen = 0
@@ -316,10 +465,10 @@ function Update-TdWindow {
     } else { $ui.AutoTitle.Text = 'Installing on its own' }
 
     if ($state.result -eq 'completed') {
-        $v.Done = $true
+        $v.Done = $true; $ui.Action.Visibility = 'Visible'
         $ui.DoneMark.Tag = 'ok'; $ui.Ticket.Visibility = 'Collapsed'; $ui.Support.Text = $v.Config.brand.support
-        $ui.Heading.Text = $v.Config.brand.doneTitle
-        $ui.Subtitle.Text = $v.Config.brand.doneText + $(if ($time) { "`nSetup took $time." } else { '' })
+        $ui.Heading.Text = if ($must) { 'One last step' } else { $v.Config.brand.doneTitle }
+        $ui.Subtitle.Text = $(if ($must) { 'Your computer is ready. Please answer the policy below to finish.' } else { $v.Config.brand.doneText }) + $(if ($time) { "`nSetup took $time." } else { '' })
         $ui.DoneMark.Visibility = 'Visible'
         $ui.ProgressArea.Visibility = 'Collapsed'
         $ui.YouTitle.Text = 'Optional, whenever you like'; $ui.AutoTitle.Text = 'Still finishing in the background'
@@ -328,6 +477,10 @@ function Update-TdWindow {
         if ((Test-TdNeedsAccept $v.Config $state)) {
             $ui.AcceptArea.Visibility = 'Visible'; $ui.Action.IsEnabled = [bool]$ui.Accept.IsChecked
             $ui.Action.ToolTip = 'Tick the box first.'
+            [Windows.Controls.ToolTipService]::SetShowOnDisabled($ui.Action, $true)
+            $acc = $v.Config.accept; $no = [bool](Get-TdProp $acc 'allowDecline' $false)
+            if ($no -or (Get-TdProp $acc 'mode')) { $ui.Action.Content = 'Accept' }
+            if ($no) { $ui.Decline.Visibility = 'Visible' }
         }
         if ($w.IsVisible) { if ($w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }; [void]$w.Activate() }
     }

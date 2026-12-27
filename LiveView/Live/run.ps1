@@ -8,7 +8,7 @@ if ((Get-TdSetting WEBSITE_AUTH_ENABLED 'False') -ne 'True' -or -not $Request.He
     return
 }
 try {
-    $body = ConvertTo-Json @{ serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); runs = @(Get-TdLiveRun -Days 7) } -Depth 6 -Compress
+    $body = ConvertTo-Json @{ serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); trouble = Get-TdTrouble; runs = @(Get-TdLiveRun -Days 7 -LogRunId ([string]$Request.Query['log']) -All:([string]$Request.Query['all'] -eq '1')) } -Depth 6 -Compress
     $code = 200
 } catch {
     Write-Error -ErrorAction Continue "Live view failed: $($_.Exception.Message)"

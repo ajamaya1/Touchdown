@@ -36,6 +36,96 @@ function Test-TdSessionProcess {
     [bool](Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mine })
 }
 
+function Test-TdAppLoaded {
+    <# True once a program's own window is really on screen. A Store app stuck on its start screen, or minimized, has only an empty frame. #>
+    param([string]$Name)
+    $mine = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $ids = @(Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mine } | ForEach-Object { [uint32]$_.Id })
+    if (-not $ids.Count) { return $false }
+    if (-not ('Touchdown.AppWindow' -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices;
+namespace Touchdown {
+  public static class AppWindow {
+    delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int value, int size);
+    public static bool Loaded(uint[] ids) {
+      bool yes = false;
+      EnumWindows((h, l) => {
+        int cloaked; DwmGetWindowAttribute(h, 14, out cloaked, 4);
+        if (!IsWindowVisible(h) || IsIconic(h) || cloaked != 0) return true;
+        var c = new StringBuilder(99); GetClassName(h, c, 99); uint pid;
+        if (c.ToString() == "ApplicationFrameWindow") {
+          IntPtr k = IntPtr.Zero;
+          while ((k = FindWindowEx(h, k, "Windows.UI.Core.CoreWindow", null)) != IntPtr.Zero) { GetWindowThreadProcessId(k, out pid); if (Array.IndexOf(ids, pid) >= 0) yes = true; }
+        } else { GetWindowThreadProcessId(h, out pid); if (GetWindowTextLength(h) > 0 && Array.IndexOf(ids, pid) >= 0) yes = true; }
+        return !yes;
+      }, IntPtr.Zero);
+      return yes;
+    }
+  }
+}'
+    }
+    [Touchdown.AppWindow]::Loaded([uint32[]]$ids)
+}
+
+function Test-TdSameFiles {
+    <# True when every file in From is also in To, unchanged. #>
+    param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To)
+    $From = (Get-Item -LiteralPath $From).FullName.TrimEnd('\')
+    foreach ($f in Get-ChildItem -LiteralPath $From -File -Recurse -Force) {
+        $there = Join-Path $To $f.FullName.Substring($From.Length + 1)
+        if (-not (Test-Path -LiteralPath $there -PathType Leaf)) { return $false }
+        if ((Get-FileHash -LiteralPath $f.FullName).Hash -ne (Get-FileHash -LiteralPath $there).Hash) { return $false }
+    }
+    $true
+}
+
+function Test-TdNewer {
+    <# True when Version is newer than Than. False when either can't be read. #>
+    param([string]$Version, [string]$Than)
+    $a = ConvertTo-TdVersion $Version; $b = ConvertTo-TdVersion $Than
+    [bool]($a -and $b -and $a -gt $b)
+}
+
+function Test-TdWholeInstall {
+    <# True when the Touchdown in this folder is complete and is the version the registry says. #>
+    param([Parameter(Mandatory)][string]$Root, [string]$Version, [string[]]$Files)
+    foreach ($n in $Files) {
+        $f = Get-Item -LiteralPath (Join-Path $Root $n) -Force -ErrorAction SilentlyContinue
+        if (-not $f -or -not $f.Length) { return $false }
+        if ($f.Extension -eq '.ps1') { $bad = $null; [void][Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$bad); if ($bad) { return $false } }
+    }
+    try { $c = Read-TdConfig (Join-Path $Root 'touchdown.json') } catch { return $false }
+    if ([string](Get-TdProp $c 'version') -ne $Version) { return $false }
+    foreach ($i in $c.items) { if ($i.check.type -eq 'script' -and -not (Test-Path -LiteralPath (Join-Path $Root "Checks\$($i.check.file)") -PathType Leaf)) { return $false } }
+    $true
+}
+
+function Get-TdInstallStep {
+    <# What the installer does with the Touchdown that is already here.
+       install  put this version on: nothing usable is here, it is older, or it is broken
+       same     this exact version is here and whole: leave it alone, even when someone has finished already
+       newer    a newer version is here and whole: leave it alone #>
+    param($Was, [string]$Version, [bool]$TasksReady, [string]$From, [string]$Root, [string[]]$Files)
+    $here = [string](Get-TdProp $Was 'Version')
+    if (-not $TasksReady -or (Get-TdProp $Was 'Status') -notin 'Installed', 'completed', 'failed') { return 'install' }
+    if ($here -eq $Version) { if (Test-TdSameFiles $From $Root) { return 'same' } }
+    elseif ((Test-TdNewer $here $Version) -and (Test-TdWholeInstall $Root $here $Files)) { return 'newer' }
+    'install'
+}
+
+function Test-TdDesktop {
+    # The person is at the desktop. The Windows setup screens (ESP, PIN setup) run in WWAHost, on top of everything.
+    (Test-TdSessionProcess 'explorer') -and -not (Test-TdSessionProcess 'WWAHost')
+}
+
 function New-TdResult { param([bool]$Ok, [string]$Detail = '') [pscustomobject]@{ Ok = $Ok; Detail = $Detail } }
 
 function Test-TdOneDrive {
@@ -53,8 +143,19 @@ function Test-TdInstalledApp {
             'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
     $hits = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { (Get-TdProp $_ 'DisplayName' '') -like $Name })
     if (-not $hits.Count) { return New-TdResult $false 'Not installed yet.' }
-    foreach ($h in $hits) { if (Test-TdVersion (Get-TdProp $h 'DisplayVersion' '') $MinVersion) { return New-TdResult $true } }
+    foreach ($h in $hits) { if (Test-TdVersion (Get-TdProp $h 'DisplayVersion' '') $MinVersion) { $v = Get-TdProp $h 'DisplayVersion' ''; return New-TdResult $true $(if ($v) { "Version $v" } else { '' }) } }
     New-TdResult $false "An older version is installed. Waiting for $MinVersion."
+}
+
+function Test-TdAppx {
+    <# A Store app. During Windows setup nobody has it yet, so being installed for the whole computer counts too. #>
+    param([string]$Name, [string]$Store = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Applications')
+    $mine = Get-AppxPackage -Name $Name -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($mine) { return New-TdResult $true "Version $($mine.Version)" }
+    try { $any = Get-AppxPackage -AllUsers -Name $Name -ErrorAction Stop | Select-Object -First 1; if ($any) { return New-TdResult $true "Version $($any.Version)" } } catch { }      # only the system may ask this
+    $all = Get-ChildItem -LiteralPath $Store -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like "${Name}_*" } | Select-Object -First 1
+    if ($all) { return New-TdResult $true "Version $(($all.PSChildName -split '_')[1])" }
+    New-TdResult $false 'Not installed yet.'
 }
 
 function Test-TdMsi {
@@ -112,14 +213,18 @@ function Test-TdItem {
     try {
         switch ($c.type) {
             'onedrive' { return Test-TdOneDrive }
-            'process'  { if (Test-TdSessionProcess $c.name) { return New-TdResult $true }; return New-TdResult $false 'Not open yet.' }
+            'process'  {
+                if (-not (Test-TdSessionProcess $c.name)) { return New-TdResult $false 'Not open yet.' }
+                if ((Get-TdProp $c 'loaded' $false) -and -not (Test-TdAppLoaded $c.name)) { return New-TdResult $false 'Opened, but not loaded yet.' }
+                return New-TdResult $true
+            }
             'service'  {
                 $s = Get-Service -Name $c.name -ErrorAction SilentlyContinue
                 if (-not $s) { return New-TdResult $false 'Not installed yet.' }
                 if ("$($s.Status)" -ne 'Running') { return New-TdResult $false 'Installed but not running.' }
                 return New-TdResult $true
             }
-            'appx'     { if (Get-AppxPackage -Name $c.name -ErrorAction SilentlyContinue) { return New-TdResult $true }; return New-TdResult $false 'Not installed yet.' }
+            'appx'     { return Test-TdAppx $c.name }
             'app'      { return Test-TdInstalledApp -Name $c.name -MinVersion (Get-TdProp $c 'minVersion') }
             'msi'      { return Test-TdMsi -Code $c.code -MinVersion (Get-TdProp $c 'minVersion') }
             'file'     { return Test-TdFile $c }
@@ -217,7 +322,30 @@ function Save-TdState {
     if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
     $tmp = "$Path.tmp"
     [IO.File]::WriteAllText($tmp, ($State | ConvertTo-Json -Depth 5))
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
+}
+
+function Test-TdSignOutOnDecline { param($Config) $a = Get-TdProp $Config 'accept'; [bool]((Get-TdProp $a 'allowDecline' $false) -and (Get-TdProp $a 'signOutOnDecline' $false)) }
+
+$script:PlannedSignOut = [uint32]2147483648          # 0x80000000. Written that way, PowerShell reads it as a negative number
+function Invoke-TdSignOut {
+    <# Signs this person out of Windows. Not forced: programs may still ask to save work. #>
+    try {
+        if (-not ('Touchdown.Session' -as [type])) { Add-Type -Namespace Touchdown -Name Session -MemberDefinition '[DllImport("user32.dll", SetLastError = true)] public static extern bool ExitWindowsEx(uint flags, uint reason);' }
+        if ([Touchdown.Session]::ExitWindowsEx(0, $script:PlannedSignOut)) { return }          # 0: sign out only. The reason says it was planned
+    } catch { }
+    & "$env:WINDIR\System32\shutdown.exe" /l
+}
+
+function Get-TdSignIn {
+    <# A name for this sign-in: Windows gives each one its own number. '' if it can't be read. #>
+    try { $x = & "$env:WINDIR\System32\whoami.exe" /logonid 2>$null; if ("$x" -match 'S-1-5-5-\d+-\d+') { "$($Matches[0]) $((Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHH'))" } else { '' } } catch { '' }
+}
+
+function Test-TdAskedAlready {
+    <# True when this person already closed or declined the policy in this same sign-in. It comes back at the next one, not before. #>
+    param([Parameter(Mandatory)]$State, [string]$SignIn = (Get-TdSignIn))
+    [bool]($SignIn -and (Get-TdProp $State 'askedSignIn') -eq $SignIn)
 }
 
 function Update-TdState {
@@ -225,25 +353,26 @@ function Update-TdState {
     param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Config, [Parameter(Mandatory)][hashtable]$Results, [DateTime]$NowUtc = [DateTime]::UtcNow)
     if ($State.result -eq 'completed') { return }
     $minutes = ($NowUtc - ([DateTimeOffset]$State.startedUtc).UtcDateTime).TotalMinutes
-    $allDone = $true
+    $allDone = $true; $overdue = Get-TdProp $Config.timing 'overdueMinutes' 0; $news = @()
     foreach ($i in $Config.items) {
         $s = $State.items.($i.id)
         $r = $Results[$i.id]
         if ($r) {
             $ok = $r.Ok -or ((Get-TdProp $i 'latch' $false) -and $s.everOk)
-            $limit = Get-TdProp $i 'timeoutMinutes' 0
+            $limit = Get-TdProp $i 'timeoutMinutes' $(if ($i.required) { $overdue } else { 0 })          # without a limit of its own, a required item would never count as stuck
             $new = if ($ok) { 'ok' } elseif ($limit -and $minutes -ge $limit) { 'late' } else { 'waiting' }
             if ($ok) { $s.everOk = $true }
             $s.detail = if ($ok) { '' } else { $r.Detail }
             if ($new -ne $s.status) {
                 $s.status = $new
-                [pscustomobject]@{ type = 'check'; itemId = $i.id; status = $new; detail = $s.detail }
+                $news += [pscustomobject]@{ type = 'check'; itemId = $i.id; status = $new; detail = $r.Detail }
             }
         }
         if ($i.required -and $s.status -ne 'ok') { $allDone = $false }
     }
+    if (-not $allDone -and -not $State.overdueSent -and $minutes -ge $overdue) { $State.overdueSent = $true; [pscustomobject]@{ type = 'overdue' } }      # first that it takes too long, then which items
+    $news
     if ($allDone) { $State.result = 'completed'; [pscustomobject]@{ type = 'completed' } }
-    elseif (-not $State.overdueSent -and $minutes -ge $Config.timing.overdueMinutes) { $State.overdueSent = $true; [pscustomobject]@{ type = 'overdue' } }
 }
 
 # ---------------------------------------------------------------- handing events to the sender
@@ -254,22 +383,48 @@ function Write-TdDrop {
     $script:DropCounter++
     $body = [ordered]@{ schema = 1; runId = $State.runId; startedUtc = $State.startedUtc; timeUtc = [DateTime]::UtcNow.ToString('o'); type = $Event.type }
     foreach ($n in 'itemId', 'status', 'detail') { $v = Get-TdProp $Event $n; if ($v) { $body[$n] = $v } }
+    $policy = Get-TdProp $Event 'policy'; if ($policy) { $body.policy = $policy }
     $name = '{0:D19}-{1:D6}-{2}.json' -f [DateTime]::UtcNow.Ticks, $script:DropCounter, ([guid]::NewGuid().ToString('N').Substring(0, 8))
-    $bytes = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Compress))
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Compress -Depth 4))
     $fs = [IO.File]::Open((Join-Path $Folder $name), 'CreateNew', 'Write', 'None')
     try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+}
+
+$script:OpenError = ''
+function Start-TdStoreApp {
+    <# Asks Windows itself to start a Store app. Works before the app's link is ready. Gives back '' or the error code. #>
+    param([string]$AppId)
+    if (-not ('Touchdown.StoreApp' -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices;
+namespace Touchdown {
+  [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IActivate { [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalAs(UnmanagedType.LPWStr)] string args, int options, out uint pid); }
+  [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")] class Manager { }
+  public static class StoreApp { public static int Start(string id) { uint pid; return ((IActivate)new Manager()).ActivateApplication(id, null, 0, out pid); } }
+}'
+    }
+    try { $hr = [Touchdown.StoreApp]::Start($AppId); if ($hr -lt 0) { '0x{0:X8}' -f $hr } else { '' } } catch { $_.Exception.GetBaseException().Message }
+}
+
+function Get-TdOpenWait {
+    <# Seconds until opening something for the person is tried again. -1 means stop. #>
+    param([int]$Tries, [bool]$Opened)
+    if ($Opened) { if ($Tries -ge 10) { -1 } else { 60 } }          # Windows said yes: give the app time to load
+    elseif ($Tries -ge 40) { -1 } else { 15 }
 }
 
 function Open-TdFix {
     <# Opens the first target that exists. Links are handed to Windows as they are. #>
     param([Parameter(Mandatory)]$Fix)
+    $script:OpenError = ''
     foreach ($t in @($Fix.open)) {
         $p = [Environment]::ExpandEnvironmentVariables($t)
+        if ($p -match '^shell:AppsFolder\\(.+!.+)$') { $script:OpenError = Start-TdStoreApp $Matches[1]; if (-not $script:OpenError) { return $true }; continue }
         $isLink = $p -match '^[a-z][a-z0-9+.-]+:' -and $p -notmatch '^[A-Za-z]:\\'
         if (-not $isLink -and -not (Test-Path -LiteralPath $p)) { continue }
         $a = @{ FilePath = $p }
         if (Get-TdProp $Fix 'arguments') { $a.ArgumentList = $Fix.arguments }
-        try { Start-Process @a -ErrorAction Stop; return $true } catch { }
+        try { Start-Process @a -ErrorAction Stop; return $true } catch { $script:OpenError = $_.Exception.GetBaseException().Message }
     }
     $false
 }
