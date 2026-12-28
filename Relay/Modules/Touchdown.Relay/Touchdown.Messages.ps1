@@ -327,14 +327,33 @@ function Send-TdNotification {
     param([Parameter(Mandatory)]$Item)
     $Item = $Item | ConvertTo-Json -Depth 8 | ConvertFrom-Json -DateKind String             # Functions hands over tables. This makes them the objects used everywhere else
     $test = $Item.Type -eq 'test'; if ($test) { $script:HookCache = $null }          # sent by Add-TouchdownAlerts.ps1 right after it saved the channel
+    # An administrator wants a past alert once more, for one run and one place. Only they can queue this, never a computer. See Send-TdAlertAgain.
+    $again = Get-TdProp $Item 'Again'
+    if ($again) {
+        $script:HookCache = $null
+        if ($Item.Type -notin 'started', 'completed') { Write-Warning "Only started and completed can be sent again, not '$($Item.Type)'. Nothing was sent."; return $false }
+        if (-not (Get-TdProp $Item 'Webhook')) { Write-Warning 'Sending again needs the name of a place. Nothing was sent.'; return $false }
+    }
     if (-not $Item.Webhook) {
         # The webhook list could not be read when the report arrived. Find out now who wants this, and queue one for each.
         foreach ($h in @(Get-TdWebhook | Where-Object { Test-TdHookWants $_ $Item.Type })) { $copy = $Item | Select-Object *; $copy.Webhook = $h.name; Add-TdQueueMessage -Queue touchdown-notify -Message $copy }
         return $false
     }
-    $hook = @(Get-TdWebhook | Where-Object name -eq $Item.Webhook)[0]
+    $hook = Get-TdWebhook | Where-Object name -eq $Item.Webhook | Select-Object -First 1
     if (-not $hook) { Write-Warning "Webhook '$($Item.Webhook)' no longer exists. Message dropped."; return $false }
+    if ($again) {
+        $device = [string](Get-TdProp $again 'DeviceId'); $id = [string](Get-TdProp $again 'RunId')
+        $run = if ($device -and $id) { Get-TdRun $device $id }
+        if (-not $run) { Write-Warning "Run '$id' of computer '$device' was not found. Nothing was sent again."; return $false }
+        $run = $run | ConvertTo-Json -Depth 4 | ConvertFrom-Json -DateKind String          # times as text, the same as in a queued message
+        # "Started" went out when Touchdown landed on the computer, or at the desktop when it was installed later than that. See Get-TdMessageType.
+        $times, $mark = if ($Item.Type -eq 'started') { ('SetupUtc', 'SignedInUtc', 'StartedUtc'), 'StartSeq' } else { ('FinishedUtc', 'LastSeenUtc'), 'DoneSeq' }
+        $time = $times | ForEach-Object { Get-TdProp $run $_ } | Where-Object { $_ } | Select-Object -First 1
+        $seq = [int](Get-TdProp $run $mark); if (-not $seq) { $seq = [int]::MaxValue }      # runs from before these marks show the checks as they are now
+        $Item | Add-Member -Force -NotePropertyMembers @{ Run = $run; Detail = ''; TimeUtc = $time; Info = (New-TdMessageInfo -Run $run -Type $Item.Type -Seq $seq) }
+    }
     $m = if ($test) { [pscustomobject]@{ Title = 'Touchdown alerts are working'; Body = 'This is a test. The next message comes when a computer starts its setup.'; Tone = 'good'; Facts = [ordered]@{ Channel = $hook.name; Gets = @(Get-TdProp $hook 'types') -join ', ' }; Lines = @(); Links = $null } } else { Get-TdMessage -Run $Item.Run -Type $Item.Type -Detail $Item.Detail -TimeUtc $Item.TimeUtc -Info (Get-TdProp $Item 'Info') -Wording (Get-TdWording $Item.Type) -Details ((Get-TdProp $hook 'details') -ne $false) }
+    if ($again) { $m.Facts['Note'] = 'Sent again by an administrator' }          # so nobody takes it for something new
     $b = switch ($hook.kind) { 'slack' { ConvertTo-TdSlackBody $m } 'email' { ConvertTo-TdEmailBody $m @($hook.to) } default { ConvertTo-TdTeamsBody $m @(Get-TdProp $hook 'mention') } }
     # Email leaves from one mailbox, with the relay's own identity. Exchange decides which mailbox that may be. See Azure\Set-TouchdownMailbox.ps1.
     $where = if ($hook.kind -eq 'email') { @{ Uri = "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($hook.from))/sendMail"; Headers = @{ Authorization = 'Bearer ' + (Get-TdToken 'https://graph.microsoft.com') } } }

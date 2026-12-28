@@ -1,8 +1,8 @@
 # Sends one message to one Teams or Slack channel, or by email. An error makes the queue try again.
 param($Item, $TriggerMetadata)
 Import-Module Touchdown.Relay
-if ((Send-TdNotification -Item $Item) -and $Item.Type -ne 'test') {
-    # Record that it was sent. If only this part fails, do not post the message twice.
+if ((Send-TdNotification -Item $Item) -and $Item.Type -ne 'test' -and -not $Item.Again) {
+    # Record that it was sent. Not for a test, or for an alert an administrator sends again. If only this part fails, do not post the message twice.
     try {
         Add-TdQueueMessage -Queue touchdown-history -Message @{ rows = @(@{
             TimeGenerated = [DateTime]::UtcNow.ToString('o'); EventTime = [DateTime]::UtcNow.ToString('o'); EventType = 'notification'

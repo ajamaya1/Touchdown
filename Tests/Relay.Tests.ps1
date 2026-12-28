@@ -390,6 +390,49 @@ Describe 'The six messages' {
             Assert-Equal $w.Uri 'https://hook.example/x'; Assert-True ($c.body[0].text -match 'alerts are working'); Assert-Equal $c.msteams.entities[0].mentioned.id 'sam@x.com'
         } finally { & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook } }
     }
+    It 'sends a past alert again, with the real details, only to the place that was named' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString()
+        [void](Send-Report @((Ev 1 setup), (Ev 2 started '' '2026-12-19T15:30:00Z'), (Ev 3 check ok), (Ev 4 completed '' '2026-12-19T16:00:00Z'), (Ev 5 done '' '2026-12-19T16:00:00Z')) $id)
+        $first = @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object Message); $row = Get-Row $id
+        $again = { param($Type, $Place = 't', $Run = $id) @{ Webhook = $Place; Type = $Type; Again = @{ DeviceId = $row.PartitionKey; RunId = $Run } } }
+        $web = { , @(& $mod { $script:Web.ToArray() } | Where-Object { $_.Uri -like 'https://hook.example/*' }) }
+        try {
+            # Neither place asked for these types. The administrator named one, and that is enough.
+            & $mod { $script:HookCache = @{ List = @() }; $script:OldHook = ${function:script:Get-TdWebhook}; function script:Get-TdWebhook { ConvertFrom-TdWebhookList '[{"name":"t","kind":"teams","url":"https://hook.example/t","types":["failed"]},{"name":"u","kind":"teams","url":"https://hook.example/u","types":["failed"]}]' } }
+            foreach ($type in 'started', 'completed') {
+                & $mod { $script:Web.Clear() }
+                Assert-Equal (Send-TdNotification (& $again $type)) $true $type; $w = & $web; Assert-Equal $w.Count 1 $type; Assert-Equal $w[0].Uri 'https://hook.example/t'
+                $c = ([Text.Encoding]::UTF8.GetString($w[0].Body) | ConvertFrom-Json).attachments[0].content; $facts = @($c.body | Where-Object type -eq 'FactSet')[0].facts
+                Assert-True ($c.body[0].text -like '*LDRY-1') $c.body[0].text; Assert-Equal (@($facts | Where-Object title -eq 'Device')[0].value) 'LDRY-1'
+                Assert-Equal "$($facts[-1].title): $($facts[-1].value)" 'Note: Sent again by an administrator'
+                # Everything above the note is what the first message said.
+                $q = @($first | Where-Object Type -eq $type)[0]; $was = (Get-TdMessage -Run $q.Run -Type $type -Detail $q.Detail -TimeUtc $q.TimeUtc -Info $q.Info).Facts
+                Assert-Equal (@($facts | Select-Object -SkipLast 1 | ForEach-Object { "$($_.title)=$($_.value)" }) -join '|') (@($was.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '|') $type
+            }
+            Assert-True ($null -eq (& $mod { $script:HookCache })) 'the list of places is read again'
+            & "$root\Relay\Notify\run.ps1" -Item (& $again completed); Assert-Equal (& $web).Count 2; Assert-Equal (Get-Sent).Count 0 'no history for an alert that is sent again'
+        } finally { & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook } }
+    }
+    It 'sends nothing again for an unknown run, a type that is not allowed, or a place that does not exist' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](Send-Report @((Ev 1 started), (Ev 2 completed), (Ev 3 done)) $id); [void](Get-Sent); $device = (Get-Row $id).PartitionKey
+        try {
+            & $mod { $script:Web.Clear(); $script:OldHook = ${function:script:Get-TdWebhook}; function script:Get-TdWebhook { ConvertFrom-TdWebhookList '[{"name":"t","kind":"teams","url":"https://hook.example/t","types":["completed","failed"]}]' } }
+            foreach ($x in @('t', 'completed', 'nope', '*was not found*'), @('t', 'completed', '', '*was not found*'), @('t', 'failed', $id, '*Only started and completed*'), @('t', 'test', $id, '*Only started and completed*'), @('gone', 'completed', $id, '*no longer exists*'), @('', 'completed', $id, '*needs the name*')) {
+                $said = @(Send-TdNotification @{ Webhook = $x[0]; Type = $x[1]; Again = @{ DeviceId = $device; RunId = $x[2] } } 3>&1); $why = $x -join ' '
+                Assert-Equal $said.Count 2 $why; Assert-True ("$($said[0])" -like $x[3]) "$why > $($said[0])"; Assert-True ($said[1] -is [bool] -and -not $said[1]) $why
+            }
+            Assert-Equal (& $mod { $script:Web.Count }) 0; Assert-Equal (Get-Sent).Count 0
+        } finally { & $mod { Set-Item function:script:Get-TdWebhook $script:OldHook } }
+    }
+    It 'asks the relay to send an alert again the same way as the test' {
+        . "$root\Azure\Touchdown.Alerts.ps1"; $asked = [Collections.Generic.List[object]]::new()
+        function Invoke-Arm { param($Method, $Path, $Body) $asked.Add([pscustomobject]@{ To = "$Method $Path"; Message = $Body.input | ConvertFrom-Json }) }
+        $relay = [pscustomobject]@{ Id = '/relay' }
+        Send-TdTestAlert $relay t; Send-TdAlertAgain -Relay $relay -Name t -DeviceId d -RunId r; Send-TdAlertAgain -Relay $relay -Name t -DeviceId d -RunId r -Type started
+        Assert-Equal $asked.Count 3; Assert-Equal @($asked.To | Select-Object -Unique).Count 1 'the same address'
+        Assert-Equal (@($asked[1, 2].Message | ForEach-Object { "$($_.Webhook) $($_.Type) $($_.Again.DeviceId) $($_.Again.RunId)" }) -join ',') 't completed d r,t started d r'
+        Assert-Throws { Send-TdAlertAgain -Relay $relay -Name t -DeviceId d -RunId r -Type failed }; Assert-Equal $asked.Count 3
+    }
     It 'names a place, and keeps the other places alerts go' {
         . "$root\Azure\Touchdown.Alerts.ps1"
         Assert-Equal (New-TdAlertName teams 'IT & Ops - Touchdown!') 'teams-it-ops-touchdown'

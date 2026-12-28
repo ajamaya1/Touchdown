@@ -43,6 +43,12 @@ function Send-TdTestAlert {
     [void](Invoke-Arm POST "$($Relay.Id)/hostruntime/admin/functions/Notify?api-version=2023-12-01" @{ input = (@{ Webhook = $Name; Type = 'test' } | ConvertTo-Json -Compress) })
 }
 
+function Send-TdAlertAgain {
+    <# Asks the relay, through Azure, to send a past alert again to one place, with the real details of one run. DeviceId and RunId are the PartitionKey and RowKey of the run in the Runs table. #>
+    param([Parameter(Mandatory)]$Relay, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$DeviceId, [Parameter(Mandatory)][string]$RunId, [ValidateSet('started', 'completed')][string]$Type = 'completed')
+    [void](Invoke-Arm POST "$($Relay.Id)/hostruntime/admin/functions/Notify?api-version=2023-12-01" @{ input = (@{ Webhook = $Name; Type = $Type; Again = @{ DeviceId = $DeviceId; RunId = $RunId } } | ConvertTo-Json -Compress) })
+}
+
 # ---------------------------------------------------------------- where alerts go, kept in Key Vault
 function Get-TdVaultLogin { $t = (Get-AzAccessToken -ResourceUrl 'https://vault.azure.net').Token; if ($t -isnot [securestring]) { $t = ConvertTo-SecureString $t -AsPlainText -Force }; @{ Authentication = 'Bearer'; Token = $t } }
 
