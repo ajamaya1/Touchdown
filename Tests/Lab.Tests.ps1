@@ -37,6 +37,7 @@ Describe 'Lab' {
             'frozen' = 'Select Administrator OSD 26524 Downloading to: 11 6.14G'; 'other' = 'Hyper-V Getting ready'
         }
         foreach ($k in $see.Keys) { Assert-Equal (Get-TdScreenStep $see[$k]) $k }
+        Assert-Equal (Get-TdScreenStep ($see['ask-email'] -replace 'someone', 'bomeone')) 'ask-email' 'the cursor sits on the first letter of the hint'
     }
     It 'does not answer a question again, and only lets a virtual disk be wiped' {
         Assert-Equal (Get-TdScreenStep 'Administrator Please select a Group Tag (1-1): 1 The OEM Activation Tool 3.0 Hardware Hash successfully retrieved') 'installing'

@@ -13,7 +13,7 @@ function Get-TdScreenStep {
     if ($t -match 'select a Group Tag' -and $t -notmatch 'Hardware Hash|OEM Activation|Serial Number') { return 'ask-tag' }
     if ($t -match 'Temporary Access Pass|Enter password|Enter your password') { return 'need-pass' }
     if ($t -match 'Approve sign in|Authenticator app') { return 'need-approve' }
-    if ($t -match 'someone@example') { return 'ask-email' }
+    if ($t -match 'omeone@example\.com') { return 'ask-email' }                # the hint in the empty box. The cursor in front of it can make the s look like a b
     if ($t -match 'set things up for your work' -and $t -match 'Sign in' -and $t -match '@') { return 'need-next' }
     if ($t -match 'Windows Hello|Set up a PIN') { return 'need-pin' }
     if ($t -match 'Setting up for work or school|Device preparation') { return 'setup' }
