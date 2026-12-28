@@ -58,9 +58,9 @@ switch ($PSCmdlet.ParameterSetName) {
         $h = $all | Where-Object name -eq $Name; if (-not $h) { throw "There is no channel called $Name." }
         if ($h.kind -eq 'email') { throw 'Only the relay can send email. Run Add-TouchdownAlerts.ps1 and pick the test.' }
         Import-Module "$PSScriptRoot\..\Relay\Modules\Touchdown.Relay" -Force
-        $m = [pscustomobject]@{ Title = 'Touchdown test message'; Tone = 'accent'; Facts = [ordered]@{ Channel = $Name; Gets = (Get-HookType $h) -join ', ' } }
+        $m = [pscustomobject]@{ Title = 'Touchdown test message'; Tone = 'accent'; Groups = @([pscustomobject]@{ Title = 'Details'; Rows = [ordered]@{ Channel = $Name; Gets = (Get-HookType $h) -join ', ' } }) }
         $b = if ($h.kind -eq 'slack') { ConvertTo-TdSlackBody $m } else { ConvertTo-TdTeamsBody $m @($h.mention) }
-        Invoke-WebRequest $h.url -Method Post -ContentType 'application/json; charset=utf-8' -Body ($b | ConvertTo-Json -Depth 12) | Out-Null
+        Invoke-WebRequest $h.url -Method Post -ContentType 'application/json; charset=utf-8' -Body ($b | ConvertTo-Json -Depth 20) | Out-Null
         "Sent. Check the channel."
     }
     'Set' {

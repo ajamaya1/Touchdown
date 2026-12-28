@@ -43,8 +43,8 @@ $pki = New-TestIntunePki
         if ($Queue -eq 'touchdown-history') { $Message.rows | ForEach-Object { $_ | ConvertTo-Json -Compress | Add-Content "$script:DevFolder\history.jsonl" }; return }
         $i = $Message | ConvertTo-Json -Depth 8 | ConvertFrom-Json -DateKind String; $hr = $i.Webhook -eq 'dev-hr'
         $m = Get-TdMessage -Run $i.Run -Type $i.Type -Detail $i.Detail -TimeUtc $i.TimeUtc -Info $i.Info -Wording (Get-TdWording $i.Type) -Details (-not $hr)
-        $(if ($hr) { ConvertTo-TdSlackBody $m } else { ConvertTo-TdTeamsBody $m }) | ConvertTo-Json -Depth 12 -Compress | Add-Content "$script:DevFolder\messages.jsonl"
-        Write-Host "  would post to $($i.Webhook): $($m.Title)"
+        $(if ($hr) { ConvertTo-TdSlackBody $m } else { ConvertTo-TdTeamsBody $m }) | ConvertTo-Json -Depth 20 -Compress | Add-Content "$script:DevFolder\messages.jsonl"
+        Write-Host "  would post to $($i.Webhook): $(Get-TdMessageSubject $m)"
     }
 } $DataFolder $Checklist
 

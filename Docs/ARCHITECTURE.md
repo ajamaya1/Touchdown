@@ -124,7 +124,7 @@ sequenceDiagram
     S->>W: Starts the window task
     W->>S: started (through the drop folder)
     S->>R: started
-    R->>T: "Touchdown started" message
+    R->>T: "Touchdown: Started" message
     Note over W: Stays hidden until the desktop is showing
     loop Until every required item is done
         W->>S: What changed
@@ -132,10 +132,10 @@ sequenceDiagram
     end
     W->>S: completed
     S->>R: completed
-    R->>T: "Touchdown complete" message
+    R->>T: "Touchdown: Finished" message
     W->>S: policy opened, box ticked, accepted, done
     S->>R: accepted, done
-    R->>T: "Policy accepted" message
+    R->>T: "Touchdown: Policy accepted" message
     S->>S: Everything is sent: remove all but the logs
 ```
 
@@ -352,6 +352,8 @@ Because the table is saved last, a crash halfway can repeat something but should
 
 - **History function** (`Relay\History`) writes the events to Log Analytics.
 - **Notify function** (`Relay\Notify`) reads the channel address from Key Vault, posts the message, and records that it was sent.
+
+Every message has a title, one or two short lines (the computer, and how long it took), and groups of rows. `completed` has Details, Enrollment Actions (each check, the other apps, and the scripts), Policy and Security (TPM, Secure Boot, BitLocker). `overdue` and `failed` start with what is still open or went wrong. `accepted` and `declined` start with the policy. `completed` never says why or how often a policy was declined. A channel without technical details gets no model, serial, Windows version, other apps, scripts, errors or security, and no button to Intune. Teams, Slack and email all show the same groups.
 
 Channels sign up for `started`, `completed` or `failed`. `overdue` goes to `failed` channels, and `accepted` goes to `completed` channels. The channel list is remembered for 5 minutes.
 
