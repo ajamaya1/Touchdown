@@ -210,11 +210,12 @@ Describe 'Window' {
     It 'goes from to-do to finished, in every theme' {
         foreach ($theme in 'Light', 'Dark', 'Contrast') {
             $st = New-TdState -Config $cfg; $v = New-TdWindow -Config $cfg -State $st -Theme $theme
-            Update-TdWindow; Assert-Equal $v.Ui.YouTitle.Text 'For you to do'; Assert-Equal "$($v.Ui.DoneMark.Visibility)" 'Collapsed'
+            Update-TdWindow; Assert-Equal $v.Ui.YouTitle.Text 'For you to do'
             foreach ($i in $cfg.items) { if ($i.required) { $st.items.($i.id).status = 'ok' } }; $st.result = 'completed'
             Update-TdWindow; Assert-Equal $v.Ui.Heading.Text $(if (Test-TdMustAnswer $cfg $st) { 'One last step' } else { $cfg.brand.doneTitle }); Assert-Equal "$($v.Ui.AutoArea.Visibility)" 'Visible' 'optional items still show'
             foreach ($i in $cfg.items) { $st.items.($i.id).status = 'ok' }
-            Update-TdWindow; Assert-Equal "$($v.Ui.AutoArea.Visibility)" 'Collapsed' 'and go away when done'
+            Update-TdWindow; Assert-Equal "$($v.Ui.AutoArea.Visibility)|$($v.Ui.AutoTitle.Text)" 'Visible|Installed for you' 'every step stays'
+            foreach ($r in $v.Rows.Values) { Assert-Equal "$($r.Mark.Tag)|$($r.Border.Visibility)|$([bool]$r.Status.Text)" 'ok|Visible|True' }
             $v.Window.Close()
         }
     }
@@ -224,8 +225,9 @@ Describe 'Window' {
         $v.Report = { param($n) [void]$said.Add($n.type) }.GetNewClosure(); Update-TdWindow
         $click = { param($b) $b.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
         Assert-Equal $v.Ui.Accept.IsEnabled $false; & $click $v.Ui.AcceptLink; Assert-Equal $v.Ui.Accept.IsEnabled $true
-        foreach ($on in $true, $false, $true) { $v.Ui.Accept.IsChecked = $on; Assert-Equal $v.Ui.Action.IsEnabled $on }
-        & $click $v.Ui.Action; Assert-Equal ($said -join ',') 'policy,ticked,unticked,ticked'; Assert-Equal $v.Pressed $true; Assert-True ([bool]$st.acceptedUtc)
+        foreach ($on in $true, $false, $true) { $v.Ui.Accept.IsChecked = $on; Assert-Equal $v.Ui.Agree.IsEnabled $on }
+        & $click $v.Ui.Agree; Assert-Equal ($said -join ',') 'policy,ticked,unticked,ticked'; Assert-True ([bool]$st.acceptedUtc)
+        Assert-Equal "$($v.Pressed)|$($v.PolicyAs)|$($v.Ui.PolicyMark.Tag)|$($v.Ui.AcceptArea.Visibility)|$($v.Ui.Action.Content)" 'False|yes|ok|Collapsed|Close' 'the window stays and shows it green'; Assert-True ($v.Ui.PolicyStatus.Text -match '^Accepted \S')
     }
     It 'gives IT what they need' {
         $ab = [pscustomobject]@{ Person = 'Jordan Lee'; Mail = 'j@x.com'; Rows = [ordered]@{ 'Serial number' = 'SN1' } }
@@ -246,8 +248,8 @@ Describe 'Window' {
         $st = New-TdState -Config $cfg; $v = New-TdWindow -Config $cfg -State $st -Theme 'Light'; $read = { param($Id) [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($v.Rows[$Id].Name).GetName() }
         Update-TdWindow; Assert-Equal "$(& $read 'onedrive')|$(& $read 'office')" 'OneDrive, To do|Microsoft 365 apps, In progress'; Assert-Equal $said.Count 0 'the first look is not news'
         $st.items.office.status = 'late'; $st.items.onedrive.status = 'ok'; Update-TdWindow; Update-TdWindow
-        Assert-Equal "$(& $read 'onedrive')|$(& $read 'office')" 'OneDrive|Microsoft 365 apps, Needs attention' 'the note already says Done'; Assert-Equal ($said -join '|') '1 of 4 required items done' 'once, not at every look'
-        foreach ($i in $cfg.items) { $st.items.($i.id).status = 'ok' }; $st.result = 'completed'; Update-TdWindow; Update-TdWindow; Assert-Equal ($said -join '|') "1 of 4 required items done|$($v.Ui.Heading.Text)" 'at the end only the heading'
+        Assert-Equal "$(& $read 'onedrive')|$(& $read 'office')" 'OneDrive|Microsoft 365 apps, Needs attention' 'the note already says Done'; Assert-Equal ($said -join '|') '1 of 5 required steps done' 'once, not at every look'
+        foreach ($i in $cfg.items) { $st.items.($i.id).status = 'ok' }; $st.result = 'completed'; Update-TdWindow; Update-TdWindow; Assert-Equal ($said -join '|') "1 of 5 required steps done|$($v.Ui.Heading.Text)" 'at the end only the heading'
         foreach ($n in 'Count', 'Heading') { Assert-Equal "$([Windows.Automation.AutomationProperties]::GetLiveSetting($v.Ui[$n]))" 'Polite' }
         $v.Answered = $true; $v.Window.Close()
     }
@@ -797,10 +799,10 @@ Describe 'Accept and decline' {
     It 'typed: locked until the end was on screen, in every theme' {
         foreach ($theme in 'Light', 'Dark', 'Contrast') {
             $v = Open-Policy @{ mode = 'text'; title = 'House rules'; text = $long; allowDecline = $true } -Theme $theme; $ui = $v.Ui
-            Assert-Equal $ui.Accept.IsEnabled $false; Assert-Equal $ui.Action.Content 'Accept'; Assert-Equal $ui.Action.IsEnabled $false; Assert-Equal "$($ui.Decline.Visibility)" 'Visible'; Assert-Equal $ui.AcceptText.Text 'I have read and agree to: House rules'
+            Assert-Equal $ui.Accept.IsEnabled $false; Assert-Equal $ui.Agree.Content 'Accept'; Assert-Equal $ui.Agree.IsEnabled $false; Assert-Equal "$($ui.Decline.Visibility)" 'Visible'; Assert-Equal $ui.AcceptText.Text 'I have read and agree to: House rules'
             $ui.PolicyText.ScrollToVerticalOffset(100); $v.Window.UpdateLayout(); Assert-Equal $ui.Accept.IsEnabled $false 'halfway is not the end'
             $ui.PolicyText.ScrollToEnd(); $v.Window.UpdateLayout(); Assert-Equal $ui.Accept.IsEnabled $true; Assert-True ([bool]$v.State.policyOpenedUtc)
-            $ui.Accept.IsChecked = $true; & $click $ui.Action; Assert-Equal ($v.Said -join ',') 'policy,ticked'
+            $ui.Accept.IsChecked = $true; & $click $ui.Agree; Assert-Equal ($v.Said -join ',') 'policy,ticked'; $v.Window.Close()
             $d = Get-TdPolicyDetail $v.Config $v.State; Assert-Equal $d.sha256 (Get-TdTextHash $long); Assert-Equal "$($d.name)|$($d.mode)|$($d.wording)|$($d.timesDeclined)|$($d.reason)|$($d.address)" 'House rules|text|I have read and agree to: House rules|0||'
             Assert-Equal $d.decidedUtc $v.State.acceptedUtc
         }
@@ -827,8 +829,8 @@ Describe 'Accept and decline' {
             $v = Open-Policy $a $st -Screen (New-Object Windows.Size $sizes[$s][0], $sizes[$s][1]); $where = "$s, $k, rows $rows`:"
             try {
                 Assert-True ($v.Window.ActualHeight -le $sizes[$s][1] - 32) "$where too tall"
-                & $reach (@('Heading', 'Subtitle', 'PolicyTitle', 'Accept', 'AcceptLink', 'AcceptHint', 'Decline', 'Action', 'Support') + $(if ($a.mode -eq 'text') { 'PolicyText' })) $where
-                if ($s -eq '1080p 100%' -and $k -in 'typed', 'link') { Assert-Equal "$($v.Ui.Main.VerticalScrollBarVisibility)" 'Disabled' "$where the look stays the same" }
+                & $reach (@('Heading', 'Subtitle', 'PolicyTitle', 'Accept', 'AcceptLink', 'AcceptHint', 'Decline', 'Agree', 'Support') + $(if ($a.mode -eq 'text') { 'PolicyText' })) $where
+                if ($s -eq '1080p 100%' -and $k -in 'typed', 'link') { Assert-Equal $v.Ui.Main.ScrollableHeight 0 "$where all of it fits without scrolling" }
                 & $click $v.Ui.Decline; $v.Window.UpdateLayout(); $y = $v.Ui.DeclineTitle.TranslatePoint($zero, $v.Ui.Main).Y; Assert-True ($y -ge -1 -and $y -le $v.Ui.Main.ViewportHeight - 24) "$where the question is not in view"
                 & $reach ('DeclineTitle', 'DeclineText', 'Reason', 'DeclineBack', 'DeclineYes') "$where decline,"
             } finally { $v.Answered = $true; $v.Window.Close() }
@@ -839,11 +841,11 @@ Describe 'Accept and decline' {
         Assert-Equal "$($m.VerticalScrollBarVisibility)|$($ui.Accept.IsEnabled)" 'Auto|False' 'the policy is still below the edge'
         $wheel = { param($On, $Delta) $e = New-Object Windows.Input.MouseWheelEventArgs ([Windows.Input.Mouse]::PrimaryDevice), 0, $Delta; $e.RoutedEvent = [Windows.UIElement]::PreviewMouseWheelEvent; $On.RaiseEvent($e); & $settle }
         1..20 | ForEach-Object { & $wheel $ui.PolicyText -120 }; Assert-True ($m.ScrollableHeight -gt 40 -and $m.VerticalOffset -ge $m.ScrollableHeight - 1) 'the wheel over the policy'
-        Assert-Equal $ui.Accept.IsEnabled $true 'it was in view on the way'; & $wheel $ui.RowScroll 2400; Assert-Equal $m.VerticalOffset 0 'the wheel over the rows'
+        Assert-Equal $ui.Accept.IsEnabled $true 'it was in view on the way'; & $wheel $ui.AutoRows 2400; Assert-Equal $m.VerticalOffset 0 'the wheel over the rows'
         # What WPF does when the Tab key gets somewhere. Really taking the keyboard would disturb whoever sits here.
         $tab = { param($On) $e = New-Object Windows.Input.KeyboardFocusChangedEventArgs ([Windows.Input.Keyboard]::PrimaryDevice), 0, $null, $On; $e.RoutedEvent = [Windows.Input.Keyboard]::GotKeyboardFocusEvent; $On.RaiseEvent($e); & $settle }
         foreach ($n in 'Accept', 'PolicyText') { $m.ScrollToHome(); & $settle; & $tab $ui[$n]; $y = $ui[$n].TranslatePoint((New-Object Windows.Point 0, 0), $m).Y; Assert-True ($y -ge -1 -and $y + $ui[$n].ActualHeight -le $m.ViewportHeight + 1) "$n is out of view after Tab"; Assert-True $ui[$n].IsTabStop }
-        Set-TdSize 1920 1032; & $settle; Assert-Equal "$($m.VerticalScrollBarVisibility)|$($v.Window.ActualHeight -gt 400)" 'Disabled|True' 'a bigger screen puts it back'; $v.Window.Close()
+        Set-TdSize 1920 1032; & $settle; Assert-Equal "$($m.ScrollableHeight)|$($v.Window.ActualHeight -gt 400)" '0|True' 'a bigger screen puts it back'; $v.Window.Close()
         $v = Open-Policy @{ mode = 'text'; text = $long } -Screen $small; $ui = $v.Ui; & $wheel $ui.PolicyText -120; Assert-Equal $ui.Main.VerticalOffset 0 'the policy keeps the wheel until its end'
         & $click $ui.AcceptLink; & $settle; & $settle; Assert-Equal $ui.Accept.IsEnabled $true 'Go to the end brings it into view'; $v.Window.Close()
     }
@@ -855,10 +857,11 @@ Describe 'Accept and decline' {
     It 'must answer: nothing but an answer closes it, and it cannot be hidden' {
         $a = @{ mode = 'text'; title = 'House rules'; text = 'Be kind.'; allowDecline = $true; mustAnswer = $true }; $v = Open-Policy $a; $ui = $v.Ui
         try {
-            Assert-Equal "$($ui.BarClose.Visibility)|$($ui.BarMin.Visibility)|$($ui.Action.Visibility)" 'Collapsed|Collapsed|Visible'; Assert-Equal $ui.Heading.Text 'One last step'; Assert-True ($ui.Subtitle.Text -notmatch 'close this window')
+            Assert-Equal "$($ui.BarClose.Visibility)|$($ui.BarMin.Visibility)|$($ui.Action.Visibility)" 'Collapsed|Collapsed|Collapsed'; Assert-Equal $ui.Heading.Text 'One last step'; Assert-True ($ui.Subtitle.Text -notmatch 'close this window')
             $v.Window.Close(); $v.Window.Close(); Assert-Equal $v.Window.IsVisible $true 'the X or Alt+F4'; Assert-Equal @($v.Said | Where-Object { $_ -eq 'info' }).Count 1 'said once'
             $v.Window.WindowState = 'Minimized'; Update-TdWindow; Assert-Equal "$($v.Window.WindowState)" 'Normal'
-            $ui.Accept.IsChecked = $true; & $click $ui.Action; Assert-Equal $v.Window.IsVisible $false 'accepting closes it'; Assert-True ([bool](Get-TdProp $v.State 'acceptedUtc'))
+            $ui.Accept.IsChecked = $true; & $click $ui.Agree; Assert-Equal "$($v.Window.IsVisible)|$($ui.BarClose.Visibility)|$($ui.Heading.Text)" "True|Visible|$($cfg.brand.doneTitle)" 'accepting keeps the list, and lets go'; Assert-True ([bool](Get-TdProp $v.State 'acceptedUtc'))
+            & $click $ui.Action; Assert-Equal "$($v.Window.IsVisible)|$($v.Pressed)" 'False|True'
             $v = Open-Policy $a; & $click $v.Ui.Decline; & $click $v.Ui.DeclineYes; Assert-Equal "$($v.Window.IsVisible)|$($v.Declined)" 'False|True' 'so does declining'
             $c = $cfg | ConvertTo-Json -Depth 20 | ConvertFrom-Json; $c.accept = [pscustomobject]$a; $v = Open-Policy $a (New-TdState -Config $c); Assert-Equal "$($v.Ui.BarClose.Visibility)|$($v.Ui.BarMin.Visibility)|$($v.Ui.Action.Visibility)" 'Collapsed|Visible|Collapsed' 'while installing'
             $v.Window.Close(); Assert-Equal $v.Window.IsVisible $true
@@ -889,13 +892,13 @@ Describe 'Accept and decline' {
     It 'the fingerprint is of the exact text' { Assert-Equal (Get-TdTextHash "Caf$([char]0xE9)`n") (Get-TdTextHash ([Text.Encoding]::UTF8.GetString([byte[]](67, 97, 102, 0xC3, 0xA9, 10)))); Assert-Equal (Get-TdTextHash 'abc') 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }
     It 'decline asks first, can go back, and counts' {
         $a = @{ mode = 'text'; title = 'House rules'; text = $long; allowDecline = $true }; $v = Open-Policy $a; $ui = $v.Ui
-        & $click $ui.Decline; Assert-Equal "$($ui.DeclineArea.Visibility)$($ui.PolicyArea.Visibility)$($ui.Action.Visibility)" 'VisibleCollapsedCollapsed'; Assert-Equal $v.Declined $false
-        & $click $ui.DeclineBack; Assert-Equal "$($ui.DeclineArea.Visibility)$($ui.PolicyArea.Visibility)$($ui.Action.Visibility)" 'CollapsedVisibleVisible'; Assert-True (-not (Get-TdProp $v.State 'declinedUtc'))
+        & $click $ui.Decline; Assert-Equal "$($ui.DeclineArea.Visibility)$($ui.PolicyArea.Visibility)" 'VisibleCollapsed'; Assert-Equal $v.Declined $false
+        & $click $ui.DeclineBack; Assert-Equal "$($ui.DeclineArea.Visibility)$($ui.PolicyArea.Visibility)" 'CollapsedVisible'; Assert-True (-not (Get-TdProp $v.State 'declinedUtc'))
         & $click $ui.Decline; Assert-Equal $ui.Reason.MaxLength 500; $ui.Reason.Text = ' Too strict '; & $click $ui.DeclineYes
         Assert-Equal "$($v.Declined)|$($v.Reason)|$($v.State.timesDeclined)|$($v.Window.IsVisible)" 'True|Too strict|1|False'; Assert-True (Test-TdNeedsAccept $v.Config $v.State) 'still open'
         $d = Get-TdPolicyDetail $v.Config $v.State $v.Reason; Assert-Equal "$($d.reason)|$($d.timesDeclined)" 'Too strict|1'; Assert-Equal $d.decidedUtc $v.State.declinedUtc
         Assert-Equal (Get-TdDeclineNote $v.Config $v.State) 'Declined: House rules. It comes back at the next sign-in.'
-        Clear-TdPolicyOpened $v.State; $v2 = Open-Policy $a $v.State; Assert-Equal $v2.Ui.Accept.IsEnabled $false 'read again next time'; $v2.Ui.PolicyText.ScrollToEnd(); $v2.Window.UpdateLayout(); $v2.Ui.Accept.IsChecked = $true; & $click $v2.Ui.Action
+        Clear-TdPolicyOpened $v.State; $v2 = Open-Policy $a $v.State; Assert-Equal $v2.Ui.Accept.IsEnabled $false 'read again next time'; $v2.Ui.PolicyText.ScrollToEnd(); $v2.Window.UpdateLayout(); $v2.Ui.Accept.IsChecked = $true; & $click $v2.Ui.Agree; $v2.Window.Close()
         Assert-Equal (Get-TdPolicyDetail $v2.Config $v2.State).timesDeclined 1; Assert-True (-not (Test-TdNeedsAccept $v2.Config $v2.State))
     }
     It 'link: opens first, and a different link starts over' {
@@ -906,7 +909,7 @@ Describe 'Accept and decline' {
         $a.linkUrl = 'other.exe'; $new = Open-Policy $a $v.State; Assert-Equal $new.Ui.Accept.IsEnabled $false; Assert-Equal (Get-TdPolicyDetail $new.Config $new.State).sha256 ''; $new.Window.Close()
     }
     It 'older checklists look and work the same' {
-        $v = Open-Policy @{ text = 'I agree' }; Assert-Equal "$($v.Ui.Action.Content)|$($v.Ui.Accept.IsEnabled)|$($v.Ui.Decline.Visibility)|$($v.Ui.PolicyText.Visibility)|$($v.Ui.PolicyTitle.Visibility)|$($v.Ui.AcceptText.Text)" 'Close|True|Collapsed|Collapsed|Collapsed|I agree'; $v.Window.Close()
+        $v = Open-Policy @{ text = 'I agree' }; Assert-Equal "$($v.Ui.Agree.Content)|$($v.Ui.Accept.IsEnabled)|$($v.Ui.Decline.Visibility)|$($v.Ui.PolicyText.Visibility)|$($v.Ui.PolicyTitle.Visibility)|$($v.Ui.AcceptText.Text)" 'Accept|True|Collapsed|Collapsed|Visible|I agree'; $v.Window.Close()
         Assert-Equal (Get-TdPolicyDetail $v.Config $v.State).mode 'text'
     }
     It 'asks once per sign-in' {
@@ -1226,7 +1229,7 @@ Describe 'The window when things go wrong' {
         $sent = New-Object Collections.ArrayList; function Send-Note { param($Note) [void]$sent.Add($Note.detail) }; function Save-Progress { }; function Test-TdSessionProcess { throw 'boom' }; function Test-TdDesktop { $true }
         $config = $cfg | ConvertTo-Json -Depth 20 | ConvertFrom-Json; $config.accept = [pscustomobject]@{ text = 'I agree'; mustAnswer = $true }; $config.timing.waitForProcess = 'x'; $state = New-TdState -Config $config; $state.result = 'completed'
         $view = New-TdWindow -Config $config -State $state -Theme 'Light'; $w = [pscustomobject]@{ Topmost = $false; Shown = 0 }; $w | Add-Member ScriptMethod Show { $this.Shown++ }; $Force = $false
-        $clock = @{ Job = $null; Tries = @{}; Link = $null; Front = $null; Net = $null; Looked = $false; Opened = $false; Seen = $null; Desk = $null; Begin = [DateTime]::UtcNow }; $shared = @{}; $saved = @{ Ok = $true }; $takeLinkHash = { throw 'bang' }; $failed = @{}; $inARow = @{}
+        $clock = @{ Job = $null; Tries = @{}; Link = $null; Front = $null; Net = $null; Looked = $false; Opened = $false; Seen = $null; Desk = $null; Begin = [DateTime]::UtcNow }; $shared = @{}; $saved = @{ Ok = $true }; $takeLinkHash = { throw 'bang' }; $startChecks = { }; $only = $false; $failed = @{}; $inARow = @{}
         $home0 = $env:LOCALAPPDATA; $env:LOCALAPPDATA = "$TestDrive\local"          # the error file goes there, not to the person running this
         try {
             . ([scriptblock]::Create($timerCode)); 1..5 | ForEach-Object { & $tick }
@@ -1236,11 +1239,34 @@ Describe 'The window when things go wrong' {
             # It cannot be shown at all: tried again each time, and after 20 times it ends, so that a fresh one can start.
             $clock.Opened = $false; $w | Add-Member ScriptMethod Show { throw 'no screen' } -Force; 1..19 | ForEach-Object { & $tick }; Assert-Equal $clock.Opened $false; Assert-Throws { & $tick } '*no screen*'; $clock.Opened = $true
         } finally { $env:LOCALAPPDATA = $home0 }
-        $view.Ui.Accept.IsChecked = $true; $view.Ui.Action.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))); Assert-True ([bool](Get-TdProp $state 'acceptedUtc'))
+        $view.Ui.Accept.IsChecked = $true; $view.Ui.Agree.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))); Assert-True ([bool](Get-TdProp $state 'acceptedUtc'))
+    }
+    It 'comes back without waiting when only the policy is left, and sends the yes once while the window stays open' {
+        $sent = New-Object Collections.ArrayList; function Send-Note { param($Note) [void]$sent.Add($Note.type) }; function Save-Progress { }; function Test-TdSessionProcess { $false }; function Test-TdDesktop { $true }
+        $config = $cfg | ConvertTo-Json -Depth 20 | ConvertFrom-Json; $config.accept = [pscustomobject]@{ text = 'I agree'; mustAnswer = $true }; $config.timing.waitForProcess = 'x'; $config.timing.openDelaySeconds = 60; $state = New-TdState -Config $config; $state.result = 'completed'
+        $view = New-TdWindow -Config $config -State $state -Theme 'Light'; $w = [pscustomobject]@{ Topmost = $false; Shown = 0 }; $w | Add-Member ScriptMethod Show { $this.Shown++ }; $Force = $false; $shared = @{}; $saved = @{ Ok = $true }; $takeLinkHash = { }; $failed = @{}; $inARow = @{}
+        $clock = @{ Tries = @{}; Begin = [DateTime]::UtcNow }; $order = New-Object Collections.ArrayList; $startChecks = { [void]$order.Add($w.Shown) }
+        . ([scriptblock]::Create($timerCode)); . ([scriptblock]::Create((@($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Send-Accepted' }, $true)) | ForEach-Object { $_.Extent.Text }) -join "`n"))
+        $only = $false; & $tick; Assert-Equal $w.Shown 0 'the first time it waits'; $only = $true; & $tick; Assert-Equal "$($w.Shown)|$($order -join ',')" '1|1' 'at once, and the checks start after it'
+        $view.Ui.Accept.IsChecked = $true; $view.Ui.Agree.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        $clock.Link = 'busy'; & $tick; Assert-Equal @($sent | Where-Object { $_ -eq 'accepted' }).Count 0 'waits for the fingerprint'; $clock.Link = $null; & $tick; & $tick; Assert-Equal @($sent | Where-Object { $_ -eq 'accepted' }).Count 1; Assert-Equal $failed.Count 0
+        $view.Window.Close()
+    }
+    It 'says why something did not install, until it does' {
+        $say = { param($x) $p = Get-TdProblemWord $x; if ($p) { "$($p.Name)=$($p.Say)" } }
+        Assert-Equal (& $say 'Google Chrome installer ended with code 1603 (fatal error).') 'Google Chrome=The installer stopped with code 1603.'; Assert-Equal (& $say 'Google Chrome installer ended with code 3010 (worked, needs a restart).') 'Google Chrome='
+        Assert-Equal (& $say 'Wazuh FAILED to download (Error).') "Wazuh=It couldn't be downloaded."; Assert-Equal (& $say 'Wazuh finished installing.') 'Wazuh='; Assert-Equal (& $say 'Wazuh is downloading.') $null
+        $home0 = 'HKCU:\Software\TouchdownTest'; $key = "$home0\Problems"; $i = [pscustomobject]@{ name = 'Notepad++'; check = [pscustomobject]@{ type = 'app'; name = 'Notepad++*' }; required = $true; help = 'h' }
+        try {
+            Save-TdProblem 'Notepad++ installer ended with code 5.' $key; Assert-Equal (Test-Path $home0) $false 'only where Touchdown is installed'; [void](New-Item $home0)
+            Save-TdProblem 'Notepad++ (x64) installer ended with code 5.' $key; Assert-Equal (Get-TdItemProblem $i $key) 'The installer stopped with code 5.' 'also under the name Intune has for it'; Save-TdProblem 'Notepad++ (x64) finished installing.' $key; Assert-Equal (Get-TdItemProblem $i $key) ''; Save-TdProblem 'Notepad++ installer ended with code 5.' $key; Assert-Equal (Get-TdItemProblem $i $key) 'The installer stopped with code 5.'
+            Assert-Equal (Get-TdRowView $i ([pscustomobject]@{ status = 'late'; detail = '' }) -Problem (Get-TdItemProblem $i $key)).Note "The installer stopped with code 5. Contact IT if it doesn't finish soon."
+            Save-TdProblem 'Notepad++ finished installing.' $key; Assert-Equal (Get-TdItemProblem $i $key) ''
+        } finally { Remove-Item $home0 -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'says it keeps trying only when it does' {
         $sent = New-Object Collections.ArrayList; function Send-Note { param($Note) [void]$sent.Add($Note.detail) }; function Save-Progress { }
-        $config = $cfg; $state = New-TdState -Config $config; $view = New-TdWindow -Config $config -State $state -Theme 'Light'; $w = [pscustomobject]@{ Topmost = $false }; $Force = $false; $shared = @{}; $saved = @{ Ok = $true }; $takeLinkHash = { }; $failed = @{}; $inARow = @{}; $item = @($config.items | Where-Object { $_.id -eq 'onedrive' })[0]
+        $config = $cfg; $state = New-TdState -Config $config; $view = New-TdWindow -Config $config -State $state -Theme 'Light'; $w = [pscustomobject]@{ Topmost = $false }; $Force = $false; $shared = @{}; $saved = @{ Ok = $true }; $takeLinkHash = { }; $startChecks = { }; $only = $false; $failed = @{}; $inARow = @{}; $item = @($config.items | Where-Object { $_.id -eq 'onedrive' })[0]
         . ([scriptblock]::Create($timerCode)); Update-TdWindow
         $press = {
             param([int]$Tries, [int]$Minutes = 0)
@@ -1255,7 +1281,7 @@ Describe 'The window when things go wrong' {
     It 'still sends the answer, and signs out, when the progress cannot be saved' {
         # Runs the real closing code. The sign-out and the end of the window are taken out first: this is a person's own computer.
         $ast = [Management.Automation.Language.Parser]::ParseFile("$root\Client\Start-Touchdown.ps1", [ref]$null, [ref]$null)
-        $save = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Save-Progress' }, $true).Extent.Text
+        $save = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Save-Progress', 'Send-Accepted', 'Send-Done' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
         $code = $ast.Find({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Member)" -eq 'Add_Closed' }, $true).Arguments[0].ScriptBlock.EndBlock.Extent.Text
         $code = $code.Replace('Invoke-TdSignOut', '[void]$did.Add("sign out")').Replace('[Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvokeShutdown(''Background'')', '')
         if ("$save $code" -match 'SignOut\s*\}|Invoke-TdSignOut|Shutdown') { throw 'not safe to run here' }

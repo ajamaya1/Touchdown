@@ -34,6 +34,7 @@ $nextLook   = [DateTime]::MinValue
 $nextConfig = [DateTime]::MinValue
 $configWait = 1
 $step       = ''
+$desktop    = $false
 $nextGuard  = [DateTime]::UtcNow.AddMinutes(1)
 
 Save-TdKnownPolicy $paths $built, $config
@@ -42,7 +43,8 @@ $done = @(Read-TdRun $paths | Where-Object { $_.result })
 if ($config.runFor -eq 'firstUser' -and $done.Count) { $step = Get-TdNextStep $paths $config $done $false -Active @(Read-TdRun $paths | Where-Object { -not $_.result }) }
 while ($true) {
     # Someone just signed in or reached the desktop: start the window now. It waits for the desktop, and closes itself if it is already open.
-    if (-not $Once -and (Test-TdNewDesktop)) {
+    if (-not $Once -and ($desktop -or (Test-TdNewDesktop))) {
+        $desktop = $false
         Start-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue
         foreach ($t in @(Get-TdProp $config 'startTasks' @())) { Start-ScheduledTask -TaskPath '\' -TaskName $t -ErrorAction SilentlyContinue }
     }
@@ -122,5 +124,6 @@ while ($true) {
     if ($Once) { return }
     # Nothing going on for 10 minutes: stop. The task starts us again every 15 minutes and at sign-in.
     if (-not $active.Count -and $sent -and ([DateTime]::UtcNow - $idleSince).TotalMinutes -ge 10) { return }
-    Start-Sleep -Seconds 3
+    # A desktop that just appeared does not have to wait for the next round.
+    for ($n = 0; $n -lt 3 -and -not $desktop; $n++) { Start-Sleep -Seconds 1; $desktop = Test-TdNewDesktop }
 }

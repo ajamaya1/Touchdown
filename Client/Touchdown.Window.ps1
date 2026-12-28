@@ -15,24 +15,45 @@ function Format-TdDuration {
     if ($r) { "$h hr $r min" } else { "$h hr" }
 }
 
+function Get-TdStatusWord {
+    <# The short word at the end of a row. #>
+    param($Item, [string]$Mark)
+    $type = [string](Get-TdProp (Get-TdProp $Item 'check') 'type'); $app = $type -in 'app', 'appx', 'msi'
+    switch ($Mark) {
+        'ok'   { if ($app) { 'Installed' } elseif ($type -eq 'onedrive') { 'Running, signed in' } elseif ($type -in 'process', 'service' -and -not (Get-TdProp $Item 'fix')) { 'Running' } else { 'Done' } }
+        'late' { if ($app) { 'Not installed' } else { 'Not done' } }
+        'todo' { '' }
+        default { 'In progress' }
+    }
+}
+
 function Get-TdRowView {
-    <# What one row should look like. Pure, so it can be tested. #>
-    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$ItemState, [bool]$Animate = $true, [double]$Minutes = 0)
+    <# What one row should look like. Pure, so it can be tested. Problem is what the installer said, when we know it. #>
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$ItemState, [bool]$Animate = $true, [double]$Minutes = 0, [string]$Problem = '')
     $forYou = [bool](Get-TdProp $Item 'fix')
     $help = Get-TdProp $Item 'help' $ItemState.detail
     # Big installs get a calm note once they have taken a while, so people don't worry.
     $slowAfter = Get-TdProp $Item 'slowAfterMinutes' 0
     if ($slowAfter -and $Minutes -ge $slowAfter) { $help = Get-TdProp $Item 'slowNote' $help }
+    $row = { param($Mark, $Word, $Note, $Button) [pscustomobject]@{ Mark = $Mark; Word = $Word; Note = $Note; Button = $Button; Status = (Get-TdStatusWord $Item $Mark) } }
     switch ($ItemState.status) {
-        'ok'    { return [pscustomobject]@{ Mark = 'ok'; Word = 'Done'; Note = 'Done'; Button = $false } }
-        'late'  { return [pscustomobject]@{ Mark = 'late'; Word = 'Needs attention'; Note = "Taking longer than expected. Contact IT if it doesn't finish soon."; Button = $forYou } }
+        'ok'    { return & $row 'ok' 'Done' '' $false }
+        'late'  { return & $row 'late' 'Needs attention' "$(if ($Problem) { $Problem } else { 'Taking longer than expected.' }) Contact IT if it doesn't finish soon." $forYou }
         default {
-            if ($forYou) { return [pscustomobject]@{ Mark = 'todo'; Word = 'To do'; Note = $help; Button = $true } }
-            return [pscustomobject]@{ Mark = $(if ($Animate) { 'working' } else { 'still' }); Word = 'In progress'; Note = $help; Button = $false }
+            if ($forYou) { return & $row 'todo' 'To do' $help $true }
+            return & $row $(if ($Animate) { 'working' } else { 'still' }) 'In progress' $help $false
         }
     }
 }
 
+function Get-TdItemProblem {
+    <# What went wrong with this item's install, in words, or ''. The background half writes it down, because people can't read its logs. #>
+    param($Item, [string]$Key = 'HKLM:\SOFTWARE\Touchdown\Problems')
+    $k = Get-Item -LiteralPath $Key -ErrorAction SilentlyContinue; if (-not $k) { return '' }
+    $look = [string](Get-TdProp (Get-TdProp $Item 'check') 'name')
+    foreach ($n in $k.GetValueNames()) { if ($n -eq $Item.name -or ($look -and $n -like $look)) { return [string]$k.GetValue($n) } }
+    ''
+}
 function Get-TdOutcome {
     <# done: everything required is done. stuck: what is left has all gone past its time limit. working: otherwise. #>
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$State)
@@ -227,23 +248,14 @@ function Set-TdSize {
     $ui.PolicyText.MaxHeight = [Math]::Max(96, [Math]::Min(250, $Height - 480))
 }
 
-function Update-TdFit {
-    <# Too short for the heading, the policy and a few rows? Then everything above the buttons scrolls together. #>
-    $v = $script:TdView; $ui = $v.Ui
-    $need = $ui.Top.DesiredSize.Height + $ui.AcceptArea.DesiredSize.Height + [Math]::Min(120, $ui.RowScroll.ExtentHeight)
-    $to = if ($need -gt $v.Window.MaxHeight - 40 - $ui.Foot.DesiredSize.Height + 1) { 'Auto' } else { 'Disabled' }       # 40: the bar at the top
-    if ("$($ui.Main.VerticalScrollBarVisibility)" -ne $to) { $ui.Main.VerticalScrollBarVisibility = $to }
-}
-
 function Show-TdDecline {
     <# Swaps the policy for "Are you sure?", or back. #>
     param([bool]$On)
     $v = $script:TdView; $ui = $v.Ui
     $ui.PolicyArea.Visibility = if ($On) { 'Collapsed' } else { 'Visible' }; $ui.DeclineArea.Visibility = if ($On) { 'Visible' } else { 'Collapsed' }
-    foreach ($b in $ui.Action, $ui.Decline) { $b.Visibility = if ($On) { 'Collapsed' } else { 'Visible' } }
     if ($On) { [void]$ui.Reason.Focus(); Send-TdSpoken $ui.DeclineTitle } else { [void]$ui.Decline.Focus() }
     # On a short screen, start at the top of what they have to read.
-    $v.Window.UpdateLayout(); $v.Window.UpdateLayout()          # twice: the first can turn scrolling on
+    $v.Window.UpdateLayout(); $v.Window.UpdateLayout()          # twice: the first can make the page scroll
     $top = if ($On) { $ui.DeclineArea } else { $ui.PolicyArea }
     $ui.Main.ScrollToVerticalOffset($ui.Main.VerticalOffset + $top.TranslatePoint((New-Object Windows.Point 0, 0), $ui.Main).Y - 8)
 }
@@ -256,8 +268,8 @@ function New-TdWindow {
     $look = if ($Theme) { '' } else { Get-TdLook }
     Set-TdTheme -Window $w -Theme $(if ($Theme) { $Theme } else { $look.Split('|')[0] }) -Accent $Config.brand.accent
     $ui = @{}
-    foreach ($n in 'Page', 'Main', 'Top', 'Foot', 'RowScroll', 'BarClose', 'BarMin', 'Logo', 'Company', 'DoneMark', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
-        'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'PolicyArea', 'PolicyTitle', 'PolicyText', 'Decline', 'DeclineArea', 'DeclineTitle', 'DeclineText', 'Reason', 'DeclineBack', 'DeclineYes', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
+    foreach ($n in 'Page', 'Main', 'Top', 'Foot', 'BarClose', 'BarMin', 'Logo', 'Company', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
+        'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'PolicyArea', 'PolicyRow', 'PolicyMark', 'PolicyTitle', 'PolicyNote', 'PolicyStatus', 'PolicyText', 'Agree', 'Decline', 'DeclineArea', 'DeclineTitle', 'DeclineText', 'Reason', 'DeclineBack', 'DeclineYes', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
     $w.Title = "Touchdown: $($Config.brand.title)"
     $ui.Company.Text = $Config.brand.company; $ui.Heading.Text = $Config.brand.title; $ui.Subtitle.Text = $Config.brand.subtitle
     $ui.Support.Text = $Config.brand.support; $ui.Computer.Text = "This computer: $env:COMPUTERNAME"
@@ -283,32 +295,33 @@ function New-TdWindow {
     # Items with a button are the person's job. The rest install by themselves.
     $rows = [ordered]@{}
     foreach ($i in $Config.items) {
-        $g = New-Object Windows.Controls.Grid -Property @{ MinHeight = 38 }
-        foreach ($width in '36', '*', 'Auto') { $c = New-Object Windows.Controls.ColumnDefinition; $c.Width = [Windows.GridLength](New-Object Windows.GridLengthConverter).ConvertFromString($width); $g.ColumnDefinitions.Add($c) }
-        $mark = New-Object Windows.Controls.ContentControl -Property @{ Width = 22; Height = 22; HorizontalAlignment = 'Left'; VerticalAlignment = 'Top'; Margin = '0,1,0,0'; Style = $w.FindResource('Mark') }
+        $g = New-Object Windows.Controls.Grid -Property @{ MinHeight = 26 }
+        foreach ($width in '36', '*', 'Auto', 'Auto') { $c = New-Object Windows.Controls.ColumnDefinition; $c.Width = [Windows.GridLength](New-Object Windows.GridLengthConverter).ConvertFromString($width); $g.ColumnDefinitions.Add($c) }
+        $mark = New-Object Windows.Controls.ContentControl -Property @{ Width = 22; Height = 22; HorizontalAlignment = 'Left'; VerticalAlignment = 'Top'; Margin = '0,2,0,0'; Style = $w.FindResource('Mark') }
         $text = New-Object Windows.Controls.StackPanel -Property @{ VerticalAlignment = 'Center' }
         $name = New-Object Windows.Controls.TextBlock -Property @{ Text = $i.name; FontSize = 15; TextWrapping = 'Wrap' }
         $note = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 13; TextWrapping = 'Wrap'; Margin = '0,1,0,0' }
         $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Ink')
         [void]$text.Children.Add($name); [void]$text.Children.Add($note)
-        [Windows.Controls.Grid]::SetColumn($text, 1)
+        $end = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 13; VerticalAlignment = 'Center'; Margin = '12,0,0,0' }
+        [Windows.Controls.Grid]::SetColumn($text, 1); [Windows.Controls.Grid]::SetColumn($end, 2); [void]$g.Children.Add($end)
         [void]$g.Children.Add($mark); [void]$g.Children.Add($text)
         $btn = $null
         $fix = Get-TdProp $i 'fix'
         if ($fix) {
             $btn = New-Object Windows.Controls.Button -Property @{ Content = $fix.label; Style = $w.FindResource('PlainButton'); VerticalAlignment = 'Center'; Margin = '12,0,-3,0'; Tag = $i }
             [Windows.Automation.AutomationProperties]::SetName($btn, "$($fix.label): $($i.name)")
-            [Windows.Controls.Grid]::SetColumn($btn, 2)
+            [Windows.Controls.Grid]::SetColumn($btn, 3)
             [void]$g.Children.Add($btn)
         }
-        $b = New-Object Windows.Controls.Border -Property @{ Padding = '0,8'; Child = $g }
+        $b = New-Object Windows.Controls.Border -Property @{ Padding = '0,6'; BorderThickness = '0,0,0,1'; Child = $g }; $b.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, 'Track')
         $panel = if ($fix) { $ui.YouRows } else { $ui.AutoRows }
         [void]$panel.Children.Add($b)
-        $rows[$i.id] = [pscustomobject]@{ Border = $b; Mark = $mark; Note = $note; Button = $btn; Item = $i; Shown = ''; Before = ''; Name = $name }
+        $rows[$i.id] = [pscustomobject]@{ Border = $b; Mark = $mark; Note = $note; Status = $end; Button = $btn; Item = $i; Shown = ''; Before = ''; Name = $name }
     }
 
     $script:TdView = [pscustomobject]@{
-        Window = $w; Ui = $ui; Rows = $rows; Config = $Config; State = $State; Done = $false; Stuck = $false; CopiedAt = $null; About = $null; Report = $null; Open = $null; Opening = ''; Pressed = $false
+        Window = $w; Ui = $ui; Rows = $rows; Config = $Config; State = $State; Done = $false; Stuck = $false; Phase = ''; PolicyAs = ''; Took = $null; CopiedAt = $null; About = $null; Report = $null; Open = $null; Opening = ''; Pressed = $false
         LinkOpened = $null; PolicyRead = $false; Declined = $false; Reason = ''; Answered = $false; TriedToClose = $false; Look = $look; Screen = $null
         Animate = [Windows.SystemParameters]::ClientAreaAnimation
     }
@@ -341,7 +354,7 @@ function New-TdWindow {
     if ($acc) {
         $ui.AcceptText.Text = Get-TdPolicyWording $acc
         [Windows.Automation.AutomationProperties]::SetName($ui.Accept, $ui.AcceptText.Text)
-        if (Get-TdProp $acc 'mode') { $ui.PolicyTitle.Text = Get-TdProp $acc 'title' 'Please read this policy'; $ui.PolicyTitle.Visibility = 'Visible' }
+        $ui.PolicyTitle.Text = Get-TdProp $acc 'title' 'Computer use policy'
         if (Test-TdTypedPolicy $acc) {
             if (-not (Get-TdProp $State 'acceptedUtc')) { Clear-TdPolicyOpened $State }          # the wording may have changed since last time
             $ui.PolicyText.Text = $acc.text; $ui.PolicyText.Visibility = 'Visible'
@@ -368,13 +381,19 @@ function New-TdWindow {
             $v.Ui.Accept.IsEnabled = $true; $v.Ui.AcceptHint.Visibility = 'Collapsed'
             Send-TdClick 'policy'
         })
-        $tick = { $v = $script:TdView; if ($v.Done) { $on = [bool]$v.Ui.Accept.IsChecked; $v.Ui.Action.IsEnabled = $on; Send-TdClick $(if ($on) { 'ticked' } else { 'unticked' }) } }
+        $tick = { $v = $script:TdView; if ($v.Done) { $on = [bool]$v.Ui.Accept.IsChecked; $v.Ui.Agree.IsEnabled = $on; Send-TdClick $(if ($on) { 'ticked' } else { 'unticked' }) } }
         $ui.Accept.Add_Checked($tick); $ui.Accept.Add_Unchecked($tick)      # not Click: screen readers tick the box without one
         if (Test-TdSignOutOnDecline $Config) {
             $ui.DeclineText.Text = "You'll be signed out of this computer right away, and anything you haven't saved will be lost. Save your work first. We'll ask you again the next time you sign in. Your company will see that you declined."
             $ui.DeclineYes.Content = 'Decline and sign out'
             [Windows.Automation.AutomationProperties]::SetHelpText($ui.Reason, $ui.DeclineText.Text)
         }
+        $ui.Agree.Add_Click({
+            # The window stays: the policy turns green like every other step. Start-Touchdown.ps1 sends the answer.
+            $v = $script:TdView; if (-not $v.Done -or -not $v.Ui.Accept.IsChecked -or -not (Test-TdNeedsAccept $v.Config $v.State)) { return }
+            $v.State | Add-Member -NotePropertyName acceptedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+            Update-TdWindow
+        })
         $ui.Decline.Add_Click({ Show-TdDecline $true })
         $ui.DeclineBack.Add_Click({ Show-TdDecline $false })
         $ui.DeclineArea.Add_PreviewKeyDown({ if ($_.Key -eq 'Escape') { $_.Handled = $true; Show-TdDecline $false } })
@@ -390,12 +409,13 @@ function New-TdWindow {
     $ui.BarClose.Add_Click({ $script:TdView.Window.Close() })
     $ui.Action.Add_Click({
         $v = $script:TdView
-        if ($v.Done -and $v.Ui.AcceptArea.Visibility -eq 'Visible' -and $v.Ui.Accept.IsChecked) { $v.State | Add-Member -NotePropertyName acceptedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
         $v.Pressed = $true
         $v.Window.Close()
     })
     # When the policy has to be answered, nothing else closes the window: not the X, not Alt+F4, not the taskbar.
     # If setup itself is stuck there is no policy to answer yet, so then they can close it.
+    # On a short screen the question is what they have to see, also when it is the first thing this window shows.
+    $w.Add_ContentRendered({ if ($script:TdView.Phase -eq 'answer') { $script:TdView.Ui.PolicyRow.BringIntoView() } })
     $w.Add_Closing({
         $v = $script:TdView
         if ($v.Answered -or $v.Stuck -or -not (Test-TdMustAnswer $v.Config $v.State)) { return }
@@ -414,13 +434,12 @@ function New-TdWindow {
     $script:TdView.Screen = [Windows.SystemParameters]::WorkArea.Size
     if ($Screen.IsEmpty -or -not $Screen.Width) { $Screen = $script:TdView.Screen }
     Set-TdSize $Screen.Width $Screen.Height
-    $ui.Main.Add_LayoutUpdated({ Update-TdFit })
     $ui.Main.Add_ScrollChanged({ Update-TdPolicyRead })
     $ui.Main.Add_GotKeyboardFocus({ if ($_.OriginalSource -is [Windows.FrameworkElement]) { $_.OriginalSource.BringIntoView() } })          # the Tab key never ends up out of view
     $ui.Main.Add_PreviewMouseWheel({
-        # The lists and boxes inside keep the wheel to themselves. On a short screen, pass it on when they have nothing left to scroll.
+        # The boxes inside keep the wheel to themselves. Pass it on to the page when they have nothing left to scroll.
         $ui = $script:TdView.Ui; $down = $_.Delta -lt 0
-        if ($ui.Main.VerticalScrollBarVisibility -ne 'Auto') { return }
+        if ($ui.Main.ScrollableHeight -le 0) { return }
         foreach ($b in $ui.PolicyText, $ui.Reason) { if ($_.Source -eq $b -and $(if ($down) { $b.VerticalOffset + $b.ViewportHeight -lt $b.ExtentHeight - 1 } else { $b.VerticalOffset -gt 1 })) { return } }
         $_.Handled = $true; $ui.Main.ScrollToVerticalOffset($ui.Main.VerticalOffset - $_.Delta * 0.4)
     })
@@ -440,110 +459,101 @@ function Move-TdWindow {
     $w.Left = $x; $w.Top = $y; $w.Tag = New-Object Windows.Point $x, $y
 }
 
-function Update-TdLeftover {
-    # On the finish screen: show only optional items that are still going, and drop each one when it is done.
-    $v = $script:TdView; $you = 0; $auto = 0
-    foreach ($r in $v.Rows.Values) {
-        if ($v.State.items.($r.Item.id).status -eq 'ok') { $r.Mark.Tag = 'ok'; $r.Border.Visibility = 'Collapsed' } elseif ($r.Button) { $you++ } else { $auto++ }
-    }
-    $v.Ui.YouArea.Visibility  = if ($you) { 'Visible' } else { 'Collapsed' }
-    $v.Ui.AutoArea.Visibility = if ($auto) { 'Visible' } else { 'Collapsed' }
+function Set-TdPolicyRow {
+    <# The policy as one step in the list. later: setup is still going. ask: it is their turn. yes: accepted. #>
+    param([ValidateSet('later', 'ask', 'yes')][string]$As)
+    $v = $script:TdView; $ui = $v.Ui; if ($v.PolicyAs -eq $As) { return }
+    $v.PolicyAs = $As; $ui.PolicyRow.Visibility = 'Visible'
+    $ui.PolicyMark.Tag = $(if ($As -eq 'yes') { 'ok' } else { 'todo' })
+    $ui.PolicyNote.Text = $(if ($As -eq 'later') { 'You can answer this once setup is done.' } else { '' }); $ui.PolicyNote.Visibility = $(if ($As -eq 'later') { 'Visible' } else { 'Collapsed' })
+    $ui.PolicyStatus.Text = $(switch ($As) { 'later' { 'Waiting' } 'ask' { '' } 'yes' { "Accepted $(([DateTimeOffset]$v.State.acceptedUtc).LocalDateTime.ToString('t'))" } })
+    $ui.PolicyStatus.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $(if ($As -eq 'yes') { 'Ok' } else { 'Soft' }))
+    [Windows.Automation.AutomationProperties]::SetName($ui.PolicyTitle, "$($ui.PolicyTitle.Text)$(if ($As -ne 'yes') { ', To do' })")
+    $ui.AcceptArea.Visibility = $(if ($As -eq 'ask') { 'Visible' } else { 'Collapsed' })
+    if ($As -eq 'ask') {
+        $ui.PolicyRow.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Side'); $ui.PolicyRow.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, 'Line')
+        $ui.Agree.IsEnabled = [bool]$ui.Accept.IsChecked
+        $ui.Decline.Visibility = $(if (Get-TdProp $v.Config.accept 'allowDecline' $false) { 'Visible' } else { 'Collapsed' })
+    } else { $ui.PolicyRow.Background = $null; $ui.PolicyRow.BorderBrush = [Windows.Media.Brushes]::Transparent }
 }
 
 function Update-TdWindow {
     <# Redraws only what changed. Safe to call as often as you like. #>
-    $v = $script:TdView; $ui = $v.Ui; $w = $v.Window; $state = $v.State
+    $v = $script:TdView; $ui = $v.Ui; $w = $v.Window; $state = $v.State; $b = $v.Config.brand
     Update-TdLook
     # Another screen or another size of text and apps: fit again, or the buttons could end up below the edge.
     $area = [Windows.SystemParameters]::WorkArea.Size
     if ($area -ne $v.Screen) { $v.Screen = $area; Set-TdSize $area.Width $area.Height }
     if ($v.CopiedAt -and ([DateTime]::UtcNow - $v.CopiedAt).TotalSeconds -gt 3) { $ui.Copy.Content = 'Copy details'; $v.CopiedAt = $null }
-    # The policy has to be answered: no way to close, and once setup is done no way to hide it either. While installing it can be minimized.
-    $must = (Test-TdMustAnswer $v.Config $state) -and (Get-TdOutcome $v.Config $state) -ne 'stuck'
-    $ui.BarClose.Visibility = if ($must) { 'Collapsed' } else { 'Visible' }
-    $ui.BarMin.Visibility = if ($must -and $state.result -eq 'completed') { 'Collapsed' } else { 'Visible' }
-    if ($state.result -ne 'completed') { $ui.Action.Visibility = if ($must) { 'Collapsed' } else { 'Visible' } }
-    elseif ($must -and $w.IsVisible -and $w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }
-    if ($v.Done) { Update-TdLeftover; return }
 
-    $required = @($v.Config.items | Where-Object { $_.required }); $done = 0; $next = $true; $youOpen = 0
+    # working, stuck (what is left went past its limit), answer (only the policy is left) or done
+    $outcome = Get-TdOutcome $v.Config $state; $asks = [bool](Get-TdProp $v.Config 'accept'); $needs = Test-TdNeedsAccept $v.Config $state
+    $phase = if ($outcome -eq 'done' -and $needs) { 'answer' } else { $outcome }
+    # The policy has to be answered: no way to close, and once setup is done no way to hide it either. While installing it can be minimized.
+    $must = (Test-TdMustAnswer $v.Config $state) -and $phase -ne 'stuck'
+    $ui.BarClose.Visibility = if ($must) { 'Collapsed' } else { 'Visible' }
+    $ui.BarMin.Visibility = if ($must -and $phase -eq 'answer') { 'Collapsed' } else { 'Visible' }
+    $ui.Action.Visibility = if ($must -or $phase -eq 'answer') { 'Collapsed' } else { 'Visible' }
+    if ($must -and $phase -eq 'answer' -and $w.IsVisible -and $w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }
+
+    # Every step keeps its place, done or not.
+    $required = @($v.Config.items | Where-Object { $_.required }); $done = 0; $next = $true; $youOpen = 0; $autoOpen = 0
     $minutes = ([DateTime]::UtcNow - ([DateTimeOffset]$state.startedUtc).UtcDateTime).TotalMinutes
     foreach ($r in $v.Rows.Values) {
         $s = $state.items.($r.Item.id)
         if ($r.Item.required -and $s.status -eq 'ok') { $done++ }
-        $view = Get-TdRowView -Item $r.Item -ItemState $s -Animate $v.Animate -Minutes $minutes
+        $view = Get-TdRowView -Item $r.Item -ItemState $s -Animate $v.Animate -Minutes $minutes -Problem $(if ($s.status -eq 'late') { Get-TdItemProblem $r.Item } else { '' })
         # Only the next thing to do gets the solid button, so it is clear where to click.
         $main = $false
-        if ($view.Button) { $main = $next; $next = $false; $youOpen++ }
+        if ($view.Button) { $main = $next -and $phase -ne 'answer'; $next = $false; $youOpen++ } elseif ($s.status -ne 'ok') { $autoOpen++ }
         $key = "$($view.Mark)|$($view.Note)|$main"
         if ($r.Shown -eq $key) { continue }
         $r.Shown = $key
         $r.Mark.Tag = [string]$view.Mark
-        [Windows.Automation.AutomationProperties]::SetName($r.Name, $(if ($view.Mark -eq 'ok') { $r.Item.name } else { "$($r.Item.name), $($view.Word)" }))        # the mark is only a picture, so the name says it. The note already says Done
-        $r.Note.Text = $view.Note
+        [Windows.Automation.AutomationProperties]::SetName($r.Name, $(if ($view.Mark -eq 'ok') { $r.Item.name } else { "$($r.Item.name), $($view.Word)" }))        # the mark is only a picture, so the name says it. The word at the end already says it is done
+        $r.Note.Text = $view.Note; $r.Note.Visibility = if ($view.Note) { 'Visible' } else { 'Collapsed' }
         $r.Note.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $(if ($view.Mark -eq 'late') { 'Bad' } else { 'Soft' }))
+        $r.Status.Text = if ($r.Item.required -or $view.Mark -eq 'ok') { $view.Status } else { 'Optional' }
+        $r.Status.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $(switch ($view.Mark) { 'ok' { 'Ok' } 'late' { 'Bad' } default { 'Soft' } }))
         if ($r.Button) {
             $r.Button.Visibility = if ($view.Button) { 'Visible' } else { 'Collapsed' }
             $r.Button.Style = $w.FindResource($(if ($main) { 'MainButton' } else { 'PlainButton' }))
         }
     }
-    $ui.YouArea.Visibility  = if ($ui.YouRows.Children.Count) { 'Visible' } else { 'Collapsed' }
+    if ($asks) { Set-TdPolicyRow $(if (-not $needs) { 'yes' } elseif ($phase -eq 'answer') { 'ask' } else { 'later' }) }
+    $ui.YouArea.Visibility  = if ($ui.YouRows.Children.Count -or $asks) { 'Visible' } else { 'Collapsed' }
     $ui.AutoArea.Visibility = if ($ui.AutoRows.Children.Count) { 'Visible' } else { 'Collapsed' }
-    $ui.YouTitle.Text = if ($youOpen) { 'For you to do' } else { 'Your part is done' }
-    $ui.Progress.Maximum = $required.Count; $ui.Progress.Value = $done
-    $count = "$done of $($required.Count) required items done"
+    $ui.YouTitle.Text = if ($youOpen -or $needs) { 'For you to do' } else { 'Your part is done' }
+    $ui.AutoTitle.Text = if (-not $autoOpen) { 'Installed for you' } elseif ($outcome -eq 'done') { 'Still finishing in the background' } else { 'Installing on its own' }
+
+    # The policy counts as a step too.
+    $all = $required.Count + [int]$asks; if ($asks -and -not $needs) { $done++ }
+    $ui.Progress.Maximum = $all; $ui.Progress.Value = $done
+    $count = "$done of $all $(if ($required.Count -lt $v.Rows.Count) { 'required ' })steps done"
     $moved = $ui.Count.Text -and $ui.Count.Text -ne $count          # the first count is not news
     if ($ui.Count.Text -ne $count) { $ui.Count.Text = $count }
-    $time = Format-TdDuration ([DateTime]::UtcNow - ([DateTimeOffset]$state.startedUtc).UtcDateTime).TotalMinutes
-    $ui.Elapsed.Text = if ($time -match '\d') { $time } else { '' }
+    $time = Format-TdDuration $minutes
+    $ui.Elapsed.Text = if ($outcome -ne 'done' -and $time -match '\d') { $time } else { '' }
 
-    # Stuck: what is left went past its limit. Say so plainly, and keep checking in case it finishes.
-    $stuck = (Get-TdOutcome $v.Config $state) -eq 'stuck'
-    if ($stuck -ne [bool]$v.Stuck) {
-        $v.Stuck = $stuck; $b = $v.Config.brand
-        $ui.Heading.Text  = if ($stuck) { Get-TdProp $b 'stuckTitle' "Some apps didn't finish" } else { $b.title }
-        $ui.Subtitle.Text = if ($stuck) { Get-TdProp $b 'stuckText' "You can start using your computer. We'll keep trying in the background, and this will change to ""You're all set"" if they finish." } else { $b.subtitle }
-        $ui.DoneMark.Tag = 'late'; $ui.DoneMark.Visibility = if ($stuck) { 'Visible' } else { 'Collapsed' }
-        $ui.ProgressArea.Visibility = if ($stuck) { 'Collapsed' } else { 'Visible' }
-        $ui.Ticket.Visibility = if ($stuck -and (Get-TdProp $b 'ticketUrl')) { 'Visible' } else { 'Collapsed' }
-        $ui.Action.Content = if ($stuck) { 'Close for now' } else { 'Finish later' }
-        $ui.Support.Text = $b.support
-        $ui.Main.ScrollToHome(); Send-TdSpoken $ui.Heading; $moved = $false
-        if ($stuck -and $w.IsVisible) { if ($w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }; [void]$w.Activate() }
+    if ($phase -eq $v.Phase) { if ($moved) { Send-TdSpoken $ui.Count }; return }
+    if ($outcome -eq 'done' -and $null -eq $v.Took) { $v.Took = $time }
+    $took = if ($v.Took) { "`nSetup took $($v.Took)." } else { '' }
+    switch ($phase) {
+        'working' { $ui.Heading.Text = $b.title; $ui.Subtitle.Text = $b.subtitle }
+        # Say so plainly, and keep checking in case it finishes.
+        'stuck'   { $ui.Heading.Text = Get-TdProp $b 'stuckTitle' "Some apps didn't finish"; $ui.Subtitle.Text = Get-TdProp $b 'stuckText' "You can start using your computer. We'll keep trying in the background, and this will change to ""You're all set"" if they finish." }
+        'answer'  { $ui.Heading.Text = if ($must) { 'One last step' } else { $b.doneTitle }; $ui.Subtitle.Text = $(if ($must) { 'Your computer is ready. Please answer the policy below to finish.' } else { $b.doneText }) + $took }
+        'done'    { $ui.Heading.Text = $b.doneTitle; $ui.Subtitle.Text = $b.doneText + $took }
     }
-    # While stuck, show only what didn't finish.
-    $youLeft = 0; $autoLeft = 0
-    foreach ($r in $v.Rows.Values) {
-        $hide = $stuck -and $state.items.($r.Item.id).status -eq 'ok'
-        $r.Border.Visibility = if ($hide) { 'Collapsed' } else { 'Visible' }
-        if (-not $hide) { if ($r.Button) { $youLeft++ } else { $autoLeft++ } }
-    }
-    if ($stuck) {
-        $ui.YouTitle.Text = 'Not finished'; $ui.AutoTitle.Text = if ($youLeft) { 'Also not finished' } else { 'Not finished' }
-        $ui.YouArea.Visibility = if ($youLeft) { 'Visible' } else { 'Collapsed' }; $ui.AutoArea.Visibility = if ($autoLeft) { 'Visible' } else { 'Collapsed' }
-    } else { $ui.AutoTitle.Text = 'Installing on its own' }
-
-    if ($state.result -eq 'completed') {
-        $ui.Action.Visibility = 'Visible'
-        $ui.DoneMark.Tag = 'ok'; $ui.Ticket.Visibility = 'Collapsed'; $ui.Support.Text = $v.Config.brand.support
-        $ui.Heading.Text = if ($must) { 'One last step' } else { $v.Config.brand.doneTitle }
-        $ui.Subtitle.Text = $(if ($must) { 'Your computer is ready. Please answer the policy below to finish.' } else { $v.Config.brand.doneText }) + $(if ($time) { "`nSetup took $time." } else { '' })
-        $ui.DoneMark.Visibility = 'Visible'
-        $ui.ProgressArea.Visibility = 'Collapsed'
-        $ui.YouTitle.Text = 'Optional, whenever you like'; $ui.AutoTitle.Text = 'Still finishing in the background'
-        Update-TdLeftover
-        $ui.Action.Content = 'Close'; $ui.Action.Style = $w.FindResource('MainButton'); $ui.Action.ToolTip = $null
-        if ((Test-TdNeedsAccept $v.Config $state)) {
-            $ui.AcceptArea.Visibility = 'Visible'; $ui.Action.IsEnabled = [bool]$ui.Accept.IsChecked
-            $ui.Action.ToolTip = 'Tick the box first.'
-            [Windows.Controls.ToolTipService]::SetShowOnDisabled($ui.Action, $true)
-            $acc = $v.Config.accept; $no = [bool](Get-TdProp $acc 'allowDecline' $false)
-            if ($no -or (Get-TdProp $acc 'mode')) { $ui.Action.Content = 'Accept' }
-            if ($no) { $ui.Decline.Visibility = 'Visible' }
-        }
-        $v.Done = $true          # last: if something above fails, all of it is tried again
-        $ui.Main.ScrollToHome()
-        if ($w.IsVisible) { if ($w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }; [void]$w.Activate() }
-        Send-TdSpoken $ui.Heading
-    } elseif ($moved -and -not $stuck) { Send-TdSpoken $ui.Count }          # one thing at a time: the heading says more than the count
+    $ui.Ticket.Visibility = if ($phase -eq 'stuck' -and (Get-TdProp $b 'ticketUrl')) { 'Visible' } else { 'Collapsed' }; $ui.Support.Text = $b.support
+    $ui.Action.Content = switch ($phase) { 'stuck' { 'Close for now' } 'done' { 'Close' } default { 'Finish later' } }
+    if ($phase -eq 'done') { $ui.Action.Style = $w.FindResource('MainButton'); $ui.Action.ToolTip = $null }
+    $was = $v.Phase; $v.Stuck = $phase -eq 'stuck'; $v.Done = $outcome -eq 'done'
+    $v.Phase = $phase          # last: if something above fails, all of it is tried again
+    if (-not $was -and $phase -eq 'working') { return }
+    $ui.Main.ScrollToHome()
+    if ($w.IsVisible -and $phase -ne 'working') { if ($w.WindowState -eq 'Minimized') { $w.WindowState = 'Normal' }; [void]$w.Activate() }
+    if ($phase -eq 'answer') { $w.UpdateLayout(); $ui.PolicyRow.BringIntoView() }          # on a short screen the question is what they have to see
+    if ($was -eq 'answer' -and $w.IsVisible) { [void]$ui.Action.Focus() }
+    Send-TdSpoken $ui.Heading          # one thing at a time: the heading says more than the count
 }

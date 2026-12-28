@@ -316,6 +316,25 @@ function Get-TdImeNews {
     }
 }
 
+function Get-TdProblemWord {
+    <# What a line about an app means for the window: a problem in plain words, '' when it is solved, nothing when it is neither. #>
+    param([string]$Text)
+    if ($Text -match '^(.+) installer ended with code (-?\d+)') { $name = $Matches[1]; $code = $Matches[2]; return [pscustomobject]@{ Name = $name; Say = $(if ($code -in '0', '1707', '3010', '1641') { '' } else { "The installer stopped with code $code." }) } }
+    if ($Text -match '^(.+) took too long to install') { return [pscustomobject]@{ Name = $Matches[1]; Say = 'The installer took too long and was stopped.' } }
+    if ($Text -match '^(.+) FAILED to download') { return [pscustomobject]@{ Name = $Matches[1]; Say = "It couldn't be downloaded." } }
+    if ($Text -match '^(.+) (finished installing|was found on the computer|is installed and needs a restart)') { return [pscustomobject]@{ Name = $Matches[1]; Say = '' } }
+}
+
+function Save-TdProblem {
+    <# Leaves what went wrong where the window can read it. People can read this key but not change it. #>
+    param([string[]]$Text, [string]$Key = 'HKLM:\SOFTWARE\Touchdown\Problems')
+    if (-not (Test-Path (Split-Path $Key))) { return }
+    foreach ($x in @($Text | ForEach-Object { Get-TdProblemWord $_ })) {
+        if ($x.Say) { if (-not (Test-Path $Key)) { [void](New-Item $Key) }; [Microsoft.Win32.Registry]::SetValue((Get-Item $Key).Name, $x.Name, $x.Say) }
+        elseif (Test-Path $Key) { (Get-Item $Key).OpenSubKey('', $true).DeleteValue($x.Name, $false) }
+    }
+}
+
 # ---------------------------------------------------------------- the registry and the event logs
 function Get-TdSetupFact {
     <# What Windows and Intune say about this setup right now, as key = sentence. Anything missing is left out. #>
@@ -546,6 +565,7 @@ function Update-TdSetupLog {
     $file = Join-Path (Split-Path $Paths.Runs) 'said.json'; $said = @{}; $first = $true
     if (Test-Path -LiteralPath $file) { try { (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { if ($_.Name -notmatch '^(cmd|saidcmd):') { $said[$_.Name] = $_.Value } }; $first = $false } catch { $said = @{} } }      # an older Touchdown kept install commands with less hidden
     $now = [DateTime]::UtcNow; $ime = @(Get-TdImeNews $Config $said $Folder)
+    try { Save-TdProblem @($ime | ForEach-Object Text) } catch { Write-TdAudit $Paths 'problem-note' @{ reason = $_.Exception.Message } }
     # The clock can also be wrong early in setup, so a time in the future or from long ago is not trusted.
     # In Intune's files such a line gets the time of the next good one, so the order stays right.
     $next = @{}

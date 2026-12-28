@@ -105,7 +105,7 @@ try {
 
     if ($Cleanup) {
         # Called by the sender itself, so it must not stop running processes.
-        Remove-TdTask
+        Remove-TdTask; Remove-Item "$marker\Problems" -Recurse -Force -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -ne 'Logs' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
         return
     }
@@ -195,6 +195,7 @@ try {
     foreach ($t in $tasks) { Start-ScheduledTask -TaskPath $taskPath -TaskName $t -ErrorAction SilentlyContinue }
 
     # Written last: Intune reads Version to decide the install worked.
+    Remove-Item "$marker\Problems" -Recurse -Force -ErrorAction SilentlyContinue
     Set-ItemProperty $marker -Name Status -Value 'Installed'
     Set-ItemProperty $marker -Name InstalledUtc -Value ([DateTime]::UtcNow.ToString('o'))
     Remove-ItemProperty $marker -Name FinishedUtc, User -ErrorAction SilentlyContinue

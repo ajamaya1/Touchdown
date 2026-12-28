@@ -41,9 +41,10 @@ if ($Reset -and (Test-Path -LiteralPath $StatePath)) { Remove-Item -LiteralPath 
 $isNew = -not (Test-Path -LiteralPath $StatePath)
 $state = Read-TdState -Path $StatePath -Config $config -ResetToken $token
 . "$PSScriptRoot\Touchdown.Window.ps1"
-if ($state.result -eq 'completed' -and -not (Test-TdNeedsAccept $config $state)) {
-    if (-not $Force) { return }
-    $state = New-TdState -Config $config -ResetToken $token; $isNew = $true
+$left = $null; $only = $state.result -eq 'completed'          # only: setup was done before, so just the policy is left
+if ($only -and -not (Test-TdNeedsAccept $config $state)) {
+    if (-not $Force) { if ((Get-TdProp $state 'acceptedUtc') -and -not (Get-TdProp $state 'doneSent')) { $left = $true } else { return } }
+    else { $state = New-TdState -Config $config -ResetToken $token; $isNew = $true; $only = $false }
 }
 # They closed it or declined, and are still in the same sign-in. Ask again next time, not every few minutes.
 $signIn = Get-TdSignIn
@@ -61,6 +62,20 @@ function Save-Progress {
     # A full disk or a locked file must not end the window or lose an answer. It is tried again on the next tick.
     try { Save-TdState $state $StatePath; $saved.Ok = $true } catch { $saved.Ok = $false }
 }
+
+function Send-Accepted {
+    # Their yes, once. Then a sign-out with the window still open loses nothing.
+    if (-not (Get-TdProp $state 'acceptedUtc') -or (Get-TdProp $state 'acceptSent')) { return }
+    $state | Add-Member -NotePropertyName acceptSent -NotePropertyValue $true -Force; Save-Progress
+    Send-Note ([pscustomobject]@{ type = 'accepted'; detail = (Get-TdAcceptNote $config $state); policy = (Get-TdPolicyDetail $config $state) })
+}
+function Send-Done {
+    param([string]$Detail)
+    $state | Add-Member -NotePropertyName doneSent -NotePropertyValue $true -Force; Save-Progress
+    Send-Note ([pscustomobject]@{ type = 'done'; detail = $Detail })          # always last: the sender tidies up after this
+}
+# They accepted, and signed out or shut down without closing the window. Nothing is left to ask, only to tell.
+if ($left) { Send-Accepted; Send-Done 'Signed out with the window open.'; return }
 
 # Say hello right away, before the window opens, so IT sees this person land.
 Save-Progress
@@ -96,7 +111,7 @@ $worker = [PowerShell]::Create(); $worker.Runspace = $rs
         for ($n = 0; $n -lt $Config.timing.checkSeconds * 4 -and -not $Shared.Stop; $n++) { Start-Sleep -Milliseconds 250 }
     }
 }).AddArgument($shared).AddArgument($config).AddArgument("$PSScriptRoot\Touchdown.Checks.ps1").AddArgument((Join-Path $Root 'Checks'))
-[void]$worker.BeginInvoke()
+$startChecks = { if (-not $clock.Checking) { $clock.Checking = $true; [void]$worker.BeginInvoke() } }
 
 $openItem = {
     <# Opens something on its own thread. One at a time. #>
@@ -141,7 +156,7 @@ $safely = {
     }
 }
 
-$clock = @{ Job = $null; Tries = @{}; Link = $null; Front = $null; Net = $null; Looked = $false; Opened = $false; Seen = $null; Desk = $null; Begin = [DateTime]::UtcNow }
+$clock = @{ Checking = $false; Job = $null; Tries = @{}; Link = $null; Front = $null; Net = $null; Looked = $false; Opened = $false; Seen = $null; Desk = $null; Begin = [DateTime]::UtcNow }
 $tick = {
     & $safely 'the details on the left' {
         $a = $shared.About
@@ -214,6 +229,11 @@ $tick = {
         if (-not $clock.Job) { Clear-TdBusyNote }
     }
     & $safely 'the policy file' { & $takeLinkHash 0 }
+    & $safely 'the policy answer' {
+        # The fingerprint of the policy file belongs with the answer. It gets 8 seconds.
+        $yes = Get-TdProp $state 'acceptedUtc'
+        if ($yes -and (-not $clock.Link -or ([DateTime]::UtcNow - ([DateTimeOffset]$yes).UtcDateTime).TotalSeconds -ge 8)) { Send-Accepted }
+    }
     if (-not $saved.Ok) { Save-Progress }
     & $safely 'drawing the window' { Update-TdWindow }
     & $safely 'showing the window' {
@@ -223,8 +243,9 @@ $tick = {
             & $safely 'finding the desktop' { if (-not $clock.Desk -and ((Test-TdDesktop) -or ((Test-TdSessionProcess 'explorer') -and ($now - $clock.Begin).TotalMinutes -ge 60))) { $clock.Desk = $now } }
             $wait = $config.timing.waitForProcess
             & $safely 'the program it waits for' { if (-not $clock.Seen -and (-not $wait -or (Test-TdSessionProcess $wait))) { $clock.Seen = $now } }
-            $ready = $clock.Desk -and $clock.Seen -and ($now - $clock.Seen).TotalSeconds -ge $config.timing.openDelaySeconds
-            if ($Force -or $ready -or ($clock.Desk -and ($now - $clock.Desk).TotalMinutes -ge $config.timing.openAnywayMinutes)) { $w.Show(); $clock.Opened = $true; Send-Note ([pscustomobject]@{ type = 'info'; detail = 'The window is on screen.' }) }
+            # When only the policy is left there is nothing to wait for.
+            $ready = $clock.Desk -and ($only -or ($clock.Seen -and ($now - $clock.Seen).TotalSeconds -ge $config.timing.openDelaySeconds))
+            if ($Force -or $ready -or ($clock.Desk -and ($now - $clock.Desk).TotalMinutes -ge $config.timing.openAnywayMinutes)) { $w.Show(); $clock.Opened = $true; & $startChecks; Send-Note ([pscustomobject]@{ type = 'info'; detail = 'The window is on screen.' }) }
         }
     }
 }
@@ -244,8 +265,8 @@ $w.Add_Closed({
         Save-Progress
     }
     else {
-        if ((Get-TdProp $state 'acceptedUtc') -and -not (Get-TdProp $state 'acceptSent')) { & $takeLinkHash 8000; $state | Add-Member -NotePropertyName acceptSent -NotePropertyValue $true -Force; Save-Progress; Send-Note ([pscustomobject]@{ type = 'accepted'; detail = (Get-TdAcceptNote $config $state); policy = (Get-TdPolicyDetail $config $state) }) }
-        Send-Note ([pscustomobject]@{ type = 'done'; detail = $(if ($view.Pressed) { '' } else { 'Closed with the X.' }) })      # always last: the sender tidies up after this
+        if (-not (Get-TdProp $state 'acceptSent')) { & $takeLinkHash 8000; Send-Accepted }
+        Send-Done $(if ($view.Pressed) { '' } else { 'Closed with the X.' })
     }
     for ($n = 0; -not $saved.Ok -and $n -lt 5; $n++) { Start-Sleep -Milliseconds 200; Save-Progress }
     if ($out -and -not $DryRun) { Invoke-TdSignOut }          # last: the answer is handed over by now
@@ -253,6 +274,7 @@ $w.Add_Closed({
     [Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvokeShutdown('Background')
 })
 
+if (-not $only) { & $startChecks }          # otherwise the window comes first: the checks slow it down
 Update-TdWindow
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(500)

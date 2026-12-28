@@ -47,6 +47,7 @@ switch ($Stage) {
     'done-background' { Set-Pretend -Ok $must -Minutes 23 }
     default           { Set-Pretend -Minutes 0 }
 }
+if ($Stage -eq 'done' -and (Get-TdProp $config 'accept')) { $state | Add-Member acceptedUtc ([DateTime]::UtcNow.ToString('o')) -Force }
 
 $a = @{ Config = $config; State = $state; Folder = $client }
 if ($Theme) { $a.Theme = $Theme }

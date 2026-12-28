@@ -3,12 +3,17 @@
   Lets the Touchdown relay send email from ONE mailbox, and no other. No password is made or stored.
   Add-TouchdownAlerts.ps1 runs this for you. Safe to run again. You need to be an Exchange Administrator.
 
+  -Device    sign in with a code on your phone or another computer
+  -Yes       make the mailbox without asking, if it does not exist
+  -TenantId  stop if you signed in to another company
+
   Never give the relay Mail.Send in Entra as well. The two add up, and it could then send as anyone.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[^@\s,;<>"'']+@[^@\s,;<>"'']+\z')][string]$Mailbox,
-    [Parameter(Mandatory)][guid]$RelayAppId, [Parameter(Mandatory)][guid]$RelayObjectId          # from Enterprise applications in Entra, not App registrations
+    [Parameter(Mandatory)][guid]$RelayAppId, [Parameter(Mandatory)][guid]$RelayObjectId,          # from Enterprise applications in Entra, not App registrations
+    [switch]$Device, [switch]$Yes, [guid]$TenantId
 )
 $ErrorActionPreference = 'Stop'; $scope = 'Touchdown mailbox only'
 try {
@@ -16,13 +21,14 @@ try {
         if ((Read-Host "This needs Microsoft's Exchange module, for your account only. Install it now? (Y or N)") -notmatch '^\s*y') { throw 'The Exchange module is needed. Nothing was changed.' }
         Install-Module ExchangeOnlineManagement -Scope CurrentUser -Force
     }
-    Import-Module ExchangeOnlineManagement; Connect-ExchangeOnline -ShowBanner:$false
+    Import-Module ExchangeOnlineManagement; Connect-ExchangeOnline -ShowBanner:$false -Device:$Device
+    if ($TenantId -and "$((Get-ConnectionInformation | Where-Object State -eq 'Connected' | Select-Object -First 1).TenantID)" -ne "$TenantId") { throw 'You signed in to another company. Nothing was changed.' }
     $domain = ($Mailbox -split '@')[1]
     if ($domain -notin @(Get-AcceptedDomain | ForEach-Object { "$($_.DomainName)" })) { throw "$domain does not belong to the company you signed in to. Nothing was changed." }
 
     $box = Get-Mailbox -Identity $Mailbox -ErrorAction SilentlyContinue
     if (-not $box) {
-        if ((Read-Host "$Mailbox does not exist. Make it as a shared mailbox? It needs no license (Y or N)") -notmatch '^\s*y') { throw 'There is no mailbox to send from. Nothing was changed.' }
+        if (-not $Yes -and (Read-Host "$Mailbox does not exist. Make it as a shared mailbox? It needs no license (Y or N)") -notmatch '^\s*y') { throw 'There is no mailbox to send from. Nothing was changed.' }
         [void](New-Mailbox -Shared -Name 'Touchdown alerts' -PrimarySmtpAddress $Mailbox -Alias ($Mailbox -split '@')[0])
         for ($n = 0; -not $box -and $n -lt 12; $n++) { Start-Sleep 5; $box = Get-Mailbox -Identity $Mailbox -ErrorAction SilentlyContinue }
         if (-not $box) { throw 'The mailbox was made, but Exchange does not show it yet. Run this again in a few minutes.' }
