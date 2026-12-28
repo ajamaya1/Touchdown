@@ -867,7 +867,7 @@ Describe 'Accept and decline' {
     }
     It 'sign out: people are told first, and only when declining is allowed' {
         $a = @{ mode = 'text'; title = 'House rules'; text = 'Be kind.'; allowDecline = $true; signOutOnDecline = $true }; $v = Open-Policy $a
-        Assert-True ($v.Ui.DeclineText.Text -match 'signed out' -and $v.Ui.DeclineText.Text -match 'save your work'); Assert-Equal $v.Ui.DeclineYes.Content 'Decline and sign out'; Assert-Equal (Test-TdSignOutOnDecline $v.Config) $true
+        Assert-True ($v.Ui.DeclineText.Text -match 'signed out' -and $v.Ui.DeclineText.Text -match 'save your work' -and $v.Ui.DeclineText.Text -match 'will be lost'); Assert-Equal $v.Ui.DeclineYes.Content 'Decline and sign out'; Assert-Equal (Test-TdSignOutOnDecline $v.Config) $true
         Assert-Equal (Get-TdDeclineNote $v.Config $v.State) 'Declined: House rules. They are being signed out. It comes back at the next sign-in.'; $v.Window.Close()
         $a.allowDecline = $false; $v = Open-Policy $a; Assert-Equal (Test-TdSignOutOnDecline $v.Config) $false; $v.Window.Close()
     }
@@ -1273,7 +1273,7 @@ Describe 'The window when things go wrong' {
     }
     It 'has a sign-out reason that Windows PowerShell can pass on' {
         Assert-Equal $script:PlannedSignOut 2147483648; Assert-True ($script:PlannedSignOut -is [uint32]); Assert-Equal $script:PlannedSignOut.ToString('X') '80000000'
-        Assert-True ("$((Get-Command Invoke-TdSignOut).Definition)" -match 'ExitWindowsEx\(0, \$script:PlannedSignOut\)')
+        Assert-True ("$((Get-Command Invoke-TdSignOut).Definition)" -match 'ExitWindowsEx\(\$script:ForcedSignOut, \$script:PlannedSignOut\)') 'forced'; Assert-Equal $script:ForcedSignOut 4; Assert-True ($script:ForcedSignOut -is [uint32]); Assert-True ("$((Get-Command Invoke-TdSignOut).Definition)" -match '/l /f')
     }
 }
 

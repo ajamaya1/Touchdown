@@ -371,7 +371,7 @@ function New-TdWindow {
         $tick = { $v = $script:TdView; if ($v.Done) { $on = [bool]$v.Ui.Accept.IsChecked; $v.Ui.Action.IsEnabled = $on; Send-TdClick $(if ($on) { 'ticked' } else { 'unticked' }) } }
         $ui.Accept.Add_Checked($tick); $ui.Accept.Add_Unchecked($tick)      # not Click: screen readers tick the box without one
         if (Test-TdSignOutOnDecline $Config) {
-            $ui.DeclineText.Text = "You'll be signed out of this computer right away, so save your work first. We'll ask you again the next time you sign in. Your company will see that you declined."
+            $ui.DeclineText.Text = "You'll be signed out of this computer right away, and anything you haven't saved will be lost. Save your work first. We'll ask you again the next time you sign in. Your company will see that you declined."
             $ui.DeclineYes.Content = 'Decline and sign out'
             [Windows.Automation.AutomationProperties]::SetHelpText($ui.Reason, $ui.DeclineText.Text)
         }

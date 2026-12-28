@@ -342,13 +342,14 @@ function Save-TdState {
 function Test-TdSignOutOnDecline { param($Config) $a = Get-TdProp $Config 'accept'; [bool]((Get-TdProp $a 'allowDecline' $false) -and (Get-TdProp $a 'signOutOnDecline' $false)) }
 
 $script:PlannedSignOut = [uint32]2147483648          # 0x80000000. Written that way, PowerShell reads it as a negative number
+$script:ForcedSignOut = [uint32]4          # sign out (0) plus EWX_FORCE (4): programs are closed without being asked
 function Invoke-TdSignOut {
-    <# Signs this person out of Windows. Not forced: programs may still ask to save work. #>
+    <# Signs this person out of Windows. Forced: Windows closes every program and asks nothing, so nobody can cancel it. Unsaved work is lost; the window says so first. #>
     try {
         if (-not ('Touchdown.Session' -as [type])) { Add-Type -Namespace Touchdown -Name Session -MemberDefinition '[DllImport("user32.dll", SetLastError = true)] public static extern bool ExitWindowsEx(uint flags, uint reason);' }
-        if ([Touchdown.Session]::ExitWindowsEx(0, $script:PlannedSignOut)) { return }          # 0: sign out only. The reason says it was planned
+        if ([Touchdown.Session]::ExitWindowsEx($script:ForcedSignOut, $script:PlannedSignOut)) { return }          # the reason says it was planned
     } catch { }
-    & "$env:WINDIR\System32\shutdown.exe" /l
+    & "$env:WINDIR\System32\shutdown.exe" /l /f
 }
 
 function Get-TdSignIn {
