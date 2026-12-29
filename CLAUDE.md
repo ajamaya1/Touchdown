@@ -15,8 +15,9 @@ Production uses classic Autopilot with group tags. Testing happens in the test t
 
 ## Where things stand
 - Version 1.1.7 is built, not yet tried on a machine.
-- Window: one page with every step in view, person and computer details on the side, and a failure screen ("Some apps didn't finish", Open a ticket). A red row says why an app failed when Intune's logs say so. Microsoft 365 gets 2 hours, with a calm note after 30 minutes.
+- Window: one page with every step in view (the person's steps, then apps, then the policy), sized to the checklist and screen, person and computer details on the side, and a failure screen ("Some apps didn't finish", Open a ticket). A red row says why an app failed when Intune's logs say so. Microsoft 365 gets 2 hours, with a calm note after 30 minutes.
 - Policy: a step in the window, typed or behind a link. Accept, or Decline with an optional reason. `signOutOnDecline` signs the person out by force. Each answer becomes a printable record in the records storage account.
+- OneDrive step: green only when signed in, folders backed up (`backup` on the check) and syncing. Not yet proven with a real work account.
 - Checklist: can be changed online with `Azure\Set-TouchdownChecklist.ps1`. The built-in copy limits what an online one may do.
 - Alerts: Teams, Slack or email, set up with `Azure\Add-TouchdownAlerts.ps1`. Instant updates on the live page (SignalR) are optional and off by default.
 - Only runs on brand-new computers (newDevicesOnly). Must be a required app that ESP waits for.

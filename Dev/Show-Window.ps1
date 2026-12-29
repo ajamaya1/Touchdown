@@ -30,7 +30,7 @@ function Set-Pretend {
     foreach ($i in $config.items) {
         $s = $state.items.($i.id)
         $s.status = if ($i.id -in $Ok) { 'ok' } elseif ($i.id -in $Late) { 'late' } else { 'waiting' }
-        $s.detail = if ($s.status -eq 'ok') { '' } else { 'Not installed yet.' }
+        $s.detail = if ($s.status -eq 'ok') { '' } elseif ($i.check.type -eq 'onedrive') { 'Sign in with your work account.' } else { 'Not installed yet.' }
     }
     $state.startedUtc = [DateTime]::UtcNow.AddMinutes(-$Minutes).ToString('o')
     $state.result = if (@($config.items | Where-Object { $_.required -and $state.items.($_.id).status -ne 'ok' }).Count) { '' } else { 'completed' }

@@ -37,13 +37,44 @@ Describe 'Checks' {
         Assert-Equal (Test-TdRegistry ([pscustomobject]@{ path = $k; name = 'CurrentVersion'; equals = 'x' })).Ok $false
         Assert-Equal (Test-TdRegistry ([pscustomobject]@{ path = $k; name = 'NoSuchValue' })).Ok $false
     }
-    It 'wants OneDrive both running and signed in' {
-        $key = "HKCU:\Software\TouchdownTest-$PID"; $p = [Diagnostics.Process]::GetCurrentProcess().ProcessName
+    It 'asks Windows about folders without failing, and quickly' {          # before the next one, whose pretend answers stay
+        Assert-Equal (Add-TdCloudType) $true; Assert-Equal (Get-TdSyncStatus $env:WINDIR) $null 'not a cloud folder'; Assert-Equal (Get-TdCloudState $env:WINDIR) 0; Assert-Equal (Get-TdCloudState 'C:\nope-nope') $null
+        Assert-Equal (Get-TdKnownFolder 'Desktop')[0] ([Environment]::GetFolderPath('Desktop')); Assert-Equal @(Get-TdKnownFolder 'Pictures').Count 2
+        $t = (Measure-Command { 1..10 | ForEach-Object { [void](Test-TdOneDrive -Backup $true) } }).TotalSeconds; Assert-True ($t -lt 3) "took $t seconds"
+        Mock Add-TdCloudType { $false }; Assert-Equal (Get-TdSyncStatus $env:WINDIR) $null; Assert-Equal (Get-TdCloudState $env:WINDIR) $null; Assert-Equal @(Get-TdKnownFolder 'Desktop').Count 1 'the registry is still there'
+    }
+    It 'wants OneDrive signed in, the folders inside it, and syncing' {
+        $key = "HKCU:\Software\TouchdownTest-$PID"; $p = [Diagnostics.Process]::GetCurrentProcess().ProcessName; $od = Join-Path $TestDrive 'OneDrive - Contoso'; $out = Join-Path $TestDrive 'OneDrive - Contoso 2'
+        foreach ($n in 'Desktop', 'Documents', 'Pictures') { [void](New-Item -ItemType Directory "$od\$n", "$out\$n" -Force) }
+        $places = @{ Desktop = "$out\Desktop"; Documents = "$out\Documents"; Pictures = "$out\Pictures" }; $now = @{ Status = 1; State = 9 }
+        Mock Get-TdKnownFolder { $places[$Name] }; Mock Get-TdSyncStatus { $now.Status }; Mock Get-TdCloudState { $now.State }
+        $is = { param([bool]$Backup = $true) $r = Test-TdOneDrive $key $p $Backup; Assert-True ($r.Detail -notmatch '[\\:@]|Contoso') "a path or a name: $($r.Detail)"; "$($r.Ok) $($r.Detail)" }
         try {
-            [void](New-Item $key); Assert-Equal (Test-TdOneDrive $key $p).Ok $false 'not signed in'
-            Set-ItemProperty $key UserEmail 'a@b.c'; Assert-Equal (Test-TdOneDrive $key $p).Ok $true
-            Assert-Equal (Test-TdOneDrive $key 'nope-nope').Ok $false 'not running'
-        } finally { Remove-Item $key -Recurse -Force }
+            Assert-Equal (Test-TdOneDrive $key 'nope-nope').Detail 'OneDrive is not open yet. Sign in with your work account.'
+            Assert-Equal (& $is) 'False Sign in with your work account.'
+            [void](New-Item $key); Assert-Equal (& $is) 'False Sign in with your work account.'
+            Set-ItemProperty $key UserEmail 'a@b.c'; Assert-Equal (& $is) 'False OneDrive is signed in, but its folder is not there yet.'
+            Set-ItemProperty $key UserFolder "$od-gone"; Assert-Equal (& $is) 'False OneDrive is signed in, but its folder is not there yet.'
+            Set-ItemProperty $key UserFolder "$od\"; Assert-Equal (& $is) 'False Your Desktop, Documents and Pictures folders are not backed up yet.' 'a folder whose name only starts the same is not inside'
+            Assert-Equal (& $is $false) 'True Signed in. Syncing, nothing waiting (status 1).' 'without backup'
+            $places.Desktop = "$od\Desktop"; Assert-Equal (& $is) 'False Your Documents and Pictures folders are not backed up yet.'
+            $places.Documents = "$out\Documents", "$($od.ToUpper())\Documents"; Assert-Equal (& $is) 'False Your Pictures folder is not backed up yet.' 'the registry already knows the new place'
+            $places.Pictures = "$od\Gone"; Assert-Equal (& $is) 'False Your Pictures folder is not backed up yet.' 'it has to exist'
+            $places.Pictures = "$od\Pictures"; Assert-Equal (& $is) 'True Signed in. Desktop, Documents and Pictures are in OneDrive. Syncing, nothing waiting (status 1).'
+            foreach ($s in 2, 4, 8, 16, 32, 17) { $now.Status = $s; Assert-Equal (& $is) "True Signed in. Desktop, Documents and Pictures are in OneDrive. Syncing now (status $s)." 'busy is working' }
+            $no = 'False OneDrive is signed in but not syncing yet.'
+            foreach ($x in @(64, 'It has lost its connection.'), @(80, 'It has lost its connection.'), @(-1073741823, 'It has stopped.'), @(-1073741822, 'It reports an error.')) { $now.Status = $x[0]; Assert-Equal (& $is) "$no $($x[1])" 'in sync marks do not hide a problem' }
+            $now.Status = 1; $now.State = 0; Assert-Equal (& $is) "$no Your folders are still being added."; $now.State = $null; Assert-True ((& $is) -like 'True*') 'OneDrive itself says it is fine'
+            foreach ($s in 0, $null) {
+                $now.Status = $s; $why = if ($null -eq $s) { "Windows can't tell yet if it works." } else { 'It is not connected yet.' }
+                foreach ($bad in $null, 0, 1, 33) { $now.State = $bad; Assert-Equal (& $is) "$no $why" 'never green by guessing' }; Assert-Equal (& $is $false) "$no $why"
+                $now.State = 9; Assert-Equal (& $is) 'True Signed in. Desktop, Documents and Pictures are in OneDrive. In sync with the cloud.'
+            }
+        } finally { Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'passes the backup setting on, and an older checklist has none' {
+        Mock Test-TdOneDrive { New-TdResult $Backup }; $i = { param($c) (Test-TdItem ([pscustomobject]@{ check = [pscustomobject]$c })).Ok }
+        Assert-Equal (& $i @{ type = 'onedrive' }) $false; Assert-Equal (& $i @{ type = 'onedrive'; backup = $false }) $false; Assert-Equal (& $i @{ type = 'onedrive'; backup = $true }) $true
     }
     It 'compares versions as numbers' {
         Assert-True (Test-TdVersion '10.2' '9.9'); Assert-True (-not (Test-TdVersion '1.2' '1.10')); Assert-True (-not (Test-TdVersion 'abc' '1.0'))
@@ -119,6 +150,24 @@ Describe 'Progress' {
         $r = Read-TdState $f $config; Assert-Equal $r.runId $s.runId; Assert-Equal $r.items.a.status 'ok'
         Assert-True ((Read-TdState $f $config 'new-token').runId -ne $s.runId) 'reset should start over'
         Set-Content $f '{broken'; Assert-True ((Read-TdState $f $config).runId)
+    }
+}
+
+Describe 'OneDrive progress' {
+    . "$root\Client\Touchdown.Window.ps1"
+    $c = '{"timing":{"overdueMinutes":120},"items":[{"id":"onedrive","name":"OneDrive","help":"Help.","required":true,"timeoutMinutes":60,"check":{"type":"onedrive","backup":true},"fix":{"label":"Sign in","open":["x"]}},{"id":"x","name":"X","required":true,"check":{"type":"app","name":"x"}}]}' | ConvertFrom-Json
+    $say = { param($s, $r, $m = 1) @(Update-TdState $s $c @{ onedrive = $r } ([DateTimeOffset]$s.startedUtc).UtcDateTime.AddMinutes($m)) }
+    It 'logs each missing part once, and the row says it too' {
+        $s = New-TdState -Config $c; $row = { Get-TdRowView $c.items[0] $s.items.onedrive }; Assert-Equal (& $row).Note 'Help.' 'before the first look'
+        $e = & $say $s (New-TdResult $false 'Part one.'); Assert-Equal "$($e.type)|$($e.detail)" 'info|OneDrive: Part one.'; Assert-Equal (& $row).Note 'Part one.'
+        $e = & $say $s (New-TdResult $false 'Part two.'); Assert-Equal $e.detail 'OneDrive: Part two.'; Assert-Equal (& $row).Note 'Part two.'
+        $s = $s | ConvertTo-Json -Depth 5 | ConvertFrom-Json; Assert-Equal @(& $say $s (New-TdResult $false 'Part one.')).Count 0 'also after a restart'
+        $e = & $say $s (New-TdResult $false 'Part two.') 61; Assert-Equal "$($e.type)|$($e.status)|$($e.detail)" 'check|late|Part two.'; Assert-Equal (& $row).Note "Part two. Contact IT if it doesn't finish soon."; Assert-Equal (& $row).Button $true
+    }
+    It 'stays green once proven, also without latch in the checklist' {
+        $s = New-TdState -Config $c; $e = & $say $s (New-TdResult $true 'Proof.'); Assert-Equal "$($e.status)|$($e.detail)" 'ok|Proof.'
+        Assert-Equal @(& $say $s (New-TdResult $false 'Lost.')).Count 0; Assert-Equal $s.items.onedrive.status 'ok'; Assert-Equal (Get-TdStatusWord $c.items[0] 'ok') 'Backed up'
+        $c.items[0] | Add-Member latch $false; try { Assert-Equal (& $say $s (New-TdResult $false 'Lost.')).status 'waiting' 'unless the checklist says so' } finally { $c.items[0].PSObject.Properties.Remove('latch') }
     }
 }
 
@@ -275,12 +324,71 @@ Describe 'Window' {
         $now.Look = 'Light'; Update-TdWindow; Assert-Equal (& $colors $v) $light 'nothing is left behind'; $v.Answered = $true; $v.Window.Close()
         $v = New-TdWindow -Config $c -State (New-TdState -Config $c) -Theme 'Dark'; Update-TdWindow; Assert-Equal "$($v.Window.Background.Color)" '#FF1C2226' 'a look asked for by name stays'; $v.Answered = $true; $v.Window.Close()
     }
+    function script:Show-Off {          # really laid out, but off screen
+        param($Config, [double]$Width = 1920, [double]$Height = 1032, [scriptblock]$Set = { })
+        $st = New-TdState -Config $Config; . $Set; $v = New-TdWindow -Config $Config -State $st -Theme 'Light' -Screen (New-Object Windows.Size $Width, $Height); $v.Window.ShowActivated = $false; $v.Window.ShowInTaskbar = $false; $v.Window.Tag = New-Object Windows.Point 0, 0; $v.Window.Left = -4000
+        Update-TdWindow; $v.Window.Show(); $v.Window.UpdateLayout(); $v
+    }
+    function script:New-List {          # this many apps, with or without steps for the person and a policy
+        param([int]$Apps, [bool]$You = $true, [bool]$Policy = $true, [string]$Name = 'App')
+        $c = $cfg | ConvertTo-Json -Depth 20 | ConvertFrom-Json; $c.items = @($c.items | Where-Object { $You -and (Get-TdProp $_ 'fix') }) + @(for ($n = 1; $n -le $Apps; $n++) { [pscustomobject]@{ id = "a$n"; name = "$Name $n"; help = 'Installs by itself.'; required = $true; check = [pscustomobject]@{ type = 'app'; name = 'x' } } })
+        if (-not $Policy) { $c.PSObject.Properties.Remove('accept') }; $c
+    }
+    It 'shows what the person does first, then the apps, then the policy, also for the keyboard and screen readers' {
+        $v = Show-Off $cfg -Set { foreach ($i in $cfg.items) { if ($i.id -ne 'onedrive') { $st.items.($i.id).status = 'ok' } }; $st.items.onedrive.status = 'ok'; $st.result = 'completed' }; $ui = $v.Ui
+        try {
+            $y = { param($e) $e.TranslatePoint((New-Object Windows.Point 0, 0), $ui.Top).Y }; $order = @($v.Rows['company-portal'].Name, $v.Rows['onedrive'].Name, $ui.AutoTitle, $v.Rows['office'].Name, $ui.PolicyTitle)
+            for ($n = 1; $n -lt $order.Count; $n++) { Assert-True ((& $y $order[$n]) -gt (& $y $order[$n - 1])) "$($order[$n].Text) is too high" }
+            $names = New-Object Collections.ArrayList; $walk = { param($p) foreach ($k in @($p.GetChildren() | Where-Object { $_ })) { [void]$names.Add($k.GetName()); & $walk $k } }; & $walk ([Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($v.Window))
+            $said = @($names | Where-Object { $_ -in 'Company Portal', 'OneDrive', 'Installed for you', 'Microsoft 365 apps', "$($cfg.accept.title), To do" }); Assert-Equal ($said -join '|') "Company Portal|OneDrive|Installed for you|Microsoft 365 apps|$($cfg.accept.title), To do"
+            $next = $v.Rows['onedrive'].Button; $next.Visibility = 'Visible'; $v.Window.UpdateLayout(); Assert-True ($ui.PolicyRow.IsAncestorOf($next.PredictFocus('Down'))) 'the policy comes after the buttons'
+        } finally { $v.Answered = $true; $v.Window.Close() }
+    }
+    It 'picks a width and columns that fit the screen and the number of apps' {
+        $is = { param($w, $h, $n) $x = Get-TdLayout $w $h $n; "$($x.Side)|$($x.Columns)|$($x.Width)" }
+        Assert-Equal (& $is 1920 1032 6) 'True|1|800'; Assert-Equal (& $is 1920 1032 7) 'True|2|980'; Assert-Equal (& $is 1920 1032 28) 'True|3|1280'
+        Assert-Equal (& $is 1024 728 4) 'True|1|800'; Assert-Equal (& $is 1024 728 28) 'True|2|980'; Assert-Equal (& $is 1093 566 4) 'True|2|980' 'short, so two columns sooner'
+        Assert-Equal (& $is 911 464 1) 'False|1|540'; Assert-Equal (& $is 819 542 12) 'False|2|740'; Assert-Equal (& $is 683 445 12) 'False|1|540'; Assert-Equal (& $is 500 400 12) 'False|1|468'
+    }
+    It 'fits every number of apps on every screen, with the button in view and nothing too small' {
+        $sizes = [ordered]@{ '1024x768' = 1024, 728; '1024x768 125%' = 819, 574; '1024x768 150%' = 683, 472; '1366x768' = 1366, 720; '1366x768 125%' = 1093, 566; '1366x768 150%' = 911, 464; '1920x1080' = 1920, 1032; '1920x1080 125%' = 1536, 816; '1920x1080 150%' = 1280, 672 }
+        $clip = { param($e) [Windows.Controls.Primitives.LayoutInformation]::GetLayoutClip($e) }; $zero = New-Object Windows.Point 0, 0
+        $all = { param($e) $e; for ($n = 0; $n -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($e); $n++) { & $all ([Windows.Media.VisualTreeHelper]::GetChild($e, $n)) } }
+        foreach ($s in $sizes.Keys) { foreach ($apps in 0, 1, 4, 12, 28) {
+            $c = New-List $apps -Name $(if ($apps -eq 12) { 'W' * 57 } else { 'An app with a longer name than most' }); $c.accept.mustAnswer = $false; $v = Show-Off $c $sizes[$s][0] $sizes[$s][1]; $ui = $v.Ui; $where = "$s, $apps apps:"
+            try {
+                Assert-True ($v.Window.ActualWidth -le $sizes[$s][0] - 32 -and $v.Window.ActualHeight -le $sizes[$s][1] - 32) "$where the window is too big"
+                $at = $ui.Action.TranslatePoint($zero, $ui.Page); Assert-True ($ui.Action.IsVisible -and $at.Y -ge 0 -and $at.Y + $ui.Action.ActualHeight -le $ui.Page.ActualHeight + 1) "$where the button is out of view"; Assert-Equal "$($ui.Main.ComputedHorizontalScrollBarVisibility)" 'Collapsed'
+                if ($apps -le 4 -and $sizes[$s][1] -ge 720) { Assert-Equal $ui.Main.ScrollableHeight 0 "$where it fits without scrolling" }
+                $done = @{}
+                foreach ($r in $v.Rows.Values) {
+                    foreach ($e in $r.Name, $r.Note, $r.Status) { Assert-Equal (& $clip $e) $null "$where '$($e.Text)' is cut" }
+                    $p = $r.Border.TranslatePoint($zero, $ui.Main); Assert-True ($p.X -ge 0 -and $p.X + $r.Border.ActualWidth -le $ui.Main.ViewportWidth + 1) "$where a row is too wide"
+                    $spot = "$([Math]::Round($p.X))|$([Math]::Round($p.Y))"; Assert-True (-not $done[$spot]) "$where two rows in one place"; $done[$spot] = $true
+                }
+                if ($s -eq '1024x768') {
+                    foreach ($e in @(& $all $ui.Page | Where-Object { $_.IsVisible })) {
+                        if ($e -is [Windows.Controls.TextBlock] -and $e.Text -and $e.FontFamily.Source -notmatch 'Icons') { Assert-True ($e.FontSize -ge 12) "$where '$($e.Text)' is $($e.FontSize)" }
+                        if ($e -is [Windows.Controls.Button]) { Assert-True ($e.ActualHeight -ge 32) "$where the button '$($e.Content)' is $($e.ActualHeight) high" }
+                    }
+                }
+            } finally { $v.Answered = $true; $v.Window.Close() }
+        } }
+    }
+    It 'the policy buttons, link and box are big enough to click' {
+        $v = Show-Off $cfg 1024 728 { $st.result = 'completed' }
+        try { foreach ($n in 'Accept', 'AcceptLink', 'Agree', 'Decline') { Assert-True ($v.Ui[$n].IsVisible -and $v.Ui[$n].ActualHeight -ge 32) "$n is $($v.Ui[$n].ActualHeight) high" } } finally { $v.Answered = $true; $v.Window.Close() }
+    }
+    It 'leaves out a section with nothing in it' {
+        $shown = { param($Config) $v = Show-Off $Config; "$($v.Ui.YouArea.Visibility)|$($v.Ui.AutoArea.Visibility)|$($v.Ui.PolicyRow.Visibility)"; $v.Answered = $true; $v.Window.Close() }
+        Assert-Equal (& $shown (New-List 2)) 'Visible|Visible|Visible'; Assert-Equal (& $shown (New-List 0)) 'Visible|Collapsed|Visible'; Assert-Equal (& $shown (New-List 2 $false)) 'Collapsed|Visible|Visible'; Assert-Equal (& $shown (New-List 2 $false $false)) 'Collapsed|Visible|Collapsed'; Assert-Equal (& $shown (New-List 0 $true $false)) 'Visible|Collapsed|Collapsed'
+    }
     It 'shows a long company name in full' {
         $c = $cfg | ConvertTo-Json -Depth 20 | ConvertFrom-Json
         foreach ($name in 'Contoso International Holdings and Partners of North America', ('W' * 60)) {
             $c.brand.company = $name; $v = New-TdWindow -Config $c -State (New-TdState -Config $c) -Theme 'Light' -Screen (New-Object Windows.Size 1920, 1032); $v.Window.ShowActivated = $false; $v.Window.ShowInTaskbar = $false; $v.Window.Tag = New-Object Windows.Point 0, 0; $v.Window.Left = -4000
             Update-TdWindow; $v.Window.Show(); $v.Window.UpdateLayout(); $t = $v.Ui.Company
-            Assert-True ($t.ActualHeight -gt 30) 'one line is not enough'; Assert-Equal ([Windows.Controls.Primitives.LayoutInformation]::GetLayoutClip($t)) ''; Assert-True ($t.TranslatePoint((New-Object Windows.Point $t.ActualWidth, 0), $v.Ui.Side).X -le 288); $v.Answered = $true; $v.Window.Close()
+            Assert-True ($t.ActualHeight -gt 30) 'one line is not enough'; Assert-Equal ([Windows.Controls.Primitives.LayoutInformation]::GetLayoutClip($t)) ''; Assert-True ($t.TranslatePoint((New-Object Windows.Point $t.ActualWidth, 0), $v.Ui.Side).X -le 232); $v.Answered = $true; $v.Window.Close()
         }
     }
     It 'the demo shows "stuck" with any checklist' {
@@ -724,6 +832,10 @@ Describe 'The online checklist' {
         Refused 'one of text, link' { $c.accept.mode = 'Text' }; Refused 'true or false' { $c.accept.allowDecline = 'yes' }; Refused 'hidden' { $c.items[0].name = "a`nb" }; Refused 'hidden' { $c.accept.text = "a$([char]0)b" }
         Refused 'not allowed' { $c | Add-Member messages ([pscustomobject]@{ hello = [pscustomobject]@{ title = 'x' } }) }
         Refused 'one of the kinds' { $c.items[0].check.type = 'onedriv' }
+        # The backup setting of the OneDrive check: on, off or left out, and nothing else.
+        foreach ($b in $true, $false) { Assert-Equal (Problems { $c.items[0].check = [pscustomobject]@{ type = 'onedrive'; backup = $b } }) '' }; Assert-Equal (Problems { $c.items[0].check = [pscustomobject]@{ type = 'onedrive' } }) '' 'an older checklist'
+        foreach ($b in 'true', 1) { Refused 'true or false' { $c.items[0].check = [pscustomobject]@{ type = 'onedrive'; backup = $b } } }
+        Refused 'does not know' { $c.items[0].check = [pscustomobject]@{ type = 'onedrive'; folder = 'C:\x' } }; Refused 'does not know' { $c.items[0].check = [pscustomobject]@{ type = 'service'; name = 'x'; backup = $true } }
     }
     It 'takes only plain program and service names' {
         foreach ($n in '[', '*', 'Company*', 'a?', 'a/b', '..\x', "a`"b", ('x' * 101)) { Refused 'waitForProcess' { $c.timing.waitForProcess = $n }; foreach ($t in 'process', 'service') { Refused 'number 1, check' { $c.items[0].check = [pscustomobject]@{ type = $t; name = $n } } } }
