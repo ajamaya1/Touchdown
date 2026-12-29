@@ -171,6 +171,7 @@ function New-TdMessageInfo {
         lines    = @(if ($Type -eq 'failed') { $calm | Select-Object -Last 10 | ForEach-Object { '{0}  {1}' -f (Get-TdLocalTime $_.timeUtc 'h:mm:ss tt'), (Limit-TdText (Get-TdLineText $_ $names) 250) } })
         health   = $health
         error    = $err
+        failures = @(if ($Type -eq 'daily') { $bad.Values | Select-Object -Last 10 })      # only for the daily summary. Queued messages stay as small as they were
         policy   = $Policy
         recordId = $RecordId
     }
@@ -483,6 +484,7 @@ function Send-TdNotification {
     <# Throws on failure so the queue tries again. #>
     param([Parameter(Mandatory)]$Item)
     $Item = $Item | ConvertTo-Json -Depth 8 | ConvertFrom-Json -DateKind String             # Functions hands over tables. This makes them the objects used everywhere else
+    if ($Item.Type -eq 'daily') { return Send-TdDailyReport -Item $Item }             # its own road, in Touchdown.Report.ps1
     $test = $Item.Type -eq 'test'; if ($test) { $script:HookCache = $null }          # sent by Add-TouchdownAlerts.ps1 right after it saved the channel
     # An administrator wants a past alert once more, for one run and one place. Only they can queue this, never a computer. See Send-TdAlertAgain.
     $again = Get-TdProp $Item 'Again'

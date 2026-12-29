@@ -49,6 +49,19 @@ function Send-TdAlertAgain {
     [void](Invoke-Arm POST "$($Relay.Id)/hostruntime/admin/functions/Notify?api-version=2023-12-01" @{ input = (@{ Webhook = $Name; Type = $Type; Again = @{ DeviceId = $DeviceId; RunId = $RunId } } | ConvertTo-Json -Compress) })
 }
 
+function Send-TdReportNow {
+    <# Asks the relay, through Azure, to send the daily summary of one day to one email place now. No day means yesterday. The one of the next morning still comes. #>
+    param([Parameter(Mandatory)]$Relay, [Parameter(Mandatory)][string]$Name, [string]$Day)
+    [void](Invoke-Arm POST "$($Relay.Id)/hostruntime/admin/functions/Notify?api-version=2023-12-01" @{ input = (@{ Webhook = $Name; Type = 'daily'; Ask = $true; Day = $Day } | ConvertTo-Json -Compress) })
+}
+
+function Get-TdHourText {
+    <# The hour of the daily summary the way people say it. #>
+    param($Hour)
+    $n = 7; if ("$Hour" -match '\A([01]?[0-9]|2[0-3])\z') { $n = [int]$Hour }
+    [DateTime]::Today.AddHours($n).ToString('h tt', [Globalization.CultureInfo]::InvariantCulture)
+}
+
 # ---------------------------------------------------------------- where alerts go, kept in Key Vault
 function Get-TdVaultLogin { $t = (Get-AzAccessToken -ResourceUrl 'https://vault.azure.net').Token; if ($t -isnot [securestring]) { $t = ConvertTo-SecureString $t -AsPlainText -Force }; @{ Authentication = 'Bearer'; Token = $t } }
 

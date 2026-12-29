@@ -114,6 +114,8 @@ Good to know:
 
 **Email.** The relay must never get `Mail.Send` in Entra. That permission covers every mailbox, and it adds to the Exchange one instead of being limited by it. `Azure\Set-TouchdownMailbox.ps1` sets up the limited kind with [Exchange role-based access for applications](https://learn.microsoft.com/en-us/Exchange/permissions-exo/application-rbac), and asks Exchange to confirm that this mailbox is allowed and another one is not.
 
+**Daily summary.** Optional, and only for email places that ask for it. It leaves from the same mailbox with the same permission, so it adds no rights. It puts a whole day in one email: sign-in names, computer names, policy answers with record numbers, and, unless the place is set to no technical details, serial numbers, models, Windows versions and app errors. The same rows are attached as a CSV file. A reason for declining is never in it. Recipients come only from the list in Key Vault. Touchdown does not check that they are inside your company, so whoever can change that secret decides who gets it.
+
 **Teams and Slack.** Touchdown has no permission in either. It posts to a webhook link that you make. Anyone who has that link can post to the channel, so it is kept only in Key Vault.
 
 ### Only while an administrator sets it up
@@ -122,6 +124,7 @@ Good to know:
 |---|---|---|
 | Person who runs the deployment | Owner on the resource group, and Privileged Role Administrator. Graph, as that person: `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`, `User.Read` | Key Vault Secrets Officer, Blob Data Contributor on `touchdown-config`, and access to the live page |
 | Person who sets up email | Exchange Administrator | Nothing from Touchdown |
+| Person who looks up policy records | Storage Blob Data Reader on `policy-records`. Give it only to the people who need it: it shows every record, with any reason for declining | That role, until someone removes it |
 | Person who uploads to Intune | An Intune role that can manage apps or scripts | Nothing from Touchdown |
 
 The Graph approvals attach to Microsoft's shared PowerShell app and stay until someone removes them. Review them after setup.
@@ -159,6 +162,7 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 | Key Vault | Webhook links and email addresses for alerts | Until changed. Deleted secrets can be restored for 30 days |
 | The computer, `C:\ProgramData\Touchdown\Logs` | The local logs | Stay on the computer. Only SYSTEM and administrators can open them |
 | Teams, Slack or email | The alerts | Your own rules there |
+| The alert mailbox and the mailboxes of the recipients | The daily summary with its CSV file. A copy stays in Sent Items | Your own rules there. Touchdown never deletes one |
 
 Storage, history and secrets are in the Azure region you pick. Teams, Slack and email keep alerts where they keep everything else.
 
@@ -205,6 +209,10 @@ Whether this is enough as legal evidence is a question for a lawyer.
 | A stolen device certificate | Only SYSTEM and administrators can use the key. Removing the device from Intune stops it within about 10 minutes | Until it is removed, it can report as that computer |
 | A flood from one computer | Each day: 5,000 events, 200 saved runs, 30 messages, 40 policy records | Many computers at once could still fill the small server. There is no firewall or flood protection in front of it |
 | Harmful text in a name or log line | Cleaned by the relay, encoded in pages and messages | |
+| Harmful text in the daily CSV file | A cell that starts like a formula gets a `'` in front, so Excel does not run it | |
+| The daily summary goes to the wrong people | Only people with a write role on Key Vault can change the recipients. A place can leave out technical details | An email can be forwarded, and cannot be taken back. See gap 11 |
+| A daily summary is sent twice, or never | The day is claimed before it is sent. Failures are tried again for a little over 2 hours, then logged | When nobody can tell whether it left, it is not sent again |
+| Someone uses the "send now" road | It goes through Azure's own management, and needs Contributor or higher on the relay. It only sends to a place that is already in Key Vault | It leaves a line in the history |
 | Someone changes the checklist | Only people with a write role on `touchdown-config`. Computers refuse risky changes | They could still change wording, links and the policy |
 | Someone changes a policy record | The relay cannot. A retention rule blocks changes and deletion | The rule is unlocked. See gap 1 |
 | The live page app is broken into | It cannot read Key Vault or change run status | It can read all records, and change files in the storage the relay also uses. See gap 4 |
@@ -227,6 +235,7 @@ These are true of the code today.
 | 8 | Key Vault purge protection is not set by the template | Someone with enough rights could erase a deleted secret early | Turn it on. This cannot be undone |
 | 9 | Each part has one copy in one region | An outage delays news. Computers keep their reports and send them later | Accept, or pay for a second copy |
 | 10 | Local logs stay on the computer after Touchdown is finished | Names and policy answers remain, readable by administrators | Uninstall Touchdown, or agree on a clean-up |
+| 11 | The daily summary puts a day of personal data in mailboxes | It stays there under your mail rules, not the 30 days or 365 days used in Azure | Send it to one shared mailbox with a retention rule, or use a place without technical details |
 
 ## 10. Monitoring and incidents
 
@@ -235,6 +244,7 @@ These are true of the code today.
 | Refused computers | `FunctionAppLogs`, search "Refused" |
 | A computer over its limits | `FunctionAppLogs`, search "DROPPED" or "HELD BACK" |
 | Alerts or history that could not be delivered | The live page shows a count, checked every 15 minutes |
+| A daily summary that was not sent, or may not have arrived | `FunctionAppLogs`, search "daily summary". Each one that was sent has a `notification` line in `TouchdownEvents_CL` |
 | Everything one computer reported | `TouchdownEvents_CL`, by `DeviceId` or `Serial` |
 
 | If this happens | Do this |
@@ -263,6 +273,7 @@ These are true of the code today.
 | Storage keys are off | Both storage accounts, Configuration: storage account key access is disabled |
 | The relay cannot change records | Records storage, `policy-records`, Access control: the role is `Touchdown record writer`, with read and add only |
 | Retention rule and its state | `policy-records`, Access policy |
+| The daily summary goes only to the right people | `Azure\Set-TouchdownWebhook.ps1 -VaultName <vault> -List` shows which places get `daily`. The addresses are in the Key Vault secret `touchdown-webhooks` |
 | Only assigned people can open the live page | Entra, `Touchdown live view`, Properties: assignment required is "Yes" |
 | The tests pass | `pwsh -File .\Tests\Run-Tests.ps1` |
 

@@ -13,6 +13,8 @@
   A reason for declining can be private, so a channel only gets declined when you ask for it.
   Email:   ... -Name it-mail -Kind email -From touchdown@contoso.com -To servicedesk@contoso.com
            Run Set-TouchdownMailbox.ps1 first. It lets the relay send from that one mailbox.
+  A summary of the day before, every morning:  ... -Name daily-it -Kind email -From touchdown@contoso.com -To servicedesk@contoso.com -Types daily
+           Send-TouchdownReport.ps1 sends one right away.
   Test:    ... -Name it-team -Test          (not for email: use Add-TouchdownAlerts.ps1)
   List:    ... -List
   Remove:  ... -Name it-team -Remove
@@ -25,7 +27,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Set')][ValidateSet('teams', 'slack', 'email')][string]$Kind,
     [Parameter(ParameterSetName = 'Set')][string]$From, [Parameter(ParameterSetName = 'Set')][string[]]$To,          # only for email
     [Parameter(ParameterSetName = 'Set')][string[]]$Mention,          # only for Teams
-    [Parameter(ParameterSetName = 'Set')][Alias('Events')][ValidateSet('started', 'completed', 'overdue', 'failed', 'accepted', 'declined')][string[]]$Types = @('started', 'completed', 'overdue', 'failed', 'accepted'),
+    [Parameter(ParameterSetName = 'Set')][Alias('Events')][ValidateSet('started', 'completed', 'overdue', 'failed', 'accepted', 'declined', 'daily')][string[]]$Types = @('started', 'completed', 'overdue', 'failed', 'accepted'),
     [Parameter(ParameterSetName = 'Set')][switch]$HideDetails,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove,
     [Parameter(Mandatory, ParameterSetName = 'Test')][switch]$Test,
@@ -34,6 +36,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PSCmdlet.ParameterSetName -eq 'Set') {
     if (($Kind -eq 'email') -ne [bool]($From -and $To)) { throw 'Email needs -From and -To. Teams and Slack do not use them.' }
+    if ($Types -contains 'daily' -and $Kind -ne 'email') { throw 'The daily summary only goes by email.' }
     if ($Mention -and $Kind -ne 'teams') { throw 'Only Teams can use -Mention.' }
     foreach ($x in @($From) + @($To) + @($Mention) | Where-Object { $_ }) { if ($x -notmatch '\A[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+\z') { throw "That is not an email address: $x" } }
 }

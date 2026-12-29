@@ -9,6 +9,6 @@ foreach ($f in Get-ChildItem (Split-Path $PSScriptRoot) -Filter *.ps1 -Recurse) 
 & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "Import-Module Pester -RequiredVersion 3.4.0; `$r = Invoke-Pester '$PSScriptRoot\Client.Tests.ps1' -PassThru; exit `$r.FailedCount"
 $bad += $LASTEXITCODE
 Import-Module Pester -RequiredVersion 3.4.0
-foreach ($t in 'Relay.Tests.ps1', 'Live.Tests.ps1', 'Lab.Tests.ps1') { if (Test-Path "$PSScriptRoot\$t") { $bad += (Invoke-Pester "$PSScriptRoot\$t" -PassThru).FailedCount } }
+foreach ($t in 'Relay.Tests.ps1', 'Report.Tests.ps1', 'Live.Tests.ps1', 'Lab.Tests.ps1') { if (Test-Path "$PSScriptRoot\$t") { $bad += (Invoke-Pester "$PSScriptRoot\$t" -PassThru).FailedCount } }
 if ($bad) { Write-Host "`n$bad problem(s)." -ForegroundColor Red } else { Write-Host "`nAll tests passed." -ForegroundColor Green }
 exit $bad

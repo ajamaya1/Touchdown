@@ -37,11 +37,13 @@ if ($do -eq 'test') {
     if (-not $old.Count) { throw 'No alerts are set up yet.' }
     $name = (Read-TdChoice 'Which one?' $old { $_.name }).name
 } else {
+    $at = Get-TdHourText $set.TOUCHDOWN_REPORT_HOUR
     $what = Read-TdChoice 'Which alerts?' @(
         @{ Text = 'Everything: start, finish, problems and policy answers'; Types = 'started', 'completed', 'overdue', 'failed', 'accepted', 'declined' }
         @{ Text = 'Start and finish'; Types = 'started', 'completed' }, @{ Text = 'Only problems'; Types = 'overdue', 'failed' }
         @{ Text = 'Start, finish and problems'; Types = 'started', 'completed', 'overdue', 'failed' }
-        @{ Text = 'Policy answers, without technical details (for HR)'; Types = 'accepted', 'declined' }) { $_.Text }
+        @{ Text = 'Policy answers, without technical details (for HR)'; Types = 'accepted', 'declined' }
+        if ($do -eq 'email') { @{ Text = "A daily summary at $at of all setups of the day before"; Types = , 'daily' } }) { $_.Text }
     $entry = [ordered]@{ name = ''; kind = ''; types = @($what.Types); details = $what.Types -contains 'failed' -or $what.Types -contains 'started' }
 }
 
@@ -70,7 +72,11 @@ if ($do -eq 'email') {
     # A separate PowerShell, because the Exchange and Azure modules can get in each other's way.
     & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\Set-TouchdownMailbox.ps1" -Mailbox $from -RelayAppId $appId -RelayObjectId $oid
     if ($LASTEXITCODE) { throw 'The mailbox is not ready, so no email alert was saved. The reason is above.' }
-    $entry.name = New-TdAlertName email ($to[0] -split '@')[0]; $entry.kind = 'email'; $entry.from = $from; $entry.to = $to
+    if ($entry.types -contains 'daily') {
+        $entry.details = Read-TdYes 'Include technical details: serial, model, Windows version and app errors?'
+        do { $label = New-TdAlertName daily (Read-Host 'What should we call this summary? For example IT team') } until ($label -ne 'daily')      # its own name, so it does not take the place of other alerts to the same person
+    } else { $label = New-TdAlertName email ($to[0] -split '@')[0] }
+    $entry.name = $label; $entry.kind = 'email'; $entry.from = $from; $entry.to = $to
 }
 
 if ($entry) { Save-TdAlert $vault $entry; $name = $entry.name; Write-Host "`nSaved as $name." }
@@ -79,3 +85,4 @@ Step 'Sending a test'
 for ($n = 1; ; $n++) { try { Send-TdTestAlert $relay $name; break } catch { if ($n -ge 6) { throw }; Write-Host '  The relay is still starting. Trying again.'; Start-Sleep 20 } }
 Write-Host '  The relay has the test. It should show up within a minute.'
 if ($do -eq 'email') { Write-Host '  The first time, Exchange can take up to 2 hours to allow it. If nothing comes, run this again later and pick the test.' }
+if ($entry -and $entry.types -contains 'daily') { Write-Host "  The first summary comes at the next $at. To get yesterday's now: .\Azure\Send-TouchdownReport.ps1 -Name $name" }
