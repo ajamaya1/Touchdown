@@ -70,7 +70,12 @@ while ($true) {
         $configWait = if ($new.Ok) { 15 } else { [Math]::Min($configWait * 2, 15) }
         $nextConfig = [DateTime]::UtcNow.AddMinutes($configWait); if ($new.Ok) { $configWait = 1 }
     }
-    if ($step -ne 'rest' -and [DateTime]::UtcNow -ge $nextLook) { Update-TdSetupRun $paths $config; try { Update-TdSetupLog $paths $config } catch { Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } }; $nextLook = [DateTime]::UtcNow.AddSeconds(5) }
+    if ($step -ne 'rest' -and [DateTime]::UtcNow -ge $nextLook) {
+        $from = [DateTime]::UtcNow
+        Update-TdSetupRun $paths $config; try { Update-TdSetupLog $paths $config } catch { Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } }
+        # Close to real time, but never a burden: the pause is at least twice as long as the look took. A quick computer looks again after 2 seconds, a busy one after up to 5.
+        $nextLook = [DateTime]::UtcNow.AddSeconds([Math]::Min(5, [Math]::Max(2, 2 * ([DateTime]::UtcNow - $from).TotalSeconds)))
+    }
     Stop-TdOldRun $paths $config
 
     $cert = Get-TdDeviceCertificate
@@ -125,5 +130,6 @@ while ($true) {
     # Nothing going on for 10 minutes: stop. The task starts us again every 15 minutes and at sign-in.
     if (-not $active.Count -and $sent -and ([DateTime]::UtcNow - $idleSince).TotalMinutes -ge 10) { return }
     # A desktop that just appeared does not have to wait for the next round.
-    for ($n = 0; $n -lt 3 -and -not $desktop; $n++) { Start-Sleep -Seconds 1; $desktop = Test-TdNewDesktop }
+    # While a setup is being followed, the next round starts as soon as the next look is due.
+    for ($n = 0; $n -lt 3 -and -not $desktop -and ($n -lt 1 -or $step -eq 'rest' -or [DateTime]::UtcNow -lt $nextLook); $n++) { Start-Sleep -Seconds 1; $desktop = Test-TdNewDesktop }
 }

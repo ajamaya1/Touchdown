@@ -274,11 +274,11 @@ Agreeing counts when the person ticks the box and clicks Accept. After a decline
 
 ### 4.7 The sender
 
-`Client\Send-Touchdown.ps1` repeats about every 3 seconds:
+`Client\Send-Touchdown.ps1` repeats every 2 to 3 seconds:
 
 1. Starts the window if someone just signed in, plus any tasks named in `startTasks`.
 2. Reads new notes from the drop folder.
-3. Every 5 seconds, looks at Windows and Intune for news (`Touchdown.SetupLog.ps1`).
+3. Looks at Windows and Intune for news (`Touchdown.SetupLog.ps1`), then pauses at least twice as long as that look took: 2 seconds on a quick computer, up to 5 on a busy one. Measured on test computers, a log line reaches the relay about 4 to 12 seconds after Windows wrote it.
 4. Gives up on runs that are too old.
 5. Sends what is waiting. While a run is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
 6. When the first person is done, writes the result to the registry and cleans up.
