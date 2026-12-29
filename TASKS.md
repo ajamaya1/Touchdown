@@ -47,23 +47,19 @@ powershell -ExecutionPolicy Bypass -File .\Export-IntuneCa.ps1
 .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <test tenant> -SubscriptionId <subscription> -IntuneCaPath .\intune-ca.pem
 ```
 
-- [ ] Save the relay address, live view address and Key Vault name it prints
+- [ ] Save the relay address, live view address, Key Vault name and records account name (**Records**) it prints
 - [ ] Open the live view address and check that it asks you to sign in
 
-## 4. Connect Teams
+## 4. Set up alerts
 
-- [ ] In Teams, make a Workflows webhook for a test channel and copy its address
-- [ ] Run this, and paste the address when it asks:
-
-```powershell
-.\Azure\Set-TouchdownWebhook.ps1 -VaultName <Key Vault name> -Name it-team -Kind teams
-```
-
-- [ ] Send a test message:
+- [ ] For Teams: in a test channel, open Workflows, pick **Send webhook alerts to a channel** and copy the link
+- [ ] Run this and answer the questions. It hides the link as you paste, and ends with a test message:
 
 ```powershell
-.\Azure\Set-TouchdownWebhook.ps1 -VaultName <Key Vault name> -Name it-team -Test
+.\Azure\Add-TouchdownAlerts.ps1
 ```
+
+- [ ] Check that the test message arrived
 
 ## 5. Get Intune ready
 
@@ -85,6 +81,7 @@ powershell -ExecutionPolicy Bypass -File .\Export-IntuneCa.ps1
 ```
 
 - [ ] In Intune, assign Touchdown to the group from step 5 as **Required**
+- [ ] Optional: put the checklist online, so you can change it without a new package. See "Change the checklist without a rebuild" in [README.md](README.md).
 
 ## 7. Make two test machines
 
@@ -102,13 +99,13 @@ Start-Process pwsh -Verb RunAs -ArgumentList "-NoExit -WorkingDirectory `"$PWD`"
 
 - [ ] If the ISO shows its tag menu, pick **no tag**
 - [ ] When a machine says READY, sign in as the test user
-- [ ] Check that Touchdown opens, the live view shows the machine, and Teams gets a message
+- [ ] Check that Touchdown opens, the live view shows the machine, and your alert arrives
 
 **That's the finish line for the first run.**
 
 ## Later, before production
 
 - [ ] Check the test ISO has no passwords or app secrets saved in it
-- [ ] Work through the 10 hand tests: `.\Lab\Test-TouchdownReadiness.ps1 -List`
+- [ ] Work through the 11 hand tests: `.\Lab\Test-TouchdownReadiness.ps1 -List`
 - [ ] Get a code signing certificate that your laptops trust
 - [ ] Ask for Zscaler not to inspect traffic to the relay address

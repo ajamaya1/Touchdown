@@ -103,7 +103,7 @@ try {
                 if (-not $ev.Count) { continue }
                 $did = $state[$m.vmId].Did
                 if (-not $did.report) { $did.report = $true; Say $m.name "Touchdown $($ev[0].AppVersion) is reporting" }
-                if (-not $did.window -and @($ev.Detail -like 'The window is on screen*').Count) { $did.window = $true; Say $m.name 'YOUR TURN: the Touchdown window is open. Read the policy, tick the box and click Done' }
+                if (-not $did.window -and @($ev.Detail -like 'The window is on screen*').Count) { $did.window = $true; Say $m.name 'YOUR TURN: the Touchdown window is open. Read the policy, tick the box and click Accept' }
                 if ($ev.EventType -contains 'done') { $results[$m.vmId] = @(Get-TdRunCheck $ev); Say $m.name 'FINISHED' }
             }
         }

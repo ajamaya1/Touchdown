@@ -14,11 +14,16 @@ User experience (mostly done) -> testing in Hyper-V -> security -> Azure (notifi
 Production uses classic Autopilot with group tags. Testing happens in the test tenant only.
 
 ## Where things stand
-- Window: side panel with person and computer details, failure screen ("Some apps didn't finish", Open a ticket), Microsoft 365 gets 2 hours with a calm note after 30 minutes, policy box that only turns on after the policy link is opened. Agreeing is logged on the device and sent as a "Policy accepted" message.
+- Version 1.1.6 is built, not yet tried on a machine.
+- Window: one page with every step in view, person and computer details on the side, and a failure screen ("Some apps didn't finish", Open a ticket). A red row says why an app failed when Intune's logs say so. Microsoft 365 gets 2 hours, with a calm note after 30 minutes.
+- Policy: a step in the window, typed or behind a link. Accept, or Decline with an optional reason. `signOutOnDecline` signs the person out by force. Each answer becomes a printable record in the records storage account.
+- Checklist: can be changed online with `Azure\Set-TouchdownChecklist.ps1`. The built-in copy limits what an online one may do.
+- Alerts: Teams, Slack or email, set up with `Azure\Add-TouchdownAlerts.ps1`. Instant updates on the live page (SignalR) are optional and off by default.
 - Only runs on brand-new computers (newDevicesOnly). Must be a required app that ESP waits for.
 - Placeholders still in touchdown.json: relayUrl, brand.ticketUrl, accept.linkUrl.
-- Tests: `pwsh -File .\Tests\Run-Tests.ps1` (needs PowerShell 7). Demo: `powershell -STA -File .\Dev\Show-Window.ps1` (add `-Stage stuck` or `-Stage done`).
+- Tests: `pwsh -File .\Tests\Run-Tests.ps1` (needs PowerShell 7). Demo: `powershell -STA -File .\Dev\Show-Window.ps1` (add `-Stage stuck`, `-Stage policy` or `-Stage done`).
 - Never run for real: the installer, Intune upload, Azure, real Autopilot.
+- How it works: Docs\ARCHITECTURE.md. For IT Security: Docs\SECURITY-ARCHITECTURE.md. Update both with every change to the code.
 
 ## Next step
-Test in Hyper-V on this machine. The owner's account needs to be in the Hyper-V Administrators group (they run that as admin themselves). Watch test machines by taking screenshots of the VM screen from the host and reading `C:\ProgramData\Touchdown\Logs\touchdown-audit.jsonl` inside the VM with PowerShell Direct. The owner may sign in to Lokka so you can reach their test tenant: stay in the test tenant and ask before changing anything there.
+Try 1.1.6 in Hyper-V on this machine. The owner's account needs to be in the Hyper-V Administrators group (they run that as admin themselves). Watch test machines by taking screenshots of the VM screen from the host and reading `C:\ProgramData\Touchdown\Logs\touchdown-audit.jsonl` inside the VM with PowerShell Direct. The owner may sign in to Lokka so you can reach their test tenant: stay in the test tenant and ask before changing anything there.

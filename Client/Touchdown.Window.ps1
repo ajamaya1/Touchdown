@@ -122,7 +122,7 @@ function Clear-TdPolicyOpened {
 }
 
 function Get-TdDeclineNote {
-    <# For the log, which other people on this computer can read. So it does not repeat the reason. #>
+    <# For the log, which stays on the computer. So it does not repeat the reason. #>
     param($Config, $State)
     $n = [int](Get-TdProp $State 'timesDeclined' 1)
     "Declined: $(Get-TdProp $Config.accept 'title' 'the policy')$(if ($n -gt 1) { ", $n times now" }). $(if (Test-TdSignOutOnDecline $Config) { 'They are being signed out. ' })It comes back at the next sign-in."

@@ -150,5 +150,5 @@ Step 'Done'
     KeyVault = $out.vaultName.value
     Records  = $out.recordsName.value
 } | Format-List
-Write-Host "Next: add a Teams or Slack channel with Set-TouchdownWebhook.ps1 -VaultName $($out.vaultName.value)"
+Write-Host 'Next: set up alerts in Teams or by email with Add-TouchdownAlerts.ps1'
 Write-Host "Then: put your checklist online with Set-TouchdownChecklist.ps1 -StorageName $($out.recordsName.value)"

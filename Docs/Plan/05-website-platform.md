@@ -51,6 +51,8 @@ How this was checked:
 
 Source: one seller's public price feed, Porkbun (`https://api.porkbun.com/api/json/v3/pricing/get`). Other sellers differ. These are standard prices. **Whether any of the ten has premium pricing is unknown.**
 
+**The owner's pick on 28 December 2026: `touchdownendpoint.com`.** It was not registered when checked on 27 December. Nothing has been bought. The suggestion below was made before that.
+
 **Suggestion:** `endpointtouchdown.com`. It reads naturally, and `.com` is cheap to keep. Add `touchdownendpoint.com` only to stop mix-ups. Look into the name first (next section). Nothing was registered, reserved or put in a cart.
 
 ## 2. The name "Touchdown"

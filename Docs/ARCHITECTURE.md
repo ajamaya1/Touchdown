@@ -1,6 +1,8 @@
 # Touchdown architecture
 
-This describes Touchdown **as it works today**, traced from the code in the `Touchdown` folder on 26 December 2026. The last package built there was version 1.0.12. Planned changes are not described here, except in [Coming next](#coming-next-not-built).
+This describes Touchdown **as it works today**, traced from the code. The package version is 1.1.6: built, but not yet tried on a computer.
+
+For an IT Security review, start with [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md).
 
 File paths are relative to the project folder. Names in `<angle brackets>` stand for values that differ per deployment.
 
@@ -18,7 +20,6 @@ File paths are relative to the project folder. Names in `<angle brackets>` stand
 10. [Troubleshooting](#10-troubleshooting)
 11. [The separate Intune scripts](#11-the-separate-intune-scripts)
 12. [Build, test and lab tools](#12-build-test-and-lab-tools)
-13. [Coming next (not built)](#coming-next-not-built)
 
 ---
 
@@ -26,9 +27,9 @@ File paths are relative to the project folder. Names in `<angle brackets>` stand
 
 When someone gets a new work computer, Windows sets it up over the internet and installs their apps. That can take a while, and it is hard to tell what is finished.
 
-**For the person,** Touchdown shows a small checklist window at the desktop. Each item turns green when it is done. Some items need the person, such as signing in to OneDrive, and have a button. At the end they can be asked to open a policy and tick a box to agree.
+**For the person,** Touchdown shows a small checklist window at the desktop. Each item turns green when it is done. Some items need the person, such as signing in to OneDrive, and have a button. A company policy can be one of the steps. The person ticks a box and accepts it, or declines it if you allow that.
 
-**For IT,** a web page shows every setup from the last 7 days and refreshes every 3 seconds. Teams or Slack can get a message when a setup starts, finishes, takes too long or fails, and when a policy is accepted. A searchable history is kept for a year by default.
+**For IT,** a web page shows every setup heard from in the last 7 days and refreshes every 3 seconds. Teams, Slack or email can get a message when a setup starts, finishes, takes too long or fails, and when a policy is accepted or declined. A searchable history is kept for a year by default. Each policy answer also gets its own printable record.
 
 There are four parts:
 
@@ -44,7 +45,7 @@ Things worth knowing:
 - **It only runs on new computers**, unless that rule is turned off.
 - **It keeps working offline.** News is saved on the computer and sent later.
 - **There are no passwords or channel addresses on the computer.** It proves who it is with the certificate Intune gave it.
-- **It cleans up after itself.** When the first person is done, only the logs and a small registry note stay in the shared locations.
+- **It cleans up after itself.** When the first person is done, only the logs and a small registry note stay in the shared locations. If there is a policy, it stays until the policy is accepted.
 - **It is a setup record, not a security control.** Someone determined could fake a green tick, or a policy tick, on their own computer.
 
 ---
@@ -71,20 +72,28 @@ flowchart LR
         QN["Notify queue"]
         LA["Log Analytics"]
         KV["Key Vault<br/>channel addresses"]
+        RS["Records storage<br/>online checklist, policy records"]
+        SR["SignalR<br/>optional"]
         LV["Live page app"]
         R --> T
         R --> QH
         R --> QN
+        R -->|adds records| RS
+        RS -->|checklist| R
+        R -.->|news| SR
         QH -->|History function| LA
         QN -->|Notify function| CH
         KV --> R
         T --> LV
+        RS -->|records| LV
     end
     INT["Intune"] -->|installs| PC
     S -->|HTTPS and device certificate| R
+    R -->|checklist| S
     R -->|is this device ours?| INT
-    CH["Teams or Slack"]
+    CH["Teams, Slack or email"]
     IT["IT staff"] -->|Microsoft sign-in| LV
+    SR -.->|instant updates| IT
 ```
 
 The history and notify functions are part of the relay app. They are drawn on the arrows to keep the picture simple.
@@ -92,14 +101,28 @@ The history and notify functions are part of the relay app. They are drawn on th
 | Folder | What is in it |
 |---|---|
 | `Client` | Everything that runs on the computer |
-| `Relay` | The relay app: `Events`, `History`, `Notify`, and the shared code in `Relay\Modules\Touchdown.Relay` |
-| `LiveView` | The live page app: `Page` (the web page) and `Live` (its data) |
+| `Relay` | The relay app. The shared code is in `Relay\Modules\Touchdown.Relay` |
+| `LiveView` | The live page app |
 | `Azure` | The Azure template and the setup scripts |
 | `Intune` | Separate scripts that go well with Touchdown |
 | `Remediation` | An Intune remediation that finds and restarts stuck setups |
 | `Lib`, `Dev`, `Tests`, `Lab` | Build helpers, local tools, tests and test machines |
 | `touchdown.json` | The checklist. `touchdown.test.json` is the one for the test tenant |
 | `touchdown.schema.json` | The rules a checklist must follow |
+
+**The functions in the two apps**
+
+| App | Function | What it does |
+|---|---|---|
+| Relay | `Events` and `EventsApi` | Take reports from computers, at `/events` and `/api/events`. Both run the same code. |
+| Relay | `Config` | Hands the online checklist to computers, at `/api/config` |
+| Relay | `History` | Moves events from the history queue to Log Analytics |
+| Relay | `Notify` | Sends the messages in the notify queue |
+| Relay | `Watch` | Every 15 minutes: counts what could not be delivered, and removes old runs |
+| Live page | `Page` | The web page, at `/board` |
+| Live page | `Live` | The data for the page, at `/live` |
+| Live page | `Negotiate` | A ticket for instant updates, at `/negotiate` |
+| Live page | `Record` | One policy record to read or print, at `/record/<number>` |
 
 ---
 
@@ -115,8 +138,10 @@ sequenceDiagram
     participant T as IT (page and channels)
 
     I->>S: Platform script installs Touchdown during device setup
+    S->>R: Is there an online checklist?
+    R->>S: The checklist, if there is one
     S->>R: setup: installed and reporting
-    R->>T: Page shows "Device setup"
+    R->>T: Page shows "Device setup", and a "started" message goes out
     loop While apps install
         S->>R: Apps found, Intune and Windows news
     end
@@ -124,7 +149,6 @@ sequenceDiagram
     S->>W: Starts the window task
     W->>S: started (through the drop folder)
     S->>R: started
-    R->>T: "Touchdown: Started" message
     Note over W: Stays hidden until the desktop is showing
     loop Until every required item is done
         W->>S: What changed
@@ -132,16 +156,20 @@ sequenceDiagram
     end
     W->>S: completed
     S->>R: completed
-    R->>T: "Touchdown: Finished" message
-    W->>S: policy opened, box ticked, accepted, done
-    S->>R: accepted, done
-    R->>T: "Touchdown: Policy accepted" message
+    W->>S: policy opened, accepted
+    S->>R: accepted
+    R->>T: "accepted" message, and a policy record is saved
+    W->>S: done (the person finishes or closes the window)
+    S->>R: done
+    R->>T: "completed" message
     S->>S: Everything is sent: remove all but the logs
 ```
 
 A setup is called a **run** and has its own ID. The run begins when Touchdown is installed. The first person to sign in takes over that same run, so the total time on the page includes device setup.
 
 If nobody signs in for 48 hours (`giveUpHours`), the sender stops reporting the waiting computer but stays ready. If somebody did sign in and it still is not finished 48 hours later, the run is marked failed.
+
+If the person declines the policy, a `declined` report goes out instead, and the window asks again at the next sign-in. See [the policy step](#46-the-policy-step).
 
 ---
 
@@ -167,12 +195,15 @@ The platform script must be set to run as SYSTEM, in 64-bit PowerShell, with the
 `Client\Install-Touchdown.ps1`, in order:
 
 1. Switches to 64-bit PowerShell if needed.
-2. If the first person already finished, it only updates the version number and stops.
-3. Checks that the computer is new. New means nobody has signed in yet, or the first person did so less than 24 hours ago. The accounts Windows uses during setup and the built-in Administrator do not count. A computer that is not new gets `Status = skipped` and nothing else.
-4. Protects against a planted folder. A link is removed. A folder with an untrusted owner is renamed to `Touchdown.untrusted-<time>`.
-5. Creates each folder together with its permissions, so nobody can get in between, and copies the files. An update keeps runs, logs and unsent reports. A folder or file inside `Private` or `Logs` that someone else made is moved to `Touchdown.untrusted-<time>`. Logs that an older version left readable are closed off, also when setup was finished before.
-6. Adds the event log source and the two scheduled tasks, and starts both.
-7. Writes `Version` last, because that is what tells Intune the install worked.
+2. Closes off logs that an older version left readable.
+3. If the first person already finished, it only updates the version number and stops. The version number never goes down.
+4. Checks that the computer is new. New means nobody has signed in yet, or the first person did so less than 24 hours ago. The accounts Windows uses during setup and the built-in Administrator do not count. A computer that is not new gets `Status = skipped` and `Version`, and nothing else.
+5. If the same version is already there and whole, or a newer one is, it leaves it alone.
+6. Stops the old tasks and programs.
+7. Protects against a planted folder. A link is removed. A folder with an untrusted owner is renamed to `Touchdown.untrusted-<time>`.
+8. Creates each folder together with its permissions, so nobody can get in between, and copies the files. An update keeps runs, logs and unsent reports. A folder or file inside `Private` or `Logs` that someone else made is moved to `Touchdown.untrusted-<time>`.
+9. Adds the event log source and the two scheduled tasks, and starts both.
+10. Clears the list of app problems, and writes `Version` last, because that is what tells Intune the install worked.
 
 Other modes: `-Uninstall` removes everything including logs, `-Cleanup` is what the sender runs at the end, and `-AnyDevice` skips the new-computer rule for testing.
 
@@ -193,15 +224,40 @@ The separate scripts in [section 11](#11-the-separate-intune-scripts) add two mo
 
 - It stops at once for the temporary accounts Windows uses during setup, and if it is already open.
 - It stays hidden until the desktop is showing and the Windows setup screens are gone. It can also wait for one program (`waitForProcess`), but only for `openAnywayMinutes`.
+- It is one page. Every step stays in view, and the policy is one of the steps.
 - Checks run every `checkSeconds` (5 by default) on their own thread, so the window does not freeze.
 - An item can check for a running program, a service, a Store app, an installed app, an MSI, a file, a registry value, OneDrive sign-in, or the result of a script.
-- An item past its `timeoutMinutes` turns red, but can still go green. If everything left is red, the window says some apps did not finish and offers a ticket button.
-- The policy box only turns on after the policy link was opened. Agreeing counts when the person ticks the box and clicks Close.
-- Closing early is fine. It comes back at the next sign-in.
+- An item past its `timeoutMinutes` turns red, but can still go green. If the sender found out from Intune's logs why an app failed, the red row says so. If everything left is red, the window says some apps did not finish and offers a ticket button.
+- Closing early is fine, unless the policy must be answered. It comes back at the next sign-in.
 
-The details on the left of the window (model, memory, network name and so on) are not sent by the window. "Copy details" puts them on the clipboard.
+"Copy details" puts the details on the left of the window (model, memory, network name and so on) on the clipboard. The window does not send them. The sender reports some of the same facts itself, such as the model and the Windows version.
 
-### 4.5 The sender
+### 4.5 The online checklist
+
+You can change the checklist in Azure without a new package (`Azure\Set-TouchdownChecklist.ps1`). The copy in the package is the built-in one. The code is in `Client\Touchdown.Config.ps1`.
+
+1. The sender asks the relay for it every 15 minutes, and sooner after a failure. It never holds up the window.
+2. It checks the whole checklist before using it: at most 256 KB, and the same rules as the built-in one. One bad line and all of it is refused.
+3. A good copy is saved as `touchdown.online.json`. A window that is already open keeps the checklist it started with.
+4. If the relay cannot be reached, or has no checklist, the computer carries on with what it has.
+
+**What an online checklist cannot do.** It cannot change the relay address or the version. A program to open, an item that opens by itself, a task to start or a script to run must already be in the built-in checklist. New buttons can only open `https` links. File checks only look at the computer's own drives.
+
+### 4.6 The policy step
+
+The `accept` part of the checklist sets it up. The step can be answered once setup is done.
+
+| Setting | What it does |
+|---|---|
+| `mode: text` | Shows typed wording. The box turns on when the person has scrolled to the end. |
+| `mode: link` | Shows a link. The box turns on after the link was opened. |
+| `allowDecline` | Adds a Decline button. It asks "Are you sure?" with room for a reason, up to 500 characters. |
+| `mustAnswer` | The window cannot be closed until the person answers, except when setup is stuck. If the window goes missing, the sender starts it again within about a minute. |
+| `signOutOnDecline` | Declining signs the person out by force. **Unsaved work is lost.** The window warns first, and hands the answer over before it signs out. |
+
+Agreeing counts when the person ticks the box and clicks Accept. After a decline, the window asks again at the next sign-in. Nobody who accepted is asked again when the policy changes.
+
+### 4.7 The sender
 
 `Client\Send-Touchdown.ps1` repeats about every 3 seconds:
 
@@ -216,9 +272,21 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 
 **What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health every 30 seconds until setup is finished. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
 
-**When it cleans up:** with `runFor` set to `firstUser`, after the window was closed on the finish screen, the policy was accepted (if there is one), and everything was sent. A failed run is cleaned up once it is sent. Seven days after the result it cleans up regardless, **even if the policy was never accepted**. With `everyUser` it stays installed.
+**App problems.** When Intune's logs say why an app failed, the sender saves the reason in `HKLM\SOFTWARE\Touchdown\Problems`, one value per app. It removes the value when the app is fixed.
 
-### 4.6 Every file and registry location
+**When it cleans up,** with `runFor` set to `firstUser`:
+
+| How it ended | What happens |
+|---|---|
+| Finished, and the policy accepted if there is one | Cleans up once the window was closed on the finish screen and everything is sent |
+| Finished, but the policy is declined or not answered | Stays installed and keeps asking. **There is no time limit.** |
+| Finished, no policy, but the window was never closed | Cleans up after 7 days |
+| Failed | Cleans up once everything is sent. It waits up to 7 days for a window that is still open. |
+| The relay cannot be reached | Cleans up 7 days after the result, but never while a policy answer is unsent |
+
+With `everyUser` it stays installed.
+
+### 4.8 Every file and registry location
 
 "Users" means everyone who can sign in to the computer. SYSTEM and administrators have full access to everything in this table.
 
@@ -226,12 +294,15 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 
 | Location | What it is | Users can | After cleanup |
 |---|---|---|---|
-| `C:\ProgramData\Touchdown` | Program files, `touchdown.json`, and optional `logo.png` and `Checks` | Read | Removed |
+| `C:\ProgramData\Touchdown` | Program files, `touchdown.json`, `touchdown.schema.json`, and optional `logo.png` and `Checks` | Read | Removed |
+| `C:\ProgramData\Touchdown\touchdown.online.json` | The last good online checklist, without the relay address and message wording | Read | Removed |
 | `C:\ProgramData\Touchdown\Drop` | Notes from the window | Add files, not list them | Removed |
-| `C:\ProgramData\Touchdown\Private\Queue\<run>` | Reports not sent yet, one file each | Nothing | Removed |
+| `C:\ProgramData\Touchdown\Private\Queue\<run>` | Reports not sent yet, one file each. `Held` inside it has policy answers the relay refused. | Nothing | Removed |
+| `C:\ProgramData\Touchdown\Private\Queue\<run>.info` | What is needed to send those reports if the run itself is gone | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\Runs\<run>.json` | Progress of each run | Nothing | Removed |
+| `C:\ProgramData\Touchdown\Private\online.json` | Notes about the online checklist | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\setup-reported` | Remembers that this computer was already reported | Nothing | Removed |
-| `C:\ProgramData\Touchdown\Private\policies.json` | The policies of the checklists used so far, to check what an answer says it was about | Nothing | Removed |
+| `C:\ProgramData\Touchdown\Private\policies.json` | The last 20 policies this computer's checklists had, to check what an answer says it was about | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\said.json` | What the detailed log has said, so it does not repeat itself | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Logs\Touchdown.log` | Log for people. Opens in CMTrace. Older part: `Touchdown.lo_` | Nothing | Kept |
 | `C:\ProgramData\Touchdown\Logs\touchdown-audit.jsonl` | Audit log, one line per action. Older part: `touchdown-audit.old.jsonl` | Nothing | Kept |
@@ -241,11 +312,12 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 | `%LOCALAPPDATA%\Touchdown\state.json` | This person's progress | Change their own | Kept |
 | `%LOCALAPPDATA%\Touchdown\error.txt` | The last crash of the window, if any | Change their own | Kept |
 | `C:\Windows\Temp\Touchdown-<id>` | Unpacked files while the platform script runs | Nothing | Removed right after install |
-| `HKLM\SOFTWARE\Touchdown` | `Version`, `Status`, `NewDevice`, `InstalledUtc`, `FinishedUtc`, `User`, `ResetToken` | Read | Kept |
+| `HKLM\SOFTWARE\Touchdown` | `Version`, `Status`, `NewDevice`, `InstalledBy`, `InstalledUtc`, `FinishedUtc`, `User`, `ResetToken` | Read | Kept |
+| `HKLM\SOFTWARE\Touchdown\Problems` | Why an app failed, one value per app | Read | Removed |
 | Event Viewer, Application log, source `Touchdown` | 1000 started, 1001 complete, 1002 taking too long, 1003 incomplete | Windows' normal rules | Kept |
 | `Cert:\LocalMachine\My` | The device certificate. Intune puts it there; Touchdown only uses it | Cannot use its key | Untouched |
 
-`Status` is `Installed`, `completed`, `failed` or `skipped`. The two logs start a new file at 5 MB and keep one older one. Touchdown does not encrypt its own files; that is left to disk encryption such as BitLocker.
+`Status` is `Installed`, `completed`, `failed` or `skipped`. `InstalledBy` is `app` or `script`. The two logs start a new file at 5 MB and keep one older one. Touchdown does not encrypt its own files; that is left to disk encryption such as BitLocker.
 
 **The separate Intune scripts**
 
@@ -276,7 +348,7 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 6. For a policy answer, the name, mode and wording must fit a checklist this computer has used (`Confirm-TdPolicy`). If they do not, the name starts with "Not confirmed:" and what the window said is kept.
 7. The event gets a number and is saved in `Private\Queue` and in the logs (`Add-TdEvent`).
 
-A run holds up to 2,000 events. Detailed log lines stop at 1,900, so they cannot push out the checklist. There is no limit on how many runs one person can create.
+**Limits.** A run holds up to 2,000 events. Detailed log lines stop at 1,900, so they cannot push out the checklist. One person can start 3 new runs in 24 hours and decline 20 times a day.
 
 ### 5.2 From the sender to the relay
 
@@ -296,15 +368,31 @@ Azure requires a client certificate on the relay, but does not check who issued 
 1. **Issued by Intune?** The certificate must be in date, meant for signing in, and lead back to a saved Intune root certificate. With no saved certificates, everyone is refused.
 2. **Names a device?** The name on it must be an Intune device ID.
 3. **Is it ours?** The relay looks that ID up in your Intune. The answer is remembered for 10 minutes, so a device removed from Intune can still report for that long.
-4. **Is the report well formed?** Size, number of items and events, types and times are checked, and text is cleaned.
+4. **Is the report well formed?** Size (60,000 characters), number of events (25) and items (30), types and times are checked, and text is cleaned.
+5. **Is it within the daily limits?** See the table below.
 
-Steps 1 to 3 failing gives `403`. Step 4 failing gives `400`. If Intune or storage cannot be reached, the answer is `503` and the computer tries again.
+| Answer | When |
+|---|---|
+| `403` | Steps 1 to 3 fail |
+| `400` | Step 4 fails |
+| `503` | Intune or storage cannot be reached, another report for the same run is still being handled, or a daily limit is reached. The computer keeps everything and tries again. |
+
+**Limits for one computer in 24 hours**
+
+| What | Limit | After that |
+|---|---|---|
+| New runs that send messages | 10 | Later runs are saved, but start without a message |
+| New runs that are saved | 200 | The rest is dropped, except policy answers |
+| Messages | 30 | No more messages |
+| Messages about policy answers | 10 | No more of these messages |
+| Policy records | 40 | `503`. All reports from that computer wait. |
+| Events | 5,000 | `503`. All reports from that computer wait. |
 
 Certificate revocation lists are not checked. The Intune lookup does that job.
 
-**What is proven, and what is not.** The device ID is proven. The computer name and serial number come from Intune when Intune has them. **The user name, event times and results come from the computer.** A normal user cannot report as someone else, but a local administrator could. The relay does not compare the user name with Intune's.
+`/api/config` does steps 1 to 3 as well, so only your own computers get the online checklist.
 
-### 5.4 Trust boundaries
+**What is proven, and what is not.** The device ID is proven. The computer name and serial number come from Intune when Intune has them. **The user name, event times and results come from the computer.** A normal user cannot report as someone else, but a local administrator could. A policy record shows the reported name next to the primary user Intune has for the computer, and says whether they match. Nothing else compares the two.
 
 ```mermaid
 flowchart TB
@@ -319,13 +407,13 @@ flowchart TB
     end
     subgraph AZ["Trusted: your Azure"]
         G["Relay checks the certificate and Intune"]
-        ST["Storage, Log Analytics, Key Vault"]
+        ST["Storage, records, Log Analytics, Key Vault"]
         P["Live page"]
         G --> ST
         ST --> P
     end
     B["IT person's browser"]
-    C["Teams or Slack"]
+    C["Teams, Slack or email"]
     W -->|"Boundary 1: drop folder. File owner checked, content checked"| S
     S -->|"Boundary 2: device certificate"| N
     N --> G
@@ -344,41 +432,71 @@ A local administrator controls everything on their own computer, so boundary 1 d
 ### 6.1 What the relay does with a report
 
 1. Compares it with the saved run and keeps only events with a new number.
-2. Puts the new events in the history queue.
-3. Puts one message per matching channel in the notify queue. `started` goes out with the first `setup` event, during Autopilot (or at the desktop when there was none). `completed` goes out with `done`, when the person finishes or closes the window. `overdue`, `failed`, `accepted` and `declined` go out right away.
-4. Saves the run in the `Runs` table, **last**.
+2. Saves a policy record for each policy answer.
+3. Saves the run in the `Runs` table, but only if nobody else changed it in the meantime.
+4. Puts the new events in the history queue.
+5. Puts one message per matching channel in the notify queue.
+6. Saves a mark of how far the queues got.
+7. If instant updates are on, tells the open live pages. If that fails, nothing else is held up.
 
-Because the table is saved last, a crash halfway can repeat something but should not lose it.
+If it stops halfway, the computer sends the report again and the relay carries on from the mark. Something can be repeated, but should not be lost.
 
 - **History function** (`Relay\History`) writes the events to Log Analytics.
-- **Notify function** (`Relay\Notify`) reads the channel address from Key Vault, posts the message, and records that it was sent.
+- **Notify function** (`Relay\Notify`) reads the channel address from Key Vault, posts the message, and records in the history that it was sent.
+- **Watch function** (`Relay\Watch`) counts what is in the two `-poison` queues, so the live page can show a note. Then it removes up to 100 old runs.
+
+### 6.2 Messages
+
+| Type | When it goes out |
+|---|---|
+| `started` | With the first `setup` event, during Autopilot. At the desktop when there was none. |
+| `completed` | With `done`, when the person finishes or closes the window |
+| `overdue`, `failed`, `accepted`, `declined` | Right away |
+
+Each channel picks its types. A channel that picks none gets all but `declined`, which must be asked for. The channel list is remembered for 5 minutes. If Key Vault cannot be read, the report is still accepted and the messages wait in the queue.
 
 Every message has a title, one or two short lines (the computer, and how long it took), and groups of rows. `completed` has Details, Enrollment Actions (each check, the other apps, and the scripts), Policy and Security (TPM, Secure Boot, BitLocker). `overdue` and `failed` start with what is still open or went wrong. `accepted` and `declined` start with the policy. `completed` never says why or how often a policy was declined. A channel without technical details gets no model, serial, Windows version, other apps, scripts, errors or security, and no button to Intune. Teams, Slack and email all show the same groups.
 
-Channels sign up for `started`, `completed` or `failed`. `overdue` goes to `failed` channels, and `accepted` goes to `completed` channels. The channel list is remembered for 5 minutes.
+You can change the title and wording with `messages` in the online checklist. Email goes out through Microsoft Graph from one mailbox. `Azure\Set-TouchdownMailbox.ps1` gives the relay that right in Exchange, for that mailbox only.
 
-### 6.2 Every Azure resource
+### 6.3 Policy records
+
+Each accept or decline becomes two files in the `policy-records` container: a page to print (`.html`) and the same facts as data (`.json`). The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Records.ps1`.
+
+- **What is in it:** who answered, the primary user Intune has, the computer and its certificate, when the relay received it and how far off the computer's clock was, the policy that was shown, and the answer with any reason.
+- **Which policy:** the wording is matched by its SHA-256 fingerprint with the online checklist or an older copy of it. For a document behind a link, the record can point to the copy you uploaded.
+- **Once only:** the same answer always gets the same number, so sending it twice does not make a second record.
+- **Protection:** the relay can add records but not change or delete them. Azure also blocks changes for 365 days by default. **That rule is not locked,** so someone with enough rights in Azure can shorten or remove it.
+
+A record proves which computer sent the answer. It does not prove who was sitting at it.
+
+### 6.4 Every Azure resource
 
 | Resource | Name | Purpose |
 |---|---|---|
 | Resource group | `rg-touchdown` by default | Holds everything below |
 | Storage account | `touchdown<suffix>` | Live status and queues. Also used by the two apps to run. Storage keys and public blobs are off. |
-| Table | `Runs` | One row per run: current state plus recent log lines. Nothing deletes old rows. |
+| Table | `Runs` | One row per run: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished runs stay 365 days. A few small rows for the daily limits are never removed. |
 | Queue | `touchdown-history` | Events waiting for Log Analytics |
-| Queue | `touchdown-notify` | Messages waiting for Teams or Slack |
+| Queue | `touchdown-notify` | Messages waiting for Teams, Slack or email |
 | Queues | `touchdown-history-poison`, `touchdown-notify-poison` | Made by Azure when something fails 8 times |
+| Storage account | `touchdownrec<suffix>` | The records account, kept apart from the one the apps run from |
+| Container | `touchdown-config` | The online checklist (`touchdown.json`), older copies in `history/`, uploaded policy documents in `policies/` |
+| Container | `policy-records` | The policy records, by year and month |
 | Log Analytics workspace | `touchdown-logs` | History and app logs. App logs are kept 30 days. |
 | Log Analytics table | `TouchdownEvents_CL` | Every event. Kept 365 days by default. |
 | Data collection rule | `touchdown-events` | The way in to that table |
 | Key Vault | `touchdown-<suffix>` | Secrets. Deleted ones can be brought back for 30 days. |
-| Secret | `touchdown-webhooks` | The channel list with addresses. Made by `Azure\Set-TouchdownWebhook.ps1`. |
+| SignalR (optional) | `touchdown-signalr-<suffix>` | Instant updates for the live page. Off by default. See [Instant-Updates.md](Instant-Updates.md). |
+| Secret | `touchdown-webhooks` | The channel list with addresses. Made by `Add-TouchdownAlerts.ps1` or `Set-TouchdownWebhook.ps1` in `Azure`. |
 | App Service plan | `touchdown-plan` | The Linux server both apps share. Basic (B1) by default. |
 | Function app | `touchdown-relay-<suffix>` | The relay. Client certificate required. |
 | Function app | `touchdown-live-<suffix>` | The live page. Microsoft sign-in required. |
 | Sign-in settings | On the live page app | Sends people to Microsoft sign-in |
 | Publishing policies | On both apps | Turn off user name and password uploads |
 | Diagnostic settings | `to-logs`, on both apps | Send app logs to `touchdown-logs` |
-| Role assignments | Eight | The access listed in [section 8](#8-who-can-access-what) |
+| Role assignments | 12, or 14 with SignalR | The access listed in [section 8](#8-who-can-access-what) |
+| Custom roles | 1, or 3 with SignalR | Rights smaller than Azure's own roles offer, such as "add a record, but not change it" |
 
 In Microsoft Entra, not in the resource group:
 
@@ -389,36 +507,40 @@ In Microsoft Entra, not in the resource group:
 | Two managed identities | How the apps sign in to other services without passwords |
 | Graph permission `DeviceManagementManagedDevices.Read.All`, on the relay's identity | Lets the relay look up devices in Intune |
 
-### 6.3 Encryption
+### 6.5 Encryption
 
-- **On the way:** HTTPS only, TLS 1.2 or newer, on both apps and storage.
+- **On the way:** HTTPS only, TLS 1.2 or newer, on both apps and both storage accounts.
 - **Stored:** Azure's standard encryption with Microsoft's keys. The template does not set up your own keys.
 - **Network:** The template does not limit access by network. Access depends on sign-in and roles.
 
-### 6.4 What information is kept
+### 6.6 What information is kept
 
-User sign-in name, computer name, serial number, make and model, Windows version, installed programs, app and script results, health readings, policy clicks and times. It is stored in the `Runs` table, in Log Analytics and in the logs on the computer. Queues hold it briefly, and Teams or Slack get part of it.
+User sign-in name, email address, computer name, serial number, make and model, Windows version, installed programs, app and script results, health readings, policy answers with any reason, and times. It is stored in the `Runs` table, in Log Analytics, in the policy records and in the logs on the computer. Queues hold it briefly, and Teams, Slack or email get part of it.
 
 ---
 
 ## 7. The live page
 
-**Signing in.** Azure handles Microsoft sign-in before any Touchdown code runs. Only people assigned to the `Touchdown live view` enterprise application get in. The person who ran the setup is added first. As a second check, `LiveView\Live\run.ps1` returns nothing if sign-in is switched off or the sign-in header is missing. Everyone who can open the page sees every computer; there are no levels.
+**Signing in.** Azure handles Microsoft sign-in before any Touchdown code runs. Only people assigned to the `Touchdown live view` enterprise application get in. The person who ran the setup is added first. As a second check, `Live`, `Negotiate` and `Record` return nothing if sign-in is switched off or the sign-in header is missing. Everyone who can open the page sees every computer and every policy record; there are no levels.
 
 **Getting data.**
 
 1. `/board` returns the page, one file: `LiveView\Page\index.html`.
-2. The page asks `/live` for data every 3 seconds, or every 30 seconds when its tab is in the background.
-3. `/live` reads the `Runs` table with the app's own identity, which can read tables but not change them. It returns runs that **started** in the last 7 days.
+2. The page asks `/live` for data every 3 seconds, or every 30 seconds when its tab is in the background. With [instant updates](Instant-Updates.md) connected, it asks every 10 seconds and changes as soon as news comes in.
+3. `/live` reads the `Runs` table with the app's own identity, which can read tables but not change them. It returns runs **heard from** in the last 7 days.
 4. Log lines are only sent for the run that is open, up to 600. "Download log" gets every line the table still has, in CMTrace format.
+5. A run with a policy answer has a link to its record, which opens at `/record/<number>`.
 
-The table keeps up to 1,000 lines each for device setup and the desktop, and fewer if the lines are long. Log Analytics has the full history.
+The page has three groups: Needs attention, Setting up now and Finished. It shows a note when messages or history could not be delivered.
+
+The table keeps up to 1,000 lines each for device setup and the desktop, and fewer if the lines are long. Health readings and download progress go first. Log Analytics has the full history.
 
 **What the states mean**
 
 | On the page | Meaning |
 |---|---|
 | Device setup | Installed, nobody at the checklist yet |
+| Device setup done | The same, and everything that installs before sign-in is there |
 | Setting up | The person has the checklist |
 | Gone quiet | No news for more than 10 minutes. The page works this out itself. |
 | Window closed | The person closed it before the end |
@@ -432,15 +554,15 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 
 | Who | Can | Cannot |
 |---|---|---|
-| Person on the computer | See the window, add notes to `Drop` | List `Drop`, open `Private` or the logs, use the certificate |
+| Person on the computer | See the window, add notes to `Drop`, read the checklist and the app problems | List `Drop`, open `Private` or the logs, use the certificate |
 | Administrator on the computer | Everything on that computer, including faking reports from it | Report as another device |
-| The sender (SYSTEM) | Everything on that computer | Read anything from Azure. It only sends. |
-| Relay identity | Blobs, queues and tables in the storage account; read secrets; send to Log Analytics; read Intune devices; send email from the one alert mailbox, if you set that up | Change anything in Intune, send from any other mailbox |
-| Live page identity | Read tables; blobs in the storage account, which the app needs to run | Queues, Key Vault, Intune, changing tables |
-| People assigned to the live page | See all runs from the last 7 days and download logs | Change anything. The page has no actions. |
-| The person who ran the setup | Read and change secrets in Key Vault, open the live page | |
+| The sender (SYSTEM) | Everything on that computer. Get the online checklist from the relay. | Read anything else from Azure |
+| Relay identity | Blobs, queues and tables in the main storage account; read the online checklist; add and read policy records; read secrets; send to Log Analytics; read Intune devices; send email from the one alert mailbox, if you set that up | Change or delete policy records, change anything in Intune, send from any other mailbox |
+| Live page identity | Read tables; read policy records; all blobs in the main storage account, which the app needs to run | Queues, Key Vault, Intune, changing tables or records |
+| People assigned to the live page | See all runs heard from in the last 7 days, download logs, open policy records | Change anything. The page has no actions. |
+| The person who ran the setup | Read and change secrets in Key Vault, upload the online checklist, open the live page | |
 | Others with rights in the subscription | Whatever their Azure role allows, including the history | |
-| Teams or Slack channel members | See the messages in their channel | |
+| Members of the Teams or Slack channel, or people who get the emails | See the messages | |
 
 Access to Log Analytics is not set by the template. It follows your normal Azure roles.
 
@@ -458,25 +580,27 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | The computer restarts | Both tasks start again and the same run carries on | Nothing |
 | An app never installs | The item turns red, then an "overdue" message, then "failed" after 48 hours | Nothing |
 | **On the way** | | |
-| No network, or a proxy that inspects traffic | Reports wait on the computer. The audit log says `send-delayed`. | Nothing for 7 days after the result. Then it cleans up, and the local log is the only record. |
-| Offline for 48 hours with nobody signed in | The waiting run is dropped | Its unsent reports never reach Azure. The local logs still have them. |
+| No network, or a proxy that inspects traffic | Reports wait on the computer. The audit log says `send-delayed`. | Nothing for 7 days after the result. Then it cleans up, and the local log is the only record. It never cleans up while a policy answer is unsent. |
+| Offline for 48 hours with nobody signed in | The waiting run is closed. Its reports stay and are sent later. | Nothing |
 | The certificate is missing or refused | `403`. It keeps trying. | Same as no network |
+| The online checklist is missing, broken or refused | The computer keeps the checklist it has | Nothing |
 | **In Azure** | | |
 | Intune lookup or storage is down | `503`. Computers keep their reports and try again. | Nothing. Some events may appear twice in the history. |
-| Key Vault is down | Reports that need a channel message get `503` once the 5-minute memory runs out | Nothing, but each try can add the same history lines again |
-| Log Analytics is down | Tried 8 times, then moved to `touchdown-history-poison` | Not in the history until someone puts it back |
-| Teams or Slack is down | Tried 8 times, then moved to `touchdown-notify-poison` | That message |
+| Key Vault is down | Reports are still accepted. The messages wait in the queue and are tried 8 times. | Messages that fail 8 times move to `touchdown-notify-poison` |
+| Log Analytics is down | Tried 8 times, then moved to `touchdown-history-poison` | Not in the history until someone puts it back. Azure keeps it there for 7 days. |
+| Teams, Slack or email is down | Tried 8 times, then moved to `touchdown-notify-poison` | That message |
 | A channel was removed | Its waiting messages are dropped, with a warning in the app log | Those messages |
+| SignalR is down | The page still asks for data itself | Nothing |
 | The live page is down | Nothing else is affected | Nothing |
 
 ### Known weak points
 
 These are in the current code:
 
-- **Long logs can block channel messages.** Each message in the notify queue carries the run's whole recent log. In a local test it passed the 64 KB an Azure queue allows somewhere between 150 and 200 log lines. Azure should then refuse it, the computer gets `503` and keeps retrying, and the page stops updating for that run. This only affects setups with a channel. See `Invoke-TdIngest` in the relay module.
-- **Restarting a stuck computer can lose unsent reports.** `Remediation\Fix-Touchdown.ps1` deletes the runs but not their waiting reports. The sender then throws those away. The local logs still have them.
-- **The remediation cannot reinstall a platform script.** After cleanup it clears the version so Intune installs Touchdown again. That works for the Windows app. Intune does not normally run a platform script again once it has succeeded.
-- **One person can create many runs.** A user could write notes that start run after run, each with its own channel message. Neither the sender nor the relay limits this.
+- **The rule that protects policy records is not locked.** Someone with enough rights in Azure can shorten or remove it. See `Azure\azuredeploy.json`.
+- **An unanswered policy keeps Touchdown installed.** If the person never accepts, it stays on the computer without a time limit. See `Get-TdNextStep` in `Client\Touchdown.Sender.ps1`.
+- **Taking the online checklist away does not bring back the built-in one.** Computers keep the last good copy. To go back, upload the built-in checklist.
+- **The remediation cannot bring back a platform script.** If Touchdown's files are gone, it clears the version so Intune installs the Windows app again. Intune does not normally run a platform script again once it has succeeded. In that case the remediation says "NOT fixed".
 
 ---
 
@@ -489,22 +613,23 @@ Start with `C:\ProgramData\Touchdown\Logs\Touchdown.log`. CMTrace shows problems
 | No window, and no `C:\ProgramData\Touchdown` | `Status` in `HKLM\SOFTWARE\Touchdown` | `skipped`: the computer was already in use. To test anyway, run `Install-Touchdown.ps1 -AnyDevice`. No key at all: Intune has not installed it. Check the assignment. |
 | Installed, but no window | `%LOCALAPPDATA%\Touchdown\error.txt`, and both tasks under `\Touchdown\` | The setup screens may still be up, or it is waiting for `waitForProcess`. If the tasks are missing, install again. |
 | The window never finishes | The item that is still open | The item is `required` but not assigned to this computer, or its name in the checklist does not match the installed app |
-| The computer is not on the live page | `touchdown-audit.jsonl`: look for `send-delayed` | See the next three rows. If the audit log says `sent`, check that the run started within 7 days. |
+| The computer is not on the live page | `touchdown-audit.jsonl`: look for `send-delayed` | See the next three rows. If the audit log says `sent`, check that it was heard from within 7 days. |
 | `send-delayed` with `HTTP 403` | `touchdown-logs`, table `FunctionAppLogs`, search "Refused" | It gives the reason. For an unknown issuer, run `Azure\Export-IntuneCa.ps1` on that computer, add the result to `intune-ca.pem` and deploy again. For "not in this tenant's Intune", check that the device is enrolled there. |
 | `send-delayed` with another message | Network and proxy | Turn off SSL inspection for the relay address. If `hasCertificate` is `false`, Intune enrollment is not finished. |
-| `send-delayed` with `HTTP 503` | `FunctionAppLogs`, search "Report failed" | The relay could not reach Intune, storage or Key Vault. It can also be the long-log problem in [Known weak points](#known-weak-points). |
+| `send-delayed` with `HTTP 503` | `FunctionAppLogs`, search "Report failed" and "HELD BACK" | "Report failed": the relay could not reach Intune or storage. "HELD BACK": the computer reached a [daily limit](#53-how-the-relay-checks-the-computer), and sends the rest later. |
 | The page says "Gone quiet" | Is the computer on and online? | It is off, asleep, offline or was reset |
-| No alerts | `Add-TouchdownAlerts.ps1`, and pick the test | If the test works, check which events the channel gets, then look in `touchdown-notify-poison` |
+| No alerts | `Add-TouchdownAlerts.ps1`, and pick the test | If the test works, check which types the channel gets, then look in `touchdown-notify-poison`. A new mailbox permission can take 2 hours to work. |
+| A change to the online checklist does not show | `Set-TouchdownChecklist.ps1 -CheckOnly` | Computers ask every 15 minutes, and an open window keeps its old checklist. If one line is not allowed, the whole checklist is refused. |
 | Events missing from the history | `touchdown-history-poison` | Log Analytics refused them or was unavailable. New events can also take a few minutes to show. |
 | Someone cannot open the live page | Enterprise application `Touchdown live view`, Users and groups | Add them there |
-| One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Save the logs first if you need unsent reports. |
+| One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Waiting reports are kept and sent first. |
 | Do Not Disturb stays on | `%LOCALAPPDATA%\AutopilotDND\Disable-DND-Once.log` | The log has each try. It stops after 3 sign-ins. |
 
 Ready-made history searches are in `Azure\queries.kql`.
 
 **Never turn off "client certificate required" on the relay.** Without it, a caller could fake the certificate.
 
-**How the remediation decides.** `Remediation\Detect-Touchdown.ps1` calls a computer stuck if the run failed, a task is missing, or it is not finished 4 hours after that person signed in. A computer waiting for its first sign-in is not stuck, and nothing happens while something moved in a person's setup in the last hour. The fix script checks the same again. It also uses nothing from the Touchdown folder unless SYSTEM or an administrator made it.
+**How the remediation decides.** `Remediation\Detect-Touchdown.ps1` calls a computer stuck if the run failed, a task is missing, it is not finished 4 hours after that person was first seen, or someone signed in over 4 hours ago and the checklist never started. A computer waiting for its first sign-in is not stuck, and nothing happens while something moved in a person's setup in the last hour. The fix script checks the same again. It also uses nothing from the Touchdown folder unless SYSTEM or an administrator made it.
 
 ---
 
@@ -538,24 +663,14 @@ Touchdown works without these. Each is added to Intune on its own.
 | `Azure\Add-TouchdownAlerts.ps1` | Sets up alerts in Teams or by email. It asks questions and sends a test. |
 | `Azure\Set-TouchdownMailbox.ps1` | Lets the relay send from one mailbox only. The script above runs it. |
 | `Azure\Set-TouchdownWebhook.ps1` | Adds, lists, tests or removes a Slack or Teams address |
+| `Azure\Set-TouchdownChecklist.ps1` | Checks the online checklist and uploads it, and keeps the old copy. `-CheckOnly` only checks. `-PolicyFile` uploads a policy document. |
 | `Dev\Show-Window.ps1` | Shows the window with pretend progress |
 | `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder |
-| `Tests\Run-Tests.ps1` | Checks every script for typing mistakes, then runs the client tests in Windows PowerShell 5.1 and the relay and lab tests in PowerShell 7 |
+| `Dev\Start-DevSignalR.ps1` | A pretend SignalR for the one above, started with `-LiveUpdates` |
+| `Tests\Run-Tests.ps1` | Checks every script for typing mistakes, then runs the client tests in Windows PowerShell 5.1 and the relay, live page and lab tests in PowerShell 7 |
 | `Lab\New-TouchdownLab.ps1` | Makes Hyper-V test machines and gets them ready for Autopilot. Stops if signed in to the wrong tenant. |
 | `Lab\Start-TouchdownTest.ps1` | Watches the test machines' screens, answers the installer questions and prints PASS or FAIL. It never types a password, pass or PIN. |
 | `Lab\New-TestPass.ps1` | Puts a temporary sign-in pass for a test user on the clipboard |
 | `Lab\Test-TouchdownReadiness.ps1` | Says whether a version is ready for production. It checks `touchdown.json`, not the test checklist. |
 
 `Lib` holds the helpers these scripts share. The client runs on Windows PowerShell 5.1. The relay and live page run on PowerShell 7.6 in Azure.
-
----
-
-## Coming next (not built)
-
-> **Nothing in this section exists in the version described above.** The decisions and details are in [`Docs\Plan`](Plan/), starting with [`00-shared-rules.md`](Plan/00-shared-rules.md).
-
-- Edit the checklist online, without building a new package
-- Show the policy as typed wording or as a link
-- Accept and Decline buttons, with an optional reason
-- A printable, protected record of each policy decision
-- More detailed messages with wording you can change
