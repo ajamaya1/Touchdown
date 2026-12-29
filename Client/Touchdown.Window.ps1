@@ -174,6 +174,17 @@ function Get-TdSupportText {
     (@("Name: $($About.Person)", "Email: $($About.Mail)", "Account: $env:USERDOMAIN\$env:USERNAME") + @($About.Rows.Keys | ForEach-Object { "${_}: $($About.Rows[$_])" }) + @("Run: $($State.runId)", 'Still open:') + $open) -join "`r`n"
 }
 
+function Copy-TdText {
+    <# Puts text on the clipboard. Empty when it worked, otherwise why not. Another program can hold the clipboard for a moment, so it tries again. #>
+    param([string]$Text, [int]$Tries = 3, [scriptblock]$Set = { param($t) [Windows.Clipboard]::SetDataObject($t, $true) }, [scriptblock]$Get = { [Windows.Clipboard]::GetText() })
+    for ($n = 1; $n -le $Tries; $n++) {
+        try { & $Set $Text; return '' } catch { $why = $_.Exception.GetBaseException().Message }
+        try { if ((& $Get) -ceq $Text) { return '' } } catch { }          # Windows sometimes reports an error after the text is already there
+        Start-Sleep -Milliseconds 100
+    }
+    $why
+}
+
 function Get-TdTheme {
     if ([Windows.SystemParameters]::HighContrast) { return 'Contrast' }
     $k = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue
@@ -343,7 +354,7 @@ function New-TdWindow {
     }
     $ui.Ticket.Add_Click({
         $v = $script:TdView
-        try { [Windows.Clipboard]::SetText((Get-TdSupportText $v.Config $v.State $v.About)); $copied = $true } catch { $copied = $false }
+        try { $copied = -not (Copy-TdText (Get-TdSupportText $v.Config $v.State $v.About)) } catch { $copied = $false }
         try { Start-Process -FilePath ([string]$v.Config.brand.ticketUrl); $opened = $true } catch { $opened = $false }
         Send-TdClick 'info' "Clicked 'Open a ticket'$(if (-not $opened) { ', but the help desk website did not open' })."
         $v.Ui.Support.Text = if (-not $opened) { "The help desk website didn't open. $($v.Config.brand.support)" }
@@ -425,9 +436,10 @@ function New-TdWindow {
     })
     $ui.Copy.Add_Click({
         $v = $script:TdView
-        try { [Windows.Clipboard]::SetText((Get-TdSupportText $v.Config $v.State $v.About)); $v.Ui.Copy.Content = 'Copied' } catch { $v.Ui.Copy.Content = 'Try again' }
-        $v.CopiedAt = [DateTime]::UtcNow
-        Send-TdClick 'info' "Clicked 'Copy details'."
+        try { $why = Copy-TdText (Get-TdSupportText $v.Config $v.State $v.About) } catch { $why = $_.Exception.GetBaseException().Message }
+        $v.Ui.Copy.Content = if ($why) { "It didn't copy. Try again." } else { 'Copied. You can paste it now.' }
+        $v.CopiedAt = [DateTime]::UtcNow; Send-TdSpoken $v.Ui.Copy
+        Send-TdClick 'info' "Clicked 'Copy details'. $(if ($why) { "It did NOT copy. Windows said: $why" } else { 'It copied.' })"
     })
     # Until the details arrive, show what is known right away.
     Set-TdAbout ([pscustomobject]@{ Person = $env:USERNAME; Mail = ''; Rows = [ordered]@{ 'Computer name' = $env:COMPUTERNAME } })
@@ -484,7 +496,7 @@ function Update-TdWindow {
     # Another screen or another size of text and apps: fit again, or the buttons could end up below the edge.
     $area = [Windows.SystemParameters]::WorkArea.Size
     if ($area -ne $v.Screen) { $v.Screen = $area; Set-TdSize $area.Width $area.Height }
-    if ($v.CopiedAt -and ([DateTime]::UtcNow - $v.CopiedAt).TotalSeconds -gt 3) { $ui.Copy.Content = 'Copy details'; $v.CopiedAt = $null }
+    if ($v.CopiedAt -and ([DateTime]::UtcNow - $v.CopiedAt).TotalSeconds -gt 8) { $ui.Copy.Content = 'Copy details'; $v.CopiedAt = $null }
 
     # working, stuck (what is left went past its limit), answer (only the policy is left) or done
     $outcome = Get-TdOutcome $v.Config $state; $asks = [bool](Get-TdProp $v.Config 'accept'); $needs = Test-TdNeedsAccept $v.Config $state

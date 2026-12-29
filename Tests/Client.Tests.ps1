@@ -233,6 +233,19 @@ Describe 'Window' {
         $ab = [pscustomobject]@{ Person = 'Jordan Lee'; Mail = 'j@x.com'; Rows = [ordered]@{ 'Serial number' = 'SN1' } }
         $x = Get-TdSupportText $cfg (New-TdState -Config $cfg) $ab; Assert-True ($x -match 'Serial number: SN1' -and $x -match 'Jordan Lee' -and $x -match 'Microsoft Teams')
     }
+    It 'copies again when another program holds the clipboard, and says why when it cannot' {
+        $h = @{ N = 0; Text = '' }; $busy = { param($t) $h.N++; if ($h.N -lt 3) { throw 'busy' }; $h.Text = $t }.GetNewClosure()
+        Assert-Equal (Copy-TdText 'abc' -Set $busy -Get { 'other' }) ''; Assert-Equal "$($h.N)|$($h.Text)" '3|abc'
+        Assert-Equal (Copy-TdText 'abc' -Set { param($t) throw 'still busy' } -Get { 'other' }) 'still busy'
+        Assert-Equal (Copy-TdText 'abc' -Set { param($t) throw 'late' } -Get { 'abc' }) '' 'the text was there after all'
+    }
+    It 'says on the button and in the log whether it copied' {
+        $v = New-TdWindow -Config $cfg -State (New-TdState -Config $cfg) -Theme 'Light'; $said = New-Object Collections.ArrayList; $v.Report = { param($n) [void]$said.Add($n.detail) }.GetNewClosure()
+        $press = { $v.Ui.Copy.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+        Mock Copy-TdText { '' }; & $press; Assert-Equal "$($v.Ui.Copy.Content)" 'Copied. You can paste it now.'; Assert-Equal $said[0] "Clicked 'Copy details'. It copied."
+        Mock Copy-TdText { 'busy' }; & $press; Assert-Equal "$($v.Ui.Copy.Content)" "It didn't copy. Try again."; Assert-Equal $said[1] "Clicked 'Copy details'. It did NOT copy. Windows said: busy"
+        $v.CopiedAt = [DateTime]::UtcNow.AddSeconds(-9); Update-TdWindow; Assert-Equal "$($v.Ui.Copy.Content)" 'Copy details'
+    }
     It 'shows the person and computer on the left' {
         Assert-Equal (Get-TdInitials 'Jordan Lee') 'JL'; Assert-Equal (Get-TdInitials 'Lee, Jordan') 'JL'; Assert-Equal (Get-TdInitials 'jordan') 'J'; Assert-Equal (Get-TdInitials '') '?'
         $v = New-TdWindow -Config $cfg -State (New-TdState -Config $cfg) -Theme 'Light'

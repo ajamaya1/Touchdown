@@ -230,7 +230,7 @@ The separate scripts in [section 11](#11-the-separate-intune-scripts) add two mo
 - An item past its `timeoutMinutes` turns red, but can still go green. If the sender found out from Intune's logs why an app failed, the red row says so. If everything left is red, the window says some apps did not finish and offers a ticket button.
 - Closing early is fine, unless the policy must be answered. It comes back at the next sign-in.
 
-"Copy details" puts the details on the left of the window (model, memory, network name and so on) on the clipboard. The window does not send them. The sender reports some of the same facts itself, such as the model and the Windows version.
+"Copy details" puts the details on the left of the window (model, memory, network name and so on) on the clipboard. The button says whether it copied, and so does the log. The window does not send the details. The sender reports some of the same facts itself, such as the model and the Windows version.
 
 ### 4.5 The online checklist
 
