@@ -117,7 +117,7 @@ The history and notify functions are part of the relay app. They are drawn on th
 | Relay | `Events` and `EventsApi` | Take reports from computers, at `/events` and `/api/events`. Both run the same code. |
 | Relay | `Config` | Hands the online checklist to computers, at `/api/config` |
 | Relay | `History` | Moves events from the history queue to Log Analytics |
-| Relay | `Notify` | Sends the messages in the notify queue |
+| Relay | `Notify` | Sends the messages in the notify queue. It looks for new ones at least every 2 seconds (`maxPollingInterval` in `host.json`), so an alert leaves right after the report that caused it |
 | Relay | `Watch` | Every 15 minutes: counts what could not be delivered, and removes old runs |
 | Live page | `Page` | The web page, at `/board` |
 | Live page | `Live` | The data for the page, at `/live` |
