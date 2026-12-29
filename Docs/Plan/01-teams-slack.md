@@ -89,6 +89,51 @@ A decision ("accepted" or "declined") goes to its own channel or direct message,
 
 ## The cards
 
+### What is built now
+
+This is what the relay sends today, on the Workflows webhook (Adaptive Card 1.2). The rules, table and examples below it are the plan from before. Where they differ, this part is right. The full list of groups is in [ARCHITECTURE.md](../ARCHITECTURE.md), section 6.2.
+
+| Message | Title | The one sentence (examples) | Groups |
+|---|---|---|---|
+| Started | Setup started: LDRY-1 | Nothing to do. 4 to install now, 2 steps after sign-in. | Applications, After sign-in, Security, Timing, Computer |
+| Completed | Ready to work: LDRY-1 | Nothing to do. Ready in 41 min, all 6 steps done. | Needs attention (only when something is wrong), Applications, After sign-in, Scripts, Security, Policy, Timing, Computer |
+| Overdue | Taking too long: LDRY-1 | Waiting for OneDrive, 5 of 6 steps done. Ask the person to finish it. | Needs attention, Applications, After sign-in, Scripts, Security, Timing, Computer |
+| Failed | Setup did not finish: LDRY-1 | Google Chrome did not install. Restart the computer. If it fails again, look at the app's own install log. | The same as overdue, then the last log lines |
+| Accepted | Policy accepted: LDRY-1 | Nothing to do. The answer is saved. | Policy, Computer |
+| Declined | Policy declined: LDRY-1 | Talk to them about it. They are asked again at the next sign-in. | Policy, Computer |
+
+A finished computer looks like this:
+
+```text
+Ready to work: LDRY-1
+Alex Example, alex@example.com
+Nothing to do. Ready in 41 min, all 6 steps done.
+
+Applications
+  Microsoft 365 apps    (done) 16.0.19530.20138
+  Google Chrome         (done) 143.0.7499.110
+After sign-in
+  Company Portal        (done) done
+  OneDrive              (done) signed in, Desktop, Documents and Pictures backed up, syncing
+Security
+  Security protection   (done) in place
+  BitLocker             (done) on
+Policy
+  Computer use policy   (done) accepted by Alex Example
+  When                  Dec 28, 9:44 AM
+  Record                TD-EXAMPLE-0001
+Timing
+  Started               Dec 28, 9:00 AM
+  Device setup          31 min
+  At the desktop        10 min
+  Finished              Dec 28, 9:41 AM
+Computer
+  Model                 Contoso Book 5 (laptop)
+  Serial                EX4MPL3
+```
+
+"(done)" is a green tick in the real message. What OneDrive says depends on what the computer reports.
+
 ### Rules for all six
 
 - **In the card:** the title, one plain sentence, and at most eight facts. **Behind the link:** everything else.
@@ -117,7 +162,7 @@ Every card has User (name and email), Device (name and type), Serial and Time. T
 
 "Failed" and "overdue" link to the live page. "Accepted" and "declined" link to the record, and the IT version also links to the live page.
 
-**HR version of accepted and declined.** Shows only the person, policy, decision, reason, time, record number and the record link. No serial, model, Windows, fingerprint or live page link. The examples below show the IT version; the HR version removes the Device and Serial facts and the second link.
+**HR version of accepted and declined.** Shows only the person, policy, decision, time, record number and the record link. The reason is left out as well: only a place that gets the technical details sees it. No serial, model, Windows, fingerprint or live page link. The examples below show the IT version; the HR version removes the Device and Serial facts and the second link.
 
 **The reason is personal.** Someone may write something private there. Send "declined" only to channels that ask for it, never to everyone who hears "completed".
 
