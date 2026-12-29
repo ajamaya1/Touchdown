@@ -774,7 +774,7 @@ function Get-TdLiveRun {
     <# Everything the live view shows: runs heard from in the last N days, newest first. The relay's own clock decides, because a new computer's clock can be far off. #>
     param([ValidateRange(1, 30)][int]$Days = 7, [string]$LogRunId, [switch]$All)
     $since = [DateTime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$since'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,LastSeenUtc,LastSeq,NewsSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson'
+    $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$since'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson'
     $next = ''; $rows = [Collections.Generic.List[object]]::new()
     do {
         $h = @{}
@@ -802,6 +802,7 @@ function ConvertTo-TdLiveRun {
         }
         $r = $_; $what = [string](Get-TdProp $r 'Decision'); if (-not $what -and (Get-TdProp $r 'AcceptedUtc')) { $what = 'accepted' }      # runs from before declining
         $out.decision = if ($what) { [ordered]@{ type = $what; timeUtc = [string](ConvertTo-TdUtc (Get-TdProp $r $(if ($what -eq 'accepted') { 'AcceptedUtc' } else { 'DeclinedUtc' }))); recordId = [string](Get-TdProp $r 'RecordId'); timesDeclined = [int](Get-TdProp $r 'DeclineCount') } }
+        $seq = Get-TdProp $r 'DoneSeq'; $out.closed = $_.State -eq 'completed' -and ($null -eq $seq -or [int]$seq -gt 0)      # the person closed the window at the end. Runs from before this mark count as closed
         $about = Get-TdProp $r 'AboutJson'; $out.about = if ($about) { $about | ConvertFrom-Json -DateKind String }
         if ($LogRunId -and $_.RowKey -eq $LogRunId) {
             $seen = $false

@@ -241,6 +241,7 @@ function Get-TdMessage {
 
     # The short lines
     $lines = @($(if ($Details -and $Run.Serial) { "$($Run.DeviceName) ($($Run.Serial))" } else { $Run.DeviceName }))
+    if ($Type -eq 'started') { $lines += $(if ($email -and $email -ne $user) { "$user, $email" } else { $user }) }      # short on purpose: nothing has happened yet
     if ($Type -in 'completed', 'overdue', 'failed') {
         $spent = if ($took) { switch ($Type) { 'completed' { "Ready in $took" } 'overdue' { "Running for $took" } default { "Stopped after $took" } } }
         $count = if ($checks.Count) { '{0} of {1} checks done' -f $done.Count, $checks.Count }
@@ -314,21 +315,26 @@ function Get-TdMessage {
         }
     }
 
-    $about = [ordered]@{}; Add-TdRow $about 'User' $user
-    if ($email -ne $user) { Add-TdRow $about 'Email' $email }
+    $about = [ordered]@{}
+    if ($Type -ne 'started') { Add-TdRow $about 'User' $user; if ($email -ne $user) { Add-TdRow $about 'Email' $email } }
     if ($Details) {
-        Add-TdRow $about 'Model' $(if ($model -and $kind) { "$model ($kind)" } else { "$model$kind" })
+        Add-TdRow $about 'Model' $(if ($model -and $kind -and $model -notmatch [regex]::Escape($kind)) { "$model ($kind)" } elseif ($model) { $model } else { $kind })
         $edition = (& $get 'windows') -replace '^Windows (?=\S)', ''
         Add-TdRow $about 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition })
-        Add-TdRow $about 'Touchdown' $(if (& $get 'touchdownVersion') { & $get 'touchdownVersion' } else { Get-TdProp $Run 'AppVersion' })
+        if ($Type -ne 'started') { Add-TdRow $about 'Touchdown' $(if (& $get 'touchdownVersion') { & $get 'touchdownVersion' } else { Get-TdProp $Run 'AppVersion' }) }
         if ($Type -eq 'started') { Add-TdRow $about 'Group tag' (& $get 'groupTag') }
     }
+    $next = [ordered]@{}
     switch ($Type) {
-        'started'   { Add-TdRow $about 'Setup began' (& $short $Run.StartedUtc); Add-TdRow $about 'Time' (& $short $TimeUtc); Add-TdRow $about 'Waiting for' $value.apps }
+        'started'   {
+            Add-TdRow $about 'Started' (& $short $Run.StartedUtc); $wants = @($checks | Where-Object status -ne 'ok')
+            Add-TdRow $next 'Installing now' (@($wants | Where-Object setup | ForEach-Object { $_.name }) -join ', ')
+            Add-TdRow $next $(if ($signed) { 'Still to do' } else { 'After sign-in' }) (@($wants | Where-Object { -not $_.setup } | ForEach-Object { $_.name }) -join ', ')
+        }
         'completed' { Add-TdRow $about 'Started' (& $short $Run.StartedUtc); Add-TdRow $about 'Finished' (& $short $when); if ($Details -and [int]$Info.retries -gt 0) { Add-TdRow $about 'Extra tries' "$($Info.retries)" } }
         default     { Add-TdRow $about 'Time' (& $short $TimeUtc) }
     }
-    if ($Type -in 'started', 'completed') { Add-TdRow $about 'Note' $note }
+    if ($Type -eq 'completed') { Add-TdRow $about 'Note' $note }
 
     $safe = [ordered]@{}
     if ($Details -and $Type -in 'completed', 'overdue', 'failed') {
@@ -336,8 +342,9 @@ function Get-TdMessage {
         foreach ($k in 'TPM', 'Secure Boot', 'BitLocker') { $v = [string](Get-TdProp $s $k); if ($v) { Add-TdRow $safe $k "$(if ($v -ceq 'on') { $yes } else { $warn }) $v" } }
     }
 
-    $all = @{ Details = $about; 'Enrollment Actions' = $actions; Policy = $policy; Security = $safe; 'What went wrong' = $trouble; 'Still open' = $trouble }
+    $all = @{ Details = $about; 'What happens next' = $next; 'Enrollment Actions' = $actions; Policy = $policy; Security = $safe; 'What went wrong' = $trouble; 'Still open' = $trouble }
     $order = switch ($Type) {
+        'started'   { 'Details', 'What happens next' }
         'completed' { 'Details', 'Enrollment Actions', 'Policy', 'Security' }
         'overdue'   { 'Still open', 'Enrollment Actions', 'Details', 'Security' }
         'failed'    { 'What went wrong', 'Enrollment Actions', 'Details', 'Security' }

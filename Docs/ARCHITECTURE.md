@@ -531,6 +531,8 @@ User sign-in name, email address, computer name, serial number, make and model, 
 4. Log lines are only sent for the run that is open, up to 600. "Download log" gets every line the table still has, in CMTrace format.
 5. A run with a policy answer has a link to its record, which opens at `/record/<number>`.
 
+Each computer has one bar with a percentage for the whole way, and four steps under it: Device setup, Desktop, Apps and sign-ins, and Policy. The percentage counts the prepared computer, every item on the checklist, the desktop and the policy. It never goes back while the page is open, and only a finished computer reaches 100%.
+
 The page has three groups: Needs attention, Setting up now and Finished. It shows a note when messages or history could not be delivered.
 
 The table keeps up to 1,000 lines each for device setup and the desktop, and fewer if the lines are long. Health readings and download progress go first. Log Analytics has the full history.
@@ -539,13 +541,15 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 
 | On the page | Meaning |
 |---|---|
-| Device setup | Installed, nobody at the checklist yet |
-| Device setup done | The same, and everything that installs before sign-in is there |
-| Setting up | The person has the checklist |
+| Setting up the computer | Step 1. Installed, and the apps that come before sign-in are still installing |
+| Going to the desktop | Step 2. Those apps are there, and nobody is at the checklist yet |
+| Person is setting up | Step 3. The person has the checklist |
+| Waiting for the policy | Step 4. Every required item is done, and the policy has no answer yet. Without a policy: the window is not closed yet. |
+| Policy declined | The person said no. It stays under Needs attention until they accept. |
 | Gone quiet | No news for more than 10 minutes. The page works this out itself. |
 | Window closed | The person closed it before the end |
 | Taking too long | Past `overdueMinutes`, 120 by default |
-| Finished | Every required item is done. The policy may still be open. |
+| Finished | Every required item is done, and the policy is accepted. Without a policy: the window was closed at the end. |
 | Not finished | Gave up after `giveUpHours`, 48 by default |
 
 ---

@@ -24,7 +24,7 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 .group.help.some h2{color:var(--bad)}
 .group .sub{font-size:14px}
 .rest{margin:8px 0 0}
-.run{display:grid;grid-template-columns:minmax(180px,1.3fr) minmax(130px,.7fr) minmax(260px,2fr);gap:8px 24px;padding:16px 20px;background:var(--panel);border:1px solid var(--line)}
+.run{display:grid;grid-template-columns:minmax(180px,1.1fr) minmax(150px,.8fr) minmax(320px,2.4fr);gap:8px 24px;padding:16px 20px;background:var(--panel);border:1px solid var(--line)}
 .run+.run{border-top:0}
 .group+.run{border-top-left-radius:6px;border-top-right-radius:6px}
 .run:last-child,.run:has(+.group),.run:has(+.rest){border-bottom-left-radius:6px;border-bottom-right-radius:6px}
@@ -33,9 +33,6 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 .sub{color:var(--soft);font-size:13px;overflow-wrap:anywhere}
 .state{font-weight:600}
 .completed .state{color:var(--ok)}.failed .state,.overdue .state{color:var(--bad)}.paused .state,.quiet .state{color:var(--warn)}.active .state,.setup .state{color:var(--accent)}
-.segs{display:flex;gap:4px;margin:6px 0 8px}
-.segs i{flex:1;height:8px;border-radius:2px;background:var(--idle);opacity:.55}
-.segs i.ok{background:var(--ok);opacity:1}.segs i.late{background:var(--bad);opacity:1}
 .more{font:inherit;font-size:13px;color:var(--accent);background:none;border:0;padding:4px 0;cursor:pointer;text-decoration:underline}
 .more[aria-disabled=true]{color:var(--soft);cursor:default;text-decoration:none}
 .log{overflow-anchor:none;grid-column:1/-1;list-style:none;margin:0;padding:0 12px 8px;height:460px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;font-size:13px}
@@ -45,7 +42,6 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 .log li.part .good{color:var(--ok);font-weight:600}
 .log li{display:grid;grid-template-columns:86px 72px 1fr;gap:12px;padding:3px 0;overflow-wrap:anywhere}
 .log li.sub{display:block}
-.ready.setup .state{color:var(--ok)}
 .log em{font-style:normal;color:var(--soft)}
 .log .src{display:block;color:var(--soft);font-size:12px}
 .log time{color:var(--soft);font-variant-numeric:tabular-nums}
@@ -53,10 +49,13 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 .more+.more{margin-left:16px}
 .cut{grid-column:1/-1}
 .whole{grid-column:1/-1;display:grid;gap:16px;margin-top:8px}
-.steps{display:flex;flex-wrap:wrap;gap:8px 4px;list-style:none;margin:0;padding:0}
-.steps li{flex:1 1 110px;border-top:4px solid var(--idle);padding:6px 4px 0 0;font-size:13px;color:var(--soft)}
+.policy .state{color:var(--accent)}.declined .state{color:var(--warn)}
+.step{display:flex;gap:10px;align-items:baseline}.step b{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}.step span{font-weight:600}
+.way{height:10px;margin:6px 0 8px;border-radius:5px;background:var(--line);overflow:hidden}.way i{display:block;height:100%;background:var(--accent)}.way.bad i{background:var(--bad)}.way.ok i{background:var(--ok)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 12px;list-style:none;margin:0 0 6px;padding:0}
+.steps li{min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--soft)}
 .steps li b{display:block;font-weight:600;color:var(--ink)}
-.steps .ok{border-color:var(--ok)}.steps .now{border-color:var(--accent)}.steps .bad{border-color:var(--bad)}
+.steps .ok{color:var(--ok)}.steps .now{color:var(--accent);font-weight:600}.steps .bad{color:var(--bad);font-weight:600}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 20px;margin:0}
 .facts div{min-width:0}.facts dt{color:var(--soft);font-size:12px}.facts dd{margin:0;font-size:14px;overflow-wrap:anywhere}
 .meter{display:block;height:5px;margin-top:4px;border-radius:2px;background:var(--line);overflow:hidden}.meter i{display:block;height:100%;background:var(--accent)}.meter .bad{background:var(--bad)}
@@ -101,11 +100,13 @@ const span = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 6
 const when = s => new Date(s).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 // A laptop that stops talking is shown as quiet instead of "setting up".
-const kind = r => ['active', 'setup'].includes(r.state) && now() - Date.parse(r.lastSeenUtc) > QUIET_MIN * 60000 ? 'quiet' : r.state;
+// Finished means all of it: apps, sign-ins and the policy. The apps alone only get someone to the policy.
+const ended = r => r.state === 'completed' && !(r.decision && r.decision.type === 'declined') && (!!r.decision || !!r.closed);
+const kind = r => r.state === 'completed' && r.decision && r.decision.type === 'declined' ? 'declined' : ['active', 'setup'].includes(r.state) || (r.state === 'completed' && !ended(r)) ? now() - Date.parse(r.lastSeenUtc) > QUIET_MIN * 60000 ? 'quiet' : r.state === 'completed' ? 'policy' : r.state : r.state;
 const open = r => !['completed', 'failed'].includes(r.state);
 // Everything is on one page. Each computer is in one group, in this order.
-const groupOf = r => r.state === 'completed' ? 'done' : ['overdue', 'failed', 'quiet'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')) ? 'help' : 'now';
-const GROUPS = [['help', 'Needs attention', 'Nothing needs attention.', 'Late, failed or gone quiet'], ['now', 'Setting up now', 'Nobody is setting up a laptop right now.', ''], ['done', 'Finished', 'Nobody has finished in the last 7 days.', 'Last 7 days']];
+const groupOf = r => ended(r) ? 'done' : ['overdue', 'failed', 'quiet', 'declined'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')) ? 'help' : 'now';
+const GROUPS = [['help', 'Needs attention', 'Nothing needs attention.', 'Late, failed, declined or gone quiet'], ['now', 'Setting up now', 'Nobody is setting up a laptop right now.', ''], ['done', 'Finished', 'Nobody has finished in the last 7 days.', 'Last 7 days']];
 
 // Touchdown puts where a line came from behind it: "… (Log: C:\…\AppWorkload.log)". Take that apart, so the sentence can be read on its own.
 function splitSource(run) {
@@ -118,7 +119,7 @@ function logText(e, r) {
   const item = (r.checks.find(c => c.id === e.itemId) || {}).name || e.itemId;
   const [text, cls] = {
     setup: ['Device setup started', ''], started: ['Signed in, checklist started', ''], resumed: ['Setup picked up again', ''], paused: ['Window closed', 'warn'],
-    overdue: ['Taking too long', 'bad'], completed: ['Everything is done', 'ok'], failed: ['Setup did not finish', 'bad'], accepted: ['Policy accepted', 'ok'], declined: ['Policy declined', 'warn'],
+    overdue: ['Taking too long', 'bad'], completed: ['Apps and sign-ins are done', 'ok'], failed: ['Setup did not finish', 'bad'], accepted: ['Policy accepted', 'ok'], declined: ['Policy declined', 'warn'],
     policy: ['Policy link clicked', ''], ticked: ['Policy box checked', ''], unticked: ['Policy box unchecked', 'warn'], done: ['Done, window closed', 'ok'],
     check: { ok: [item + ' is done', 'ok'], late: [item + ' is late', 'bad'], waiting: [item + ' is waiting again', 'warn'] }[e.status] || [item + ': ' + e.status, '']
   }[e.type] || [e.type, ''];
@@ -175,15 +176,28 @@ function digest(r) {
 
 // The apps that decide if device setup is done: the required ones, or all of them when none is required.
 const needed = r => { const can = r.checks.filter(c => c.setup !== false), must = can.filter(c => c.required); return must.length ? must : can; };
-// The whole picture: steps, computer, apps and scripts.
-function whole(r, ready) {
-  const x = digest(r), box = el('div', 'whole'), desk = r.state !== 'setup', shut = (r.log || []).some(e => e.type === 'done'), over = r.state === 'completed';
-  const must = needed(r), steps = el('ol', 'steps');
-  const list = [['Computer prepared', x.prep === 'FAILED' ? 'bad' : 'ok', x.prep === 'FAILED' ? 'Failed' : 'Done'],
-    ['Apps installed', ready || over ? 'ok' : 'now', over ? 'Done' : must.filter(c => c.status === 'ok').length + ' of ' + must.length], ['Signed in', desk ? 'ok' : ready ? 'now' : '', desk ? 'Done' : ready ? 'Next' : 'Waiting'],
-    ['Checklist', over ? 'ok' : r.state === 'failed' ? 'bad' : desk ? 'now' : '', over ? 'Done' : r.state === 'failed' ? 'Not finished' : desk ? r.checks.filter(c => c.status === 'ok').length + ' of ' + r.checks.length : 'Waiting'],
-    ['Policy and Done', shut ? 'ok' : over ? 'now' : '', r.decision && r.decision.type === 'declined' ? 'Declined' : shut ? 'Done' : over ? 'Next' : 'Waiting']];
-  for (const [name, cls, text] of list) { const li = el('li', cls); li.append(el('b', '', name), text); steps.append(li); }
+// The four steps from the first setup screen to the end. at is the step the computer is on now, 4 when all are done.
+// <journey>
+const STEPS = ['Device setup', 'Desktop', 'Apps and sign-ins', 'Policy'];
+function journey(r) {
+  const must = needed(r), got = must.filter(c => c.status === 'ok').length, ready = must.length > 0 && got === must.length, all = r.checks.filter(c => c.status === 'ok').length, no = kind(r) === 'declined';
+  const at = r.state === 'setup' ? (ready ? 1 : 0) : r.state === 'completed' ? (ended(r) ? 4 : 3) : 2;
+  const left = (at === 0 ? must : r.checks).filter(c => c.status !== 'ok').map(c => c.name + (c.status === 'late' ? ' (late)' : '') + (c.required ? '' : ' (optional)'));
+  const still = left.length ? ' Still open: ' + left.join(', ') + '.' : '';
+  const say = [got + ' of ' + must.length + ' apps installed.' + still, 'Device setup is done. Next, the person reaches the desktop.', all + ' of ' + r.checks.length + ' done.' + still,
+    no ? 'The person said no to the policy.' : 'Apps and sign-ins are done. The policy still needs an answer.', r.decision ? 'Everything is done, and the policy is accepted.' : 'Everything is done.'][at];
+  const bad = r.state === 'failed' || r.state === 'overdue' || no;
+  // One count for the whole way: the computer prepared, every item on the checklist, the desktop and the policy. Only the very end is 100.
+  const parts = r.checks.length + 3, met = at === 4 ? parts : at === 3 ? parts - 1 : 1 + all + (at === 2 ? 1 : 0), pct = Math.floor(100 * met / parts);
+  return { at, ready, say, pct, bad, title: at === 4 ? 'All 4 steps done' : 'Step ' + (at + 1) + ' of 4: ' + STEPS[at], steps: STEPS.map((name, i) => [name, i < at ? 'ok' : i > at ? '' : bad ? 'bad' : 'now', i < at ? 'Done' : i > at ? 'To do' : no ? 'Declined' : r.state === 'failed' ? 'Not finished' : i === 0 ? got + ' of ' + must.length : i === 2 ? all + ' of ' + r.checks.length : 'Waiting']) };
+}
+// </journey>
+// The bar never goes back, also when an app is checked again.
+const highest = new Map();
+function forward(id, pct) { const p = Math.max(pct, highest.get(id) || 0); highest.set(id, p); return p; }
+// The details: computer, apps and scripts.
+function whole(r) {
+  const x = digest(r), box = el('div', 'whole'), over = ended(r);
   const facts = el('dl', 'facts'), add = (name, text, pct, high) => {
     const d = el('div'), v = el('dd', '', text); d.append(el('dt', '', name), v);
     if (pct != null) { const b = el('span', 'meter'), i = el('i', high ? 'bad' : ''); i.style.width = Math.min(100, pct) + '%'; b.append(i); v.append(b); } facts.append(d);
@@ -192,6 +206,7 @@ function whole(r, ready) {
   if (a.email) add('Email', a.email); if (a.deviceType) add('Type', a.deviceType); if (make || x.facts.Computer) add('Computer', make || x.facts.Computer);
   if (win || x.facts.Windows) add('Windows', win || x.facts.Windows); if (x.facts.Memory) add('Memory', x.facts.Memory);
   if (a.groupTag) add('Group tag', a.groupTag); if (a.touchdownVersion) add('Touchdown version', a.touchdownVersion);
+  if (x.prep === 'FAILED') add('Preparing the computer', 'Failed');
   add('Restarts seen', String(x.restarts));
   if (x.health) { add('Processor', x.health.cpu + '%', x.health.cpu, x.health.cpu > 95); add('Memory in use', x.health.mem + '%', x.health.mem, x.health.mem > 95); add('Disk free', x.health.disk + ' GB'); if (x.health.down) add('Network', x.health.down + ' Mbps down, ' + x.health.up + ' up'); if (x.health.top) add('Busiest program', x.health.top); }
   const pair = el('div', 'pair'), table = (title, rows, none) => {
@@ -204,7 +219,7 @@ function whole(r, ready) {
   table('Setup scripts', [...x.scripts].map(([n, s]) => [n, s.cls, s.text, s.code == null ? '' : 'Ended with code ' + s.code, s.from && s.to ? clock(s.from, s.to) : '']), 'Nothing yet');
   const bar = el('div', 'line'), pick = el('div', 'pick'); bar.append(el('h3', '', 'Timeline'), pick);
   for (const [k, name] of [['all', 'Everything'], ['key', 'Key steps'], ['bad', 'Problems']]) { const b = el('button', '', name); b.type = 'button'; b.dataset.run = 'show-' + k; b.setAttribute('aria-pressed', show === k); b.onclick = () => { show = k; draw(); }; pick.append(b); }
-  box.append(steps, facts, pair, bar); return box;
+  box.append(facts, pair, bar); return box;
 }
 function logLine(e, r) {
   const [text, cls, more] = logText(e, r), li = el('li'), t = el('time', '', new Date(e.timeUtc).toLocaleTimeString()), b = el('span'); keyed(li, e.phase + '-' + e.seq);
@@ -248,26 +263,24 @@ async function download(id) {
   } catch { say('Could not get the log. Try again'); }
 }
 function row(r) {
-  // During device setup only the installs count. What the person has to do comes later.
-  const k = kind(r), li = keyed(el('li', 'run ' + k), r.runId), can = r.checks.filter(x => x.setup !== false), list = r.state === 'setup' ? can : r.checks;
-  const must = needed(r), ready = must.length > 0 && must.every(x => x.status === 'ok');
-  if (r.state === 'setup' && ready) li.classList.add('ready');
+  const k = kind(r), li = keyed(el('li', 'run ' + k), r.runId), must = needed(r), j = journey(r), ready = j.ready;
   const a = el('div'); a.append(el('div', 'name', r.user || (r.state === 'setup' ? 'Nobody signed in yet' : 'Unknown person')), el('div', 'sub', [r.device, r.serial].filter(Boolean).join(', ')));
   const b = el('div');
-  b.append(el('div', 'state', { setup: ready ? 'Device setup done' : 'Device setup', active: 'Setting up', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
+  b.append(el('div', 'state', { setup: ready ? 'Going to the desktop' : 'Setting up the computer', active: 'Person is setting up', policy: 'Waiting for the policy', declined: 'Policy declined', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
   const t = k === 'quiet' ? 'Last heard from ' + span(now() - Date.parse(r.lastSeenUtc)) + ' ago'
-    : r.finishedUtc ? 'Took ' + span(Date.parse(r.finishedUtc) - Date.parse(r.startedUtc)) : span(now() - Date.parse(r.startedUtc)) + ' so far';
+    : r.finishedUtc && ended(r) ? 'Took ' + span(Date.parse(r.finishedUtc) - Date.parse(r.startedUtc)) : span(now() - Date.parse(r.startedUtc)) + ' so far';
   b.append(el('div', 'sub', t), el('div', 'sub', 'Started ' + when(r.startedUtc)));
   if (r.decision) {
     const d = r.decision, no = d.type === 'declined', p = el('div', 'said ' + (no ? 'declined' : 'accepted'), (no ? 'Policy declined ' : 'Policy accepted ') + when(d.timeUtc) + (no && d.timesDeclined > 1 ? ', ' + d.timesDeclined + ' times' : ''));
     if (/^TD-\d{6}-[0-9A-F]{20}$/.test(d.recordId)) { const link = el('a', '', 'Record'); link.href = 'record/' + d.recordId; link.target = '_blank'; link.rel = 'noopener'; p.append(' ', link); }
     b.append(p);
   }
-  const c = el('div'), ok = list.filter(x => x.status === 'ok').length, segs = el('div', 'segs');
-  segs.setAttribute('aria-hidden', 'true');
-  for (const x of list) { const i = el('i', x.status); i.title = x.name; segs.append(i); }
-  const left = list.filter(x => x.status !== 'ok').map(x => x.name + (x.status === 'late' ? ' (late)' : '') + (x.required ? '' : ' (optional)'));
-  c.append(el('div', null, ok + ' of ' + list.length + ' done'), segs, el('div', 'sub', left.length ? 'Still open: ' + left.join(', ') : 'Everything is done'));
+  const c = el('div'), steps = el('ol', 'steps');
+  for (const [name, cls, text] of j.steps) { const s = el('li', cls); s.append(el('b', '', name), text); steps.append(s); }
+  const pct = j.at === 4 ? 100 : Math.min(99, forward(r.runId, j.pct)), top = el('div', 'step'), bar = el('div', 'way' + (j.bad ? ' bad' : j.at === 4 ? ' ok' : '')), full = el('i');
+  top.append(el('b', '', pct + '%'), el('span', '', j.title)); full.style.width = pct + '%'; bar.append(full);
+  bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Whole setup'); bar.setAttribute('aria-valuemin', 0); bar.setAttribute('aria-valuemax', 100); bar.setAttribute('aria-valuenow', pct);
+  c.append(top, bar, steps, el('div', 'sub', j.say));
   const shown = r.runId === openRun, more = el('button', 'more', shown ? 'Hide details' : 'Show details');
   more.type = 'button'; more.dataset.run = r.runId; more.setAttribute('aria-expanded', shown);
   more.onclick = () => { openRun = shown ? '' : r.runId; draw(); if (openRun) load(); };
@@ -280,10 +293,10 @@ function row(r) {
     for (const [phase, title] of r.state === 'setup' ? PARTS : [...PARTS].reverse()) {
       const lines = r.log && byTime(r.log.filter(e => e.phase === phase && wanted(e, r))).reverse(), h = keyed(el('li', 'part', title), phase);
       h.append(phase === 'setup' ? el('span', ready || r.state === 'completed' ? 'good' : '', r.state === 'completed' ? 'Finished' : n + ' of ' + must.length + ' installed')
-        : el('span', r.state === 'completed' ? 'good' : '', r.state === 'setup' ? 'Not started' : r.state === 'completed' ? 'Finished' : later.length ? later.filter(x => x.status === 'ok').length + ' of ' + later.length + ' done' : 'In progress'));
+        : el('span', ended(r) ? 'good' : '', r.state === 'setup' ? 'Not started' : r.state === 'completed' ? (ended(r) ? 'Finished' : 'Policy still open') : later.length ? later.filter(x => x.status === 'ok').length + ' of ' + later.length + ' done' : 'In progress'));
       log.append(h, ...(!lines ? [el('li', 'sub', 'Loading')] : lines.length ? lines.map(e => logLine(e, r)) : [el('li', 'sub', show !== 'all' && r.log.some(e => e.phase === phase) ? 'Nothing here with this filter' : phase === 'setup' ? 'No log lines yet' : 'Starts when the person signs in')]));
     }
-    li.append(whole(r, ready), log);
+    li.append(whole(r), log);
     if (r.log && r.logTotal > r.log.length) li.append(el('div', 'sub cut', 'Showing ' + r.log.length + ' of ' + r.logTotal + ' lines. Download the log to see all of them.'));
   }
   return li;

@@ -178,14 +178,29 @@ console.log('good');
     }
     It 'puts every computer in one labeled group on the same page' -Skip:(-not $node) {
         $html = Get-Content "$root\LiveView\Page\index.html" -Raw
-        $code = [regex]::Match($html, '(?s)const kind = r.*?const GROUPS = [^\r\n]*').Value; Assert-True ([bool]$code)
+        $code = [regex]::Match($html, '(?s)const ended = r.*?const GROUPS = [^\r\n]*').Value; Assert-True ([bool]$code)
         $ask = @"
 const QUIET_MIN = 10, now = () => Date.now();
 $code
-const r = (state, min, status) => groupOf({ state, lastSeenUtc: new Date(Date.now() - min * 60000).toISOString(), checks: [{ status: status || 'ok' }] });
-console.log([r('active', 1), r('setup', 1), r('paused', 60), r('active', 30), r('setup', 30), r('active', 1, 'late'), r('overdue', 1), r('failed', 1), r('completed', 900), GROUPS.map(g => g[0]).join('+')].join(' '));
+const r = (state, min, status, more) => groupOf({ state, lastSeenUtc: new Date(Date.now() - min * 60000).toISOString(), checks: [{ status: status || 'ok' }], ...more });
+const said = type => ({ closed: true, decision: { type } });
+console.log([r('active', 1), r('setup', 1), r('paused', 60), r('active', 30), r('setup', 30), r('active', 1, 'late'), r('overdue', 1), r('failed', 1), r('completed', 900, 'ok', said('accepted')), GROUPS.map(g => g[0]).join('+')].join(' '));
+console.log([r('completed', 1), r('completed', 30), r('completed', 900, 'ok', { closed: true }), r('completed', 1, 'ok', said('declined'))].join(' '));
 "@
-        Assert-Equal ($ask | & $node -) 'now now now help help help help help done help+now+done'
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'now now now help help help help help done help+now+done'
+        Assert-Equal $said[1] 'now help done help' 'apps done is not finished while the policy is open'
+    }
+    It 'shows the whole way, so device setup never looks like the end' -Skip:(-not $node) {
+        $html = Get-Content "$root\LiveView\Page\index.html" -Raw
+        $code = @('(?s)const ended = r.*?const GROUPS = [^\r\n]*', 'const needed = r[^\r\n]*', '(?s)// <journey>.*?// </journey>' | ForEach-Object { [regex]::Match($html, $_).Value }) -join "`n"
+        $ask = @"
+const QUIET_MIN = 10, now = () => Date.now();
+$code
+const item = (status, setup) => ({ name: 'x', required: true, setup, status }), apps = n => [0, 1, 2, 3].map(i => item(i < n ? 'ok' : 'waiting', true));
+const j = (state, checks, more) => { const x = journey({ state, lastSeenUtc: new Date().toISOString(), checks, ...more }); return x.at + ' ' + x.pct + '%:' + x.steps.map(s => s[2]).join('/'); }, me = item('waiting', false), did = item('ok', false);
+console.log([j('setup', [...apps(2), me]), j('setup', [...apps(4), me]), j('active', [...apps(4), me]), j('completed', [...apps(4), did]), j('completed', [...apps(4), did], { decision: { type: 'declined' } }), j('completed', [...apps(4), did], { decision: { type: 'accepted' } })].join(' | '));
+"@
+        Assert-Equal ($ask | & $node -) '0 37%:2 of 4/To do/To do/To do | 1 62%:Done/Waiting/To do/To do | 2 75%:Done/Done/4 of 5/To do | 3 87%:Done/Done/Done/Waiting | 3 87%:Done/Done/Done/Declined | 4 100%:Done/Done/Done/Done'
     }
     It 'loads nothing from another site' { Assert-True ((Get-Content "$root\LiveView\Page\index.html" -Raw) -notmatch '(?i)<script[^>]+src|<link|https?://') }
 }
