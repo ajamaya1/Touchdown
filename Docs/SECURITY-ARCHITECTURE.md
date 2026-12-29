@@ -4,7 +4,7 @@ For an IT Security review. It describes the code in this repository, and says wh
 
 | | |
 |---|---|
-| Version described | 1.1.6 |
+| Version described | 1.1.7 |
 | Status | In testing. Not in production |
 | Where it runs | Your own Azure subscription and Microsoft tenant. The people who make Touchdown have no access and receive no data |
 | Outside review | No penetration test or outside code review is on record |

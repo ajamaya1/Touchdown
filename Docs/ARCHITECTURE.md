@@ -1,6 +1,6 @@
 # Touchdown architecture
 
-This describes Touchdown **as it works today**, traced from the code. The package version is 1.1.6: built, but not yet tried on a computer.
+This describes Touchdown **as it works today**, traced from the code. The package version is 1.1.7: built, but not yet tried on a computer.
 
 For an IT Security review, start with [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md).
 
