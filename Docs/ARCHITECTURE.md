@@ -224,11 +224,26 @@ The separate scripts in [section 11](#11-the-separate-intune-scripts) add two mo
 
 - It stops at once for the temporary accounts Windows uses during setup, and if it is already open.
 - It stays hidden until the desktop is showing and the Windows setup screens are gone. It can also wait for one program (`waitForProcess`), but only for `openAnywayMinutes`.
-- It is one page. Every step stays in view, and the policy is one of the steps.
+- It is one page, in this order: what the person does, the apps that install by themselves, then the policy. A part with nothing in it is not shown.
+- The size follows the checklist and the screen (`Get-TdLayout`). More than 6 apps get two columns and more than 16 get three, if the screen is wide enough. A short screen gets two columns from 4 apps. It scrolls only when it does not fit, and the bar with the buttons at the bottom always stays in view.
 - Checks run every `checkSeconds` (5 by default) on their own thread, so the window does not freeze.
-- An item can check for a running program, a service, a Store app, an installed app, an MSI, a file, a registry value, OneDrive sign-in, or the result of a script.
+- An item can check for a running program, a service, a Store app, an installed app, an MSI, a file, a registry value, OneDrive (see below), or the result of a script.
 - An item past its `timeoutMinutes` turns red, but can still go green. If the sender found out from Intune's logs why an app failed, the red row says so. If everything left is red, the window says some apps did not finish and offers a ticket button.
 - Closing early is fine, unless the policy must be answered. It comes back at the next sign-in.
+
+**The OneDrive check** (`Test-TdOneDrive`) turns green only when all of this is true. The row and the log say which part is missing.
+
+1. **Signed in.** OneDrive is running, and its work account (`Business1` in the registry) has an email address and a sync folder that exists.
+2. **Backed up,** only with `"backup": true` on the check. Windows says Desktop, Documents and Pictures are inside that folder. Without the setting this part is skipped.
+3. **Syncing.** Windows is asked with [CfGetSyncRootInfoByPath](https://learn.microsoft.com/en-us/windows/win32/api/cfapi/nf-cfapi-cfgetsyncrootinfobypath) what OneDrive last reported. Idle or busy is good. Lost connection, stopped or an error is not. With idle, the backed-up folders must also be marked as cloud folders. If there is no report, or it says not connected, the step is green only when Windows marks every one of those folders (or the OneDrive folder itself) as [in sync with the cloud](https://learn.microsoft.com/en-us/windows/win32/api/cfapi/ne-cfapi-cf_placeholder_state).
+
+Good to know:
+
+- **It never guesses.** If Windows gives no answer, the step stays open. After its `timeoutMinutes` (60 in the sample) it turns red. Once everything left is red the person can close the window, also when the policy must be answered. It can still go green later.
+- Once green it stays green, unless the item has `"latch": false`.
+- The Windows calls are documented. That OneDrive reports its status through them, and the `Business1` registry values, are not documented by Microsoft.
+- It relies on Files On-Demand, which is on by default. With that switched off, Windows may have nothing to report.
+- A Touchdown from before the `backup` setting refuses an online checklist that has it. Update the computers first.
 
 "Copy details" puts the details on the left of the window (model, memory, network name and so on) on the clipboard. The button says whether it copied, and so does the log. The window does not send the details. The sender reports some of the same facts itself, such as the model and the Windows version.
 

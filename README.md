@@ -25,7 +25,8 @@ Add `-Stage attention`, `-Stage policy` or `-Stage done` to hold one moment, and
 
 - **Words and color** are in the `brand` part of `touchdown.json`.
 - **Logo:** save it as `Client\logo.png`. It replaces the company name at the top.
-- **Where an item shows up:** items with a `fix` button go under "For you to do". The rest go under "Installing on its own".
+- **Where an item shows up:** items with a `fix` button go under "For you to do". The rest go under "Installing on its own". The policy comes last. The window sizes itself to the number of apps.
+- **OneDrive:** `"check": { "type": "onedrive", "backup": true }` waits until the person is signed in, Desktop, Documents and Pictures are backed up, and it is syncing. Leave out `backup` if you don't use folder backup.
 
 ## Try it on this PC (no Azure needed)
 

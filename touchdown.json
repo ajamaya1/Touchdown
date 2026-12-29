@@ -47,7 +47,9 @@
       "name": "OneDrive",
       "help": "Sign in with your work email so your files are backed up.",
       "required": true,
-      "check": { "type": "onedrive" },
+      "latch": true,
+      "timeoutMinutes": 60,
+      "check": { "type": "onedrive", "backup": true },
       "fix": {
         "label": "Sign in",
         "open": [

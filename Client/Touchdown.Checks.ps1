@@ -132,12 +132,95 @@ function Test-TdDesktop {
 
 function New-TdResult { param([bool]$Ok, [string]$Detail = '') [pscustomobject]@{ Ok = $Ok; Detail = $Detail } }
 
+# ---------------------------------------------------------------- OneDrive
+$script:NoCloudType = $false
+function Add-TdCloudType {
+    <# The Windows calls below, compiled once. False when this computer does not allow that. It is not tried again, because trying is slow. #>
+    if ('Touchdown.Cloud' -as [type]) { return $true }
+    if ($script:NoCloudType) { return $false }
+    try {
+        Add-Type -ErrorAction Stop -TypeDefinition 'using System; using System.Runtime.InteropServices;
+namespace Touchdown {
+  public static class Cloud {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)] struct FindData {
+      public uint Attributes; public long Created, Accessed, Written; public uint SizeHigh, SizeLow, Tag, Reserved;
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string Short;
+    }
+    [DllImport("cldapi.dll", CharSet = CharSet.Unicode)] static extern int CfGetSyncRootInfoByPath(string path, int what, byte[] info, int size, out int got);
+    [DllImport("cldapi.dll")] static extern int CfGetPlaceholderStateFromAttributeTag(uint attributes, uint tag);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindFirstFileW(string path, out FindData d);
+    [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr h);
+    [DllImport("ntdll.dll")] static extern sbyte RtlSetThreadPlaceholderCompatibilityMode(sbyte mode);
+    [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+    // CF_SYNC_ROOT_INFO_PROVIDER (2): a status number, a name and a version
+    public static int? Status(string path) { var b = new byte[4 + 2 * 256 * 2]; int got; return CfGetSyncRootInfoByPath(path, 2, b, b.Length, out got) < 0 || got < 4 ? (int?)null : BitConverter.ToInt32(b, 0); }
+    public static int? State(string path) {
+      sbyte was = RtlSetThreadPlaceholderCompatibilityMode(2);          // Windows can hide the cloud marks from a program. Show them, for this thread only
+      try {
+        FindData d; IntPtr h = FindFirstFileW(path, out d); if (h == new IntPtr(-1)) return null; FindClose(h);
+        int s = CfGetPlaceholderStateFromAttributeTag(d.Attributes, (d.Attributes & 0x400) != 0 ? d.Tag : 0); return s == -1 ? (int?)null : s;
+      } finally { if (was >= 0) RtlSetThreadPlaceholderCompatibilityMode(was); }
+    }
+    public static string Folder(string id) { IntPtr p; int hr = SHGetKnownFolderPath(new Guid(id), 0x4000, IntPtr.Zero, out p); try { return hr < 0 ? null : Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); } }
+  }
+}'
+        $true
+    } catch { $script:NoCloudType = $true; $false }
+}
+
+function Get-TdSyncStatus { <# What OneDrive last told Windows about itself (CF_SYNC_PROVIDER_STATUS). Nothing when it can't be read. #> param([string]$Path) try { if (Add-TdCloudType) { [Touchdown.Cloud]::Status($Path) } } catch { } }
+function Get-TdCloudState { <# How Windows sees this folder (CF_PLACEHOLDER_STATE): 1 it belongs to a cloud folder, 8 it is in sync. Nothing when it can't be read. #> param([string]$Path) try { if (Add-TdCloudType) { [Touchdown.Cloud]::State($Path.TrimEnd('\')) } } catch { } }
+
+$script:BackupFolders = [ordered]@{ Desktop = 'B4BFCC3A-DB2C-424C-B029-7FE99A87C641', 'Desktop'; Documents = 'FDD39AD0-238F-46AF-ADB4-6C85480369C7', 'Personal'; Pictures = '33E28130-4E1E-4676-835A-98395C3BC3BB', 'My Pictures' }
+function Get-TdKnownFolder {
+    <# Where Windows says this folder is. Also what the registry says: a program that is already running can be told an old place after a move. #>
+    param([string]$Name)
+    $id, $value = $script:BackupFolders[$Name]
+    try { if (Add-TdCloudType) { [Touchdown.Cloud]::Folder($id) } } catch { }
+    [string](Get-TdProp (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction SilentlyContinue) $value '')
+}
+
+function Join-TdWords { param([string[]]$Words) if ($Words.Count -lt 2) { "$Words" } else { "$($Words[0..($Words.Count - 2)] -join ', ') and $($Words[-1])" } }
+
+function Get-TdSyncAnswer {
+    <# Is OneDrive syncing? Ok only on something Windows really says. Why is in plain words, and never has a path in it. #>
+    param([string]$Root, [string[]]$Folders)
+    $no = { param($w) New-TdResult $false "OneDrive is signed in but not syncing yet. $w" }
+    $s = Get-TdSyncStatus $Root
+    if ($null -ne $s) {
+        if ($s -eq -1073741823) { return & $no 'It has stopped.' }          # 0xC0000001
+        if ($s -lt 0) { return & $no 'It reports an error.' }               # 0xC0000002
+        if ($s -band 0x40) { return & $no 'It has lost its connection.' }
+        if ($s -band 0x3E) { return New-TdResult $true "Syncing now (status $s)." }
+    }
+    $look = @(if ($Folders) { $Folders } else { $Root }); $states = @($look | ForEach-Object { Get-TdCloudState $_ } | Where-Object { $null -ne $_ })
+    if ($s) {
+        if ($Folders -and @($states | Where-Object { -not ($_ -band 1) }).Count) { return & $no 'Your folders are still being added.' }
+        return New-TdResult $true "Syncing, nothing waiting (status $s)."
+    }
+    # No status, or 0 for not connected. Folders that Windows marks as in sync with the cloud are proof too. Without either, the answer is no.
+    if ($states.Count -eq $look.Count -and -not @($states | Where-Object { -not ($_ -band 8) }).Count) { return New-TdResult $true 'In sync with the cloud.' }
+    & $no $(if ($null -eq $s) { "Windows can't tell yet if it works." } else { 'It is not connected yet.' })
+}
+
 function Test-TdOneDrive {
-    param([string]$AccountKey = 'HKCU:\Software\Microsoft\OneDrive\Accounts\Business1', [string]$ProcessName = 'OneDrive')
-    if (-not (Test-TdSessionProcess $ProcessName)) { return New-TdResult $false 'OneDrive is not running.' }
-    $a = Get-ItemProperty -LiteralPath $AccountKey -ErrorAction SilentlyContinue
-    if (-not (Get-TdProp $a 'UserEmail')) { return New-TdResult $false 'OneDrive is running but nobody is signed in.' }
-    New-TdResult $true
+    <# Signed in with the work account, with Backup the three folders really inside OneDrive, and syncing. The detail is for the person and the log, so no paths and no names. #>
+    param([string]$AccountKey = 'HKCU:\Software\Microsoft\OneDrive\Accounts\Business1', [string]$ProcessName = 'OneDrive', [bool]$Backup = $false)
+    if (-not (Test-TdSessionProcess $ProcessName)) { return New-TdResult $false 'OneDrive is not open yet. Sign in with your work account.' }
+    $a = Get-ItemProperty -LiteralPath $AccountKey -ErrorAction SilentlyContinue; $root = [string](Get-TdProp $a 'UserFolder' '')
+    if (-not (Get-TdProp $a 'UserEmail')) { return New-TdResult $false 'Sign in with your work account.' }
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return New-TdResult $false 'OneDrive is signed in, but its folder is not there yet.' }
+    $in = [IO.Path]::GetFullPath($root).TrimEnd('\') + '\'; $folders = @(); $missing = @()
+    if ($Backup) {
+        foreach ($n in $script:BackupFolders.Keys) {
+            $at = @(Get-TdKnownFolder $n | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($_)) } | Where-Object { $_.TrimEnd('\').StartsWith($in, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $_ -PathType Container) })
+            if ($at.Count) { $folders += $at[0] } else { $missing += $n }
+        }
+        if ($missing.Count) { return New-TdResult $false "Your $(Join-TdWords $missing) $(if ($missing.Count -eq 1) { 'folder is' } else { 'folders are' }) not backed up yet." }
+    }
+    $r = Get-TdSyncAnswer $in $folders
+    if ($r.Ok) { $r.Detail = "Signed in. $(if ($Backup) { "$(Join-TdWords @($script:BackupFolders.Keys)) are in OneDrive. " })$($r.Detail)" }
+    $r
 }
 
 function Test-TdInstalledApp {
@@ -226,7 +309,7 @@ function Test-TdItem {
     $c = $Item.check
     try {
         switch ($c.type) {
-            'onedrive' { return Test-TdOneDrive }
+            'onedrive' { return Test-TdOneDrive -Backup (Get-TdProp $c 'backup' $false) }
             'process'  {
                 if (-not (Test-TdSessionProcess $c.name)) { return New-TdResult $false 'Not open yet.' }
                 if ((Get-TdProp $c 'loaded' $false) -and -not (Test-TdAppLoaded $c.name)) { return New-TdResult $false 'Opened, but not loaded yet.' }
@@ -373,7 +456,8 @@ function Update-TdState {
         $s = $State.items.($i.id)
         $r = $Results[$i.id]
         if ($r) {
-            $ok = $r.Ok -or ((Get-TdProp $i 'latch' $false) -and $s.everOk)
+            $drive = (Get-TdProp (Get-TdProp $i 'check') 'type') -eq 'onedrive'          # once proven it stays green, unless latch says no: a short break in syncing is not news
+            $ok = $r.Ok -or ((Get-TdProp $i 'latch' $drive) -and $s.everOk)
             $limit = Get-TdProp $i 'timeoutMinutes' $(if ($i.required) { $overdue } else { 0 })          # without a limit of its own, a required item would never count as stuck
             $new = if ($ok) { 'ok' } elseif ($limit -and $minutes -ge $limit) { 'late' } else { 'waiting' }
             if ($ok) { $s.everOk = $true }
@@ -381,6 +465,9 @@ function Update-TdState {
             if ($new -ne $s.status) {
                 $s.status = $new
                 $news += [pscustomobject]@{ type = 'check'; itemId = $i.id; status = $new; detail = $r.Detail }
+            } elseif ($drive -and -not $ok -and $r.Detail -and $r.Detail -notin @(Get-TdProp $s 'told' @())) {          # which part it waits for, each one once
+                $s | Add-Member -NotePropertyName told -NotePropertyValue (@(Get-TdProp $s 'told' @()) + $r.Detail) -Force
+                $news += [pscustomobject]@{ type = 'info'; detail = "$($i.name): $($r.Detail)" }
             }
         }
         if ($i.required -and $s.status -ne 'ok') { $allDone = $false }

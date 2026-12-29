@@ -108,7 +108,7 @@
     },
     "check": {
       "oneOf": [
-        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "onedrive" } } },
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "onedrive" }, "backup": { "type": "boolean", "description": "Also wait until Desktop, Documents and Pictures are backed up to OneDrive. Left out means no." } } },
         { "type": "object", "additionalProperties": false, "required": ["type", "name"], "properties": { "type": { "const": "service" }, "name": { "$ref": "#/definitions/plainName" } } },
         { "type": "object", "additionalProperties": false, "required": ["type", "name"], "properties": { "type": { "const": "appx" }, "name": { "$ref": "#/definitions/text" } } },
         { "type": "object", "additionalProperties": false, "required": ["type", "name"], "properties": { "type": { "const": "process" }, "name": { "$ref": "#/definitions/plainName" }, "loaded": { "type": "boolean", "description": "Also wait until its window has really loaded." } } },

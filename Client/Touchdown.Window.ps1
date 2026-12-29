@@ -20,7 +20,7 @@ function Get-TdStatusWord {
     param($Item, [string]$Mark)
     $type = [string](Get-TdProp (Get-TdProp $Item 'check') 'type'); $app = $type -in 'app', 'appx', 'msi'
     switch ($Mark) {
-        'ok'   { if ($app) { 'Installed' } elseif ($type -eq 'onedrive') { 'Running, signed in' } elseif ($type -in 'process', 'service' -and -not (Get-TdProp $Item 'fix')) { 'Running' } else { 'Done' } }
+        'ok'   { if ($app) { 'Installed' } elseif ($type -eq 'onedrive') { if (Get-TdProp $Item.check 'backup' $false) { 'Backed up' } else { 'Syncing' } } elseif ($type -in 'process', 'service' -and -not (Get-TdProp $Item 'fix')) { 'Running' } else { 'Done' } }
         'late' { if ($app) { 'Not installed' } else { 'Not done' } }
         'todo' { '' }
         default { 'In progress' }
@@ -32,6 +32,7 @@ function Get-TdRowView {
     param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$ItemState, [bool]$Animate = $true, [double]$Minutes = 0, [string]$Problem = '')
     $forYou = [bool](Get-TdProp $Item 'fix')
     $help = Get-TdProp $Item 'help' $ItemState.detail
+    if ((Get-TdProp (Get-TdProp $Item 'check') 'type') -eq 'onedrive' -and $ItemState.detail) { $help = $ItemState.detail; if (-not $Problem) { $Problem = $ItemState.detail } }          # it has several parts, so say which one is missing
     # Big installs get a calm note once they have taken a while, so people don't worry.
     $slowAfter = Get-TdProp $Item 'slowAfterMinutes' 0
     if ($slowAfter -and $Minutes -ge $slowAfter) { $help = Get-TdProp $Item 'slowNote' $help }
@@ -158,8 +159,8 @@ function Set-TdAbout {
     $rows['Setup started'] = if ($start.Date -eq (Get-Date).Date) { $start.ToString('t') } else { $start.ToString('g') }
     foreach ($k in $rows.Keys) {
         if (-not $rows[$k]) { continue }
-        $label = New-Object Windows.Controls.TextBlock -Property @{ Text = $k; FontSize = 12; Margin = '0,10,0,0' }
-        $value = New-Object Windows.Controls.TextBlock -Property @{ Text = $rows[$k]; FontSize = 14; TextWrapping = 'Wrap' }
+        $label = New-Object Windows.Controls.TextBlock -Property @{ Text = $k; FontSize = 12; Margin = '0,6,0,0' }
+        $value = New-Object Windows.Controls.TextBlock -Property @{ Text = $rows[$k]; FontSize = 13; TextWrapping = 'Wrap' }
         $label.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Soft')
         $value.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Ink')
         [void]$ui.AboutRows.Children.Add($label); [void]$ui.AboutRows.Children.Add($value)
@@ -250,13 +251,29 @@ function Update-TdPolicyRead {
     Send-TdClick 'policy' $(if ($scrolled) { 'Read to the end.' } else { 'It was all on screen.' })
 }
 
+function Get-TdLayout {
+    <# How wide the window is and how many columns the apps get, for this much screen and this many apps. Pure, so it can be tested. #>
+    param([double]$Width, [double]$Height, [int]$Apps)
+    $side = $Width -ge 920; $room = $Width - 32; $wide = if ($side) { 800, 980, 1280 } else { 540, 740 }
+    $columns = if ($Apps -gt 16) { 3 } elseif ($Apps -gt $(if ($Height -lt 640) { 3 } else { 6 })) { 2 } else { 1 }          # a short screen needs them sooner
+    $columns = [Math]::Min($columns, $wide.Count); while ($columns -gt 1 -and $wide[$columns - 1] -gt $room) { $columns-- }
+    [pscustomobject]@{ Side = $side; Columns = $columns; Width = [Math]::Min($room, $wide[$columns - 1]); MaxHeight = $Height - 32 }
+}
+
 function Set-TdSize {
-    <# Fits the window to this much screen. A very small screen gets the checklist only. #>
+    <# Fits the window to this much screen and to what the checklist holds. A very small screen gets the checklist only. #>
     param([double]$Width, [double]$Height)
-    $v = $script:TdView; $ui = $v.Ui; $small = $Width -lt 920
-    $ui.Side.Visibility = if ($small) { 'Collapsed' } else { 'Visible' }; $ui.Computer.Visibility = if ($small) { 'Visible' } else { 'Collapsed' }
-    $v.Window.Width = if ($small) { 560 } else { 880 }; $v.Window.MaxHeight = $Height - 32
-    $ui.PolicyText.MaxHeight = [Math]::Max(96, [Math]::Min(250, $Height - 480))
+    $v = $script:TdView; $ui = $v.Ui; $g = $ui.AutoRows; $fit = Get-TdLayout $Width $Height $g.Children.Count
+    $ui.Side.Visibility = if ($fit.Side) { 'Visible' } else { 'Collapsed' }; $ui.Computer.Visibility = if ($fit.Side) { 'Collapsed' } else { 'Visible' }
+    $v.Window.Width = $fit.Width; $v.Window.MaxHeight = $fit.MaxHeight
+    $ui.PolicyText.MaxHeight = [Math]::Max(96, [Math]::Min(250, $Height - 450))
+    # Left to right, then down: the same order as in the checklist. Every second column is only space.
+    $g.ColumnDefinitions.Clear(); $g.RowDefinitions.Clear()
+    for ($n = 0; $n -lt $fit.Columns * 2 - 1; $n++) { $c = New-Object Windows.Controls.ColumnDefinition; if ($n % 2) { $c.Width = New-Object Windows.GridLength 28 }; $g.ColumnDefinitions.Add($c) }
+    for ($n = 0; $n -lt $g.Children.Count; $n++) {
+        if ($n % $fit.Columns -eq 0) { $g.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition -Property @{ Height = [Windows.GridLength]::Auto })) }
+        [Windows.Controls.Grid]::SetRow($g.Children[$n], [Math]::Floor($n / $fit.Columns)); [Windows.Controls.Grid]::SetColumn($g.Children[$n], ($n % $fit.Columns) * 2)
+    }
 }
 
 function Show-TdDecline {
@@ -306,15 +323,15 @@ function New-TdWindow {
     # Items with a button are the person's job. The rest install by themselves.
     $rows = [ordered]@{}
     foreach ($i in $Config.items) {
-        $g = New-Object Windows.Controls.Grid -Property @{ MinHeight = 26 }
-        foreach ($width in '36', '*', 'Auto', 'Auto') { $c = New-Object Windows.Controls.ColumnDefinition; $c.Width = [Windows.GridLength](New-Object Windows.GridLengthConverter).ConvertFromString($width); $g.ColumnDefinitions.Add($c) }
-        $mark = New-Object Windows.Controls.ContentControl -Property @{ Width = 22; Height = 22; HorizontalAlignment = 'Left'; VerticalAlignment = 'Top'; Margin = '0,2,0,0'; Style = $w.FindResource('Mark') }
+        $g = New-Object Windows.Controls.Grid -Property @{ MinHeight = 24; VerticalAlignment = 'Top' }
+        foreach ($width in '30', '*', 'Auto', 'Auto') { $c = New-Object Windows.Controls.ColumnDefinition; $c.Width = [Windows.GridLength](New-Object Windows.GridLengthConverter).ConvertFromString($width); $g.ColumnDefinitions.Add($c) }
+        $mark = New-Object Windows.Controls.ContentControl -Property @{ Width = 20; Height = 20; HorizontalAlignment = 'Left'; VerticalAlignment = 'Top'; Margin = '0,2,0,0'; Style = $w.FindResource('Mark') }
         $text = New-Object Windows.Controls.StackPanel -Property @{ VerticalAlignment = 'Center' }
-        $name = New-Object Windows.Controls.TextBlock -Property @{ Text = $i.name; FontSize = 15; TextWrapping = 'Wrap' }
-        $note = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 13; TextWrapping = 'Wrap'; Margin = '0,1,0,0' }
+        $name = New-Object Windows.Controls.TextBlock -Property @{ Text = $i.name; FontSize = 14; TextWrapping = 'Wrap' }
+        $note = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 12; TextWrapping = 'Wrap'; Margin = '0,1,0,0' }
         $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Ink')
         [void]$text.Children.Add($name); [void]$text.Children.Add($note)
-        $end = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 13; VerticalAlignment = 'Center'; Margin = '12,0,0,0' }
+        $end = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 12; VerticalAlignment = 'Center'; Margin = '12,0,0,0' }
         [Windows.Controls.Grid]::SetColumn($text, 1); [Windows.Controls.Grid]::SetColumn($end, 2); [void]$g.Children.Add($end)
         [void]$g.Children.Add($mark); [void]$g.Children.Add($text)
         $btn = $null
@@ -325,7 +342,7 @@ function New-TdWindow {
             [Windows.Controls.Grid]::SetColumn($btn, 3)
             [void]$g.Children.Add($btn)
         }
-        $b = New-Object Windows.Controls.Border -Property @{ Padding = '0,6'; BorderThickness = '0,0,0,1'; Child = $g }; $b.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, 'Track')
+        $b = New-Object Windows.Controls.Border -Property @{ Padding = '0,4'; BorderThickness = '0,0,0,1'; Child = $g }; $b.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, 'Track')
         $panel = if ($fix) { $ui.YouRows } else { $ui.AutoRows }
         [void]$panel.Children.Add($b)
         $rows[$i.id] = [pscustomobject]@{ Border = $b; Mark = $mark; Note = $note; Status = $end; Button = $btn; Item = $i; Shown = ''; Before = ''; Name = $name }
@@ -533,7 +550,7 @@ function Update-TdWindow {
         }
     }
     if ($asks) { Set-TdPolicyRow $(if (-not $needs) { 'yes' } elseif ($phase -eq 'answer') { 'ask' } else { 'later' }) }
-    $ui.YouArea.Visibility  = if ($ui.YouRows.Children.Count -or $asks) { 'Visible' } else { 'Collapsed' }
+    $ui.YouArea.Visibility  = if ($ui.YouRows.Children.Count) { 'Visible' } else { 'Collapsed' }
     $ui.AutoArea.Visibility = if ($ui.AutoRows.Children.Count) { 'Visible' } else { 'Collapsed' }
     $ui.YouTitle.Text = if ($youOpen -or $needs) { 'For you to do' } else { 'Your part is done' }
     $ui.AutoTitle.Text = if (-not $autoOpen) { 'Installed for you' } elseif ($outcome -eq 'done') { 'Still finishing in the background' } else { 'Installing on its own' }

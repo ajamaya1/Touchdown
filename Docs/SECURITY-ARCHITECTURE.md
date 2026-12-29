@@ -142,7 +142,7 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 |---|---|
 | About the person | Sign-in name, email address, policy answer, optional reason for declining |
 | About the computer | Name, serial number, make, model, Windows version, group tag, security state such as BitLocker and Secure Boot |
-| About the setup | Installed programs, app and script results, errors, health readings, times |
+| About the setup | Installed programs, app and script results, errors, whether OneDrive is signed in, backing up and syncing, health readings, times |
 
 **Left out on purpose:** what scripts print, values in install commands, location, internet address, Wi-Fi and VPN names, and names of local accounts. Values in install commands become `***`. Other log lines go through a filter for passwords, keys and tokens (`Hide-TdSecret`). A filter like this lowers the risk, but cannot promise to catch every secret.
 
@@ -193,6 +193,7 @@ Whether this is enough as legal evidence is a question for a lawyer.
 - The private folder, logs and program files cannot be changed by people without admin rights.
 - An online checklist has less power than the built-in one. It cannot add a program to open, a scheduled task or a check script, and it cannot change the relay address. SYSTEM checks it before use, and the window checks it again. One bad line refuses the whole checklist.
 - After the first person is done, everything but the logs and a small registry note is removed.
+- For the OneDrive step the window reads, as the person: OneDrive's work account in their registry, where Windows keeps Desktop, Documents and Pictures, and the sync state of those folders. It opens no files and changes nothing. Only the outcome is logged, such as "Your Pictures folder is not backed up yet", never a path, file name or account. An online checklist can only switch the folder part (`backup`) on or off.
 - If the policy is set to sign people out when they decline, Windows closes their programs without asking. Unsaved work is lost. The window warns them first.
 
 ## 8. Threats and what stops them
