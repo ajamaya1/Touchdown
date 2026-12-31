@@ -1,6 +1,7 @@
 #Requires -Version 7.4
 <#
   Lets the Touchdown relay send email from ONE mailbox, and no other. No password is made or stored.
+  Another mailbox takes the place of the first, so it asks before it does that.
   Add-TouchdownAlerts.ps1 runs this for you. Safe to run again. You need to be an Exchange Administrator.
 
   -Device    sign in with a code on your phone or another computer
@@ -27,6 +28,16 @@ try {
     if ($domain -notin @(Get-AcceptedDomain | ForEach-Object { "$($_.DomainName)" })) { throw "$domain does not belong to the company you signed in to. Nothing was changed." }
 
     $box = Get-Mailbox -Identity $Mailbox -ErrorAction SilentlyContinue
+    # There is one rule, for one mailbox. Is it for another one now? Exchange gives back every rule when it does not know the name, so the name is checked here.
+    $rule = Get-ManagementScope -Identity $scope -ErrorAction SilentlyContinue | Where-Object Name -eq $scope
+    if ($rule) {
+        if (-not $rule.RecipientFilter) { throw "Cannot see which mailbox '$scope' is for in Exchange. Nothing was changed." }
+        $used = @(Get-Recipient -Filter $rule.RecipientFilter | Where-Object { -not $box -or "$($_.ExternalDirectoryObjectId)" -ne "$($box.ExternalDirectoryObjectId)" } | ForEach-Object { "$($_.PrimarySmtpAddress)" })
+        if ($used.Count) {
+            Write-Host "  Touchdown sends from $($used -join ', ') now, and it can only use one mailbox. If you change it to $Mailbox, every alert and summary from $($used -join ', ') stops until you set it up again with the new one."
+            if ((Read-Host "Change it to ${Mailbox}? (Y or N)") -notmatch '^\s*y') { throw "Touchdown still sends from $($used -join ', '). Nothing was changed. Use that mailbox for this alert too." }
+        }
+    }
     if (-not $box) {
         if (-not $Yes -and (Read-Host "$Mailbox does not exist. Make it as a shared mailbox? It needs no license (Y or N)") -notmatch '^\s*y') { throw 'There is no mailbox to send from. Nothing was changed.' }
         [void](New-Mailbox -Shared -Name 'Touchdown alerts' -PrimarySmtpAddress $Mailbox -Alias ($Mailbox -split '@')[0])
@@ -39,7 +50,7 @@ try {
     if ($hit.Count -ne 1 -or "$($hit[0].ExternalDirectoryObjectId)" -ne "$($box.ExternalDirectoryObjectId)") { throw "The rule would match $($hit.Count) mailboxes instead of only this one. No permission was given." }
 
     if (-not (Get-ServicePrincipal -Identity "$RelayObjectId" -ErrorAction SilentlyContinue)) { [void](New-ServicePrincipal -AppId "$RelayAppId" -ObjectId "$RelayObjectId" -DisplayName 'Touchdown relay') }
-    if (Get-ManagementScope -Identity $scope -ErrorAction SilentlyContinue) { Set-ManagementScope -Identity $scope -RecipientRestrictionFilter $filter }
+    if ($rule) { Set-ManagementScope -Identity $scope -RecipientRestrictionFilter $filter }
     else { [void](New-ManagementScope -Name $scope -RecipientRestrictionFilter $filter) }
     # What Exchange itself says about one mailbox.
     $may = { param($Who) @(Test-ServicePrincipalAuthorization -Identity "$RelayObjectId" -Resource "$Who" | Where-Object RoleName -eq 'Application Mail.Send') }

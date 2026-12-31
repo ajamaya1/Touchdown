@@ -485,6 +485,12 @@ A local administrator controls everything on their own computer, so boundary 1 d
 
 `Azure\Deploy-TouchdownRelay.ps1` builds everything from `Azure\azuredeploy.json`, creates the sign-in for the live page, gives the relay read access to Intune devices, and uploads the code. `<suffix>` is 8 characters worked out from the subscription and resource group.
 
+**A second run.** Azure sets back what a template leaves out, so the script first reads what is there and gives it back: the region, the log workspace, the kind and network limits of both storage accounts, the size of the server and the trusted Intune certificates. Tags, network limits of the Key Vault and app settings that somebody added by hand are not kept.
+
+**Role assignments.** Azure refuses a second assignment for the same person or app, role and place, also under another name. It also refuses to give an existing assignment to another app. So the script leaves out each one that is there already and is exactly the same. On a second run a missing one gets a new name, because the usual name can belong to an app that was removed. Old assignments are counted and never removed.
+
+**A deleted Key Vault** keeps its name until its retention ends. The script asks before it brings the vault back, and stops if the answer is no. Azure does not bring back its role assignments, so the script makes them again.
+
 ### 6.1 What the relay does with a report
 
 1. Compares it with the saved run and keeps only events with a new number.
@@ -597,14 +603,14 @@ If that becomes too slow, the fix is an index: a small table with one row per re
 | Storage account | `touchdownrec<suffix>` | The records account, kept apart from the one the apps run from |
 | Container | `touchdown-config` | The online checklist (`touchdown.json`), older copies in `history/`, the built-in checklist to compare with (`builtin.json`), who may do what (`access.json`), where alerts go (`alerts.json`, without the links), and uploaded policy documents in `policies/` |
 | Container | `policy-records` | The policy records, by year and month |
-| Log Analytics workspace | `touchdown-logs` | History and app logs. App logs are kept 30 days. |
+| Log Analytics workspace | `touchdown-logs` | History and app logs. App logs are kept 30 days by default. A later deployment keeps your own number of days and daily limit. |
 | Log Analytics table | `TouchdownEvents_CL` | Every event. Kept 365 days by default. |
 | Data collection rule | `touchdown-events` | The way in to that table |
 | Key Vault | `touchdown-<suffix>` | Secrets. Deleted ones can be brought back for 30 days. |
 | SignalR (optional) | `touchdown-signalr-<suffix>` | Instant updates for the live page. Off by default. See [Instant-Updates.md](Instant-Updates.md). |
 | Secrets | `alert-<id>` | The link of one Teams or Slack place. Written by the Alerts tab, `Add-TouchdownAlerts.ps1` or `Set-TouchdownWebhook.ps1`. Says `removed` after the place is removed |
 | Secret | `touchdown-webhooks` | Only in setups from before `alerts.json`: the whole list with its links. Not used after the move |
-| App Service plan | `touchdown-plan` | The Linux server both apps share. Basic (B1) by default. |
+| App Service plan | `touchdown-plan` | The Linux server both apps share. Basic (B1) by default. A later deployment keeps the size you chose. |
 | Function app | `touchdown-relay-<suffix>` | The relay. Client certificate required. |
 | Function app | `touchdown-live-<suffix>` | The live page. Microsoft sign-in required. |
 | Sign-in settings | On the live page app | Sends people to Microsoft sign-in |
@@ -680,7 +686,7 @@ Instant updates go to every open page. So they never contain a record number, or
 
 Each computer has one bar with a percentage for the whole way, and four steps under it: Device setup, Desktop, Apps and sign-ins, and Policy. The percentage counts the prepared computer, every item on the checklist, the desktop and the policy. It never goes back while the page is open, and only a finished computer reaches 100%.
 
-The page has three groups: Needs attention, Setting up now and Finished. It shows a note when messages or history could not be delivered.
+The page has four tabs, each with a count: Setting up now, Needs attention, Finished and Last 7 days. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. A link from a message opens Last 7 days with that computer open. It shows a note when messages or history could not be delivered.
 
 The table keeps up to 1,000 lines each for device setup and the desktop, and fewer if the lines are long. Health readings and download progress go first. Log Analytics has the full history.
 
@@ -852,18 +858,19 @@ Touchdown works without these. Each is added to Intune on its own.
 | Tool | What it does |
 |---|---|
 | `Build-TouchdownPackage.ps1` | Checks the checklist, raises the version, signs if asked, and makes the app package and the platform script. Refuses a checklist that still has an example address. `-Edit` opens the checklist and waits until you press Enter. `-Upload` puts the app in Intune but does not assign it. |
-| `Azure\Deploy-TouchdownRelay.ps1` | Builds or updates everything in Azure. Moves an older list of alert places to `alerts.json` once. `-CheckOnly` only asks Azure whether the plan is valid. |
+| `Azure\Deploy-TouchdownRelay.ps1` | Builds or updates everything in Azure. Moves an older list of alert places to `alerts.json` once. Keeps the region, the sizes and limits you changed, and the Intune certificates that are there. `-OnlyFileCertificates` trusts only the ones in the file. Stops when Azure and Entra are signed in as different people or companies. `-CheckOnly` only asks Azure whether the plan is valid. |
 | `Azure\Export-IntuneCa.ps1` | Saves the public Intune certificates the relay trusts |
-| `Azure\Add-TouchdownAlerts.ps1` | Sets up alerts in Teams or by email. It asks questions and sends a test. Changes the same list as the Alerts tab. Needs PowerShell 7.5. |
-| `Azure\Set-TouchdownMailbox.ps1` | Lets the relay send from one mailbox only. The script above runs it. |
-| `Azure\Set-TouchdownWebhook.ps1` | Adds, lists, tests or removes a Slack, Teams or email place. Changes the same list as the Alerts tab. |
+| `Azure\Add-TouchdownAlerts.ps1` | Sets up alerts in Teams or by email. It asks questions and sends a test. Shows the account and company first, and `-TenantId` makes it stop at another company. Changes the same list as the Alerts tab. Needs PowerShell 7.5. |
+| `Azure\Set-TouchdownMailbox.ps1` | Lets the relay send from one mailbox only. If it is another mailbox now, it says which one and asks before it changes that, also with `-Yes`. The script above runs it. |
+| `Azure\Set-TouchdownWebhook.ps1` | Adds, lists, tests or removes a Slack, Teams or email place. Changes the same list as the Alerts tab. `-TenantId` makes it stop at another company. |
 | `Azure\Set-TouchdownChecklist.ps1` | Checks the online checklist and uploads it, and keeps the old copy. `-CheckOnly` only checks. `-PolicyFile` uploads a policy document. Also uploads the built-in checklist as `builtin.json`, for the builder to compare with. |
 | `Azure\Set-TouchdownAdmin.ps1` | Makes someone an admin of the builder page. For the first one, or when everybody is locked out |
 | `Dev\Start-DevBuilder.mjs` | A pretend live app for trying the builder and the live page on your own computer. Run `node Dev\Start-DevBuilder.mjs` and open `http://127.0.0.1:8797/builder`. Everything is made up and kept in memory, and nothing is sent to Teams or Slack. The top of the file lists how to be a viewer and how to see errors |
 | `Dev\sample-alerts.json` | The six example messages for the pretend live app, made by the relay's own code from a made-up setup. `Dev\New-AlertSample.ps1` makes it again |
 | `Tests\Builder.Tests.ps1` | Tests the builder page's rules, and checks what it makes with the code computers use. Needs PowerShell 7 and Node |
 | `Tests\Alerts.Tests.ps1` | Tests the places alerts go to: the Alerts tab, the relay, moving an older list, and that a link never shows. With a pretend storage, Key Vault and Teams. Needs PowerShell 7 |
-| `Azure\Send-TouchdownReport.ps1` | Sends the daily summary of one day to one email place now |
+| `Tests\Azure.Tests.ps1` | Tests the scripts that set up Azure, above all a second run. With a pretend Azure, Entra and Exchange. Needs PowerShell 7 |
+| `Azure\Send-TouchdownReport.ps1` | Sends the daily summary of one day to one email place now. `-TenantId` makes it stop at another company |
 | `Azure\Get-TouchdownRecord.ps1` | Finds policy records and downloads them. Only reads. |
 | `Dev\Show-Window.ps1` | Shows the window with pretend progress |
 | `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder |

@@ -4,6 +4,7 @@
   Sets up Touchdown alerts. Run it and answer the questions. The only thing to copy is a link from Teams.
 
       .\Azure\Add-TouchdownAlerts.ps1
+      .\Azure\Add-TouchdownAlerts.ps1 -TenantId <company>      stops when you sign in to another company
 
   Teams: messages go to a link you make in one channel. Touchdown gets no permissions in Teams and can only post there.
   Email: messages come from one mailbox you pick. Touchdown cannot send from any other.
@@ -14,21 +15,23 @@
     Email:  Exchange Administrator
 #>
 [CmdletBinding()]
-param()
+param([guid]$TenantId)          # which company: test or production
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Touchdown.Deploy.ps1"; . "$PSScriptRoot\Touchdown.Alerts.ps1"
 function Step($t) { Write-Host "`n$t" -ForegroundColor Cyan }
 
 Step 'Signing in to Azure'
-if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
-$c = Get-AzContext; Write-Host "  $($c.Account.Id)"
-if (-not (Read-TdYes 'Is this the right account?')) { Connect-AzAccount | Out-Null; $c = Get-AzContext; Write-Host "  $($c.Account.Id)" }
+$c = Connect-TdAzure "$TenantId"; $show = { Write-Host "  $($c.Account.Id) in $(Get-TdCompanyText $c.Tenant.Id)" }; & $show
+if (-not (Read-TdYes 'Is this the right account and company?')) {
+    $c = Connect-TdAzure "$TenantId" -Again; & $show
+    if (-not (Read-TdYes 'And now?')) { throw 'Nothing was changed. Run this again with -TenantId and the ID of the right company.' }
+}
 
 Step 'Finding Touchdown'
 $relays = @(Get-TdRelayApp)
 if (-not $relays.Count) { throw 'There is no Touchdown in the subscriptions you can see. Run Deploy-TouchdownRelay.ps1 first, or sign in with another account.' }
 $relay = if ($relays.Count -eq 1) { $relays[0] } else { Read-TdChoice 'Which Touchdown?' $relays { "$($_.Name) in $($_.Subscription)" } }
-$set = Get-TdRelaySetting $relay; $vault = $set.TOUCHDOWN_VAULT; $storage = $set.TOUCHDOWN_RECORDS; Write-Host "  $($relay.Name)"
+$set = Get-TdRelaySetting $relay; $vault = $set.TOUCHDOWN_VAULT; $storage = $set.TOUCHDOWN_RECORDS; Write-Host "  $($relay.Name) in $($relay.Subscription)"
 $old = @(Get-TdAlert $vault $storage); $entry = $null
 $ok = '\A[^@\s,;<>"'']+@[^@\s,;<>"'']+\.[^@\s,;<>"'']+\z'          # an email address
 
@@ -70,7 +73,7 @@ if ($do -eq 'email') {
     if (@((& $ask '/appRoleAssignments').value | Where-Object appRoleId -eq 'b633e1c5-b582-4048-a93e-9f11b44c7e96').Count) { throw 'The relay has Mail.Send in Entra, so it could send as anyone. Take that away first. Nothing was changed.' }
     Step 'Signing in to Exchange, to let Touchdown send from that mailbox only'
     # A separate PowerShell, because the Exchange and Azure modules can get in each other's way.
-    & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\Set-TouchdownMailbox.ps1" -Mailbox $from -RelayAppId $appId -RelayObjectId $oid
+    & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\Set-TouchdownMailbox.ps1" -Mailbox $from -RelayAppId $appId -RelayObjectId $oid -TenantId $c.Tenant.Id
     if ($LASTEXITCODE) { throw 'The mailbox is not ready, so no email alert was saved. The reason is above.' }
     if ($entry.types -contains 'daily') {
         $entry.details = Read-TdYes 'Include technical details: serial, model, Windows version and app errors?'

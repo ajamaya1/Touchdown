@@ -20,6 +20,7 @@
   Test:    ... -Name it-team -Test          (not for email: use Add-TouchdownAlerts.ps1)
   List:    ... -List
   Remove:  ... -Name it-team -Remove
+  In more than one company?  ... -TenantId <company>      stops when you sign in to another one
 #>
 [CmdletBinding(DefaultParameterSetName = 'Set')]
 param(
@@ -33,7 +34,8 @@ param(
     [Parameter(ParameterSetName = 'Set')][switch]$HideDetails,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove,
     [Parameter(Mandatory, ParameterSetName = 'Test')][switch]$Test,
-    [Parameter(Mandatory, ParameterSetName = 'List')][switch]$List
+    [Parameter(Mandatory, ParameterSetName = 'List')][switch]$List,
+    [guid]$TenantId
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Touchdown.Deploy.ps1"; . "$PSScriptRoot\Touchdown.Alerts.ps1"
@@ -43,7 +45,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Set') {
     if ($Mention -and $Kind -ne 'teams') { throw 'Only Teams can use -Mention.' }
     foreach ($x in @($From) + @($To) + @($Mention) | Where-Object { $_ }) { if ($x -notmatch '\A[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+\z') { throw "That is not an email address: $x" } }
 }
-if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
+[void](Connect-TdAzure "$TenantId")
 $storage = 'touchdownrec' + $VaultName.Substring(10)          # both names end the same way. See azuredeploy.json
 
 if ($PSCmdlet.ParameterSetName -eq 'Remove') { Remove-TdAlert $VaultName $storage $Name; "Removed $Name."; return }

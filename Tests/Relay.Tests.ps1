@@ -989,7 +989,7 @@ Describe 'The deploy script' {
     }
     It 'waits until Azure has switched on what a new subscription needs' {
         $script:Arm.Clear(); $script:There = @{ '/register?' = 200, '{}'; 'Microsoft.Web?' = 200, '{"registrationState":"Registered"}'; 'Microsoft.SignalRService?' = 200, '{"registrationState":"Registering"}' }
-        Register-TdProvider -Subscription '/subscriptions/s' -Name 'Microsoft.Web' -Seconds 0; Assert-Equal ($script:Arm -join ',') 'POST /subscriptions/s/providers/Microsoft.Web/register?api-version=2021-04-01,GET /subscriptions/s/providers/Microsoft.Web?api-version=2021-04-01'
+        Register-TdProvider -Subscription '/subscriptions/s' -Name 'Microsoft.Web' -Seconds 0; Assert-Equal ($script:Arm -join ',') 'GET /subscriptions/s/providers/Microsoft.Web?api-version=2021-04-01' 'it is on already'
         Assert-Throws { Register-TdProvider -Subscription '/subscriptions/s' -Name 'Microsoft.Web', 'Microsoft.SignalRService' -Tries 3 -Seconds 0 } '*still switching on Microsoft.SignalRService*'
     }
     It 'notices when Azure does not list every function after an upload' {

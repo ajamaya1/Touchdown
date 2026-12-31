@@ -4,10 +4,16 @@
   Builds the relay and the live view in your Azure. Safe to run again: it updates what is there.
   The time zone and how long things are kept stay as they are, unless you say otherwise.
 
-  You need: Owner on the resource group (or rights to create one), and an Entra role
-  that can register apps and approve permissions (Privileged Role Administrator).
+  A second run also leaves alone what you changed in Azure: how long the log workspace keeps data, its daily limit,
+  the kind of storage and its network limits, and the size of the server. It says what it keeps.
+
+  You need, with one and the same account:
+    Azure  Owner on the resource group. If there is no group yet, or a service has to be switched on: Owner on the subscription.
+    Entra  Privileged Role Administrator, to let the relay read devices in Intune, and Cloud Application Administrator, for the
+           sign-in of the live view. Global Administrator has both. PIM: switch them on first.
 
   -CheckOnly   ask Azure if the plan is valid, but build nothing
+  -OnlyFileCertificates  trust only the certificates in -IntuneCaPath. Left out: the ones the relay trusts already stay too
   -LiveUpdates also build Azure SignalR, so the live view changes instantly. See Docs\Instant-Updates.md.
                Left out: what is there now. -LiveUpdates:$false turns it off, and the live view checks every 3 seconds again.
 #>
@@ -17,7 +23,7 @@ param(
     [Parameter(Mandatory)][string]$SubscriptionId,
     [Parameter(Mandatory)][string]$IntuneCaPath,
     [string]$ResourceGroup = 'rg-touchdown',
-    [string]$Location = 'southcentralus',
+    [string]$Location,                                       # only for the first run. Left out: where it is now, or southcentralus the first time
     [string]$TimeZone,                                       # left out: what is there now, or America/Chicago the first time
     [ValidateRange(1, 146000)][int]$RecordRetentionDays,     # policy records cannot be changed or deleted for this long. Left out: what is there now, or 365 the first time. The rule stays unlocked
     [switch]$ShortenRecordRetention,                         # needed to make that shorter than it is now
@@ -26,6 +32,7 @@ param(
     [switch]$ReportWhenQuiet,                                # also send it when there were no setups. Left out: what is there now. -ReportWhenQuiet:$false turns it off
     [switch]$LiveUpdates,
     [ValidateSet('Free_F1', 'Standard_S1')][string]$LiveUpdatesSku,      # Standard costs money. Left out: what is there now, or free
+    [switch]$OnlyFileCertificates,
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -45,7 +52,8 @@ $tenant = (Get-AzContext).Tenant.Id
 if ($tenant -ne "$TenantId") { throw "Signed in to the wrong tenant ($tenant). Nothing was changed." }
 Connect-MgGraph -TenantId $tenant -NoWelcome -Scopes 'Application.ReadWrite.All', 'AppRoleAssignment.ReadWrite.All', 'User.Read'
 $me = Invoke-MgGraphRequest GET 'https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName' -OutputType PSObject
-Write-Host "Azure and Entra: $($me.userPrincipalName)"
+Assert-TdSameAccount -Tenant $tenant -GraphTenant (Get-MgContext).TenantId -Me $me
+Write-Host "Azure and Entra: $($me.userPrincipalName) in $(Get-TdCompanyText $tenant)"
 
 $hash   = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$SubscriptionId/$ResourceGroup".ToLowerInvariant()))
 $suffix = [Convert]::ToHexString($hash).Substring(0, 8).ToLowerInvariant()
@@ -57,15 +65,30 @@ Step 'Reading what is there now'
 $given = @{}; foreach ($k in 'TimeZone', 'RecordRetentionDays', 'RunDays', 'ReportHour', 'LiveUpdatesSku') { if ($PSBoundParameters.ContainsKey($k)) { $given[$k] = $PSBoundParameters[$k] } }
 if ($PSBoundParameters.ContainsKey('ReportWhenQuiet')) { $given.ReportWhenQuiet = [bool]$ReportWhenQuiet }
 if ($PSBoundParameters.ContainsKey('LiveUpdates')) { $given.LiveUpdates = [bool]$LiveUpdates }
+$place = @(Get-TdPlace -Group $rg -Suffix $suffix); $gone = $null
+if ("touchdown-$suffix" -notin $place.Name) { $gone = Get-TdDeletedVault -Subscription $sub -Name "touchdown-$suffix"; if ($gone) { $place += [pscustomobject]@{ Name = "$($gone.name) (deleted)"; Region = ("$($gone.properties.location)" -replace '\s').ToLowerInvariant() } } }
+$Location = Select-TdRegion -There $place -Given $Location; Write-Host "  Region: $Location"
 $there = Get-TdDeploySetting -Group $rg -Suffix $suffix
 $keep = Select-TdDeploySetting -Now $there -Given $given -ShortenRecordRetention:$ShortenRecordRetention
 Write-Host "  Time zone: $($keep.timeZone). Policy records are protected for $($keep.recordRetentionDays) days."
+$kept = @(Get-TdKeptText $keep); if ($kept.Count) { Write-Host '  Stays as it is now:'; $kept | ForEach-Object { Write-Host "    $_" } }
+
+$ca = Join-TdIntuneCa -Pem $pem -Saved $there.intuneCa -OnlyFile:$OnlyFileCertificates; $pem = $ca.Pem
+if ($ca.Damaged) { Write-Warning 'The Intune certificates saved in the relay cannot be read, so only the ones in your file are used.' }
+if ($ca.Extra.Count) {
+    Write-Host "  The relay also trusts $($ca.Extra.Count) Intune certificate(s) that are not in your file. $(if ($OnlyFileCertificates) { 'After this it does not, and computers that need them are refused:' } else { 'They stay:' })"
+    $ca.Extra | ForEach-Object { Write-Host "    $($_.Subject), until $($_.NotAfter.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)), $($_.Thumbprint)" }
+}
+if ($gone -and $CheckOnly) { Write-Warning "The Key Vault $($gone.name) was deleted, and Azure still keeps its name. A real run asks if it may bring it back." } elseif ($gone) { Confirm-TdVaultReturn $gone }
 
 if (-not $keep.liveUpdates -and $there.liveUpdatesSku -like 'Standard*') { Write-Warning "Instant updates are off, but touchdown-signalr-$suffix is still there and costs money. Delete it in the Azure portal if you do not need it." }
 
 $template = Get-Content "$here\azuredeploy.json" -Raw | ConvertFrom-Json -Depth 60 -AsHashtable
 $deployment = {
     param($clientId)
+    $r = Set-TdRoleAssignment -Template $template -Group $rg -Suffix $suffix -Deployer $me.id -LiveUpdates:([bool]$keep.liveUpdates)
+    if ($r.There) { Write-Host "  Role assignments: $($r.There) are there already, $($r.Added) to add." }
+    if ($r.Old) { Write-Warning "$($r.Old) old role assignment(s) belong to another app, most likely this one before it was made again. They are not used. You can remove them in the Azure portal, under Access control (IAM), where they say 'Identity not found'.$(if ($r.OldRelay) { ' Do you send alerts by email? Then run Add-TouchdownAlerts.ps1 again for email, because Exchange only knows the old relay.' })" }
     $p = @{
         location = @{ value = $Location }; suffix = @{ value = $suffix }; deployerObjectId = @{ value = $me.id }; liveClientId = @{ value = $clientId }
         intuneCa = @{ value = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pem)) }
@@ -87,12 +110,14 @@ $providers = @('Microsoft.Web', 'Microsoft.Storage', 'Microsoft.KeyVault', 'Micr
 Register-TdProvider -Subscription $sub -Name $providers
 # A group cannot change region, so keep one that is already there. What is inside it can be in another region.
 if ((Invoke-Arm GET "${rg}?api-version=2021-04-01" -Allow 404).Code -eq 404) { [void](Invoke-Arm PUT "${rg}?api-version=2021-04-01" @{ location = $Location }) }
+if ($gone) { Restore-TdVault -Group $rg -Vault $gone -Tenant $tenant; Write-Host "  $($gone.name) is back." }          # before the role assignments are read, because Azure removed the ones on it
 
 Step 'Setting up sign-in for the live view'
 $g = 'https://graph.microsoft.com/v1.0'
 $app = (Invoke-MgGraphRequest GET "$g/applications?`$filter=displayName eq 'Touchdown live view'" -OutputType PSObject).value | Select-Object -First 1
 $appBody = New-TdSignInBody -App $app -Address "https://$live.azurewebsites.net/.auth/login/aad/callback"
-if ($app) { Invoke-MgGraphRequest PATCH "$g/applications/$($app.id)" -Body ($appBody | ConvertTo-Json -Depth 5) -ContentType 'application/json' | Out-Null }
+if ($app -and (Test-TdSignInApp $app $appBody)) { Write-Host '  The sign-in app is right already.' }
+elseif ($app) { Invoke-MgGraphRequest PATCH "$g/applications/$($app.id)" -Body ($appBody | ConvertTo-Json -Depth 5) -ContentType 'application/json' | Out-Null }
 else { $app = Invoke-MgGraphRequest POST "$g/applications" -Body ($appBody | ConvertTo-Json -Depth 5) -ContentType 'application/json' -OutputType PSObject }
 $sp = (Invoke-MgGraphRequest GET "$g/servicePrincipals?`$filter=appId eq '$($app.appId)'" -OutputType PSObject).value | Select-Object -First 1
 $isNew = -not $sp

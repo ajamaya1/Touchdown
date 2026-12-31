@@ -16,13 +16,14 @@
 [CmdletBinding()]
 param(
     [string]$Name,
-    [string]$Day          # like 2026-12-27, in the relay's time zone. Left out: yesterday. Today works too, and shows the day so far
+    [string]$Day,         # like 2026-12-27, in the relay's time zone. Left out: yesterday. Today works too, and shows the day so far
+    [guid]$TenantId       # which company: test or production. Stops when you sign in to another one
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Touchdown.Deploy.ps1"; . "$PSScriptRoot\Touchdown.Alerts.ps1"
 if ($Day) { $d = [DateTime]::MinValue; if (-not [DateTime]::TryParseExact($Day, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d)) { throw "'$Day' is not a day. Write it like 2026-12-27. Nothing was sent." } }
 
-if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
+$c = Connect-TdAzure "$TenantId"; Write-Host "$($c.Account.Id) in $(Get-TdCompanyText $c.Tenant.Id)"
 $relays = @(Get-TdRelayApp)
 if (-not $relays.Count) { throw 'There is no Touchdown in the subscriptions you can see. Sign in with another account, using Connect-AzAccount.' }
 $relay = if ($relays.Count -eq 1) { $relays[0] } else { Read-TdChoice 'Which Touchdown?' $relays { "$($_.Name) in $($_.Subscription)" } }

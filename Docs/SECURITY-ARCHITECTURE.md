@@ -126,7 +126,7 @@ Good to know:
 
 | Who | Needs | Keeps afterwards |
 |---|---|---|
-| Person who runs the deployment | Owner on the resource group, and Privileged Role Administrator. Graph, as that person: `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`, `User.Read` | Key Vault Secrets Officer, Blob Data Contributor on `touchdown-config`, and access to the live page |
+| Person who runs the deployment | Owner on the resource group, and in Entra Privileged Role Administrator (lets the relay read Intune devices) and Cloud Application Administrator (the sign-in of the live view). Global Administrator has both. Owner on the subscription only when the group has to be made or an Azure service has to be switched on. Graph, as that person: `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`, `User.Read` | Key Vault Secrets Officer, Blob Data Contributor on `touchdown-config`, and access to the live page |
 | Person who sets up email | Exchange Administrator | Nothing from Touchdown |
 | Person who looks up policy records | Storage Blob Data Reader on `policy-records`. Give it only to the people who need it: it shows every record, with any reason for declining | That role, until someone removes it |
 | Person who uploads to Intune | An Intune role that can manage apps or scripts | Nothing from Touchdown |

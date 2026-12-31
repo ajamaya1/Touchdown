@@ -51,11 +51,11 @@ Open http://localhost:8787/board, then look at "Pretend run" at the bottom of th
 Do these in order.
 
 1. **Save the Intune certificates.** On any laptop already enrolled in Intune, run `Azure\Export-IntuneCa.ps1`. Copy `intune-ca.pem` here. It holds nothing secret.
-2. **Build the Azure side.** You need Owner on the subscription and Privileged Role Administrator.
+2. **Build the Azure side.** Use one account for both sign-ins. In Azure it needs Owner on the subscription, or only Owner on the resource group if that exists and the Azure services are switched on already. In Entra it needs Privileged Role Administrator and Cloud Application Administrator. Global Administrator has both.
    ```powershell
    .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <test tenant> -SubscriptionId <id> -IntuneCaPath .\intune-ca.pem
    ```
-   **Where the data is kept:** without `-Location` everything goes to `southcentralus`, which is in Texas. For another place add it, like `-Location westeurope`. Choose before the first run, because Azure cannot move it later, and give the same one every time you run this again.
+   **Where the data is kept:** without `-Location` everything goes to `southcentralus`, which is in Texas. For another place add it, like `-Location westeurope`. Choose before the first run, because Azure cannot move it later. After that you can leave it out: the script finds the region by itself, and stops if you give another one.
 
    It prints the relay address, the live view address, the Key Vault name and the name of the records account (**Records**). You need that last one to put the checklist online.
 
@@ -65,6 +65,12 @@ Do these in order.
 
    You can run it again at any time. The time zone and how long policy records are protected stay as they are, unless you give `-TimeZone` or `-RecordRetentionDays`. The first time they are `America/Chicago` and 365 days. To protect records for a shorter time than now, also add `-ShortenRecordRetention`.
 
+   What you changed in Azure also stays: how long the log workspace keeps data, its daily limit, the kind of storage, the network limits of the two storage accounts, and the size of the server. So do the Intune certificates the relay trusts already. The script says what it keeps. To trust only the certificates in your file, add `-OnlyFileCertificates`.
+
+   **Was the Key Vault deleted?** Azure keeps its name for a while. The script asks if it may bring the old one back.
+
+   **Was an app deleted and made again?** Run the script again. It gives the new app its rights and tells you about the old ones that are left. If you send alerts by email, also run `Add-TouchdownAlerts.ps1` again.
+
    Runs not heard from for 30 days are taken off the live page's table, in small batches. Use `-RunDays` for another number. Policy records and the history in Log Analytics are not touched.
 
    If it warns that Azure does not list a function, restart that app in the Azure portal.
@@ -73,7 +79,7 @@ Do these in order.
    .\Azure\Add-TouchdownAlerts.ps1
    ```
    - **Teams:** you paste a link you make in the channel (Workflows, **Send webhook alerts to a channel**). Touchdown gets no permissions in Teams. Add your email address when it asks, and Teams mentions you in each message.
-   - **Email:** messages come from one mailbox you pick, and Touchdown cannot send from any other. You need to be an Exchange Administrator.
+   - **Email:** messages come from one mailbox you pick, and Touchdown cannot send from any other. You need to be an Exchange Administrator. To move to another mailbox the script asks first, because places that use the old one stop getting messages until you set them up again.
    - **A daily summary:** pick email, then "A daily summary at 7 AM". See [The daily summary](#the-daily-summary).
 
    For another Teams channel, or for Slack, open the builder page and choose **Alerts**. The page shows how to make the link, what the message looks like, and sends a test. Email is added with the script above.
@@ -184,7 +190,7 @@ To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To
 |---|---|
 | Stuck on one laptop | Run the remediation on that device. The checklist starts over. |
 | Nothing reaches the relay | Look for `send-delayed` in the audit log. `HTTP 403` means the certificate was refused. No code means the network or Zscaler. |
-| Relay refuses real laptops | In `touchdown-logs`, search `FunctionAppLogs` for "Refused". It says why. If it names an issuer you have not saved, run `Export-IntuneCa.ps1` on that laptop, add the result to `intune-ca.pem` and deploy again. |
+| Relay refuses real laptops | In `touchdown-logs`, search `FunctionAppLogs` for "Refused". It says why. If it names an issuer you have not saved, run `Export-IntuneCa.ps1` on that laptop, and deploy again with the new file. The certificates the relay trusts already stay. |
 | A message never reached Teams | The finish message waits until the person finishes or closes the window. If the computer is shut down with the window still open, it may not be sent. Messages are tried 8 times, then kept in the `touchdown-notify-poison` queue for 7 days. One computer also sends at most 30 messages in 24 hours, and no start message after 10 new runs. |
 | The deploy script says a place cannot be moved | One of your alerts has a link or setting the new list does not take. Nothing was changed and alerts still work. Repair or remove that place with `Set-TouchdownWebhook.ps1`, then run the deploy script again. |
 | A run from one computer is missing | After 200 new runs in 24 hours the relay drops the rest, except policy answers. Search `FunctionAppLogs` for "DROPPED". |

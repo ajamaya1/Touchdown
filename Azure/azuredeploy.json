@@ -15,6 +15,10 @@
     "reportHour": { "type": "int", "defaultValue": 7, "minValue": 0, "maxValue": 23, "metadata": { "description": "The hour of the daily summary, in the time zone above. Only email places that ask for it get one." } },
     "reportWhenQuiet": { "type": "bool", "defaultValue": false, "metadata": { "description": "Also send the daily summary when there were no setups" } },
     "planSku": { "type": "string", "defaultValue": "B1" },
+    "planCapacity": { "type": "int", "defaultValue": 1, "metadata": { "description": "How many servers" } },
+    "workspaceSettings": { "type": "object", "defaultValue": { "sku": { "name": "PerGB2018" }, "retentionInDays": 30 }, "metadata": { "description": "The log workspace. Azure sets back what a template leaves out, so the deploy script gives what is there now." } },
+    "storageSettings": { "type": "object", "defaultValue": { "sku": "Standard_LRS", "publicNetworkAccess": "Enabled", "networkAcls": { "bypass": "AzureServices", "defaultAction": "Allow", "ipRules": [], "virtualNetworkRules": [] } }, "metadata": { "description": "The storage account the apps run from. The deploy script gives what is there now." } },
+    "recordsSettings": { "type": "object", "defaultValue": { "sku": "Standard_LRS", "publicNetworkAccess": "Enabled", "networkAcls": { "bypass": "AzureServices", "defaultAction": "Allow", "ipRules": [], "virtualNetworkRules": [] } }, "metadata": { "description": "The same for the records account" } },
     "liveUpdates": { "type": "bool", "defaultValue": false, "metadata": { "description": "Adds Azure SignalR, so the live view changes instantly" } },
     "liveUpdatesSku": { "type": "string", "defaultValue": "Free_F1", "allowedValues": [ "Free_F1", "Standard_S1" ] },
     "liveUpdatesUnits": { "type": "int", "defaultValue": 1, "metadata": { "description": "Units of SignalR. Free is always 1" } }
@@ -79,8 +83,8 @@
   "resources": [
     {
       "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2023-05-01", "name": "[variables('storage')]", "location": "[parameters('location')]",
-      "kind": "StorageV2", "sku": { "name": "Standard_LRS" },
-      "properties": { "minimumTlsVersion": "TLS1_2", "supportsHttpsTrafficOnly": true, "allowBlobPublicAccess": false, "allowSharedKeyAccess": false }
+      "kind": "StorageV2", "sku": { "name": "[parameters('storageSettings').sku]" },
+      "properties": { "minimumTlsVersion": "TLS1_2", "supportsHttpsTrafficOnly": true, "allowBlobPublicAccess": false, "allowSharedKeyAccess": false, "publicNetworkAccess": "[parameters('storageSettings').publicNetworkAccess]", "networkAcls": "[parameters('storageSettings').networkAcls]" }
     },
     {
       "type": "Microsoft.Storage/storageAccounts/tableServices/tables", "apiVersion": "2023-05-01", "name": "[concat(variables('storage'), '/default/Runs')]",
@@ -100,8 +104,8 @@
     },
     {
       "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2023-05-01", "name": "[variables('records')]", "location": "[parameters('location')]",
-      "kind": "StorageV2", "sku": { "name": "Standard_LRS" },
-      "properties": { "minimumTlsVersion": "TLS1_2", "supportsHttpsTrafficOnly": true, "allowBlobPublicAccess": false, "allowSharedKeyAccess": false }
+      "kind": "StorageV2", "sku": { "name": "[parameters('recordsSettings').sku]" },
+      "properties": { "minimumTlsVersion": "TLS1_2", "supportsHttpsTrafficOnly": true, "allowBlobPublicAccess": false, "allowSharedKeyAccess": false, "publicNetworkAccess": "[parameters('recordsSettings').publicNetworkAccess]", "networkAcls": "[parameters('recordsSettings').networkAcls]" }
     },
     {
       "type": "Microsoft.Storage/storageAccounts/blobServices/containers", "apiVersion": "2023-05-01", "name": "[concat(variables('records'), '/default/touchdown-config')]",
@@ -118,7 +122,7 @@
     },
     {
       "type": "Microsoft.OperationalInsights/workspaces", "apiVersion": "2022-10-01", "name": "[variables('workspace')]", "location": "[parameters('location')]",
-      "properties": { "sku": { "name": "PerGB2018" }, "retentionInDays": 30 }
+      "properties": "[parameters('workspaceSettings')]"
     },
     {
       "type": "Microsoft.OperationalInsights/workspaces/tables", "apiVersion": "2022-10-01", "name": "[concat(variables('workspace'), '/TouchdownEvents_CL')]",
@@ -140,7 +144,7 @@
     },
     {
       "type": "Microsoft.Web/serverfarms", "apiVersion": "2023-12-01", "name": "[variables('plan')]", "location": "[parameters('location')]",
-      "kind": "linux", "sku": { "name": "[parameters('planSku')]" }, "properties": { "reserved": true }
+      "kind": "linux", "sku": { "name": "[parameters('planSku')]", "capacity": "[parameters('planCapacity')]" }, "properties": { "reserved": true }
     },
     {
       "type": "Microsoft.Web/sites", "apiVersion": "2023-12-01", "name": "[variables('relay')]", "location": "[parameters('location')]", "kind": "functionapp,linux",
