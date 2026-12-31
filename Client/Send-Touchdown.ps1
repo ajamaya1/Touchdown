@@ -26,11 +26,18 @@ foreach ($p in $paths.Drop, $paths.Queue, $paths.Runs, $paths.Logs) { if (-not (
 
 $marker     = 'HKLM:\SOFTWARE\Touchdown'
 $idleSince  = [DateTime]::UtcNow
-$nextSend   = [DateTime]::MinValue
+$nextSend   = 0                                 # these are seconds on $script:Clock, which nobody can set back
 $nextBeat   = [DateTime]::UtcNow.AddMinutes(2)
 $wait       = 5
 $lastWarned = ''
-$nextLook   = [DateTime]::MinValue
+$nextLook   = 0
+$nextEvents = 0
+$nextDrop   = 0
+$nextQuick  = 0
+$nextItems  = 0
+$breathe    = 2                                 # seconds from one report to the next, so a busy setup does not flood the relay
+$quick      = $true                             # the last look was a quick one
+$watch      = $true                             # there is a setup to follow
 $nextConfig = [DateTime]::MinValue
 $configWait = 1
 $step       = ''
@@ -50,7 +57,11 @@ while ($true) {
     }
     # Looked up before the notes are read: a window that is gone by now has left all its notes already.
     $gaveUp = @(if ($config.runFor -eq 'firstUser') { Read-TdRun $paths | Where-Object { $_.result -eq 'failed' } }); $windows = @(Get-TdWindowOwner $gaveUp)
-    if (Receive-TdDrop $paths $config) { $idleSince = $nextSend = [DateTime]::UtcNow }      # fresh news is sent now, even after failed tries
+    # Notes that failed are tried again about every 3 seconds, however often we come by.
+    if (-not $script:NoteTries.Count -or $script:Clock.Elapsed.TotalSeconds -ge $nextDrop) {
+        $nextDrop = $script:Clock.Elapsed.TotalSeconds + 3
+        if (Receive-TdDrop $paths $config) { $idleSince = [DateTime]::UtcNow; $nextSend = 0 }      # fresh news is sent now, even after failed tries
+    }
     if ([DateTime]::UtcNow -ge $nextConfig) {
         # The window never waits for this. It uses whatever good copy is here when it opens.
         try {
@@ -70,17 +81,25 @@ while ($true) {
         $configWait = if ($new.Ok) { 15 } else { [Math]::Min($configWait * 2, 15) }
         $nextConfig = [DateTime]::UtcNow.AddMinutes($configWait); if ($new.Ok) { $configWait = 1 }
     }
-    if ($step -ne 'rest' -and [DateTime]::UtcNow -ge $nextLook) {
-        $from = [DateTime]::UtcNow
-        Update-TdSetupRun $paths $config; try { Update-TdSetupLog $paths $config } catch { Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } }
-        # Close to real time, but never a burden: the pause is at least twice as long as the look took. A quick computer looks again after 2 seconds, a busy one after up to 5.
-        $nextLook = [DateTime]::UtcNow.AddSeconds([Math]::Min(5, [Math]::Max(2, 2 * ([DateTime]::UtcNow - $from).TotalSeconds)))
+    if ($step -ne 'rest') {
+        # A new line in a log is read right away and sent first. The full look, at the registry, programs and health, is slower and follows in the next round.
+        $from = $script:Clock.Elapsed.TotalSeconds; $full = $from -ge $nextLook; $part = ''
+        if ($watch -and $from -ge $nextQuick -and -not ($full -and $quick) -and (Test-TdLogNews -Events:($from -ge $nextEvents))) { $part = if ($from -ge $nextEvents) { 'events' } else { 'ime' } } elseif ($full) { $part = 'all' }
+        if ($part) {
+            $quick = $part -ne 'all'; if (-not $quick -and $from -ge $nextItems) { Update-TdSetupRun $paths $config; $nextItems = $from + 4 }      # asking about apps is the most work
+            try { Update-TdSetupLog $paths $config -Part $part } catch { $nextQuick = $script:Clock.Elapsed.TotalSeconds + 2; Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } }
+            # Close to real time, but never a burden: the pause is at least twice as long as the look took. A quick computer looks again after 2 seconds, a busy one after up to 5, and so does one where nothing happened for 2 minutes.
+            $now = $script:Clock.Elapsed.TotalSeconds; $pause = [Math]::Min(5, 2 * ($now - $from))
+            if ($quick) { $nextQuick = [Math]::Max($nextQuick, $now + [Math]::Min(2, $now - $from)) }
+            if ($part -ne 'ime') { $nextEvents = $now + [Math]::Max(1, $pause) }
+            if (-not $quick) { $nextLook = $now + $(if ($now - $script:LastNews -gt 120) { 5 } else { [Math]::Max(2, $pause) }) }
+        }
     }
     Stop-TdOldRun $paths $config
 
     $cert = Get-TdDeviceCertificate
-    $sent = $false
-    if ([DateTime]::UtcNow -ge $nextSend) {
+    $sent = $false; $now = $script:Clock.Elapsed.TotalSeconds; $later = $now -lt $script:LastPost + $breathe
+    if ($now -ge $nextSend -and -not $later) {
         $script:LastSendError = ''
         $sent = Send-TdQueue $paths $config $cert
         # Only a refused policy answer is left, and that has its own slow retry. The rest goes on as normal. Get-TdNextStep never tidies up while an answer waits.
@@ -92,13 +111,14 @@ while ($true) {
                 Write-TdAudit $paths 'send-delayed' @{ reason = $script:LastSendError; hasCertificate = [bool]$cert }
                 $lastWarned = $script:LastSendError
             }
-            $nextSend = [DateTime]::UtcNow.AddSeconds($wait); $wait = [Math]::Min($wait * 2, 300)
+            $nextSend = $script:Clock.Elapsed.TotalSeconds + $wait; $wait = [Math]::Min($wait * 2, 300)
         }
     }
 
     $runs     = @(Read-TdRun $paths)
     $active   = @($runs | Where-Object { -not $_.result })
     $finished = @($runs | Where-Object { $_.result } | Sort-Object finishedUtc)
+    $watch    = [bool]@($runs | Where-Object { $_.result -ne 'failed' -and -not (Test-TdRunClosed $config $_) }).Count
 
     if ($sent -and @($runs | Where-Object { -not (Test-TdRunClosed $config $_) }).Count -and [DateTime]::UtcNow -ge $nextBeat) { Send-TdHeartbeat $paths $config $cert; $nextBeat = [DateTime]::UtcNow.AddMinutes(2) }
 
@@ -129,7 +149,13 @@ while ($true) {
     if ($Once) { return }
     # Nothing going on for 10 minutes: stop. The task starts us again every 15 minutes and at sign-in.
     if (-not $active.Count -and $sent -and ([DateTime]::UtcNow - $idleSince).TotalMinutes -ge 10) { return }
-    # A desktop that just appeared does not have to wait for the next round.
-    # While a setup is being followed, the next round starts as soon as the next look is due.
-    for ($n = 0; $n -lt 3 -and -not $desktop -and ($n -lt 1 -or $step -eq 'rest' -or [DateTime]::UtcNow -lt $nextLook); $n++) { Start-Sleep -Seconds 1; $desktop = Test-TdNewDesktop }
+    # A desktop, a note or a new log line does not have to wait for the next round, and that starts as soon as a look or a report is due.
+    # The event logs and the desktop are asked once a second, the rest twice.
+    for ($n = 1; $n -le 6; $n++) {
+        Start-Sleep -Milliseconds 500; $now = $script:Clock.Elapsed.TotalSeconds; $odd = $n % 2
+        if (-not $odd -and ($desktop = Test-TdNewDesktop)) { break }
+        if ($later -and $now -ge $script:LastPost + $breathe) { break }
+        if (Test-TdNewNote $paths) { break }
+        if ($step -ne 'rest' -and ($now -ge $nextLook -or ($watch -and $now -ge $nextQuick -and (Test-TdLogNews -Events:(-not $odd -and $now -ge $nextEvents))))) { break }
+    }
 }

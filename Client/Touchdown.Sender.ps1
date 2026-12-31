@@ -19,6 +19,8 @@ $script:Told = @{}                    # things already written in the log since 
 $script:MaxEventsPerRun = 2000
 $script:MaxLogBytes = 5MB
 $script:LastSendError = ''
+$script:Clock = [Diagnostics.Stopwatch]::StartNew()      # for waiting. Windows can set the real clock back during setup
+$script:LastPost = -60                # when the relay last heard from us, on that clock
 $script:SetupChecks = 'app', 'appx', 'msi', 'service', 'file'      # these can turn green during Windows setup, before anyone is at the desktop
 $script:AfterFinish = 'info', 'policy', 'ticked', 'unticked', 'accepted', 'declined', 'done', 'paused', 'resumed'      # still worth logging once setup is complete
 
@@ -415,6 +417,13 @@ function Read-TdDrop {
 
 function Complete-TdDrop { param($Event) $f = Get-TdProp $Event 'dropFile'; if ($f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
 
+function Test-TdNewNote {
+    <# Did the window post something? Not true for notes that failed before: those keep their own pace. #>
+    param([Parameter(Mandatory)]$Paths)
+    try { foreach ($f in [IO.Directory]::EnumerateFiles($Paths.Drop, '*.json')) { if (-not $script:NoteTries.ContainsKey($f) -and -not $script:NoteDone.ContainsKey($f)) { return $true } } } catch { }
+    $false
+}
+
 function Receive-TdDrop {
     <# Handles every waiting note, and removes each one only after that. Returns how many went well.
        A note that fails is tried again. For the first tries the later notes of that run wait, so the order stays right.
@@ -682,6 +691,7 @@ function Send-TdReport {
     param([Parameter(Mandatory)][string]$RelayUrl, [Parameter(Mandatory)][string]$Json, $Certificate)
     $a = @{ Uri = $RelayUrl.TrimEnd('/') + '/events'; Method = 'Post'; Body = [Text.Encoding]::UTF8.GetBytes($Json); ContentType = 'application/json; charset=utf-8'; UseBasicParsing = $true; TimeoutSec = 30 }
     if ($Certificate) { $a.Certificate = $Certificate }
+    $script:LastPost = $script:Clock.Elapsed.TotalSeconds
     $a.MaximumRedirection = 0          # our relay never sends us on. Following would show the certificate and the report to someone else
     try {
         $code = [int](Invoke-WebRequest @a -ErrorAction Stop).StatusCode

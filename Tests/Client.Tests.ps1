@@ -669,11 +669,12 @@ Describe 'Before anyone signs in' {
     Remove-Item $box.Root -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function script:Line { param($Text, $Time = [DateTime]::Now) "<![LOG[$Text]LOG]!><time=`"$($Time.ToString('HH:mm:ss.fffffff'))`" date=`"$($Time.ToString('M-d-yyyy'))`" component=`"AppWorkload`" context=`"`" type=`"1`" thread=`"5`" file=`"`">`r`n" }
+function script:NewLogs { $d = Join-Path ([IO.Path]::GetTempPath()) "td-$([guid]::NewGuid())"; [void](New-Item -ItemType Directory $d); $d }
+
 Describe 'The detailed log' {
     $a1 = '11111111-2222-3333-4444-555555555555'; $a2 = 'aaaaaaaa-2222-3333-4444-555555555555'
     $named = '{"intuneNames":{"11111111-2222-3333-4444-555555555555":"Google Chrome"}}' | ConvertFrom-Json
-    function script:Line { param($Text, $Time = [DateTime]::Now) "<![LOG[$Text]LOG]!><time=`"$($Time.ToString('HH:mm:ss.fffffff'))`" date=`"$($Time.ToString('M-d-yyyy'))`" component=`"AppWorkload`" context=`"`" type=`"1`" thread=`"5`" file=`"`">`r`n" }
-    function script:NewLogs { $d = Join-Path ([IO.Path]::GetTempPath()) "td-$([guid]::NewGuid())"; [void](New-Item -ItemType Directory $d); $d }
     It 'turns Intune''s log into plain sentences, and says each thing once' {
         $d = NewLogs; $f = "$d\AppWorkload.log"; $seen = @{}
         try {
@@ -928,6 +929,67 @@ function New-Home {
     [IO.File]::WriteAllText("$($p.Root)\touchdown.json", ($c | ConvertTo-Json -Depth 20)); $p
 }
 $owners = @($script:SafeOwners) + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+
+Describe 'Log lines that go out soon' {
+    $go = { param($Id, $Done) "[WinGetMessageProcessor] Processing Progress for app = $Id and user = 0 - Operation Phase = $(if ($Done) { 'Installing' } else { 'Downloading' })" }
+    $id = { param($n) '{0:x8}-2222-3333-4444-555555555555' -f (0x10000000 + $n) }
+    $info = { param($b) @(Get-ChildItem $b.Queue -Recurse -Filter *.json | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } | Where-Object type -eq 'info' | ForEach-Object { $_.detail -replace ' \(Log: .+\)$' }) }
+    It 'sees a longer log and a new note without reading them' {
+        $script:DesktopNews = @(); $b = New-Box; $d = NewLogs; $f = "$d\AppWorkload.log"; $seen = @{}
+        try {
+            [IO.File]::WriteAllText($f, (Line 'x')); Assert-Equal (Test-TdLogNews -Folder $d) $true; [void]@(Get-TdImeNews $config $seen $d); Assert-Equal (Test-TdLogNews -Folder $d) $false
+            $w = New-Object IO.FileStream $f, 'Append', 'Write', 'ReadWrite'
+            try { $x = [Text.Encoding]::UTF8.GetBytes((Line (& $go (& $id 1)))); $w.Write($x, 0, $x.Length); $w.Flush(); Assert-Equal (Test-TdLogNews -Folder $d) $true 'also while Intune keeps the file open' } finally { $w.Dispose() }
+            Assert-Equal @(Get-TdImeNews $config $seen $d).Count 1; Assert-Equal (Test-TdLogNews -Folder $d) $false; $script:DesktopNews = @('Signed in to Windows.'); Assert-Equal (Test-TdLogNews -Folder $d) $true
+            Assert-Equal (Test-TdNewNote $b) $false; Write-TdDrop $b.Drop (New-TdState $config) ([pscustomobject]@{ type = 'started' }); Assert-Equal (Test-TdNewNote $b) $true
+            $n = (Get-ChildItem $b.Drop).FullName; $script:NoteTries[$n] = 1; Assert-Equal (Test-TdNewNote $b) $false 'one that failed keeps its own pace'; $script:NoteTries.Remove($n)
+        } finally { $script:DesktopNews = @(); Remove-Item $b.Root, $d -Recurse -Force }
+    }
+    It 'reads only Intune''s logs in a quick look, and repeats nothing after a restart' {
+        $script:DesktopNews = @(); $b = New-Box; $d = NewLogs; $f = "$d\AppWorkload.log"; $said = "$($b.Root)\Private\said.json"; $n = @{ I = 0; Part = '' }; $look = { $n.I++; $n.Part = $args[4]; @{ x = 'one' } }.GetNewClosure()
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look -Part ime; Assert-Equal "$($n.I) $($n.Part)" '1 all' 'the first look is always a full one'
+            [IO.File]::WriteAllText($f, (Line (& $go (& $id 1)))); Update-TdSetupLog $b $config $d $look -Part ime; Assert-Equal $n.I 1
+            Update-TdSetupLog $b $config $d $look -Part events; Assert-Equal "$($n.I) $($n.Part)" '2 events'
+            # Lines that mean nothing are not written down at once. After a restart they are read again, and still mean nothing.
+            $was = [IO.File]::ReadAllText($said); [IO.File]::AppendAllText($f, (Line 'nothing')); Update-TdSetupLog $b $config $d $look -Part ime; Assert-Equal ([IO.File]::ReadAllText($said)) $was
+            $script:Said = $null; [IO.File]::AppendAllText($f, (Line (& $go (& $id 1) $true))); Update-TdSetupLog $b $config $d $look -Part ime; $script:Said = $null; Update-TdSetupLog $b $config $d $look
+            Assert-Equal ((& $info $b) -join '|') 'one|App 10000001 is downloading.|App 10000001 is installing.'
+            # A look that breaks off is done again in full.
+            [IO.File]::AppendAllText($f, (Line (& $go (& $id 2)))); $bad = try { Update-TdSetupLog $b $config $d { throw 'x' }; '' } catch { 'broke' }; Assert-Equal $bad 'broke'; $script:EventFrom = 'x'
+            Update-TdSetupLog $b $config $d $look -Part ime; Update-TdSetupLog $b $config $d $look; Assert-Equal ((& $info $b)[-1]) 'App 10000002 is downloading.'; Assert-Equal (& $info $b).Count 4; Assert-Equal $script:EventFrom '' 'and the event logs are searched again'
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
+    }
+    It 'reads back from the newest event' {
+        $i = [Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.GetLogInformation('Application', 'LogName'); $last = $i.OldestRecordNumber + $i.RecordCount - 1; $was = $script:EventIds['Application']
+        try { $script:EventIds['Application'] = @(-1); Assert-Equal (Test-TdEventSince 'Application' ($last - 5)) $false; Assert-Equal (Test-TdEventSince 'Application' ($last - 5000)) $true 'too many to look at'; $script:EventIds['Application'] = 0..65535; Assert-Equal (Test-TdEventSince 'Application' ($last - 5)) $true } finally { $script:EventIds['Application'] = $was }
+        Assert-Equal @(Get-TdKey 'HKLM:\SOFTWARE\nope\x' 2).Count 0; Assert-Equal (Get-TdKey 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').GetValue('CurrentBuildNumber') "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber)"
+    }
+    It 'searches an event log only when something we care about came in' {
+        $script:EventMark = @{}; $script:EventFrom = ''; Assert-Equal @(Get-TdEventLogNews 'a').Count 7 'the first time all of them'
+        Mock Test-TdEventSince { $script:hit }; $script:hit = $false; Assert-Equal @(Get-TdEventLogNews 'a').Count 0
+        $script:EventMark['System'] -= 1; $script:hit = $true; Assert-Equal (@(Get-TdEventLogNews -Peek) -contains 'System') $true; Assert-Equal (@(Get-TdEventLogNews 'a') -contains 'System') $true 'looking is not searching'
+        $script:EventMark['System'] += 100000; Assert-Equal (@(Get-TdEventLogNews 'a') -contains 'System') $true 'a log that was cleared'; Assert-Equal @(Get-TdEventLogNews 'b').Count 7 'another run looks back again'; $script:NextAllEvents = 0; Assert-Equal @(Get-TdEventLogNews 'b').Count 7 'every 5 minutes'
+        $script:FactTime = @{}; $script:asked = @(); Mock Get-WinEvent { $script:asked += $FilterHashtable.LogName }; [void](Get-TdWindowsFact ([DateTime]::UtcNow) @('Application')); [void](Get-TdHelloFact ([DateTime]::UtcNow) @{} @('Application')); Assert-Equal ($script:asked -join '|') 'Application'
+    }
+    It 'sends every line once and in order, with a pause between reports, also when the relay fails now and then' {
+        # The real loop, in its own program. Everything that would touch this computer is taken out.
+        $web = New-Web; $h = New-Home $web.Url; $box = $h.Root; $d = "$box\ime"; [void](New-Item -ItemType Directory $d); Copy-Item "$root\Client\*.ps1" $box; $web.Reply['/events'] = @{ Code = 200 }
+        $x = [IO.File]::ReadAllText("$box\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'; Assert-True $x.Contains($at)
+        [IO.File]::WriteAllText("$box\Send-Touchdown.ps1", $x.Replace($at, "$at; $('$script:ImeLogFolder = "$PSScriptRoot\ime"; function Start-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }')"))
+        $p = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$box\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
+        try {
+            $got = { @($web.Seen.ToArray() | Where-Object Path -eq '/events' | ForEach-Object { $_.Body | ConvertFrom-Json }) }; $wait = { param($Until, $Max) $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt $Max -and -not (& $Until)) { Start-Sleep -Milliseconds 200 }; $w.Elapsed.TotalSeconds }
+            [void](& $wait { Test-Path "$box\Private\said.json" } 60); [void](& $wait { (& $got).Count } 60); Assert-True ((& $got).Count -gt 0) 'it never reported'
+            foreach ($n in 1..12) { [IO.File]::AppendAllText("$d\AppWorkload.log", (Line (& $go (& $id $n)))); if ($n -eq 5) { $web.Reply['/events'] = @{ Code = 503 } }; if ($n -eq 9) { $web.Reply['/events'] = @{ Code = 200 } }; Start-Sleep -Milliseconds 700 }
+            [void](& $wait { "$((& $got)[-1].events | ForEach-Object detail)" -match 'App 1000000c' } 60); Start-Sleep 3
+            $all = & $got; $lines = @{}; foreach ($e in $all | ForEach-Object { $_.events }) { if ($lines[[int]$e.seq]) { Assert-Equal $lines[[int]$e.seq] $e.detail 'a number never changes its line' }; $lines[[int]$e.seq] = $e.detail }
+            $mine = @($lines.Keys | Sort-Object | ForEach-Object { $lines[$_] } | Where-Object { $_ -match '^App (1000000\w) is downloading' } | ForEach-Object { $Matches[1] }); Assert-Equal ($mine -join ',') ((1..12 | ForEach-Object { (& $id $_).Substring(0, 8) }) -join ',')
+            Assert-Equal @($lines.Keys | Sort-Object)[-1] $lines.Count 'no number is missing'
+            $t = @($all | Where-Object { $_.events.Count } | ForEach-Object { ([DateTimeOffset]$_.sentUtc).UtcDateTime }); for ($i = 1; $i -lt $t.Count; $i++) { Assert-True (($t[$i] - $t[$i - 1]).TotalSeconds -gt 1.8) "reports $($i - 1) and $i are too close" }
+        } finally { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) }; Stop-Web $web; Remove-Item $box -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
 
 Describe 'The online checklist' {
     $h = New-Home; $built = Read-TdConfig "$($h.Root)\touchdown.json"; $good = Get-Content "$root\touchdown.test.json" -Raw

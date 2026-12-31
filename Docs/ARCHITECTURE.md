@@ -313,18 +313,24 @@ Agreeing counts when the person ticks the box and clicks Accept. After a decline
 
 ### 4.7 The sender
 
-`Client\Send-Touchdown.ps1` repeats every 2 to 3 seconds:
+`Client\Send-Touchdown.ps1` goes round in a loop. It checks twice a second whether a log got longer or the window left a note, and starts the next round when there is something to do, or after 3 seconds at most:
 
 1. Starts the window if someone just signed in, plus any tasks named in `startTasks`.
-2. Reads new notes from the drop folder.
-3. Looks at Windows and Intune for news (`Touchdown.SetupLog.ps1`), then pauses at least twice as long as that look took: 2 seconds on a quick computer, up to 5 on a busy one. Measured on test computers, a log line reaches the relay about 4 to 12 seconds after Windows wrote it.
+2. Reads new notes from the drop folder. Notes that could not be handled are tried again about every 3 seconds.
+3. Looks at Windows and Intune for news (`Touchdown.SetupLog.ps1`), in two ways:
+   - **A quick look**, as soon as one of Intune's log files gets longer or an event we care about is written. It reads only what is new. Its lines go out before the full look starts.
+   - **A full look** at everything: also the registry, running and installed programs, and health. It pauses at least twice as long as the look took: 2 to 5 seconds, and 5 seconds when nothing happened for 2 minutes.
 4. Gives up on runs that are too old.
-5. Sends what is waiting. While a run is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
+5. Sends what is waiting, at most one round of reports every 2 seconds (`$breathe`), so a busy setup does not flood the relay. While a run is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
 6. When the first person is done, writes the result to the registry and cleans up.
 
 With nothing to do for 10 minutes it stops. The task starts it again.
 
-**What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health every 30 seconds until setup is finished. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
+**How fast.** Measured with made-up lines and a pretend relay that needs about 1.2 seconds to answer, on a computer made twice as slow: a line typically reaches the relay after 2.4 seconds, and 1 in 10 takes longer than 4.7. Before this change that was 8.9 and 13.5. Not measured yet on a real setup. The live page adds its own wait of up to 3 seconds, or less with instant updates.
+
+**Kept cheap.** An event log is searched only when it has a new event with a number we use (`$script:EventIds`), and every 5 minutes to be safe. What was already said (`said.json`) stays in memory and is saved before new lines are queued, otherwise about every 30 seconds. After a restart the sender reads from the saved place again and repeats nothing. Waiting goes by a stopwatch, so a clock that is set back during setup does not stop it.
+
+**What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health every 30 seconds until setup is finished. The processor number is the average since the last health line, and only the first one is a snapshot. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
 
 **App problems.** When Intune's logs say why an app failed, the sender saves the reason in `HKLM\SOFTWARE\Touchdown\Problems`, one value per app. It removes the value when the app is fixed.
 
@@ -416,6 +422,8 @@ With `everyUser` it stays installed.
 | `400`, not readable | Sends them one by one. Deletes the bad ones and writes `refused` in the audit log. A policy answer is never deleted: it is set aside, the rest goes on, and it is tried again right away, then after 5 minutes, up to an hour apart. |
 | A redirect | Never followed. Tried again like no answer. |
 | Anything else, or no answer | Keeps them. Waits 5 seconds, then doubles the wait each time, up to 5 minutes. New notes from the window are tried at once. |
+
+Rounds of reports start at least 2 seconds apart. More lines waiting than fit in one report (25) follow right behind it.
 
 ### 5.3 How the relay checks the computer
 
