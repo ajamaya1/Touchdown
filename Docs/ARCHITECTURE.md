@@ -496,7 +496,29 @@ If it stops halfway, the computer sends the report again and the relay carries o
 
 Each channel picks its types. A channel that picks none gets all but `declined`, which must be asked for. The channel list is remembered for 5 minutes. If Key Vault cannot be read, the report is still accepted and the messages wait in the queue.
 
-Every message has a title, one or two short lines (the computer, and how long it took), and groups of rows. `completed` has Details, Enrollment Actions (each check, the other apps, and the scripts), Policy and Security (TPM, Secure Boot, BitLocker). `overdue` and `failed` start with what is still open or went wrong. `accepted` and `declined` start with the policy. `completed` never says why or how often a policy was declined. A channel without technical details gets no model, serial, Windows version, other apps, scripts, errors or security, and no button to Intune. Teams, Slack and email all show the same groups.
+All six messages are built the same way:
+
+1. **Title:** what happened and which computer, like "Ready to work: LDRY-1". A phone notification shows this first.
+2. **The person,** with their email, or "Not signed in yet".
+3. **One sentence** that says if there is anything to do.
+4. **Groups of rows.** A group without content is left out, and every item is in one group only.
+
+| Group | What is in it | Not in |
+|---|---|---|
+| Needs attention | What failed or is still open, the reason in plain words, how often it was tried, and where the log is. Always first. | `started`, `accepted`, `declined` |
+| Applications | Apps from the checklist and other apps Intune installed, with versions | `accepted`, `declined` |
+| After sign-in | Steps for the person, like Company Portal and OneDrive, with what the check says about them | `accepted`, `declined` |
+| Scripts | How many finished. A failed one is under Needs attention. | `started`, `accepted`, `declined` |
+| Security | Security tools from the checklist, then TPM, Secure Boot and BitLocker | `accepted`, `declined` |
+| Policy | The answer, who, when and the record number | `started`, `overdue`, `failed` |
+| Timing | Start, device setup, time at the desktop, end | `accepted`, `declined` |
+| Computer | Model, serial, Windows, group tag. `overdue` adds disk, memory and network. | |
+
+`failed` ends with the last 10 log lines that are not already in a group. A list shows 10 items at most (6 in `started`, 8 under Needs attention) and counts the rest, like "And 12 more". What is still open is shown first.
+
+**Which group an item is in.** The relay uses `group` (`app`, `person` or `security`) when a report has it for an item. Computers do not send it yet. Until then, an item with the word "security" in its name counts as security, an item that device setup waits for is an app, and so is one that reports a version or says it is not installed. The rest are steps after sign-in.
+
+**Without technical details.** A channel set up that way gets no Computer, Scripts or Security group, and no versions, other apps, errors, reasons, logs or button to Intune. It also does not see why a policy was declined. `completed` never says why or how often a policy was declined, on any channel. The exact policy wording and its fingerprint are only in the record. Teams, Slack and email all show the same groups.
 
 You can change the title and wording with `messages` in the online checklist. Email goes out through Microsoft Graph from one mailbox. `Azure\Set-TouchdownMailbox.ps1` gives the relay that right in Exchange, for that mailbox only.
 

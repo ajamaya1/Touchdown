@@ -256,7 +256,7 @@ function ConvertFrom-TdReport {
 
     $items = @(foreach ($i in @($j['items'])) {
         if ($i -isnot [Collections.IDictionary] -or -not $i['id']) { throw 'An item is not valid.' }
-        [ordered]@{ id = (Limit-TdText $i['id'] 40); name = (Limit-TdText $i['name'] 60); required = [bool]$i['required']; setup = $i['setup'] -ne $false }
+        [ordered]@{ id = (Limit-TdText $i['id'] 40); name = (Limit-TdText $i['name'] 60); required = [bool]$i['required']; setup = $i['setup'] -ne $false; group = $(if ($i['group'] -in 'app', 'person', 'security') { ([string]$i['group']).ToLowerInvariant() } else { '' }) }
     })
     if ($items.Count -gt 30) { throw 'Too many items.' }
 
@@ -324,7 +324,7 @@ function Update-TdRun {
         $log = @(Read-TdLogColumn $Previous 'LogJson'); $setupLog = @(Read-TdLogColumn $Previous 'SetupLogJson')      # empty for runs from before the live log
         $desk = $state -ne 'setup'
         foreach ($c in @($Previous.ChecksJson | ConvertFrom-Json -DateKind String)) {
-            $checks[$c.id] = [ordered]@{ id = $c.id; name = $c.name; required = [bool]$c.required; setup = -not ($c.PSObject.Properties['setup'] -and $c.setup -eq $false); status = $c.status; timeUtc = $c.timeUtc }
+            $checks[$c.id] = [ordered]@{ id = $c.id; name = $c.name; required = [bool]$c.required; setup = -not ($c.PSObject.Properties['setup'] -and $c.setup -eq $false); group = [string](Get-TdProp $c 'group'); status = $c.status; timeUtc = $c.timeUtc }
         }
     }
     if ($Report.Items.Count) {
@@ -332,7 +332,7 @@ function Update-TdRun {
         $old = $checks; $checks = [ordered]@{}
         foreach ($i in $Report.Items) {
             $o = $old[$i.id]
-            $checks[$i.id] = [ordered]@{ id = $i.id; name = $i.name; required = $i.required; setup = $i.setup; status = $(if ($o) { $o.status } else { 'waiting' }); timeUtc = $(if ($o) { $o.timeUtc } else { '' }) }
+            $checks[$i.id] = [ordered]@{ id = $i.id; name = $i.name; required = $i.required; setup = $i.setup; group = $i.group; status = $(if ($o) { $o.status } else { 'waiting' }); timeUtc = $(if ($o) { $o.timeUtc } else { '' }) }
         }
     }
     # How far the queues got. A row from before these marks was only saved after everything was queued.
