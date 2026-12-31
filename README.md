@@ -69,7 +69,7 @@ Do these in order.
    - **Email:** messages come from one mailbox you pick, and Touchdown cannot send from any other. You need to be an Exchange Administrator.
    - **A daily summary:** pick email, then "A daily summary at 7 AM". See [The daily summary](#the-daily-summary).
 
-   For Slack, or a Teams Workflows address you already have, use `.\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind slack`. It asks for the address and hides it as you paste.
+   For another Teams channel, or for Slack, open the builder page and choose **Alerts**. The page shows how to make the link, what the message looks like, and sends a test. Email is added with the script above.
 4. **Edit the checklist and build.** Make sure the items match what you really install.
    ```powershell
    .\Build-TouchdownPackage.ps1 -Edit -RelayUrl https://touchdown-relay-xxxx.azurewebsites.net -Upload -TenantId <test tenant>

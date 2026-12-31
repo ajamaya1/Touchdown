@@ -669,7 +669,7 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Person is setting up | Step 3. The person has the checklist |
 | Waiting for the policy | Step 4. Every required item is done, and the policy has no answer yet. Without a policy: the window is not closed yet. |
 | Policy declined | The person said no. It stays under Needs attention until they accept. |
-| Gone quiet | No news for more than 10 minutes. The page works this out itself. |
+| Gone quiet | No news for more than 10 minutes, or for a day after someone closed the window for later. The page works this out itself. |
 | Window closed | The person closed it before the end |
 | Taking too long | Past `overdueMinutes`, 120 by default |
 | Finished | Every required item is done, and the policy is accepted. Without a policy: the window was closed at the end. |
@@ -686,18 +686,22 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Apps | The order, names, help texts, required or optional, time limits, and the OneDrive backup check. Add an app by typing its exact name, or remove one |
 | Policy | On or off, a link or typed in, and the rules for accepting and declining |
 | Timing | When the window opens, how long it waits, and who sees it |
+| Alerts | Which Teams or Slack channel gets which alerts, what the messages show, and a test. Email places can be changed, not added |
 | People | Who is an admin and who is a viewer |
 | Publish | The list of changes, problems to fix first, and earlier versions |
 
 - **The drawing** next to the settings shows the window with made-up details. Tap a part to go to its setting. It is a drawing, not the real window, so small things can look different.
 - **What the page does not show stays as it was.** It changes the checklist it was given. The wording of messages, start tasks, Intune names, what a button opens and settings it does not know are sent back untouched. The one exception: the link behind a button that opens a single web page can be changed.
 - **Pictures** are made smaller in the browser and saved as PNG inside the checklist: a logo at most 360 by 64, the icon 64 by 64, each at most 40,000 characters. SVG files are not taken.
-- **Changes that are not published** are kept in that browser, and offered the next time. This is only the checklist, never the list of people.
-- **Two admins at once.** If someone else published first, nothing is sent. The page gets their version, puts this admin's changes on top, and asks to check and publish again. If both changed the same setting, this admin's one is used.
+- **Changes that are not published** are kept in that browser, and offered the next time. This is only the checklist, never the list of people or the alert places.
+- **Alerts are saved right away** with their own Save button. They are not part of publishing, and they count for every computer from that moment.
+- **The link of a channel** is only in its own hidden box and in the one request that saves it. The box is emptied after saving, cancelling, going to another tab, or when someone else saved first. A saved link is never shown again. It can only be replaced.
+- **The example message** on the Alerts tab is made from made-up messages the server sends. The page draws them with the same text in the same order as the relay sends to Teams, Slack or email. A test compares the two. Colors and spacing are a drawing, so small things can look different.
+- **Two admins at once.** If someone else published first, nothing is sent. The page gets their version, puts this admin's changes on top, and asks to check and publish again. If both changed the same setting, this admin's one is used. The Alerts tab does the same with the place that is open. The link has to be pasted again.
 - **Going back.** "Use this one" loads an earlier version. Computers get it after it is published.
 - **New settings and older computers.** A Touchdown without support for a logo, icon, theme or own wording refuses the whole checklist and keeps its last good one. The page warns the first time one of these is used.
 
-The page cannot change the alert places, the policy document or anything in Intune.
+The page cannot add a mailbox for alerts, or change the words of the alerts, the policy document or anything in Intune.
 
 ---
 
@@ -776,6 +780,9 @@ Start with `C:\ProgramData\Touchdown\Logs\Touchdown.log`. CMTrace shows problems
 | A change to the online checklist does not show | `Set-TouchdownChecklist.ps1 -CheckOnly` | Computers ask every 15 minutes, and an open window keeps its old checklist. If one line is not allowed, the whole checklist is refused. |
 | Events missing from the history | `touchdown-history-poison` | Log Analytics refused them or was unavailable. New events can also take a few minutes to show. |
 | Someone cannot open the live page | Enterprise application `Touchdown live view`, then the access list on the builder page | They need to be in both. After an upgrade only the person who deployed is on the access list |
+| The Alerts tab says your alerts are not here yet | They were set up with a script, before this page | Run `Deploy-TouchdownRelay.ps1` once more. Until then the old ones keep working, and nothing can be added |
+| The Alerts tab says links cannot be saved yet | The live app does not know the name of the Key Vault | Run `Deploy-TouchdownRelay.ps1` again |
+| A test from the Alerts tab does not arrive | Wait a minute. Then look at the channel, and if the workflow in Teams or the webhook in Slack still exists | Make a new link and replace it with Edit |
 | Everybody is locked out | `Azure\Set-TouchdownAdmin.ps1 -StorageName <records account>` | Makes you an admin. If the list is damaged it says so, and `-StartOver` starts a new one |
 | Someone in the right group is refused | `FunctionAppLogs`, search "too many groups" | Add the person by name. Otherwise check that the group is assigned to the app and that the person is a direct member |
 | The builder says a web address is still the example one | The help desk link on Wording, and the policy link on Policy | Replace the address with CHANGE-ME in it, or empty the help desk link |
@@ -824,7 +831,8 @@ Touchdown works without these. Each is added to Intune on its own.
 | `Azure\Set-TouchdownWebhook.ps1` | Adds, lists, tests or removes a Slack or Teams address |
 | `Azure\Set-TouchdownChecklist.ps1` | Checks the online checklist and uploads it, and keeps the old copy. `-CheckOnly` only checks. `-PolicyFile` uploads a policy document. Also uploads the built-in checklist as `builtin.json`, for the builder to compare with. |
 | `Azure\Set-TouchdownAdmin.ps1` | Makes someone an admin of the builder page. For the first one, or when everybody is locked out |
-| `Dev\Start-DevBuilder.mjs` | A pretend live app for trying the builder and the live page on your own computer. Run `node Dev\Start-DevBuilder.mjs` and open `http://127.0.0.1:8797/builder`. Everything is made up and kept in memory. The top of the file lists how to be a viewer and how to see errors |
+| `Dev\Start-DevBuilder.mjs` | A pretend live app for trying the builder and the live page on your own computer. Run `node Dev\Start-DevBuilder.mjs` and open `http://127.0.0.1:8797/builder`. Everything is made up and kept in memory, and nothing is sent to Teams or Slack. The top of the file lists how to be a viewer and how to see errors |
+| `Dev\sample-alerts.json` | The six example messages for the pretend live app, made by the relay's own code from a made-up setup. `Dev\New-AlertSample.ps1` makes it again |
 | `Tests\Builder.Tests.ps1` | Tests the builder page's rules, and checks what it makes with the code computers use. Needs PowerShell 7 and Node |
 | `Azure\Send-TouchdownReport.ps1` | Sends the daily summary of one day to one email place now |
 | `Azure\Get-TouchdownRecord.ps1` | Finds policy records and downloads them. Only reads. |

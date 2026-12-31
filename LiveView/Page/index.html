@@ -106,7 +106,9 @@ const when = s => new Date(s).toLocaleString([], { weekday: 'short', hour: 'nume
 // A laptop that stops talking is shown as quiet instead of "setting up".
 // Finished means all of it: apps, sign-ins and the policy. The apps alone only get someone to the policy.
 const ended = r => r.state === 'completed' && !(r.decision && r.decision.type === 'declined') && (!!r.decision || !!r.closed);
-const kind = r => r.state === 'completed' && r.decision && r.decision.type === 'declined' ? 'declined' : ['active', 'setup'].includes(r.state) || (r.state === 'completed' && !ended(r)) ? now() - Date.parse(r.lastSeenUtc) > QUIET_MIN * 60000 ? 'quiet' : r.state === 'completed' ? 'policy' : r.state : r.state;
+// Somebody who closed the window for later gets a day. Then it is quiet too.
+const quietMin = r => r.state === 'paused' ? 1440 : QUIET_MIN;
+const kind = r => r.state === 'completed' && r.decision && r.decision.type === 'declined' ? 'declined' : ['active', 'setup', 'paused'].includes(r.state) || (r.state === 'completed' && !ended(r)) ? now() - Date.parse(r.lastSeenUtc) > quietMin(r) * 60000 ? 'quiet' : r.state === 'completed' ? 'policy' : r.state : r.state;
 const open = r => !['completed', 'failed'].includes(r.state);
 // Everything is on one page. Each computer is in one group, in this order.
 const groupOf = r => ended(r) ? 'done' : ['overdue', 'failed', 'quiet', 'declined'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')) ? 'help' : 'now';
@@ -389,7 +391,7 @@ const sayLive = () => say(instant() ? 'Live. Updates appear instantly.' : pushOn
 async function load(first) {
   clearTimeout(timer); const mine = ++turn, since = pushNo, wasLinked = linked;
   try {
-    const r = await fetch('live' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''), { cache: 'no-store', redirect: 'manual' });
+    const r = await fetch('live' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''), { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(20000) });          // a dropped network can leave a request waiting for minutes
     if (r.status === 401 || r.type === 'opaqueredirect') { unlink(); throw new Error(SIGNED_OUT); }
     if (r.status === 403) throw new Error('You may not see this page any more. Ask a Touchdown admin.');
     if (!r.ok) throw new Error('Cannot reach the relay. Trying again.');
@@ -411,7 +413,7 @@ async function load(first) {
     if (asked && !lost && !jumped) { jumped = true; const at = [...document.querySelectorAll('[data-run]')].find(x => x.dataset.run === asked); if (at) at.closest('.run').scrollIntoView(); }
   } catch (e) {
     if (mine !== turn) return;
-    say((e instanceof TypeError ? 'No connection. Trying again.' : e.message) + (lastGood ? ' Last update ' + new Date(lastGood).toLocaleTimeString() + '.' : ''), true);
+    say((e instanceof TypeError || e.name === 'TimeoutError' ? 'No connection. Trying again.' : e.message) + (lastGood ? ' Last update ' + new Date(lastGood).toLocaleTimeString() + '.' : ''), true);
     timer = setTimeout(load, document.hidden ? RESTING : SLOW); return;
   }
   timer = setTimeout(load, document.hidden ? RESTING : instant() ? BACKUP : SLOW);      // BACKUP catches anything an instant update missed

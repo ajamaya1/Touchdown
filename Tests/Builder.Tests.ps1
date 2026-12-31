@@ -231,6 +231,118 @@ Describe 'Builder page: people' {
     }
 }
 
+# The six alerts as the pretend server has them. They were made by the real Get-TdMessage from a made-up run.
+Import-Module "$root\Relay\Modules\Touchdown.Relay" -Force
+$sampleText = [IO.File]::ReadAllText("$root\Dev\sample-alerts.json"); $sample = $sampleText | ConvertFrom-Json -DateKind String
+$alertCode = [regex]::Match($page, '(?s)// <alerts>.*?// </alerts>').Value
+$hideNames = 'applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer'
+function ConvertTo-Message {
+    <# A message from the file, the way Get-TdMessage gives it, without the groups that are left out. #>
+    param($From, [string[]]$Hide)
+    $table = { param($o) $t = [ordered]@{}; foreach ($p in $o.PSObject.Properties) { $t[$p.Name] = $p.Value }; $t }
+    $m = $From | Select-Object *; $m.Links = & $table $m.Links
+    $m.Groups = @($m.Groups | Where-Object { $_.Key -eq 'attention' -or $_.Key -notin $Hide } | ForEach-Object { [pscustomobject]@{ Title = $_.Title; Rows = (& $table $_.Rows); More = $_.More } }); $m
+}
+function Get-Drawn {
+    <# Every piece of text in a drawing, in order. #>
+    param([string]$Html)
+    [regex]::Matches($Html, '>([^<>]+)<') | ForEach-Object { [regex]::Replace($_.Groups[1].Value, '&#(\d+);', { param($m) [string][char][int]$m.Groups[1].Value }).Replace('&nbsp;', ' ').Trim() } | Where-Object { $_ -and $_ -ne '|' }
+}
+
+Describe 'Builder page: alerts' {
+    It 'sees a wrong link before it is sent, and never repeats it' -Skip:(-not $node) {
+        $code = @'
+const t = 'https://prod-0.westus.logic.azure.com:443/workflows/made-up/triggers/manual/paths/invoke?sig=made-up', s = 'https://hooks.slack.com/services/T000/B000/made-up';
+const good = [['teams', t], ['teams', 'https://made-up.webhook.office.com/webhookb2/x'], ['teams', 'https://made-up.0.environment.api.powerplatform.com/powerautomate/x'], ['teams', 'https://made-up.logic.azure.us/x'], ['slack', s], ['slack', 'https://hooks.slack-gov.com/workflows/x'], ['slack', 'https://hooks.slack.com/triggers/x']];
+const wrong = [['teams', ''], ['teams', t.replace('https', 'http')], ['teams', 'https://teams.microsoft.com/l/channel/19%3Amade-up/General'], ['teams', 'teams.microsoft.com/l/channel/x'], ['teams', s], ['slack', t], ['teams', 'https://evil.example/logic.azure.com'], ['teams', 'https://logic.azure.com.evil.example/x'], ['teams', 'https://evillogic.azure.com/x'], ['teams', 'https://hooks.logic.azure.com@evil.example/x'], ['teams', 'https://me:pw@a.logic.azure.com/x'], ['teams', 'https://a.logic.azure.com:8443/x'], ['teams', 'https://a.logic.azure.com/x#y'], ['teams', t + ' x'], ['teams', t + 'x'.repeat(2000)],
+  ['slack', 'https://hooks.slack.com/'], ['slack', 'https://hooks.slack.com/other/x'], ['slack', 'https://contoso.slack.com/archives/C0'], ['slack', 'https://hooks.slack.com.evil.example/services/x'], ['slack', 'https://']];
+return { good: good.map(x => badLink(...x)).join(''), silent: wrong.filter(x => !badLink(...x)), said: wrong.some(([k, u]) => u && badLink(k, u).includes(u) && u !== 'https://'), channel: badLink(...wrong[2]) };
+'@
+        $r = Invoke-Rule $code | ConvertFrom-Json
+        Assert-Equal $r.good ''; Assert-Equal @($r.silent).Count 0 "$($r.silent)"; Assert-Equal $r.said $false; Assert-True ($r.channel -match 'address of the channel')
+    }
+    It 'gives a place back exactly when nothing was changed, and only settings that belong to its kind' -Skip:(-not $node) {
+        $code = @'
+const base = { types: ['failed'], details: false, hide: ['timing'] }, all = [{ id: 'a', name: 'A', kind: 'teams', ...base, mention: ['a@contoso.example'] }, { id: 'b', name: 'B', kind: 'slack', ...base }, { id: 'c', name: 'C', kind: 'email', ...base, types: ['daily'], from: 'm@contoso.example', to: ['a@contoso.example', 'b@contoso.example'] }];
+const moved = { ...toEdit(all[0]), id: '', kind: 'slack' }; return [all.map(p => same(toPlace(toEdit(p)), p)), Object.keys(toPlace(moved)), mails(' a@x.example;b@x.example\n a@x.example, ')];
+'@
+        Assert-Equal (Invoke-Rule $code) '[[true,true,true],["name","kind","types","details","hide"],["a@x.example","b@x.example"]]'
+    }
+    It 'says what still has to be filled in' -Skip:(-not $node) {
+        $code = @'
+const ok = 'https://a.logic.azure.com/x', e = more => ({ id: 'a', kind: 'teams', name: 'A', types: ['failed'], details: true, hide: [], who: '', ...more }), many = n => Array.from({ length: n }, (_, i) => `p${i}@contoso.example`).join();
+return [[e(), ''], [e({ id: '' }), ''], [e({ id: '' }), ok], [e(), 'x'], [e({ name: ' ' }), ''], [e({ name: 'x'.repeat(61) }), ''], [e({ types: [] }), ''], [e({ who: 'sam' }), ''], [e({ who: many(10) }), ''], [e({ who: many(11) }), ''], [e({ kind: 'slack', who: 'sam' }), ''], [e({ kind: 'email' }), ''], [e({ kind: 'email', who: many(20) }), ''], [e({ kind: 'email', who: many(21) }), '']].map(x => placeProblems(...x).map(p => p[1]).join());
+'@
+        Assert-Equal ((Invoke-Rule $code | ConvertFrom-Json) -join '|') '|hook||hook|alName|alName|alSet|alWho||alWho||alWho||alWho'
+    }
+    It 'has the same choices as the script' -Skip:(-not $node) {
+        $code = "return SETS.map(s => [setOf({ types: [...s[2]].reverse(), details: s[0] !== 'hr' }), s[0]]).concat([[setOf({ types: ['accepted', 'declined'], details: true }), 'own'], [getsText({ types: ['started', 'daily'], details: false }), 'Setup started, Daily summary, without technical details'], [getsText({ types: ['accepted', 'declined'], details: false }), SETS[4][1]]]).every(x => x[0] === x[1])"
+        Assert-Equal (Invoke-Rule $code) 'true'
+        $script = [IO.File]::ReadAllText("$root\Azure\Add-TouchdownAlerts.ps1"); $sets = Invoke-Rule 'return SETS' | ConvertFrom-Json
+        foreach ($s in $sets) { Assert-True ($script.Contains("Types = '$($s[2] -join "', '")'")) "$($s[1])" }
+    }
+    It 'has a made-up example of all six, with a name on every group' {
+        Assert-Equal ($sample.PSObject.Properties.Name -join ' ') 'started completed overdue failed accepted declined'
+        foreach ($t in $sample.PSObject.Properties) { foreach ($v in 'full', 'plain') { foreach ($g in $t.Value.$v.Groups) { Assert-True ($g.Key -ceq 'attention' -or $g.Key -cin $hideNames) "$($t.Name) $($g.Title)" } } }
+        foreach ($m in [regex]::Matches($sampleText, '[\w.-]+@[\w.-]+|https://[\w.-]+')) { Assert-True ($m.Value -match 'contoso\.example$|^https://intune\.microsoft\.com$') $m.Value }
+    }
+    It 'draws exactly what Teams, Slack and email get, for every alert, with and without details, and with groups left out' -Skip:(-not $node) {
+        $code = "const all = $sampleText, out = []; for (const t in all) for (const details of [true, false]) for (const hide of [[], ['timing', 'applications'], ['$($hideNames -join "','")']]) { const m = shown(all[t], { details, hide }); out.push({ t, details, hide, teams: drawTeams(m, ['alex.kim@contoso.example']), slack: drawSlack(m), email: drawMail(m) }); } return out"
+        $drawn = Invoke-Rule $code | ConvertFrom-Json; Assert-Equal @($drawn).Count 36
+        foreach ($d in $drawn) {
+            $m = ConvertTo-Message $sample.($d.t).$(if ($d.details) { 'full' } else { 'plain' }) $d.hide; $about = "$($d.t), details $($d.details), without $($d.hide)"
+            $said = [Collections.Generic.List[string]]::new()
+            $walk = { param($Node) foreach ($n in @($Node)) { if ($n.text) { $said.Add(($n.text -replace '\\([\\*_\[\]~`#<>])', '$1' -replace '</?at>', '')) }; if ($n.items) { & $walk $n.items }; if ($n.columns) { & $walk $n.columns } } }
+            $card = (ConvertTo-TdTeamsBody $m 'alex.kim@contoso.example' | ConvertTo-Json -Depth 20 | ConvertFrom-Json -DateKind String).attachments[0].content; & $walk $card.body; foreach ($a in $card.actions) { $said.Add($a.title) }
+            Assert-Equal ((Get-Drawn $d.teams) -join "`n") ($said -join "`n") "Teams: $about"
+            $slack = foreach ($b in (ConvertTo-TdSlackBody $m | ConvertTo-Json -Depth 20 | ConvertFrom-Json -DateKind String).blocks) {
+                if ($b.type -eq 'section' -and $b.text.type -eq 'mrkdwn' -and $b.text.text -match '^<https') { [regex]::Matches($b.text.text, '\|([^|>]+)>') | ForEach-Object { $_.Groups[1].Value }; continue }
+                if ($b.text) { $(if ($b.text.type -eq 'mrkdwn') { $b.text.text.Trim('*') } else { $b.text.text }) -split "`n" }; foreach ($f in $b.fields) { $f.text -split "`n" }
+            }
+            Assert-Equal ((Get-Drawn $d.slack) -join "`n") ($slack -join "`n") "Slack: $about"
+            $mail = (ConvertTo-TdEmailBody $m 'it@contoso.example').message.body.content; $mail = [regex]::Matches($mail, '>([^<>]+)<') | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value).Trim() } | Where-Object { $_ }
+            Assert-Equal ((Get-Drawn $d.email) -join "`n") ($mail -join "`n") "Email: $about"
+        }
+    }
+    It 'draws text from the server as text' -Skip:(-not $node) {
+        $code = "const bad = '<img src=x onerror=a()>', m = { Title: bad, Body: bad, Lines: [bad], Groups: [{ Title: bad, Key: 'x', Rows: { [bad]: bad } }], Log: [bad], Note: bad, Links: { [bad]: 'javascript:a()' }, Tone: '\u0022 onclick=a()' }; return [drawTeams(m), drawSlack(m), drawMail(m)].some(h => /<img|onclick|javascript:|href/.test(h))"
+        Assert-Equal (Invoke-Rule $code) 'false'
+    }
+    It 'has the link only in its box and in the request that saves it' -Skip:(-not $node) {
+        Assert-True $alertCode 'the part for alerts is not where the test looks'
+        # The real code of the tab, with a pretend box, server and screen around it.
+        $code = @'
+const LINK = 'https://made-up.logic.azure.com/workflows/SECRET', said = [], sent = []; let answer, box = null, tab = 'alerts', busy = false;
+let alerts = null, alertsBad = '', alertsAsked = 0, E = null, E0 = null, pickEach = false, linkGone = false, leaving = '', news = {}, refusedPlace = [], alertType = 'completed', alertAs = 'teams';
+const $ = id => id === 'hook' ? box : { hidden: true }, say = t => said.push(t), halt = t => said.push(t), trouble = async (e, w) => said.push(w + JSON.stringify(e)), paint = () => {};
+const form = () => { const was = box; box = E && tab === 'alerts' ? { value: was?.value || '', type: was?.type || 'password' } : null; };
+const ask = async (path, body) => { sent.push([path, JSON.stringify(body || '').includes('SECRET')]); const a = body ? answer : { places: [{ id: 'other', name: 'Other', kind: 'teams', types: ['failed'] }], etag: '2' }; if (a.why) throw a; return a; };
+//CODE
+const seen = () => JSON.stringify([said, alerts, E, E0, news, refusedPlace, alertsBad]).includes('SECRET'), out = [], now = name => out.push([name, box?.value ? 'box' : 'empty', seen() ? 'LEAK' : 'clean', E ? 'open' : 'closed'].join(' '));
+const start = () => { takeAlerts({ places: [], etag: '1' }); openPlace(newPlace()); form(); E.name = 'A'; box.value = LINK; };
+(async () => {
+  start(); answer = { why: 'problems', problems: ['No: ' + LINK] }; await savePlace(); now('problems');
+  answer = { why: 'down', problems: [], message: LINK }; await savePlace(); now('down');
+  answer = { why: 'newer' }; await savePlace(); now('newer'); out.push(E.name + ' ' + alerts.etag + ' ' + unsaved());
+  box.value = LINK; answer = { places: [{ id: 'a', name: 'A', kind: 'teams', types: ['failed'] }], etag: '3', id: 'a' }; await savePlace(); now('saved'); out.push(news.a);
+  start(); form(); now('again'); const old = box; leaveAlerts(); out.push('left ' + (old.value || 'empty') + ' ' + E.name + ' ' + linkGone); now('left');
+  start(); const b = box; closePlace(); form(); out.push('cancelled ' + (b.value || 'empty')); now('cancelled');
+  openPlace(newPlace()); form(); leaveAlerts(); out.push('untouched ' + (E ? 'open' : 'closed')); out.push(sent.filter(s => s[1]).every(s => s[0] === 'builder/alerts') + ' ' + sent.filter(s => s[1]).length);
+  console.log(out.join('\n'));
+})();
+'@
+        $part = $alertCode -replace 'const focusOn = [^\n]+', 'const focusOn = () => {};'
+        $got = "$rules`n$($code.Replace('//CODE', $part))" | & $node - 2>&1; Assert-Equal $LASTEXITCODE 0 "$got"
+        $want = 'problems box clean open', 'down box clean open', 'newer empty clean open', 'A 2 true', 'saved empty clean closed', 'saved', 'again box clean open', 'left empty A true', 'left empty clean open', 'cancelled empty', 'cancelled empty clean closed', 'untouched closed', 'true 4'
+        Assert-Equal ($got -join ' | ') ($want -join ' | ')
+    }
+    It 'has the box for the link hidden, and never writes it down' {
+        Assert-True ($page -match '<input id="hook" type="password" autocomplete="off"'); Assert-True ($page -notmatch 'console\.'); Assert-Equal ([regex]::Matches($page, 'localStorage\.setItem').Count) 1
+        Assert-True ($page -match "addEventListener\('pagehide', noLink\)"); Assert-True ($page -match "!same\(A, liveA\) \|\| unsaved\(\)")
+        Assert-True ($server -notmatch 'console\.(log|error)\([^)]*(body|link|text)')
+    }
+}
+
 Describe 'Builder page: safety' {
     It 'loads nothing from another site' {
         foreach ($t in $page, $board) { Assert-True ($t -notmatch '(?i)<script[^>]+src|<link|<img|<iframe|@import' -and $t -cnotmatch '[:\s]url\(') }
@@ -285,9 +397,17 @@ Describe 'Pretend server' {
             Assert-Equal (& $ask '/api/builder/access' @{ access = $b.access; etag = 'old' }).StatusCode 409; Assert-Equal (& $ask '/api/builder/access' @{ access = $b.access; etag = $b.accessEtag }).StatusCode 200
             Assert-True ((& $ask '/live').Content -match 'TD-2026.*my manager')
             $v = $b.versions[0]; Assert-True $v.current; Assert-Equal (& $ask "/api/builder/version?name=$($v.name)").StatusCode 200
+            $a = '/api/builder/alerts'; $l = (& $ask $a).Content | ConvertFrom-Json; Assert-Equal @($l.places).Count 3; Assert-True $l.ready; Assert-Equal @($l.samples.PSObject.Properties).Count 6
+            $new = @{ name = 'New'; kind = 'slack'; types = @('failed'); details = $true; hide = @() }; $link = 'https://hooks.slack.com/services/T000/B000/made-up'
+            Assert-Equal (& $ask $a @{ place = $new; link = $link; etag = $l.etag } @{ Origin = $at }).StatusCode 403; Assert-Equal (& $ask $a @{ place = $new; link = $link; etag = 'old' }).StatusCode 409
+            foreach ($bad in 'http://hooks.slack.com/services/x', 'https://evil.example/services/x', '') { $w = & $ask $a @{ place = $new; link = $bad; etag = $l.etag }; Assert-Equal $w.StatusCode 400; Assert-True ($w.Content -notmatch 'evil') }
+            $w = & $ask $a @{ place = $new; link = $link; etag = $l.etag }; Assert-Equal $w.StatusCode 200; $s = $w.Content | ConvertFrom-Json; Assert-Equal $s.id 'slack-new'; Assert-True ("$($w.Content)$((& $ask $a).Content)" -notmatch 'hooks\.|T000') 'the link never comes back'
+            Assert-Equal (& $ask "$a/test" @{ id = 'slack-new' }).StatusCode 202; Assert-Equal (& $ask "$a/test" @{ id = 'slack-new' }).StatusCode 429
+            Assert-Equal @(((& $ask "$a/remove" @{ id = 'slack-new'; etag = $s.etag }).Content | ConvertFrom-Json).places).Count 3
+            [void](& $ask '/builder?alerts=old'); Assert-True ((& $ask $a).Content | ConvertFrom-Json).old
             [void](& $ask '/board?as=viewer')
             Assert-Equal ((& $ask '/api/me').Content | ConvertFrom-Json).role 'viewer'
-            foreach ($p in '/api/builder', '/record/TD-202612-00000000000000000002') { Assert-Equal (& $ask $p).StatusCode 403 $p }
+            foreach ($p in '/api/builder', '/api/builder/alerts', '/record/TD-202612-00000000000000000002') { Assert-Equal (& $ask $p).StatusCode 403 $p }
             Assert-Equal (& $ask '/api/builder/publish' @{ checklist = $b.checklist; etag = 'x' }).StatusCode 403
             Assert-True ((& $ask '/live').Content -notmatch 'TD-2026|my manager'); Assert-Equal (& $ask '/builder').StatusCode 302
         } finally { Stop-Process -Id $run.Id -ErrorAction SilentlyContinue }

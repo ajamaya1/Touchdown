@@ -145,7 +145,8 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 - Each publish, access change and opened policy record writes a line with the time, the object ID, what it was and the result. No names of people and no contents.
 - The builder page puts everything from the server in as text, never as HTML. Its content security policy lets it connect only to its own site, and show only pictures that are inside the page itself.
 - The page hides what a viewer may not open. That is only to keep the page tidy. The server checks the role for every request.
-- Changes that are not published are kept in the admin's browser (local storage): the checklist with its links, wording and pictures. No list of people and no sign-in details. On a shared computer, publish or throw away the changes before signing out.
+- Changes that are not published are kept in the admin's browser (local storage): the checklist with its links, wording and pictures. No list of people, no alert places, no webhook links and no sign-in details. On a shared computer, publish or throw away the changes before signing out.
+- A webhook link that an admin pastes on the Alerts tab is only in a hidden box and in the one request that saves it. It is not in local storage, the address, the list of changes, a message on the page or the browser's console. The box is emptied after saving, cancelling or leaving the tab. The Show button shows it on that screen until then.
 - Multifactor sign-in is not enforced by Touchdown. Use Conditional Access.
 
 ## 5. Data
@@ -275,7 +276,7 @@ These are true of the code today.
 | If this happens | Do this |
 |---|---|
 | A computer is stolen or misused | Retire or wipe it in Intune. The relay refuses it within about 10 minutes of it leaving Intune |
-| A webhook link leaks | Delete it in Teams or Slack, make a new one, and save it with `Azure\Add-TouchdownAlerts.ps1` |
+| A webhook link leaks | Delete it in Teams or Slack first, because the link keeps working until then. Make a new one, and replace it on the Alerts tab of the builder (Edit), or with `Azure\Add-TouchdownAlerts.ps1` |
 | The mailbox is misused | Remove the role assignment in Exchange. It can take up to 2 hours to stop |
 | The relay is suspect | Stop the relay app. Computers keep their reports. Then remove its roles and Graph permission, and deploy again |
 | The live page is suspect | Stop the live page app. Setups are not affected |
