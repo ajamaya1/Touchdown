@@ -7,9 +7,10 @@
 <style>/*td-shared-css*/
 /* Only what this page alone needs */
 .rows tbody tr[data-run]{cursor:pointer}.rows tr.on>td{border-bottom:0}.rows .btn.text{padding:0 6px}
-.pc,.rows tr{scroll-margin-top:64px}
+.rows tr{scroll-margin-top:64px}.busy{display:block;margin-top:2px;color:var(--soft);max-width:22rem;overflow:hidden;text-overflow:ellipsis}.busy .st{font-weight:400}
+@media (min-width:641px){.inside .twice,.inside .facts{display:none}}
 .detail+.said,.said{margin-top:var(--s3);font-size:var(--t-sm);color:var(--soft)}
-.below{margin-top:var(--s3)}.pc>.more,.inside .more{margin-top:var(--s3)}.now .more,.doc .more{margin-top:0}
+.below{margin-top:var(--s3)}.inside .more{margin-top:var(--s3)}.now .more,.doc .more{margin-top:0}
 .rest{margin-top:var(--s4)}.lost{display:block}
 .log .hush{display:block;color:var(--soft)}
 .kv .st{color:var(--c)}
@@ -32,7 +33,7 @@
 </main>
 <script>/*td-shared-js*/
 const { el, STATUS } = td, $ = id => document.getElementById(id);
-const FEW = 25, CARDS = 24;           // finished computers shown before "Show all", and how many make a list better than cards
+const FEW = 25;           // finished computers shown before "Show all"
 let runs = [], older = [], olderAt = 0, olderNo = '', tab = 'now', allDone = false, lastGood = 0, openRun = '', timer = 0, turn = 0, show = 'all', jumped = false;
 let days = 7, spot = '', find = '', sites = false, trouble = {}, fails = 0, problem = null, stopped = false, noPolicy = false;          // noPolicy: the checklist online has no policy, so nobody waits for one
 const longApps = new Set();           // computers whose table of apps is shown whole
@@ -193,7 +194,7 @@ function journey(r) {
 const highest = new Map();
 function forward(id, pct) { const p = Math.max(pct, highest.get(id) || 0); highest.set(id, p); return p; }
 
-// ---------------------------------------------------------------- the words on a card
+// ---------------------------------------------------------------- the words in a row
 // <words>
 const ago = t => { const ms = td.now() - Date.parse(t), s = td.span(ms); return (ms < 72e5 ? s : s.split(' ').slice(0, 2).join(' ')) + ' ago'; };          // 47 min ago, 1 h 5 min ago, 2 h ago
 const person = r => r.user ? r.user.split('@')[0] : r.state === 'setup' ? 'Nobody signed in yet' : 'Unknown person';
@@ -207,13 +208,15 @@ function model(r) {
 const word = r => r.status !== 'progress' ? '' : r.stage === 'Finished' ? 'Window not closed yet' : r.stage;
 // Nothing goes on here, so one line is enough.
 const calm = r => ['paused', 'quiet', 'declined', 'replaced', 'finished'].includes(r.status);
-const endOf = r => r.endedAt && ['finished', 'failed', 'replaced'].includes(r.status) ? Date.parse(r.endedAt) : ['quiet', 'replaced', 'failed'].includes(r.status) ? Date.parse(r.lastSeenUtc) : td.now();
-const long = r => td.span(endOf(r) - Date.parse(r.startedAt));
+// The time a pre-provisioned computer is switched off in its box does not count. While it waits there, the clock stands still.
+const endOf = r => groupOf(r) === 'prep' && Date.parse(r.preparedAt) >= Date.parse(r.startedAt) ? Date.parse(r.preparedAt) : r.endedAt && ['finished', 'failed', 'replaced'].includes(r.status) ? Date.parse(r.endedAt) : ['quiet', 'replaced', 'failed'].includes(r.status) ? Date.parse(r.lastSeenUtc) : td.now();
+const took = r => { const m = endOf(r) - Date.parse(r.startedAt); return m < 0 ? m : Math.max(0, m - (r.awayMinutes > 0 ? r.awayMinutes * 60000 : 0)); };
+const long = r => td.span(took(r));
 const hint = (r, list) => ({ paused: () => 'Closed ' + ago(r.lastSeenUtc), quiet: () => 'Last heard from ' + ago(r.lastSeenUtc), declined: () => 'Policy declined ' + td.when(r.decision.timeUtc).replace(/^\d/, 'at $&'), finished: () => list ? 'Finished ' + td.when(r.endedAt || r.lastSeenUtc) : 'Took ' + long(r),
   replaced: () => { const n = byNumber.get(r.replacedBy); return 'Set up again' + (n ? ' ' + td.when(n.startedAt) : ' later'); } }[r.status] || (() => ''))();
 const KIND = { late: 'warn', quiet: 'warn', declined: 'warn', failed: 'bad', paused: 'idle', replaced: 'idle', finished: 'ok' };
 // What is happening now, or what went wrong: at most 3 lines, and how many more there are.
-// From "now" when the relay sends it. The checklist fills in what the log has not named yet, so a relay without "now" shows the same card with fewer words.
+// From "now" when the relay sends it. The checklist fills in what the log has not named yet, so a relay without "now" shows the same row with fewer words.
 const bare = n => String(n || '').replace(/ *\([^()]*\) *$/, '').trim().toLowerCase();          // "Company Portal (whole computer)" is Company Portal
 function lines(r) {
   const n = r.now || {}, named = new Set(), wrong = [], doing = [], add = (to, name, text, more) => { if (named.has(bare(name))) return; named.add(bare(name)); to.push({ name, text, ...more }); };
@@ -243,24 +246,22 @@ function open(id, to) {
   if (to || !box.contains(document.activeElement)) box.querySelector('[aria-expanded]').focus({ preventScroll: true });
   if (box.getBoundingClientRect().top < 60) box.scrollIntoView();
 }
-// The bars, the quiet line, and what is happening. The same on a card, on an open card and in an open row.
+// The bars, the quiet line, and what is happening, in an open row. On a wide screen the row above says the first two already.
 function body(r, x) {
   const kind = KIND[r.status] || 'go', { got, all } = installed(r), pct = forward(r.runId, journey(r).percent), n = r.now || {}, net = n.net || (x && x.net && { down: x.net.now, peak: x.net.down }), own = x ? [...x.scripts.values()].filter(s => !s.health) : [], sc = n.scripts || (own.length ? { done: own.filter(s => s.cls === 'ok').length, total: own.length } : null);
-  const meters = keyed(el('div', 'meters', td.meter('Setup', pct + '%', pct, 100, { kind, wide: !all }), all ? td.meter('Apps', got + ' of ' + all, got, all, { kind: got === all ? 'ok' : kind }) : null), 'meters');
+  // The two bars that the row has already
+  const twice = m => { m.classList.add('twice'); return m; };
+  const meters = keyed(el('div', 'meters', twice(td.meter('Setup', pct + '%', pct, 100, { kind, wide: !all })), all ? twice(td.meter('Apps', got + ' of ' + all, got, all, { kind: got === all ? 'ok' : kind })) : null), 'meters');
   if (net && net.peak > 0 && ['progress', 'late', 'ready'].includes(r.status)) { const whole = v => v < 10 ? Math.round(v * 10) / 10 : Math.round(v), m = td.meter('Network in use', whole(net.down || 0) + ' Mbps now \u00b7 peak ' + whole(net.peak), net.down || 0, net.peak, { kind: 'info', wide: true, title: $('nethelp').textContent }); m.querySelector('.bar').setAttribute('aria-describedby', 'nethelp'); meters.append(m); }
   const facts = keyed(el('div', 'facts', [site(r), person(r), sc && 'Scripts ' + sc.done + ' of ' + sc.total, calm(r) && r.status !== 'finished' && hint(r)].filter(Boolean).map(t => el('span', '', t)), el('span', { class: 'end', title: 'Started ' + td.when(r.startedAt) }, long(r))), 'facts');
   const l = calm(r) ? { list: [] } : lines(r), more = l.more ? td.el('button', { type: 'button', class: 'more', onclick: () => open(r.runId, 'name') }, '+' + l.more + (l.waiting ? ' more waiting' : ' more')) : null;
   return [meters, facts, l.list.length ? keyed(td.doing(l.list, l.wrong ? 'What went wrong' : 'Happening now', r.runId === openRun && more ? el('span', 'soft', more.textContent) : more), 'now') : null];
 }
-function card(r) {
-  const on = r.runId === openRun, small = calm(r) && !on, s = STATUS[r.status] || STATUS.progress, x = on ? digest(r) : null;
-  const li = keyed(el('li', { class: 'pc' + (on ? ' open' : ''), 'data-run': r.runId }), r.runId);
-  li.append(keyed(el('div', 'pc-head', td.icon(laptop(r) ? 'laptop' : 'desktop', 'lg'), el('div', '',
-    el('div', 'pc-name', td.dot(s.kind), el('button', { type: 'button', title: name(r), 'aria-expanded': String(on), 'aria-label': (on ? 'Hide' : 'Show') + ' details of ' + name(r), onclick: () => open(on ? '' : r.runId) }, name(r))),
-    el('div', 'pc-sub', small ? [person(r), site(r), hint(r)].filter(Boolean).join(' \u00b7 ') : model(r) || r.serial)), td.pill(r.status, word(r))), 'head'));
-  if (!small) li.append(...body(r, x).filter(Boolean));
-  if (on) li.append(...inside(r, x)); else if (!small) li.append(keyed(el('button', { type: 'button', class: 'more', 'aria-label': 'Open live log of ' + name(r), onclick: () => open(r.runId, 'log') }, 'Open live log'), 'openlog'));
-  return li;
+// One line under the bar of a closed row: what went wrong first, or what it is doing.
+function busyLine(r) {
+  const l = lines(r), one = l.list[0]; if (!one) return null;
+  const rest = l.list.length - 1 + l.more, text = one.name + ': ' + (one.text || '').toLowerCase() + (rest > 0 ? ', +' + rest + ' more' : '');
+  return el('small', { class: 'busy', title: l.list.map(x => x.name + ': ' + x.text).join('\n') }, l.wrong ? td.mark(one.kind, text) : text);
 }
 const HEADS = () => ['Status', 'Computer', ['Person', 'hide'], ...(sites ? [['Site', 'hide']] : []), 'Setup', ['Apps', 'hide'], ['Duration', 'hide'], ['Started', 'hide']];
 function row(r) {
@@ -269,7 +270,7 @@ function row(r) {
   // A click anywhere on the row opens it, but not at the end of selecting text.
   tr.onclick = e => { if (!e.target.closest('a,button') && !String(getSelection())) flip(); };
   tr.append(el('td', 'state', td.pill(r.status, word(r))), el('td', 'name', el('b', '', name(r)), el('small', '', model(r) || r.serial)), el('td', { class: 'hide', title: r.user }, person(r)), ...(sites ? [el('td', 'hide', site(r))] : []),
-    el('td', 'grow', say ? el('span', 'soft', say) : [td.bar(pct, 100, { kind: KIND[r.status] || 'go', name: 'Setup', text: pct + '%' }), el('span', 'num', pct + '%')]), el('td', 'hide num', all ? got + ' of ' + all : ''), el('td', 'hide num', long(r)), el('td', 'hide num', td.time(r.startedAt)),
+    el('td', 'grow', say ? el('span', 'soft', say) : [td.bar(pct, 100, { kind: KIND[r.status] || 'go', name: 'Setup', text: pct + '%' }), el('span', 'num', pct + '%'), on ? null : busyLine(r)]), el('td', 'hide num', all ? got + ' of ' + all : ''), el('td', 'hide num', long(r)), el('td', 'hide num', td.time(r.startedAt)),
     el('td', 'go', el('button', { type: 'button', class: 'btn text', 'aria-expanded': String(on), 'aria-label': (on ? 'Hide' : 'Show') + ' details of ' + name(r), onclick: flip }, td.icon(on ? 'up' : 'chev'))));
   if (!on) return [tr];
   const x = digest(r); return [tr, keyed(el('tr', 'inside', el('td', { colspan: HEADS().length + 1 }, body(r, x), inside(r, x))), r.runId + '+')];
@@ -382,14 +383,10 @@ function fill(box, fresh) {
 const LAST = { 1: 'last 24 hours', 7: 'last 7 days', 30: 'last 30 days' };
 const pickDays = td.select('Period', Object.entries(LAST), days, v => { days = +v; paint(); loadOlder(); }, { id: 'days', 'aria-label': null });
 const pickSite = td.select('Site', [['', 'All sites']], '', v => { spot = v; paint(); }), typed = td.search('Person, computer or serial', v => { find = v.trim().toLowerCase(); draw(); });
-const pickView = td.seg('View', [['cards', 'Cards', 'cards'], ['list', 'List', 'list']], 'cards', v => { views[tab] = td.keep('view.' + tab, v, 1); paint(); });
 const counts = () => { const got = lastGood > 0, n = t => got ? hits.filter(r => inTab(r, t, find)).length : null, bad = n('help');
   return [{ id: 'now', name: td.TABS.now, value: n('now'), small: 'right now', icon: 'go', kind: 'go' }, { id: 'prep', name: td.TABS.prep, value: n('prep'), small: 'ready to hand out', icon: 'laptop', kind: 'idle' }, { id: 'help', name: td.TABS.help, value: bad, small: 'right now', ...(bad ? { icon: 'warn', kind: 'warn' } : {}) }, { id: 'done', name: td.TABS.done, value: n('done'), small: LAST[days], icon: 'ok', kind: 'ok' }]; };
-let all = [], hits = [], byNumber = new Map(), siteList = '', autoView = {};
+let all = [], hits = [], byNumber = new Map(), siteList = '';
 const tabs = td.tabs(counts(), tab, t => { if (t === tab && !openRun) return; tab = t; openRun = ''; asked = ''; allDone = false; paint(); }, { panel: 'panel' });
-// Cards or the list: what was picked for this tab, for a day. Without a choice, the list for many computers and always under Finished.
-const views = Object.fromEntries(Object.keys(td.TABS).map(t => [t, td.keep('view.' + t)])); const keepViews = () => { for (const t in views) if (views[t]) td.keep('view.' + t, views[t], 1); }; keepViews(); setInterval(keepViews, 36e5);
-function view(n) { if (!openRun || !autoView[tab]) autoView[tab] = tab === 'done' || n > CARDS ? 'list' : 'cards'; return ['cards', 'list'].includes(views[tab]) ? views[tab] : autoView[tab]; }          // it does not switch by itself under someone who reads a log
 
 const EMPTY = { now: ['go', 'Nothing is in progress right now', 'A computer appears here a few seconds after its setup starts.'], prep: ['laptop', 'No pre-provisioned computers right now', 'A computer appears here when its apps are installed and nobody has signed in yet. Pick last 30 days to look further back.'], help: ['ok', 'Nothing needs attention', 'Computers that are taking too long, gone quiet or not finished show up here.'], done: ['list', 'Nothing finished in this period', 'Pick a longer period at the top.'] };
 function nothing() {
@@ -398,8 +395,8 @@ function nothing() {
   return td.empty('search', 'No match for "' + typed.querySelector('input').value.trim() + '"', other.length ? 'Look under the other tabs: ' + other.map(([t, n]) => t + ' has ' + n).join(', ') + '.' : 'Check the spelling, or pick a longer period at the top.');
 }
 
-// The two boxes for the computers stay. A computer that looks the same as before is not made again, because with hundreds of them that is most of the work.
-const cards = keyed(el('ul', 'cards'), 'cards'), heads = el('thead'), rows = el('tbody'), table = el('table', 'rows', heads, rows), wrap = keyed(el('div', 'wrapx', table), 'list');
+// The table for the computers stays. A computer that looks the same as before is not made again, because with hundreds of them that is most of the work.
+const heads = el('thead'), rows = el('tbody'), table = el('table', 'rows', heads, rows), wrap = keyed(el('div', 'wrapx', table), 'list');
 function computers(box, shown, make) {
   const have = new Map([...box.children].map(n => [n.dataset.key, n])), day = new Date(td.now()).toDateString();
   fill(box, shown.flatMap(r => {
@@ -421,23 +418,22 @@ function paint() {
   const part = all.filter(r => inPeriod(r, days) && (!spot || (r.site || '-') === spot)); hits = part.filter(r => !find || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(find));
   // A link in an alert shows its computer under the tab it is in.
   if (asked && !jumped) { const r = byNumber.get(asked), g = r && groupOf(r); if (g) tab = g === 'old' ? 'done' : g; }
-  const real = part.filter(r => r.status !== 'replaced'), mins = real.filter(r => r.status === 'finished').map(r => endOf(r) - Date.parse(r.startedAt)).filter(m => m >= 0).sort((a, b) => a - b), towns = where.filter(s => s !== '-');
+  const real = part.filter(r => r.status !== 'replaced'), mins = real.filter(r => r.status === 'finished').map(took).filter(m => m >= 0).sort((a, b) => a - b), towns = where.filter(s => s !== '-');
   const text = !lastGood ? 'Loading' : [td.plural(real.length, 'computer'), ...(spot ? [spot === '-' ? 'No site' : spot] : towns.length > 5 ? [...towns.slice(0, 4), 'and ' + (towns.length - 4) + ' more sites'] : towns)].join(' \u00b7 '); if ($('about').textContent !== text) $('about').textContent = text;
   tabs.show(counts(), tab); fill($('counts'), [tabs, td.counter({ name: 'Typical duration', value: mins.length ? td.span(mins[mins.length >> 1]) : null, small: LAST[days], icon: 'late' })]);
   if ($('tabname').textContent !== td.TABS[tab]) $('tabname').textContent = td.TABS[tab];
 
   // A computer whose details are open stays in view when it moves to another tab, so nobody loses the log they are reading.
-  const hit = new Set(hits), list = all.filter(r => r.runId === openRun || hit.has(r) && inTab(r, tab, find)), cut = tab === 'done' && !find && !allDone && list.length > FEW, how = view(part.filter(r => inTab(r, tab)).length);
-  const shown = list.filter((r, i) => !cut || i < FEW || r.runId === openRun); pickView.show(how);
+  const hit = new Set(hits), list = all.filter(r => r.runId === openRun || hit.has(r) && inTab(r, tab, find)), cut = tab === 'done' && !find && !allDone && list.length > FEW;
+  const shown = list.filter((r, i) => !cut || i < FEW || r.runId === openRun);
   // Stay at the newest line, unless someone scrolled down to read. Then keep the line they are on in place while new lines come in above.
   const log = document.querySelector('.log'), y = n => n.getBoundingClientRect().top - log.getBoundingClientRect().top;
   const seen = log && log.scrollTop > 24 ? [...log.querySelectorAll('li:not(.part)')].map(n => [n, y(n)]).filter(x => x[1] + x[0].offsetHeight > 0).slice(0, 40) : [];
   // Until the first answer is in, the page says Loading and no tab claims to be empty.
-  const out = !lastGood ? problem ? [] : [keyed(td.loading(tab === 'done' ? 'rows' : 'cards'), 'wait')] : !shown.length ? [keyed(nothing(), 'none')]
-    : [how === 'cards' ? cards : wrap];
+  const out = !lastGood ? problem ? [] : [keyed(td.loading('rows'), 'wait')] : !shown.length ? [keyed(nothing(), 'none')] : [wrap];
   if (cut) out.push(keyed(el('div', 'rest', td.button('Show all ' + list.length, () => { allDone = true; paint(); })), 'rest'));
   fill($('panel'), out);
-  if (out[0] === cards) computers(cards, shown, card); else if (out[0] === wrap) { table.setAttribute('aria-label', td.TABS[tab]); computers(rows, shown, row);
+  if (out[0] === wrap) { table.setAttribute('aria-label', td.TABS[tab]); computers(rows, shown, row);
     fill(heads, [el('tr', '', HEADS().map(h => el('th', { scope: 'col', class: h[1] === 'hide' ? 'hide' : null }, Array.isArray(h) ? h[0] : h)), el('th', { scope: 'col' }, el('span', 'sr', 'Details')))]); }
   $('panel').classList.toggle('stale', !!problem && lastGood > 0); notes(); fresh();
   if (log && log.isConnected) { const at = seen.find(x => x[0].isConnected), to = at ? log.scrollTop + y(at[0]) - at[1] : 0; if (to !== log.scrollTop) log.scrollTop = to; }
@@ -536,7 +532,7 @@ function signedIn() { try { const t = sessionStorage.getItem(AGAIN); if (t && Da
 function stop(p) {
   unlink(); for (const t of [timer, gapTimer, sleepTimer, waiting]) clearTimeout(t); stopped = true; turn++;
   runs = []; older = []; all = []; hits = []; byNumber.clear(); saves.clear(); openRun = asked = spot = find = ''; document.querySelectorAll('dialog').forEach(d => d.close());
-  for (const id of ['counts', 'tools', 'foot', 'period', 'notes', 'panel']) $(id).replaceChildren(); cards.replaceChildren(); rows.replaceChildren(); $('tools').hidden = $('foot').hidden = true; $('panel').removeAttribute('role'); $('about').textContent = ''; $('notes').append(td.trouble(p)); document.querySelector('header.top .who span')?.replaceChildren(); document.querySelector('header.top a[href="builder"]')?.remove();          // the name and Settings go too
+  for (const id of ['counts', 'tools', 'foot', 'period', 'notes', 'panel']) $(id).replaceChildren(); rows.replaceChildren(); $('tools').hidden = $('foot').hidden = true; $('panel').removeAttribute('role'); $('about').textContent = ''; $('notes').append(td.trouble(p)); document.querySelector('header.top .who span')?.replaceChildren(); document.querySelector('header.top a[href="builder"]')?.remove();          // the name and Settings go too
 }
 
 async function load() {
@@ -638,7 +634,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) sleepTimer = setTimeout(unlink, 240000); else load();
 });
 
-$('period').append(el('label', { class: 'soft', for: 'days' }, 'Show the'), pickDays); $('counts').append(tabs); $('pickers').append(pickSite, typed, pickView);
+$('period').append(el('label', { class: 'soft', for: 'days' }, 'Show the'), pickDays); $('counts').append(tabs); $('pickers').append(pickSite, typed);
 $('ends').append(td.button('Export list', exportList, { kind: 'text' }), td.button('Copy link', copyLink, { kind: 'text' }), el('a', { class: 'btn text', href: 'wall' }, 'Wall display'));
 paint(); load(); td.header('live').then(me => { records = me.role !== 'viewer'; if (!stopped) paint(); });
 </script>

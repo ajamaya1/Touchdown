@@ -808,6 +808,8 @@ User sign-in name, email address, computer name, serial number, make and model, 
 | Settings | `/builder` | Admins |
 | Wall display | `/wall` | Admins and viewers |
 
+**The look.** Every page is one sheet of glass over soft colors, and thin lines divide it instead of boxes. Text on it is checked for contrast against the worst color behind it (`Dev\design\contrast.mjs`). A computer that is set to less transparency gets a plain sheet, and high contrast keeps the colors of Windows.
+
 **How a page is made.** Each page is one file that loads nothing from other sites. The look and the behavior they share come from `LiveView\Shared\td.css` and `td.js`. The server pastes both into the page when it sends it, at the marks `/*td-shared-css*/` and `/*td-shared-js*/`. Each mark must be in a page once. If a file or a mark is missing, the answer is error 500 and the app log says why, so nobody gets half a page.
 
 **Signing in.** Azure handles Microsoft sign-in before any Touchdown code starts. Two lists decide who gets in, and a person needs both:
@@ -847,9 +849,11 @@ The deployment makes the person who runs it the first admin, but only when there
 11. The page draws at most 4 times a second, however many instant updates come in.
 12. When the sign-in ends, the page loads itself again once, and Microsoft signs the person in again. If that does not work it says "Your sign-in has ended. Refresh the page." Someone who is taken off the access list sees nothing more: the page closes its connection, clears the screen and stops asking.
 
-**What it shows.** Each computer is a card with its setup, apps, network and up to 3 lines about what it is doing or what went wrong. Up to 24 computers show as cards, and more show as a list. **Cards** and **List** change that, and the browser remembers it. The Finished tab is always a list. Open a computer for its stages, details, apps and scripts, the live log and **Export log**.
+**What it shows.** One row for each computer: status, computer, person, site, setup, apps, duration and when it started. Under the setup bar is what it is doing, or what went wrong. Click a row to open it. It shows its stages, details, apps and scripts, the live log and **Export log**. One row is open at a time.
 
 **Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that have all their apps while nobody is known for them yet, so they can be handed out. A computer leaves it when its person is known or when "Setup resumed" was sent. So one that is restarted before it is resealed leaves it too. One where Intune already installs the apps for the person never gets there. The relay decides this in one place, `Test-TdPreProvisioned`, for Live and Wall display. With a relay from before `preProvisioned`, the page goes by the name and email alone. Like every tab it goes back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
+
+**Duration.** From the start of the setup until now, or until it was finished. For a pre-provisioned computer that waits for its person, the clock stops when pre-provisioning is done. The time it was switched off in its box (`AwayMinutes`) is left out here, in Metrics, on the wall display, in alerts and in the daily summary.
 
 **Period.** The numbers at the top are for the last 1, 7 or 30 days. A computer that is still being set up is always shown. "Typical duration" is the middle value of all finished setups, so one very slow computer does not change it much. Metrics uses the same.
 

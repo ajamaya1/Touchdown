@@ -14,7 +14,7 @@ User experience (mostly done) -> testing in Hyper-V -> security -> Azure (notifi
 Production uses classic Autopilot with group tags. Testing happens in the test tenant only.
 
 ## Where things stand
-- Version 1.2.0 is built, tested with made-up data, and in the test tenant since 31 December 2026: the script in Intune and the relay. The pages online are an earlier build of 1.2.0, without the tab "Pre-provisioned".
+- Version 1.2.0 is built, tested with made-up data, and in the test tenant since 31 December 2026: the script in Intune and the relay. The pages have the glass look, and Live is a list of rows that open (no cards: the owner does not want boxes).
 - **Not proven yet:** a real Azure run of the new deployment and Setup, the see-through window on a real laptop, and OneDrive with a real work account. The full list is in TASKS.md.
 - Setup: `Setup.cmd` (or `Start-TouchdownSetup.ps1`) builds, updates, checks and removes everything with one sign-in. It never puts the script in Intune and never assigns it.
 - Window: one page with every step in view (the person's steps, then apps, then the policy). On Windows 11 the wallpaper shows through softly (`brand.glass`). A red row says why an app failed when Intune's logs say so.

@@ -261,6 +261,16 @@ Describe 'Where a setup stands, decided once' {
         $r = New-OldRow @{ StartedUtc = (Ago 700); FinishedUtc = (Ago 640); FirstSeenUtc = (Ago 200) }; $l = & $one $r; Assert-Equal $l.startedAt $r.FirstSeenUtc; Assert-Equal $l.endedAt $r.LastSeenUtc
         $r = New-OldRow; $l = & $one $r; Assert-Equal "$($l.startedAt) $($l.endedAt)" "$($r.StartedUtc) $($r.FinishedUtc)"
     }
+    It 'leaves the days a computer was off in its box out of the duration, on Live, in Metrics and on the wall' {
+        $first = @(@(0, 'setup'), @(5, 'info', 'Contoso VPN is installing.'), @(9, 'info', 'Contoso VPN finished installing.'), @(9, 'check', 'ok', 'vpn'), @(20, 'info', 'Setup screen, device setup: Apps (1 of 1 installed).'), @(25, 'info', 'Setup screen, device setup: finished.'))
+        $box = Send-Run (Rep $first) -User '' -Start (Ago 4500); foreach ($p in @{ Provisioned = 'done'; ProvisionedUtc = (Ago 4475); LastSeenUtc = (Ago 1); ContinuedSeq = 0 }.GetEnumerator()) { $box | Add-Member $p.Key $p.Value -Force }; $l = & $one $box; Assert-True ([bool]$l.preparedAt) 'the page stops the clock here'; Assert-Equal ([bool]$l.awayMinutes) $false
+        $rest = @(, @(4345, 'started')) + @(, @(4369, 'check', 'ok', 'od')) + @(, @(4370, 'completed')) + @(, @(4371, 'accepted')) + @(, @(4372, 'done'))
+        $r = Send-Run @((Rep $first), (Rep $rest)) -Start (Ago 4500); $r | Add-Member AwayMinutes 4320 -Force; $l = & $one $r; Assert-Equal "$($l.status) $($l.awayMinutes) $($l.preparedAt)" 'finished 4320 '
+        $m = & $mod { param($r) ConvertTo-TdMetric -Run $r -Now ([DateTimeOffset]::UtcNow) } $r; Assert-Equal "$($m.Minutes) $($m.Stage[3]) $($m.Stage[4])" '50 0 25'
+        $r.AwayMinutes = 0; $m = & $mod { param($r) ConvertTo-TdMetric -Run $r -Now ([DateTimeOffset]::UtcNow) } $r; Assert-Equal "$($m.Minutes)$($m.Stage[3])" '' 'three days are no duration'
+        Reset-Fake; foreach ($i in 1..3) { $x = $r.PSObject.Copy(); $x.RowKey = "$i"; $x.PartitionKey = "$i"; $x.Serial = "$i"; $x.AwayMinutes = 4320; Add-Row $x }; Assert-Equal ((Invoke-Function WallData).Body | ConvertFrom-Json).typicalMinutes 50
+        foreach ($f in 'Live', 'MetricsData') { $a = (Invoke-Function $f -Query @{ days = '7' }).Body; Assert-True ($a -match $(if ($f -eq 'Live') { '"awayMinutes":4320' } else { '"min":50(\.0)?[,}]' })) $f }
+    }
     It 'says which setup took the place of an older one, also when the new one is not in the same answer' {
         $a = New-OldRow @{ Serial = 'SAME'; LastSeenUtc = (Ago (1440 * 9)); StartedUtc = (Ago (1440 * 9 + 60)); FinishedUtc = (Ago (1440 * 9)); AcceptedUtc = '' }; $b = New-OldRow @{ Serial = 'SAME' }
         Reset-Fake; Add-Row $a; Add-Row $b; $l = ((Invoke-Function LiveOlder).Body | ConvertFrom-Json).runs; Assert-Equal $l.Count 1; Assert-Equal "$($l[0].status) $($l[0].replacedBy)" "replaced $($b.RowKey)"

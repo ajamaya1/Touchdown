@@ -30,7 +30,7 @@ Describe 'The shared styles and script' {
     It 'put text on the page as text' { Assert-True ($js -notmatch '(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|DOMParser|srcdoc|createContextualFragment') }
     It 'have a script without mistakes' -Skip:(-not $node) { $said = & $node --check "$root\LiveView\Shared\td.js" 2>&1; Assert-Equal $LASTEXITCODE 0 "$said" }
     It 'can be read in dark and in light' -Skip:(-not $node) {
-        $list = & $node "$root\Dev\design\contrast.mjs" --json | ConvertFrom-Json; Assert-Equal @($list).Count 94
+        $list = & $node "$root\Dev\design\contrast.mjs" --json | ConvertFrom-Json; Assert-Equal @($list).Count 118
         foreach ($p in $list) { Assert-True ($p.ratio -ge $p.needs) "$($p.look): $($p.what) is $($p.ratio) and needs $($p.needs)" }
         # The numbers in the design, so a change in how they are worked out shows too.
         $of = { param($Look, $What) ($list | Where-Object { $_.look -eq $Look -and $_.what -eq $What }).ratio }
@@ -98,8 +98,8 @@ Describe 'The same words and colors outside the pages' {
         $list = { param($t) @([regex]::Matches($t, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }) -join ', ' }
         Assert-Equal (& $list ([regex]::Match($js, 'const STAGES = \[([^\]]*)\]').Groups[1].Value)) (& $list $stages.Groups[1].Value)
     } }
-    # Emails and the policy record stand alone, so they carry the light colors as numbers.
-    $light = @([regex]::Matches($css, 'light-dark\((#[0-9a-f]{6}),') | ForEach-Object { $_.Groups[1].Value })
+    # Emails and the policy record stand alone, so they carry the light colors as numbers. Their two greys are for plain white paper, because the ones of the pages are made for glass.
+    $light = @([regex]::Matches($css, 'light-dark\((#[0-9a-f]{6}),') | ForEach-Object { $_.Groups[1].Value }) + '#e0e3e7', '#565e67'
     foreach ($n in 'Records', 'Messages') {
         $t = [IO.File]::ReadAllText("$root\Relay\Modules\Touchdown.Relay\Touchdown.$n.ps1"); $used = @([regex]::Matches($t, '(?i)#[0-9a-f]{6}\b') | ForEach-Object { $_.Value.ToLowerInvariant() } | Select-Object -Unique)
         if ('#17232b' -in $used) { It "Touchdown.$n.ps1 still has the colors from before" -Pending { }; continue }

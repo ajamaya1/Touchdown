@@ -192,11 +192,17 @@ function Find-TdReplaced {
     $out
 }
 
+function Get-TdOffMinutes {
+    <# How long a pre-provisioned computer was switched off in its box. 0 when that is not known. #>
+    param([Parameter(Mandatory)]$Run)
+    [Math]::Max(0, [int]((Get-TdProp $Run 'AwayMinutes') -as [int]))
+}
+
 function Get-TdMinutes {
-    <# Minutes between two times, or $null when one is missing or the answer cannot be true. #>
-    param([string]$From, [string]$To, [double]$Max = $script:MaxStageMinutes)
+    <# Minutes between two times, or $null when one is missing or the answer cannot be true. Less: minutes that do not count, because the computer was switched off in its box. #>
+    param([string]$From, [string]$To, [double]$Max = $script:MaxStageMinutes, [int]$Less)
     if (-not $From -or -not $To) { return $null }
-    $m = ([DateTimeOffset]$To - [DateTimeOffset]$From).TotalMinutes
+    $m = ([DateTimeOffset]$To - [DateTimeOffset]$From).TotalMinutes; if ($Less -gt 0 -and $m -ge 0) { $m = [Math]::Max(0, $m - $Less) }
     if ($m -lt 0 -or $m -gt $Max) { return $null }
     [Math]::Round($m, 1)
 }
@@ -298,12 +304,13 @@ function ConvertTo-TdMetric {
 
     # The relay's own clock says how long it can have taken at most. The hour is for a report that came late.
     $first = & $utc 'FirstSeenUtc'; $max = $script:MaxStageMinutes; if ($first) { $max = [Math]::Min($max, 60 + ([DateTimeOffset]$seen - [DateTimeOffset]$first).TotalMinutes) }
-    $total = if (-not $done) { $null } elseif ($t['start'] -and $t['done']) { Get-TdMinutes $t['start'] $t['done'] $max } else { Get-TdMinutes (& $utc 'StartedUtc') (& $utc 'FinishedUtc') $max }
+    $off = Get-TdOffMinutes $Run
+    $total = if (-not $done) { $null } elseif ($t['start'] -and $t['done']) { Get-TdMinutes $t['start'] $t['done'] $max $off } else { Get-TdMinutes (& $utc 'StartedUtc') (& $utc 'FinishedUtc') $max $off }
     $stage = @(
         Get-TdMinutes $t['setup'] $(if ($t['apps']) { $t['apps'] } else { $t['device'] }) $max
         Get-TdMinutes $t['apps'] $t['device'] $max
         Get-TdMinutes $t['account'] $(if ($t['accountEnd']) { $t['accountEnd'] } else { $t['desk'] }) $max
-        Get-TdMinutes $(if ($t['accountEnd']) { $t['accountEnd'] } elseif (-not $t['account']) { $t['device'] }) $t['desk'] $max
+        $(if ($t['accountEnd']) { Get-TdMinutes $t['accountEnd'] $t['desk'] $max } elseif (-not $t['account']) { Get-TdMinutes $t['device'] $t['desk'] $max $off })
         # Rows from before these times were kept still know when the last two parts were, on the computer's own clock.
         $(if ($t['desk'] -and $t['done']) { Get-TdMinutes $t['desk'] $t['done'] $max } elseif ($done) { Get-TdMinutes (& $utc 'SignedInUtc') (& $utc 'FinishedUtc') $max })
         $(if ($t['done'] -and $t['answer']) { Get-TdMinutes $t['done'] $t['answer'] $max } elseif ($done -and $answer -eq 'accepted' -and -not [int](Get-TdProp $Run 'DeclineCount')) { Get-TdMinutes (& $utc 'FinishedUtc') (& $utc 'AcceptedUtc') $max })
@@ -323,7 +330,7 @@ function ConvertTo-TdMetric {
 function Get-TdMetricRow {
     <# Only the small columns. The filter goes by the relay's own clock. #>
     param([Parameter(Mandatory)][int]$Days)
-    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt'
+    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt,AwayMinutes'
 }
 
 function New-TdMetrics {
@@ -384,7 +391,7 @@ function Get-TdWallTotal {
             if ($gone.Contains([string]$r.RowKey)) { continue }
             $f = Get-TdRunFact -Run $r -Check @([string](Get-TdProp $r 'ChecksJson') | ConvertFrom-Json -DateKind String) -Now $Now; $status = Get-TdRunStatus -Fact $f; $kind = ''
             if ($status -eq 'finished') {
-                $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $m = Get-TdMinutes $t.Began $t.Ended; if ($null -ne $m) { $took.Add($m) }
+                $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $m = Get-TdMinutes $t.Began $t.Ended -Less (Get-TdOffMinutes $r); if ($null -ne $m) { $took.Add($m) }
                 if ($t.Ended -and [TimeZoneInfo]::ConvertTime([DateTimeOffset]$t.Ended, $zone).Date -eq $today) { $done++; $kind = 'finishedToday' }
             }
             elseif (Test-TdNeedsAttention $f $status) { $help++; $kind = 'needsAttention' }
@@ -411,7 +418,7 @@ function Get-TdWallTotal {
 function Get-TdWallText {
     <# What /wall-data answers: setups heard from in the last 7 days. Names of computers and people are not even read from the table, except the two that are needed to see that a computer was set up again. #>
     (Get-TdShared 'Wall' $script:WallSeconds {
-        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag,Provisioned,ContinuedSeq')
+        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag,Provisioned,ContinuedSeq,AwayMinutes')
         @{ Text = (ConvertTo-Json (Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy)) -Depth 5 -Compress) }
     }).Text
 }

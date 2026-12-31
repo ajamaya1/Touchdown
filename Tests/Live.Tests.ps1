@@ -211,7 +211,7 @@ Describe 'The page sorts out crossed messages' {
     $node = (Get-Command node -ErrorAction SilentlyContinue).Source; $html = Get-Content "$root\LiveView\Page\index.html" -Raw; $kit = Get-Content "$root\LiveView\Shared\td.js" -Raw
     # Named parts of the page, with the shared parts in front, as text for node.
     function Get-TdPageCode([string[]]$Part) {
-        $line = @{ model = '(?s)function model\(r\) \{.*?\r?\n\}'; needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
+        $line = @{ model = '(?s)function model\(r\) \{.*?\r?\n\}'; needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; took = '(?s)const endOf = r.*?const long = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
         $out = foreach ($p in $Part) { $rx = if ($line[$p]) { $line[$p] } else { "(?s)// <$p>.*?// </$p>" }; $m = [regex]::Match($html, $rx); Assert-True $m.Success "the page has no part $p"; $m.Value }
         $kit + "`nconst { el, STATUS } = td; let sites = false, byNumber = new Map(), noPolicy = false, records = true;`n" + ($out -join "`n") + "`n"
     }
@@ -275,6 +275,16 @@ is([busy.length, busy[0].seq, busy[300].seq], [301, 1, 701], 'health lines go be
 console.log('good');
 '@
         Assert-Equal ("$code`n$checks" | & $node -) 'good'
+    }
+    It 'shows computers as rows that open, never as boxes' {
+        Assert-True ($html -notmatch "'pc'|'pc |pickView|CARDS") 'no boxes and no switch'; Assert-True ($html -match "'aria-expanded': String\(on\)"); Assert-True ($html -match 'busyLine\(r\)\]') 'a closed row says what goes on'
+    }
+    It 'stops the clock while a computer waits in its box, and leaves the time it was off out of the duration' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode needed, older, tabs, took) + @'
+const at = h => new Date(Date.now() - h * 36e5).toISOString(), r = more => long({ startedAt: at(75), lastSeenUtc: at(0), checks: [], status: 'progress', ...more });
+console.log([r({ preProvisioned: true, status: 'ready', preparedAt: at(74.499) }), r({ preProvisioned: false, awayMinutes: 4320 }), r({ status: 'finished', preProvisioned: false, endedAt: at(1), awayMinutes: 4320 }), r({ status: 'finished', preProvisioned: false, endedAt: at(74) }), r({ preProvisioned: true, status: 'ready', preparedAt: at(99) }), r({ preProvisioned: false, awayMinutes: 9999 })].join('|'));
+'@
+        Assert-Equal ($ask | & $node -) '30 min|3 h 0 min|2 h 0 min|1 h 0 min|3 d 3 h|less than 1 min'
     }
     It 'puts every computer under one tab, and never hides one that is still being set up' -Skip:(-not $node) {
         Assert-True ($html -match "td\.ask\('live'") 'a request that never ends must not stop the page'; Assert-True ($kit -match 'AbortSignal\.timeout') 'td.ask gives up'
@@ -397,12 +407,12 @@ const from = performance.now(), t = setInterval(() => { for (let i = 0; i < 20; 
     }
     It 'shows nothing more to somebody who was taken off the list, and closes the connection' -Skip:(-not $node) {
         $ask = (Get-TdPageCode unlink, stop, push, load) + @'
-const box = {}, $ = id => box[id] ??= { kids: ['computer'], replaceChildren() { this.kids = []; }, append(x) { this.kids.push(x); }, removeAttribute() { } }, cards = $('cards'), rows = $('rows'), gone = []; globalThis.document = { hidden: false, querySelectorAll: () => [], querySelector: s => ({ replaceChildren: () => gone.push(s), remove: () => gone.push(s) }) };
+const box = {}, $ = id => box[id] ??= { kids: ['computer'], replaceChildren() { this.kids = []; }, append(x) { this.kids.push(x); }, removeAttribute() { } }, rows = $('rows'), gone = []; globalThis.document = { hidden: false, querySelectorAll: () => [], querySelector: s => ({ replaceChildren: () => gone.push(s), remove: () => gone.push(s) }) };
 let closed = 0, asks = 0, drawn = 0, sock = { close: () => closed++ }, linked = true, joining = 0, retryTimer = 0, timer = 0, gapTimer = 0, sleepTimer = 0, waiting = 0, stopped = false, turn = 0, runs = [{ runId: '1' }], older = [1], all = [1], hits = [1], openRun = '1', asked = '', spot = '', find = ''; byNumber.set('1', 1); const saves = new Map([[1, 1]]), owed = new Map(), told = [], draw = () => drawn++, splitSource = x => x;
 globalThis.fetch = async () => { asks++; return new Response('{}', { status: 403 }); }; td.trouble = p => p.title;
-(async () => { await load(); await load(); onPush({ version: 1, run: { runId: '2' } }); console.log([closed, asks, drawn, runs.length + older.length + all.length + hits.length + byNumber.size + saves.size, linked, ['counts', 'tools', 'foot', 'period', 'panel', 'cards', 'rows'].map(id => box[id].kids.length).join(''), box.notes.kids.join(), gone.length].join(' ')); })();
+(async () => { await load(); await load(); onPush({ version: 1, run: { runId: '2' } }); console.log([closed, asks, drawn, runs.length + older.length + all.length + hits.length + byNumber.size + saves.size, linked, ['counts', 'tools', 'foot', 'period', 'panel', 'rows'].map(id => box[id].kids.length).join(''), box.notes.kids.join(), gone.length].join(' ')); })();
 '@
-        Assert-Equal ($ask | & $node -) '1 1 0 0 false 0000000 You are no longer on the list for this page. 2'
+        Assert-Equal ($ask | & $node -) '1 1 0 0 false 000000 You are no longer on the list for this page. 2'
     }
     It 'loads itself again once when the sign-in ended, never over and over' -Skip:(-not $node) {
         $ask = (Get-TdPageCode again) + @'

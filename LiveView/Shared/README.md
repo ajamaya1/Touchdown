@@ -35,12 +35,13 @@ Rules, checked by `Tests/Design.Tests.ps1`:
 
 ## Tokens
 
-- Surfaces: `--bg` page, `--card` cards, `--raise` hover and tags, `--track` empty part of a bar.
+- The glass: `main.page` is one sheet (`--sheet`) over three soft lights (`--glow1` to `--glow3`). Inside it nothing is a box: a part starts with a line. Do not put a background or a border around a part. `--hover` and `--chosen` are for a row or a tab, `--ctl` is for buttons and fields. Computers set to less transparency get a plain sheet.
+- Surfaces that cover something, such as a message box: `--card`. Also `--bg` page, `--raise` tags, `--track` empty part of a bar.
 - Lines: `--line` dividers, `--edge` button borders, `--field` input borders.
 - Text: `--ink`, `--soft` second line, `--faint` times and footers.
 - Colors: `--accent`, `--on-accent` (text on it), `--ok`, `--warn`, `--bad`, `--info` (network only), `--idle`.
 - Space: `--s1` 4, `--s2` 8, `--s3` 12, `--s4` 16, `--s5` 24, `--s6` 32, `--s7` 48.
-- Corners: `--r-ctl` 8, `--r-card` 14, `--r-pill`. Text: `--t-xs` 12, `--t-sm` 13, `--t-md` 14, `--t-lg` 16, `--t-xl` 20, `--t-2xl` 28.
+- Corners: `--r-ctl` 10, `--r-card` 14, `--r-sheet` 24, `--r-pill`. Text: `--t-xs` 12, `--t-sm` 13, `--t-md` 14, `--t-lg` 16, `--t-xl` 20, `--t-2xl` 28.
 - Dark and light follow the computer. `<html data-theme="dark">` or `"light"` fixes one.
 
 A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is `s-go`, `s-ok` and so on, and sets the color `--c`.
@@ -131,7 +132,7 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 
 - Page: `page`, `head` (title left, controls right), `tools` with `pickers`, `foot`, `stale` (old data after an error), `soft`, `faint`, `small`, `num`, `sr` (only read out loud).
 - Counters: `counts` around tabs and one box; `counts even` for four equal boxes.
-- Card: `<ul class="cards">`, `<li class="pc">`, `pc open` for the full width. Inside: `pc-head` with icon, a div with `pc-name` and `pc-sub`, and the pill. A button inside `pc-name` makes the whole head clickable. Then `meters`, `facts` (one `span` each, the last with class `end`), and `detail` for two columns, `sec` for a heading with buttons.
+- Card (parts page only; Live lists computers as rows that open): `<ul class="cards">`, `<li class="pc">`, `pc open` for the full width. Inside: `pc-head` with icon, a div with `pc-name` and `pc-sub`, and the pill. A button inside `pc-name` makes the whole head clickable. Then `meters`, `facts` (one `span` each, the last with class `end`), and `detail` for two columns, `sec` for a heading with buttons.
 - List: `<div class="wrapx"><table class="rows">`. Cells: `state` (pill), `name`, `grow` (bar), `go` (chevron button), `hide` for what a phone leaves out. An open row is followed by `<tr class="inside"><td colspan="...">`.
 - Settings: `set` (sections and content), `cols` (form and preview), `form`, `preview`, `line` with `what` and `do`, `hold` and `hold dk` (a picture on white or dark), `swatch` with `aria-pressed`, `acts` (buttons at the right).
 - Metrics: `duo` (two columns of panels, `wide` for both).

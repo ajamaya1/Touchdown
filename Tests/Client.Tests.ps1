@@ -309,6 +309,12 @@ Describe 'Window' {
         Assert-Equal $v.Ui.PersonName.Text 'Jordan Lee'; Assert-Equal "$($v.Ui.PersonMail.Visibility)" 'Collapsed'
         Assert-Equal $v.Ui.AboutRows.Children.Count 4 'blank facts are left out'; $v.Window.Close()
     }
+    It 'says in words that the Intune service is starting or stopping' {
+        foreach ($c in @('StartPending', 'starting'), @('StopPending', 'stopping'), @('Running', 'running')) {
+            function Get-Service { [pscustomobject]@{ Status = $c[0] } }
+            try { Assert-Equal (Get-TdComputerFact)['imeservice'] "Intune Management Extension service: $($c[1])." } finally { Remove-Item function:Get-Service }
+        }
+    }
     It 'reads the facts from this computer' {
         $a = Get-TdAbout; Assert-True ([bool]$a.Person); Assert-Equal $a.Rows['Computer name'] $env:COMPUTERNAME; Assert-True ($a.Rows['Windows'] -match 'Windows 1\d' -and $a.Rows['Storage'] -match 'GB free')
     }
