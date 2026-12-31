@@ -352,16 +352,17 @@ Describe 'The six messages' {
     $rowOpen = Get-Row $six; [void](Send-Report $ok $six); $rowDone = Get-Row $six
     $make = { param($Type, $Details = $true, $Row = $rowDone, $Wording) $i = New-TdMessageInfo -Run $Row -Type $Type -Policy $(if ($Type -in 'accepted', 'declined') { [pscustomobject]($policy + @{} ) }) -RecordId $(if ($Type -in 'accepted', 'declined') { 'TD-202612-0123456789ABCDEF0123' } else { '' }); Get-TdMessage -Run $Row -Type $Type -TimeUtc '2026-12-19T16:00:00Z' -Info $i -Details $Details -Wording $Wording }
     It 'has the shared facts and a link in every one' {
-        foreach ($t in 'started', 'overdue', 'failed', 'quiet', 'accepted', 'declined') {
+        foreach ($t in 'overdue', 'failed', 'quiet', 'accepted', 'declined') {
             $m = & $make $t; Assert-True ($m.Title -like '?*: LDRY-1') $m.Title; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1'; Assert-Equal @(Get-Lines $m)[0] 'Person: jdoe@x.com'; Assert-Equal @($m.Groups | Where-Object Title).Count 0 'short lines only'
             Assert-Equal $m.Links['Open the live view'] "https://live.example/board?run=$six"; Assert-Equal $m.Body ''; Assert-Equal @($m.Log).Count 0; Assert-True (($m | ConvertTo-Json -Depth 8) -notmatch '2\.0\.0') 'not the Touchdown version'
         }
     }
     It 'adds what each one needs' {
         $say2 = { param($m) (Get-Lines $m) -join '|' }; $who = 'Person: jdoe@x.com|Started: Dec 19, 9:00 AM'
-        $m = & $make started $true $rowOpen; Assert-Equal (& $say2 $m) $who 'only who, which computer and when'
+        $m = & $make started $true $rowOpen; Assert-Equal ($m.Groups.Title -join '|') 'Overview|Computer'; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com'; Assert-Equal ($m.Groups[0].Rows.Keys -join '|') 'Device name|Model|Serial|Status' 'the full list'
+        Assert-Equal "$($m.Groups[0].Rows['Status']), $($m.Groups[1].Rows['Windows'])" 'Setting up, 11 Pro 25H2 (26200.1)'; $m = & $make started $false $rowOpen; Assert-Equal ($m.Groups[0].Rows.Keys -join '|') 'Device name|Status' 'without the technical parts'; Assert-Equal $m.Groups.Count 1
         $early = $rowOpen | Select-Object *; $early.SignedInUtc = ''; $early.User = ''; $early.AboutJson = '{"model":"Virtual Machine","manufacturer":"Contoso","deviceType":"virtual machine"}'
-        $m = & $make started $true $early; Assert-Equal ($m.Lines -join '|') 'Contoso Virtual Machine, serial SN1'; Assert-Equal @(Get-Lines $m)[0] 'Person: Nobody signed in yet'
+        $m = & $make started $true $early; Assert-Equal $m.Groups[0].Rows['Model'] 'Contoso Virtual Machine'; Assert-Equal $m.Lines[0] 'Nobody signed in yet'
         $m = & $make completed; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Contoso Book 5, serial SN1'; Assert-Equal (& $say2 $m) "Started: Dec 19, 9:00 AM|Duration: 1 h 0 min|Apps: $no 2 of 3, Chrome failed"; Assert-Equal $m.Links['Open the live view'] "https://live.example/board?run=$six"
         $why = "Chrome: $no the installer ran into a problem (error 1603), 2 tries"; $do = "What to do: Restart the computer. If it fails again, look at the app's own install log."; $end = 'Windows: 11 Pro 25H2 (26200.1)|Log on the computer: C:\ProgramData\Touchdown\Logs\Touchdown.log'
         Assert-Equal (& $say2 (& $make failed $true $rowOpen)) "$who|Duration: 1 h 0 min|$why|$do|Apps: $no 1 of 3, Chrome failed, Item A not installed yet|Last activity: Last real line.|$end"; Assert-Equal (& $make failed $true $rowOpen).Tone 'attention'
@@ -454,11 +455,11 @@ Describe 'The six messages' {
                 & $mod { $script:Web.Clear() }
                 Assert-Equal (Send-TdNotification (& $again $type)) $true $type; $w = & $web; Assert-Equal $w.Count 1 $type; Assert-Equal $w[0].Uri 'https://contoso.webhook.office.com/t'
                 $c = ([Text.Encoding]::UTF8.GetString($w[0].Body) | ConvertFrom-Json).attachments[0].content; $parts = { param($Card) @($Card.body | Where-Object { $_.text -like '`*`**' } | ForEach-Object text) }; $rows = @(& $parts $c)
-                Assert-True ($c.body[0].text -like '*: LDRY-1') $c.body[0].text; Assert-Equal $c.body[1].text $(if ($type -eq 'completed') { 'jdoe@x.com' } else { 'serial SN1' })
+                Assert-True ($c.body[0].text -like '*: LDRY-1') $c.body[0].text; Assert-Equal $c.body[1].text 'jdoe@x.com'
                 Assert-Equal "$($c.body[-1].size): $($c.body[-1].text)" 'Small: Sent again by an admin.'
                 # Everything above the note is what the first message said.
                 $q = @($first | Where-Object Type -eq $type)[0]; $was = (Get-TdMessage -Run $q.Run -Type $type -Detail $q.Detail -TimeUtc $q.TimeUtc -Info $q.Info)
-                $old = (ConvertTo-TdTeamsBody $was).attachments[0].content; Assert-True ($rows.Count -ge 1) "$type has $($rows.Count) rows"; Assert-Equal ($rows -join '|') (@(& $parts $old) -join '|') $type; Assert-Equal (@($c.body | Where-Object type -eq 'TextBlock' | Select-Object -SkipLast 1 | ForEach-Object text) -join '|') (@($old.body | Where-Object type -eq 'TextBlock' | ForEach-Object text) -join '|') $type
+                $old = (ConvertTo-TdTeamsBody $was).attachments[0].content; Assert-True ($rows.Count -ge 1 -or $type -eq 'started') "$type has $($rows.Count) rows"; Assert-Equal (@($c.body | Where-Object type -eq 'Container') | ConvertTo-Json -Depth 20) (@($old.body | Where-Object type -eq 'Container') | ConvertTo-Json -Depth 20) "$type parts"; Assert-Equal ($rows -join '|') (@(& $parts $old) -join '|') $type; Assert-Equal (@($c.body | Where-Object type -eq 'TextBlock' | Select-Object -SkipLast 1 | ForEach-Object text) -join '|') (@($old.body | Where-Object type -eq 'TextBlock' | ForEach-Object text) -join '|') $type
             }
             Assert-True ($null -eq (& $mod { $script:HookCache })) 'the list of places is read again'
             & "$root\Relay\Notify\run.ps1" -Item (& $again completed); Assert-Equal (& $web).Count 2; Assert-Equal (Get-Sent).Count 0 'no history for an alert that is sent again'
@@ -571,10 +572,10 @@ Describe 'How an alert is laid out' {
         Assert-Equal (Get-Line $m 'Apps') "$no 1 of 3, Big App and Odd not installed yet"; Assert-Equal (Get-Line $m 'After sign-in') "$no 1 of 2, OneDrive not done yet"
     }
     It 'shows every line in Teams, Slack and email, for every kind of alert' {
-        foreach ($type in 'started', 'overdue', 'failed', 'quiet', 'accepted', 'declined') {
+        foreach ($type in 'overdue', 'failed', 'quiet', 'accepted', 'declined') {
             $no2 = New-Answer 12 declined $policy; $bad = @($whole | Select-Object -SkipLast 2) + (& $say 11 'Notepad++ installer ended with code 1603.')
             $m = & $made $(switch ($type) { 'declined' { & $queued ($whole + $no2) $_ } 'quiet' { $q = & $queued $bad started; $q.Run = Get-Row $script:Id; $q.Info = New-TdMessageInfo -Run $q.Run -Type quiet; $q.Type = 'quiet'; $q } { $_ -in 'overdue', 'failed' } { & $queued ($bad + (Ev 12 $_)) $_ } default { & $queued $all $_ } }); $m.Note = 'A small note'
-            $lines = Get-Lines $m; Assert-True ($lines.Count -ge $(if ($type -eq 'started') { 2 } elseif ($type -in 'accepted', 'declined') { 4 } else { 6 })) "$type has $($lines.Count) lines"
+            $lines = Get-Lines $m; Assert-True ($lines.Count -ge $(if ($type -in 'accepted', 'declined') { 4 } else { 6 })) "$type has $($lines.Count) lines"
             $teams = (ConvertTo-TdTeamsBody $m | ConvertTo-Json -Depth 20 | ConvertFrom-Json).attachments[0].content; $flat = @($teams.body | Where-Object { $_.text -match '^\*\*.+?:\*\* ' })
             Assert-Equal (($flat.text -replace '^\*\*(.+?):\*\*', '$1:' -replace '\\(.)', '$1') -join '|') ($lines -join '|') $type; Assert-Equal "$($flat[0].spacing) $($flat[1].spacing)" 'Medium Small'
             Assert-Equal "$($teams.version) $($teams.body[0].size) $($teams.body[0].weight) $($teams.body[0].color)" "1.2 Large Bolder $($m.Tone)"; Assert-Equal @($teams.body | Where-Object type -ne 'TextBlock').Count 0 'one look for all of them'
@@ -582,6 +583,11 @@ Describe 'How an alert is laid out' {
             $mail = [Net.WebUtility]::HtmlDecode((ConvertTo-TdEmailBody $m @('it@x.com')).message.body.content) -replace '</?b>'; foreach ($l in @($m.Lines) + $lines) { Assert-True ($mail.Contains(">$l</p>")) "$type email $l" }
             Assert-Equal $teams.body[-1].text 'A small note'; Assert-True ($mail.Contains('A small note'))
         }
+    }
+    It 'shows both parts of "Setup started" in Teams, Slack and email' {
+        $m = & $made (& $queued $all started); $facts = @($m.Groups | ForEach-Object { $_.Rows.Values }); Assert-True ($facts.Count -ge 4) "$($facts.Count) facts"
+        $teams = ConvertTo-TdTeamsBody $m | ConvertTo-Json -Depth 20; $slack = ConvertTo-TdSlackBody $m | ConvertTo-Json -Depth 20 | ConvertFrom-Json | ForEach-Object { $_.blocks | ConvertTo-Json -Depth 20 }; $mail = [Net.WebUtility]::HtmlDecode((ConvertTo-TdEmailBody $m @('it@x.com')).message.body.content)
+        foreach ($f in @('Overview', 'Computer') + $facts) { Assert-True ($teams.Contains($f)) "Teams $f"; Assert-True ($slack.Contains($f)) "Slack $f"; Assert-True ($mail.Contains($f)) "email $f" }
     }
     It 'puts what went wrong first, with the reason and the log' {
         $m = & $texts @('Notepad++ is installing.', 'Notepad++ installer ended with code 1603.', 'Zoom finished installing.', 'Secure Boot is OFF.') failed; $l = Get-Lines $m
@@ -774,7 +780,7 @@ Describe 'The name of a model' {
     }
     It 'is used in alerts, records and the daily summary' {
         $r = [pscustomobject]@{ DeviceName = 'PC'; Serial = 'S'; User = ''; StartedUtc = '2026-12-19T15:00:00Z'; ChecksJson = '[]'; AboutJson = '{"manufacturer":"HP","model":"HP EliteBook 840"}' }
-        Assert-Equal (Get-TdMessage -Run $r -Type started -TimeUtc '2026-12-19T15:00:00Z').Lines[0] 'HP EliteBook 840, serial S'
+        Assert-Equal (Get-TdMessage -Run $r -Type started -TimeUtc '2026-12-19T15:00:00Z').Groups[0].Rows['Model'] 'HP EliteBook 840'
         foreach ($f in 'Messages', 'Records', 'Report') { Assert-True ([IO.File]::ReadAllText("$root\Relay\Modules\Touchdown.Relay\Touchdown.$f.ps1").Contains('Get-TdModelName ')) $f }
     }
 }

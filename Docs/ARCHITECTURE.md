@@ -653,12 +653,12 @@ The row of the setup keeps `asked`, `sending`, `sent` or `skipped` in `QuietAler
 
 **Setups from before `alerts.json`** have the whole list in one secret, `touchdown-webhooks`. The relay uses it until `alerts.json` exists, and never after that. The same rules count for those links. `Deploy-TouchdownRelay.ps1` moves the list once: first the links, then the file. If one place cannot be moved, nothing is moved, and the script says which place and why. The old secret stays where it is.
 
-**What an alert looks like.** All nine have the same short layout: a title that says what happened to which computer, the model and serial number, then one "Label: value" line for each thing that helps somebody act, and the links **Open in Intune**, **Open the live view** and **Open the record**.
+**What an alert looks like.** All but **Setup started** have the same short layout: a title that says what happened to which computer, the model and serial number, then one "Label: value" line for each thing that helps somebody act, and the links **Open in Intune**, **Open the live view** and **Open the record**.
 
 | Alert | Lines |
 |---|---|
 | Ready to work | Started, Duration, Apps, After sign-in, Scripts, Security and Policy. Each line says how many went well, like "Apps: 3 of 3 installed", and names only what failed or is still open. The person is in the policy line, or has a line of their own |
-| Setup started | Person and Started |
+| Setup started | The longer list, in two parts with a title. Overview: Device name, Model, Serial and Status. Computer: Windows and Group tag. The person is above it |
 | Pre-provisioning done | Started, Duration, Apps, Scripts, Security, and Next: press Reseal, then hand the computer over |
 | Setup resumed | Person when known, Pre-provisioned (when that was done), and Switched off for |
 | Taking too long, Setup did not finish | Person, Started, Duration, why the first 3 apps failed, What to do, the lines of "Ready to work" from Apps to Security, Last activity, Windows, and Log on the computer |

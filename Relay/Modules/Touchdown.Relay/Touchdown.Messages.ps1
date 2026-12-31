@@ -327,7 +327,7 @@ function Get-TdOpenProblem {
 
 function Get-TdMessage {
     <# The words, the same for every kind of channel. Details $false leaves out the technical parts, for example for HR.
-       Every alert has the same short layout: a title that says what happened to which computer, a line with the model and serial number, then one "Label: value" line for each
+       Every alert but "started" has the same short layout: a title that says what happened to which computer, a line with the model and serial number, then one "Label: value" line for each
        thing that helps somebody act, and links at the end. Those lines are in Groups: a group has no title, and its Key is the name a place can hide it by.
        A line that must always stay has the key "attention". Who is the person when only the policy line names them, for a place that leaves that line out.
        "completed" was approved word for word: see New-TdShortGroup. PersonDiffers: the relay saw that the name is not the primary user in Intune. #>
@@ -407,6 +407,19 @@ function Get-TdMessage {
         $groups = @(New-TdShortGroup -Started (& $short $Run.StartedUtc) -Duration $took -Apps $apps -Steps $steps -Tools $tools -Wrong $wrong -More $more -Scripts $scripts -Safe $safe -Policy $agreed)
         if ($answer -eq 'accepted') { $record = [string](Get-TdProp $Run 'RecordId'); if ($by) { $who = $person } }          # the record only for the button. The policy line names the person already
         $lines = @($device, $(if (-not $who) { $person }), $which | Where-Object { $_ })
+    }
+    elseif ($Type -eq 'started') {
+        # The first alert introduces the computer, so it has the full list, in two parts with a title.
+        $lines = @($device, $person | Where-Object { $_ }); $kind = & $get 'deviceType'; $edition = (& $get 'windows') -replace '^Windows (?=\S)', ''; $top = [ordered]@{}; $computer = [ordered]@{}
+        Add-TdRow $top 'Device name' $Run.DeviceName
+        if ($Details) {
+            Add-TdRow $top 'Model' $(if ($model -and $kind -and $model -notmatch [regex]::Escape($kind)) { "$model ($kind)" } elseif ($model) { $model } else { $kind })
+            Add-TdRow $top 'Serial' $Run.Serial
+            Add-TdRow $computer 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition })
+            Add-TdRow $computer 'Group tag' (& $get 'groupTag')
+        }
+        Add-TdRow $top 'Status' 'Setting up'
+        $groups = @([pscustomobject]@{ Title = 'Overview'; Key = 'overview'; Rows = $top; More = 0 }; if ($computer.Count) { [pscustomobject]@{ Title = 'Computer'; Key = 'computer'; Rows = $computer; More = 0 } })
     }
     else {
         $lines = @($device, $which | Where-Object { $_ })
