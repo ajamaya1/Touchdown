@@ -13,7 +13,9 @@ $env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12
     $script:Blobs = @{}; $script:Down = $false; $script:Puts = [Collections.Generic.List[object]]::new(); $script:Tag = 0; $script:Before = $null; $script:Rows = @()
     function script:Get-TdStorageHeader { @{} }
     function script:Get-TdTrouble { }
-    function script:Get-TdLiveRun { param($Days, $LogRunId, [switch]$All) ConvertTo-TdLiveRun $script:Rows $LogRunId }
+    function script:Get-TdLiveRow { param($Days) $script:Rows }
+    function script:Get-TdRun { param($DeviceId, $RunId) $script:Rows | Where-Object RowKey -eq $RunId }
+    $script:LiveSeconds = 0
     function script:Set-Fake { param($Uri, [byte[]]$Bytes, $Who = '') $script:Tag++; $script:Blobs[$Uri] = @{ Bytes = $Bytes; ETag = "`"0x$($script:Tag)`""; When = [DateTime]::new(2026, 12, 1, 10, 0, 0).AddMinutes($script:Tag); Who = $Who } }
     function script:Invoke-WebRequest {
         param($Uri, $Method = 'Get', $Headers, $Body, $ContentType, $TimeoutSec, [switch]$SkipHttpErrorCheck)

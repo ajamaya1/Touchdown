@@ -859,7 +859,7 @@ Describe 'Two requests at once' {
     }
     It 'lists computers by when the relay last heard from them, and never the counting rows' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](Send-Report (Ev 1 started) $id @{ startedUtc = '2020-01-01T00:00:00Z' }); [void](Get-Sent)
-        [void](Get-TdLiveRun -Days 7); $filter = [uri]::UnescapeDataString([regex]::Match((& $mod { $script:Asked }), 'filter=([^&]+)').Groups[1].Value)
+        [void](Get-TdLiveRow -Days 7); $filter = [uri]::UnescapeDataString([regex]::Match((& $mod { $script:Asked }), 'filter=([^&]+)').Groups[1].Value)
         Assert-True ($filter -match "\ALastSeenUtc ge '([^']+)'\z") $filter; $since = $Matches[1]; Assert-True ((Get-TableRow $id).LastSeenUtc -ge $since) 'a wrong clock must not hide it'
         & $mod { $script:CountWas = ${function:script:Get-TdQueueCount}; function script:Get-TdQueueCount { 0 }; Update-TdTrouble; Set-Item function:script:Get-TdQueueCount $script:CountWas }
         $u = & $mod { New-TdUsage -DeviceId 'd' -NowUtc '2026-12-26T00:00:00Z' }; foreach ($r in $u, (Get-TableRow 'trouble')) { Assert-True (-not $r.PSObject.Properties['LastSeenUtc']) }
@@ -877,7 +877,7 @@ Describe 'Two requests at once' {
     }
     It 'leaves a run alone when the computer comes back at that very moment' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](Send-Report (Ev 1 started) $id); [void](Get-Sent); & $mod { param($k) foreach ($x in @($script:Rows.Keys)) { if ($x -ne $k) { $script:Rows.Remove($x) } }; $script:List = $true } $id
-        Set-TableRow $id @{ State = 'completed'; LastSeenUtc = '2026-01-01T00:00:00Z' }; & $mod { param($m) $script:Meanwhile = $m } { [void](Send-Report (Ev 2 check ok) $id) }
+        Set-TableRow $id @{ State = 'completed'; DoneSeq = 1; LastSeenUtc = '2026-01-01T00:00:00Z' }; & $mod { param($m) $script:Meanwhile = $m } { [void](Send-Report (Ev 2 check ok) $id) }
         Assert-Equal (Remove-TdOldRun) 0; Assert-Equal (Get-TableRow $id).LastSeq 2; & $mod { $script:List = $null }
     }
     It 'keeps a computer that waits in its box for months, and removes it after a year' {
@@ -885,7 +885,13 @@ Describe 'Two requests at once' {
         $since = [DateTime]::UtcNow.AddDays(-30).ToString('yyyy-MM-ddTHH:mm:ssZ'); $old = { param($r) & $mod { param($r, $s) Test-TdRunOld $r $s } $r $since }
         foreach ($s in 'setup', 'active', 'paused', 'overdue') { Assert-Equal (& $old (& $row $s 90)) $false $s; Assert-Equal (& $old (& $row $s 370)) $true $s }
         foreach ($s in 'completed', 'failed') { Assert-Equal (& $old (& $row $s 31)) $true $s }
-        Assert-True ((Get-Content "$root\Relay\Modules\Touchdown.Relay\Touchdown.Relay.psm1" -Raw) -match 'select=PartitionKey,RowKey,State,') 'the state is read too'
+        # Completed, but the policy is still open or declined: not finished. Accepted, or no policy and the window closed: finished.
+        foreach ($c in @(@{ Decision = ''; DoneSeq = 0 }, $false), @(@{ Decision = 'declined'; DoneSeq = 0 }, $false), @(@{ Decision = 'declined' }, $false), @(@{ Decision = 'accepted'; DoneSeq = 0 }, $true), @(@{ AcceptedUtc = '2026-12-01T10:00:00Z'; DoneSeq = 0 }, $true), @(@{ Decision = ''; DoneSeq = 9 }, $true)) {
+            foreach ($d in 31, 370) { $r = & $row completed $d; foreach ($k in $c[0].Keys) { $r | Add-Member $k $c[0][$k] }; Assert-Equal (& $old $r) ($c[1] -or $d -gt 365) "$($c[0] | ConvertTo-Json -Compress) $d" }
+        }
+        $id = [guid]::NewGuid().ToString(); Reset-Fake; [void](Send-Report @((Ev 1 started), (Ev 2 completed), (New-Answer 3 declined $policy)) $id); [void](Get-Sent); Set-TableRow $id @{ LastSeenUtc = [DateTime]::UtcNow.AddDays(-60).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        & $mod { $script:List = $true }; try { [void](Remove-TdOldRun); Assert-Equal (Get-TableRow $id).Decision 'declined' 'a real row stays' } finally { & $mod { $script:List = $null } }
+        Assert-True ((Get-Content "$root\Relay\Modules\Touchdown.Relay\Touchdown.Relay.psm1" -Raw) -match 'select=PartitionKey,RowKey,State,Decision,AcceptedUtc,DoneSeq,') 'the state and the answer are read too'
     }
     It 'takes the number of days from the settings, and 30 when that makes no sense' {
         try { foreach ($c in @('', 30), @('45', 45), @('7', 7), @('0', 30), @('6', 30), @('-5', 30), @('soon', 30)) { $env:TOUCHDOWN_RUN_DAYS = $c[0]; Assert-Equal (& $mod { Get-TdRunDays 3>$null }) $c[1] $c[0] } } finally { $env:TOUCHDOWN_RUN_DAYS = $null }

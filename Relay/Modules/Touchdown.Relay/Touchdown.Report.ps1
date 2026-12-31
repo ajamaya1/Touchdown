@@ -60,13 +60,27 @@ function Save-TdReportMark {
     Save-TdRun ([pscustomobject]@{ PartitionKey = 'relay'; RowKey = "daily-$((Get-TdSha256 $Name).Substring(0, 24))"; Place = $Name; Day = $Day.ToString('yyyy-MM-dd'); State = $State; Tries = $Tries; UpdatedUtc = $Now.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }) -ETag $ETag -New:(-not $ETag)
 }
 
+function Set-TdReportOff {
+    <# This place does not want the daily summary now. Remembered, so that the days until it is switched on again are not sent then. A place that never had one has no mark. #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][DateTimeOffset]$Now, [string]$OldName)
+    $mark = Get-TdReportMark $Name $OldName; $last = ConvertFrom-TdDay (Get-TdProp $mark 'Day')
+    if (-not $last -or $mark.State -eq 'off') { return }
+    if ($mark.State -eq 'waiting') { $last = $last.AddDays(-1) }          # this one never left
+    [void](Save-TdReportMark -Name $Name -Day $last -State off -ETag ([string](Get-TdProp $mark 'ETag')) -Now $Now)
+}
+
 function Get-TdReportDay {
     <# The day to queue for one place now, or nothing. A new place starts with the next summary. A day that was missed comes first. #>
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][DateTimeOffset]$Now, [string]$OldName)
     $local = [TimeZoneInfo]::ConvertTime($Now, (Get-TdReportZone)).DateTime; $late = $local.TimeOfDay.TotalMinutes - 60 * (Get-TdReportHour)
     $due = $local.Date.AddDays($(if ($late -ge 0) { -1 } else { -2 }))
     $mark = Get-TdReportMark $Name $OldName; $last = ConvertFrom-TdDay (Get-TdProp $mark 'Day'); $tag = [string](Get-TdProp $mark 'ETag')
-    if (-not $last -or $last -lt $due.AddDays(-$script:ReportCatchUpDays)) {
+    if ($last -and $mark.State -eq 'off') {
+        # Switched on again: only the last day, and not when it was already sent.
+        if ($last -lt $due.AddDays(-1)) { $last = $due.AddDays(-1) }
+        [void](Save-TdReportMark -Name $Name -Day $last -State new -ETag $tag -Now $Now)
+    }
+    elseif (-not $last -or $last -lt $due.AddDays(-$script:ReportCatchUpDays)) {
         # Added just before the hour: the first one is this one.
         $last = if ($late -ge 0 -and $late -lt 60) { $due.AddDays(-1) } else { $due }
         [void](Save-TdReportMark -Name $Name -Day $last -State new -ETag $tag -Now $Now)
@@ -85,8 +99,9 @@ function Start-TdDailyReport {
     <# Queues what is due and says how many. Queuing the same day twice does no harm: Send-TdDailyReport claims it first. #>
     param([DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
     $n = 0
-    foreach ($p in @(Get-TdWebhook | Where-Object { $_.kind -eq 'email' -and (Test-TdHookWants $_ 'daily') })) {
+    foreach ($p in @(Get-TdWebhook | Where-Object kind -eq 'email')) {
         try {
+            if (-not (Test-TdHookWants $p 'daily')) { Set-TdReportOff -Name (Get-TdPlaceKey $p) -OldName $p.name -Now $Now; continue }
             $day = Get-TdReportDay -Name (Get-TdPlaceKey $p) -OldName $p.name -Now $Now
             if ($day) { Add-TdQueueMessage -Queue touchdown-notify -Message (New-TdPlaceMessage $p @{ Type = 'daily'; Day = $day.ToString('yyyy-MM-dd') }); $n++ }
         }
@@ -97,20 +112,29 @@ function Start-TdDailyReport {
 }
 
 # ---------------------------------------------------------------- the runs of one day
+function Join-TdChangeTime {
+    <# When a run changed: the last time of each local day, for the last 31 days it did. Now is a new change. #>
+    param([string]$Times, [string]$NowUtc)
+    $zone = Get-TdReportZone; $day = { param($t) [TimeZoneInfo]::ConvertTime([DateTimeOffset]$t, $zone).Date }
+    $all = @($Times -split ',' | ForEach-Object { ConvertTo-TdUtc $_ } | Where-Object { $_ })
+    if ($NowUtc) { $today = & $day $NowUtc; $all = @($all | Where-Object { (& $day $_) -ne $today }) + $NowUtc }
+    @($all | Select-Object -Last 31) -join ','
+}
+
 function Test-TdReportRun {
     <# True when something happened in this time: heard from for the first time, a new state, finished, or the policy was answered.
-       FirstSeenUtc and ChangedUtc are the relay's own times, so a wrong clock, or news that came a day late, cannot hide a run. Runs from before those marks only have the computer's times. #>
+       FirstSeenUtc, ChangedUtc and ChangeTimes are the relay's own times, so a wrong clock, or news that came a day late, cannot hide a run. Runs from before those marks only have the computer's times. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$FromUtc, [Parameter(Mandatory)][string]$ToUtc)
     $id = [guid]::Empty; if (-not [guid]::TryParse([string](Get-TdProp $Run 'RowKey'), [ref]$id)) { return $false }
     $first = ConvertTo-TdUtc (Get-TdProp $Run 'FirstSeenUtc'); if (-not $first) { $first = ConvertTo-TdUtc (Get-TdProp $Run 'StartedUtc') }
-    foreach ($t in @($first) + @('ChangedUtc', 'FinishedUtc', 'AcceptedUtc', 'DeclinedUtc' | ForEach-Object { ConvertTo-TdUtc (Get-TdProp $Run $_) })) { if ($t -and $t -ge $FromUtc -and $t -lt $ToUtc) { return $true } }
+    foreach ($t in @($first) + @([string](Get-TdProp $Run 'ChangeTimes') -split ',' | ForEach-Object { ConvertTo-TdUtc $_ }) + @('ChangedUtc', 'FinishedUtc', 'AcceptedUtc', 'DeclinedUtc' | ForEach-Object { ConvertTo-TdUtc (Get-TdProp $Run $_) })) { if ($t -and $t -ge $FromUtc -and $t -lt $ToUtc) { return $true } }
     $false
 }
 
 function Get-TdReportRun {
     <# The runs of one day, without their logs. Reads every page. #>
     param([Parameter(Mandatory)][string]$FromUtc, [Parameter(Mandatory)][string]$ToUtc)
-    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson'
+    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson'
     $next = ''
     do {
         $h = @{}; $page = Invoke-RestMethod -Uri ($base + $next) -Headers (Get-TdStorageHeader) -ResponseHeadersVariable h -TimeoutSec 20
@@ -128,10 +152,17 @@ function Get-TdReportFailure {
     param([Parameter(Mandatory)]$Run)
     $full = Get-TdRun $Run.PartitionKey $Run.RowKey; if (-not $full) { return }
     $full = $full | ConvertTo-Json -Depth 4 | ConvertFrom-Json -DateKind String          # times as text, the same as in a queued message
-    foreach ($f in @((New-TdMessageInfo -Run $full -Type daily).problems | Where-Object { $_ })) {
+    foreach ($f in @(Get-TdOpenProblem (New-TdMessageInfo -Run $full -Type daily))) {          # the same apps an alert would name
         $help = if ($f.code) { $script:ErrorHelp[[string]$f.code] }
         "$(Limit-TdText $f.item 60): $(if ($help) { "$($help[0]) ($($f.code))" } else { Limit-TdText $f.text 200 })"
     }
+}
+
+function Get-TdReportGroup {
+    <# finished, attention or going, with the same rules as the live page. Everything can be done and the policy declined: that still needs somebody. #>
+    param([Parameter(Mandatory)]$Run)
+    $state = [string](Get-TdProp $Run 'State')
+    if (Test-TdRunDone $Run) { 'finished' } elseif ($state -in 'failed', 'overdue' -or ($state -eq 'completed' -and (Get-TdProp $Run 'Decision') -eq 'declined')) { 'attention' } else { 'going' }
 }
 
 function ConvertTo-TdReportRow {
@@ -140,8 +171,8 @@ function ConvertTo-TdReportRow {
     $utc = { param($n) [string](ConvertTo-TdUtc (Get-TdProp $Run $n)) }
     $aj = [string](Get-TdProp $Run 'AboutJson'); $a = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     $cj = [string](Get-TdProp $Run 'ChecksJson'); $checks = @(if ($cj) { $cj | ConvertFrom-Json -DateKind String })
-    $state = [string](Get-TdProp $Run 'State'); $group = switch ($state) { 'completed' { 'finished' } { $_ -in 'failed', 'overdue' } { 'attention' } default { 'going' } }
-    $result = switch ($state) { 'completed' { 'Finished' } 'failed' { 'Not finished' } 'overdue' { 'Taking too long' } 'setup' { 'Waiting for someone to sign in' } 'paused' { 'Still going, window closed' } default { 'Still going' } }
+    $state = [string](Get-TdProp $Run 'State'); $group = Get-TdReportGroup $Run
+    $result = switch ($state) { 'completed' { switch ($group) { 'finished' { 'Finished' } 'attention' { 'Policy declined' } default { if (Test-TdHasPolicy) { 'Waiting for the policy' } else { 'Window not closed yet' } } } } 'failed' { 'Not finished' } 'overdue' { 'Taking too long' } 'setup' { 'Waiting for someone to sign in' } 'paused' { 'Still going, window closed' } default { 'Still going' } }
     $answer = [string](Get-TdProp $Run 'Decision'); if (-not $answer -and (Get-TdProp $Run 'AcceptedUtc')) { $answer = 'accepted' }      # runs from before declining
     $id = [string](Get-TdProp $Run 'RecordId'); $path = Get-TdRecordPath $id; $user = [string](Get-TdProp $Run 'User'); if (-not $user) { $user = [string](Get-TdProp $a 'email') }
     $build = [string](Get-TdProp $a 'build'); if (-not $build) { $build = [string](Get-TdProp $Run 'OsBuild') }
@@ -162,8 +193,8 @@ function New-TdDailyReport {
     <# Every run of one local day, the ones that need somebody first. One odd run must not cost the others their place. #>
     param([Parameter(Mandatory)][DateTime]$Day, [bool]$Details = $true, [Parameter(Mandatory)][DateTimeOffset]$Now)
     $zone = Get-TdReportZone; $from = ConvertTo-TdDayStart $Day $zone; $to = ConvertTo-TdDayStart $Day.AddDays(1) $zone
-    $rank = @{ failed = 0; overdue = 0; completed = 2 }; $end = [DateTime]::UtcNow.AddSeconds($script:ReportLogSeconds); $skipped = 0
-    $rows = @(foreach ($r in @(Get-TdReportRun $from $to | Sort-Object { $rank[[string]$_.State] ?? 1 }, { ConvertTo-TdUtc $_.StartedUtc })) {
+    $rank = @{ attention = 0; going = 1; finished = 2 }; $end = [DateTime]::UtcNow.AddSeconds($script:ReportLogSeconds); $skipped = 0
+    $rows = @(foreach ($r in @(Get-TdReportRun $from $to | Sort-Object { $rank[(Get-TdReportGroup $_)] }, { ConvertTo-TdUtc $_.StartedUtc })) {
         $why = @()
         if ($Details) {
             if ([DateTime]::UtcNow -gt $end) { $skipped++ }
@@ -214,7 +245,7 @@ function ConvertTo-TdDailyMail {
     foreach ($r in $Report.Rows) {
         $facts = [ordered]@{}
         Add-TdRow $facts 'Computer' $r.Computer; Add-TdRow $facts 'Serial' $r.Serial; Add-TdRow $facts 'Model' $r.Model; Add-TdRow $facts 'Windows' $r.Windows
-        Add-TdRow $facts 'Started' (& $short $r.StartedUtc); Add-TdRow $facts 'Finished' (& $short $r.FinishedUtc); Add-TdRow $facts 'How long' $r.Took
+        Add-TdRow $facts 'Started' (& $short $r.StartedUtc); Add-TdRow $facts $(if ($r.Result -in 'Policy declined', 'Waiting for the policy', 'Window not closed yet') { 'Apps finished' } else { 'Finished' }) (& $short $r.FinishedUtc); Add-TdRow $facts 'How long' $r.Took
         if ($r.Group -ne 'finished') { Add-TdRow $facts 'Last heard from' (& $short $r.LastSeenUtc); Add-TdRow $facts 'Still open' $r.Open }
         if ($r.Answer) { Add-TdRow $facts $(if ($r.Policy) { $r.Policy } else { 'Policy' }) "$(if ($r.Answer -eq 'accepted') { "$($icon.finished) accepted" } else { "$($icon.attention) declined" }), $(& $short $r.AnsweredUtc)"; Add-TdRow $facts 'Record' $r.RecordId; Add-TdRow $facts 'Record file' $r.RecordFile }
         $lines = @($facts.GetEnumerator() | ForEach-Object { "<tr><td style=`"width:34%;padding:3px 12px 3px 0;font-weight:600;vertical-align:top`">$(& $esc $_.Key)</td><td style=`"padding:3px 0;vertical-align:top;word-break:break-word`">$(& $esc $_.Value)</td></tr>" })

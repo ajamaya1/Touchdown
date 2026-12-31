@@ -140,6 +140,8 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 - The code also checks that Azure sign-in is on and that a signed-in person is present. If not, it returns no data.
 - Who someone is comes only from the headers Azure adds after sign-in. The object ID in two of them must agree. If Azure sign-in is switched off, the headers are not believed and nobody gets in.
 - What they may do comes only from `access.json`. Viewers see runs. Only admins can open policy records, see reasons for declining, change the checklist or change the access list.
+- The live data is prepared once and shared for 2.5 seconds, in memory only. Admins and viewers each have their own copy, and the role is checked before either is used. Logs and policy records are never shared this way.
+- The live data has the Intune device ID of each computer, so the page can tell that a computer was set up again. Viewers and instant updates get it too.
 - A person's own line wins over their groups. Otherwise the highest role of their groups counts.
 - If the access list cannot be read, nobody gets in.
 - The app registration has `groupMembershipClaims` set to `ApplicationGroup`. A sign-in then only names groups assigned directly to this app, and only for direct members. *Not proven here.*
@@ -167,7 +169,7 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 
 | Place | Holds | Kept |
 |---|---|---|
-| Working storage, table `Runs` | Status and recent log lines | 30 days after the last report. Unfinished runs: 365 days |
+| Working storage, table `Runs` | Status and recent log lines | 30 days after the last report. Unfinished runs: 365 days, also when only the policy is still open or declined |
 | Working storage, queues | Items on their way | Until handled. Items that failed 8 times: up to 7 days |
 | Records storage, `policy-records` | One data file and one printable page for each answer, and policy documents | Protected for 365 days by default. **Nothing deletes them after that** |
 | Records storage, `touchdown-config` | The checklist and older copies (with the object ID of who published), the built-in checklist, the access list with work addresses and object IDs, the places alerts go to with email addresses (no links), and uploaded policy documents | Until you delete them |

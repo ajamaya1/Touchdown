@@ -557,8 +557,9 @@ You can change the title and wording with `messages` in the online checklist. Em
 One email every morning about the setups of the day before. Only email places with `daily` in their types get it. Nobody gets it without asking. The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Report.ps1`.
 
 - **When:** at 7:00 AM in the relay's time zone (`TOUCHDOWN_TIMEZONE`, the same as for every other message). Set another hour with `-ReportHour` in the deploy script (`TOUCHDOWN_REPORT_HOUR`). A new place gets its first one at the next 7:00 AM.
-- **What:** the totals, then each setup: person, computer, serial, model, Windows version, start, finish, how long, result, apps that failed and why, and the policy answer with its time, record number and file name. Setups that need somebody come first. The same rows are attached as a CSV file. A place without technical details gets no serial, model, Windows version, app errors or link to the live page. The reason for declining is never in it.
-- **Which setups:** the ones where something happened that day: heard from for the first time, a new state, finished, or a policy answer. This goes by the relay's clock (`FirstSeenUtc` and `ChangedUtc` in the `Runs` table), so a wrong clock or a report that came a day late does not hide a setup. A setup that takes two days can be in two emails. The result is the one at the moment the email is made.
+- **What:** the totals, then each setup: person, computer, serial, model, Windows version, start, finish, how long, result, apps that failed and are still not there and why (the same ones an alert would name), and the policy answer with its time, record number and file name. Setups that need somebody come first. The same rows are attached as a CSV file. A place without technical details gets no serial, model, Windows version, app errors or link to the live page. The reason for declining is never in it.
+- **Which setups:** the ones where something happened that day: heard from for the first time, a new state, finished, or a policy answer. This goes by the relay's clock (`FirstSeenUtc`, `ChangedUtc` and `ChangeTimes` in the `Runs` table), so a wrong clock or a report that came a day late does not hide a setup. `ChangeTimes` has one time for each day something changed, up to 31 days, so a setup that changes again before 7:00 AM is still in the email about yesterday. A setup that takes two days can be in two emails. The result is the one at the moment the email is made.
+- **Results:** the same as on the live page. When everything is done but the person declined, it says "Policy declined" and counts as needing attention. Without an answer it says "Waiting for the policy" and counts as still going.
 - **No setups:** no email. `-ReportWhenQuiet` sends one that says so.
 - **Large days:** the email shows about 90 KB of rows, and the file has up to 2 MB. The email says when something was left out. Looking in the logs for failed apps stops after 3 minutes.
 
@@ -570,7 +571,7 @@ One email every morning about the setups of the day before. Only email places wi
 | Refused, too busy (503), or no connection was made | The email did not leave. The queue tries 8 times, and the timer brings it back up to two more times. That is a little over 2 hours. |
 | A timeout, another server error, or the relay stopped while sending | Nobody can tell whether it left. It is not sent again, and the app log says so. |
 
-If the relay was down at 7:00 AM, the email goes out within 15 minutes after it is back. Up to 7 missed days are sent, the oldest first, one every 15 minutes. After a longer stop it starts again with the newest day.
+If the relay was down at 7:00 AM, the email goes out within 15 minutes after it is back. Up to 7 missed days are sent, the oldest first, one every 15 minutes. After a longer stop it starts again with the newest day. When a place is switched off, its row says `off` within 15 minutes. Switched on again, it gets only the last day, and not when that one was already sent.
 
 **By hand.** `Azure\Send-TouchdownReport.ps1` sends any day to one email place now. It asks the relay through Azure, the same way as the test alert, so a computer cannot do this. It always sends something, and the next morning's email still comes.
 
@@ -595,7 +596,7 @@ If that becomes too slow, the fix is an index: a small table with one row per re
 |---|---|---|
 | Resource group | `rg-touchdown` by default | Holds everything below |
 | Storage account | `touchdown<suffix>` | Live status and queues. Also used by the two apps to run. Storage keys and public blobs are off. |
-| Table | `Runs` | One row per run: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished runs stay 365 days. A few small rows for the daily limits and the daily summary are never removed. |
+| Table | `Runs` | One row per run: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished runs stay 365 days. That includes runs where everything is done but the policy is still open or declined, or the window was never closed. A few small rows for the daily limits and the daily summary are never removed. |
 | Queue | `touchdown-history` | Events waiting for Log Analytics |
 | Queue | `touchdown-notify` | Messages waiting for Teams, Slack or email |
 | Queue | `touchdown-test` | Test messages asked for on the Alerts tab |
@@ -665,8 +666,8 @@ The deployment makes the person who runs it the first admin, but only when there
 
 1. `/board` returns the page, one file: `LiveView\Page\index.html`.
 2. The page asks `/live` for data every 3 seconds, or every 30 seconds when its tab is in the background. With [instant updates](Instant-Updates.md) connected, it asks every 10 seconds and changes as soon as news comes in.
-3. `/live` reads the `Runs` table with the app's own identity, which can read tables but not change them. It returns runs **heard from** in the last 7 days.
-4. Log lines are only sent for the run that is open, up to 600. "Download log" gets every line the table still has, in CMTrace format.
+3. `/live` reads the `Runs` table with the app's own identity, which can read tables but not change them. It returns runs **heard from** in the last 7 days. The prepared answer stays in memory for 2.5 seconds after it is ready, so many open pages cost one reading. Admins and viewers each have their own. The answer says how old it is (`ageMs`), so the page never puts it over a newer instant update. Policy records are never kept this way.
+4. Log lines are only sent for the run that is open, up to 600. They are read for each request and not shared. "Download log" gets every line the table still has, in CMTrace format.
 5. For an admin, a run with a policy answer has a link to its record, which opens at `/record/<number>`. The page asks `/api/me` for the role once. An admin also gets the link "Change Touchdown". If `/api/me` does not answer, the page looks the way it always did, and the server still refuses what is not allowed.
 6. Instant updates come without record numbers and reasons. The page keeps the ones it already has for the same answer, and an admin's page asks `/live` for the rest.
 
@@ -686,7 +687,9 @@ Instant updates go to every open page. So they never contain a record number, or
 
 Each computer has one bar with a percentage for the whole way, and four steps under it: Device setup, Desktop, Apps and sign-ins, and Policy. The percentage counts the prepared computer, every item on the checklist, the desktop and the policy. It never goes back while the page is open, and only a finished computer reaches 100%.
 
-The page has four tabs, each with a count: Setting up now, Needs attention, Finished and Last 7 days. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. A link from a message opens Last 7 days with that computer open. It shows a note when messages or history could not be delivered.
+The page has four tabs, each with a count: Setting up now, Needs attention, Finished and Last 7 days. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. A link from a message opens Last 7 days with that computer open.
+
+When a computer was set up again, for example after it was wiped, the older setup says Replaced. It is only under Last 7 days and no longer counts as needing attention. The page goes by the Intune device or the serial number, never by the name alone. Two people who share one computer both stay, unless it was set up from the start in between. The page also shows a note when messages or history could not be delivered.
 
 The table keeps up to 1,000 lines each for device setup and the desktop, and fewer if the lines are long. Health readings and download progress go first. Log Analytics has the full history.
 
@@ -697,7 +700,9 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Setting up the computer | Step 1. Installed, and the apps that come before sign-in are still installing |
 | Going to the desktop | Step 2. Those apps are there, and nobody is at the checklist yet |
 | Person is setting up | Step 3. The person has the checklist |
-| Waiting for the policy | Step 4. Every required item is done, and the policy has no answer yet. Without a policy: the window is not closed yet. |
+| Waiting for the policy | Step 4. Every required item is done, and the policy has no answer yet. |
+| Window not closed yet | Step 4, when the checklist that is online has no policy. Every required item is done, and the window is still open. |
+| Replaced | An older setup of a computer that was set up again |
 | Policy declined | The person said no. It stays under Needs attention until they accept. |
 | Gone quiet | No news for more than 10 minutes, or for a day after someone closed the window for later. The page works this out itself. |
 | Window closed | The person closed it before the end |

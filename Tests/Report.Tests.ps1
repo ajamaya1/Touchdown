@@ -8,6 +8,7 @@ $envWas = @{}; foreach ($k in 'TOUCHDOWN_TIMEZONE', 'TOUCHDOWN_STORAGE', 'TOUCHD
 $env:TOUCHDOWN_TIMEZONE = 'America/Chicago'; $env:TOUCHDOWN_STORAGE = 'store'; $env:TOUCHDOWN_RECORDS = 'recs'; $env:TOUCHDOWN_LIVE_URL = 'https://live.example'
 & $mod {
     function script:Get-TdStorageHeader { @{} }
+    function script:Get-TdChecklist { $script:List }
     function script:Get-TdToken { param($Resource) if ($script:TokenDown) { throw 'no token' }; "T $Resource" }
     function script:Get-TdWebhook { if ($script:VaultDown) { throw 'no list' }; ConvertFrom-TdWebhookList $script:Hooks }
     function script:Add-TdQueueMessage { param($Queue, $Message) if ($script:QueueDown -eq $Queue) { throw 'the queue is down' }; $script:Sent.Add([pscustomobject]@{ Queue = $Queue; Message = $Message }) }
@@ -46,7 +47,7 @@ function Reset-Fake {
     $env:TOUCHDOWN_REPORT_HOUR = $null; $env:TOUCHDOWN_REPORT_QUIET = $null; $env:TOUCHDOWN_TIMEZONE = 'America/Chicago'
     & $mod {
         $script:Rows = @{}; $script:TagNo = 0; $script:Sent = [Collections.Generic.List[object]]::new(); $script:Web = [Collections.Generic.List[object]]::new(); $script:Answer = 202; $script:Pages = 0; $script:BeforeSend = $null
-        $script:TableDown = $script:TokenDown = $script:VaultDown = $false; $script:QueueDown = ''; $script:BadLog = ''; $script:MaxReportHtml = 90000; $script:MaxReportCsv = 2000000; $script:ReportLogSeconds = 180
+        $script:TableDown = $script:TokenDown = $script:VaultDown = $false; $script:QueueDown = ''; $script:BadLog = ''; $script:List = $null; $script:MaxReportHtml = 90000; $script:MaxReportCsv = 2000000; $script:ReportLogSeconds = 180
         $script:Hooks = '[{"name":"daily-it","kind":"email","from":"touchdown@x.com","to":["it@x.com"],"types":["daily"],"details":true},{"name":"mail","kind":"email","from":"touchdown@x.com","to":["desk@x.com"],"types":["started","completed","overdue","failed","accepted","declined"]},{"name":"old","kind":"email","from":"touchdown@x.com","to":["old@x.com"],"events":["started","completed","failed"]},{"name":"it","kind":"teams","url":"https://hook.example/t","types":["daily"]}]'
     }
 }
@@ -95,6 +96,17 @@ Describe 'Which day, and when' {
         Assert-Equal ($days -join ',') '2026-12-25,2026-12-26,2026-12-27'; Assert-Equal (Get-Mail).Count 3
         Reset-Fake; [void](Save-TdReportMark -Name 'daily-it' -Day ([DateTime]'2026-10-01') -State sent -Now $seven); Assert-Equal (Start-TdDailyReport -Now (At '2026-12-28T20:00:00Z')) 0; Assert-Equal (Get-Mark).Day '2026-12-27'
     }
+    It 'sends only the last day when it was switched off and on again' {
+        $on = & $mod { $script:Hooks }; $gone = $on.Replace('"types":["daily"],"details"', '"types":["failed"],"details"'); Assert-True ($gone -ne $on)
+        foreach ($c in @(5, 'sent', 1, '2026-12-27'), @(20, 'sent', 1, '2026-12-27'), @(5, 'waiting', 1, '2026-12-27'), @(1, 'sent', 0, ''), @(1, 'waiting', 1, '2026-12-27')) {          # days since the last one, how that went, and what comes
+            Reset-Fake; [void](Save-TdReportMark -Name 'daily-it' -Day ([DateTime]'2026-12-28').AddDays(-$c[0]) -State $c[1] -Now (At '2026-12-20T13:00:00Z')); Set-Fake @{ Hooks = $gone }
+            foreach ($n in 1..2) { Assert-Equal (Start-TdDailyReport -Now (At '2026-12-28T18:00:00Z')) 0 }; Assert-Equal (Get-Mark).State 'off'; Set-Fake @{ Hooks = $on }
+            $why = "$($c[0]) $($c[1])"; Assert-Equal (Start-TdDailyReport -Now (At '2026-12-28T20:00:00Z')) $c[2] $why; $q = Get-Queue; Assert-Equal "$(@($q)[0].Message.Day)" $c[3] $why
+            foreach ($x in $q) { [void](Send-TdDailyReport (Item $x.Message.Day) -Now (At '2026-12-28T20:00:00Z') 6>$null) }; [void](Get-Queue); Assert-Equal (Start-TdDailyReport -Now (At '2026-12-28T20:15:00Z')) 0 'nothing older'
+            Assert-Equal (Start-TdDailyReport -Now (At '2026-12-29T13:00:00Z')) 1; Assert-Equal (Get-Queue)[0].Message.Day '2026-12-28' 'and then every morning'
+        }
+        Reset-Fake; Set-Fake @{ Hooks = $gone }; [void](Start-TdDailyReport -Now $seven); Assert-True (-not (Get-Mark)) 'a place that never had one gets no mark'
+    }
     It 'knows where a day begins when the clocks change' {
         $z = [TimeZoneInfo]::FindSystemTimeZoneById('America/Chicago'); $hours = { param($d, $zone) ([DateTimeOffset](ConvertTo-TdDayStart ([DateTime]$d).AddDays(1) $zone) - [DateTimeOffset](ConvertTo-TdDayStart ([DateTime]$d) $zone)).TotalHours }
         Assert-Equal (ConvertTo-TdDayStart ([DateTime]'2026-12-27') $z) '2026-12-27T06:00:00Z'; Assert-Equal (& $hours '2026-12-27' $z) 24; Assert-Equal (& $hours '2026-03-08' $z) 23; Assert-Equal (& $hours '2026-11-01' $z) 25
@@ -131,6 +143,16 @@ Describe 'Which runs' {
         [void](Add-Run @{ StartedUtc = '2026-12-25T15:00:00Z'; FinishedUtc = ''; State = 'active'; FirstSeenUtc = '2026-12-25T15:00:00Z'; ChangedUtc = '2026-12-25T15:20:00Z'; LastSeenUtc = '2026-12-27T18:00:00Z' })          # on, but nothing happened
         Assert-Equal ((@((Get-Report).Rows.RunId) | Sort-Object) -join ',') ((@($wrong, $late) | Sort-Object) -join ',')
     }
+    It 'finds a run of yesterday that changed again this morning, before the summary was made' {
+        $step = { param($Was, $Now, $Type, $Seq) (Update-TdRun -Previous $Was -Report ([pscustomobject]@{ RunId = '33333333-3333-3333-3333-333333333333'; StartedUtc = '2026-12-25T15:00:00Z'; User = 'u'; DeviceName = 'd'; Serial = 's'; OsBuild = ''; AppVersion = ''; Items = @(); Events = @(if ($Type) { [pscustomobject]@{ Seq = $Seq; Type = $Type; TimeUtc = '2026-12-25T15:00:00Z'; ItemId = ''; Status = ''; Detail = ''; About = $null; Policy = $null } }) }) -Device ([pscustomobject]@{ deviceName = 'd'; serialNumber = 's' }) -DeviceId 'x' -NowUtc $Now).Run | ConvertTo-Json | ConvertFrom-Json }
+        $r = & $step $null '2026-12-25T15:00:00Z' started 1; $r = & $step $r '2026-12-27T15:00:00Z' overdue 2; $r = & $step $r '2026-12-27T16:00:00Z' completed 3; $r = & $step $r '2026-12-28T12:00:00Z' declined 4; $r = & $step $r '2026-12-28T12:30:00Z' $null 5
+        Assert-Equal $r.ChangeTimes '2026-12-25T15:00:00Z,2026-12-27T16:00:00Z,2026-12-28T12:00:00Z' 'one for each day'
+        foreach ($c in @('2026-12-27', 1), @('2026-12-28', 1), @('2026-12-26', 0)) { Reset-Fake; $set = @{}; foreach ($p in $r.PSObject.Properties) { $set[$p.Name] = $p.Value }; $set.StartedUtc = $set.FinishedUtc = $set.DeclinedUtc = '2026-12-25T15:00:00Z'; [void](Add-Run $set -Id $r.RowKey); Assert-Equal @((Get-Report $c[0] '2026-12-29T13:00:00Z').Rows).Count $c[1] $c[0] }
+        # A row from before this keeps its last change, and a long life does not make the row grow forever.
+        $r.PSObject.Properties.Remove('ChangeTimes'); $r = & $step $r '2026-12-29T12:00:00Z' accepted 6; Assert-Equal $r.ChangeTimes '2026-12-28T12:00:00Z,2026-12-29T12:00:00Z'
+        $t = ''; foreach ($n in 0..99) { $t = & $mod { param($t, $n) Join-TdChangeTime $t $n } $t ([DateTime]::new(2026, 1, 1, 12, 0, 0).AddDays($n).ToString('yyyy-MM-ddTHH:mm:ssZ')) }; Assert-Equal @($t -split ',').Count 31; Assert-True $t.EndsWith('2026-04-10T12:00:00Z')
+        Assert-Equal (& $mod { Join-TdChangeTime '' '' }) ''
+    }
     It 'takes runs from before the relay kept those times' {
         Reset-Fake; $id = Add-Run; & $mod { param($k) $r = $script:Rows[$k]; $j = $r.Json | ConvertFrom-Json; foreach ($n in 'FirstSeenUtc', 'ChangedUtc', 'Decision', 'RecordId', 'PolicyName') { $j.PSObject.Properties.Remove($n) }; $j.AcceptedUtc = '2026-12-27T15:40:00Z'; $r.Json = $j | ConvertTo-Json } $id
         $r = @((Get-Report).Rows); Assert-Equal $r.Count 1; Assert-Equal $r[0].Answer 'accepted'; Assert-Equal @((Get-Report '2026-12-26').Rows).Count 0
@@ -157,6 +179,16 @@ Describe 'What the email says' {
         $m = Read-Mail $w[0]; Assert-Equal ($m.To -join ',') 'it@x.com'; Assert-Equal $m.Subject 'Touchdown daily summary, Dec 27: 3 setups, 1 needs attention'
         Assert-True ($m.Html.Contains('Touchdown: Sunday, December 27, 2026')); Assert-True ($m.Html.Contains('3 setups: 1 finished, 1 still going, 1 needs attention')); Assert-True ($m.Html.Contains('Policy: 1 accepted, 1 declined'))
         Assert-True ($m.Html.IndexOf('PC-BAD') -lt $m.Html.IndexOf('PC-GOING') -and $m.Html.IndexOf('PC-GOING') -lt $m.Html.IndexOf('PC-DONE')) 'the order'
+    }
+    It 'says what really happened when everything is done but the policy' {
+        Reset-Fake; [void](Add-Run @{ DeviceName = 'PC-OK'; Decision = 'accepted'; AcceptedUtc = '2026-12-27T15:44:00Z'; DoneSeq = 9 }); [void](Add-Run @{ DeviceName = 'PC-OPEN'; DoneSeq = 0 }); [void](Add-Run @{ DeviceName = 'PC-NO'; Decision = 'declined'; DeclinedUtc = '2026-12-27T15:44:00Z'; RecordId = $record; DoneSeq = 0 })
+        Assert-Equal ((@((Get-Report).Rows | ForEach-Object { "$($_.Computer) $($_.Group) $($_.Result)" })) -join ',') 'PC-NO attention Policy declined,PC-OPEN going Waiting for the policy,PC-OK finished Finished'
+        [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]; Assert-Equal $m.Subject 'Touchdown daily summary, Dec 27: 3 setups, 1 needs attention'; Assert-True $m.Html.Contains('3 setups: 1 finished, 1 still going, 1 needs attention'); Assert-Equal ([regex]::Matches($m.Html, '>Apps finished<').Count) 2; Assert-Equal @($m.Csv | ConvertFrom-Csv)[0].Result 'Policy declined'
+        Set-Fake @{ List = [pscustomobject]@{ Json = @{ items = @() } } }; Assert-Equal @((Get-Report).Rows)[1].Result 'Window not closed yet' 'no policy to wait for'
+    }
+    It 'leaves out an app that failed and is there now, the same as an alert' {
+        Reset-Fake; [void](Add-Run @{ State = 'overdue'; ChecksJson = '[{"id":"a","name":"Company Portal","required":true,"status":"ok","timeUtc":""},{"id":"b","name":"Teams","required":true,"status":"late","timeUtc":""}]' } $about @((Line 1 'Company Portal (whole computer) FAILED to install.'), (Line 2 'Teams FAILED to install.')))
+        $f = @((Get-Report).Rows)[0].Failed; Assert-Equal $f.Count 1; Assert-True ($f[0] -like 'Teams: *') $f[0]
     }
     It 'has every fact about a run, and no reason for declining' {
         & $fill; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]

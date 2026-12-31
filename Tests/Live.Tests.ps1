@@ -14,7 +14,9 @@ $pki = New-TestIntunePki; $mod = Get-Module Touchdown.Relay
     function script:Get-TdUsage { param($DeviceId) }
     function script:Save-TdUsage { param($Usage) }
     function script:Add-TdQueueMessage { param($Queue, $Message) }
-    function script:Get-TdLiveRun { param($Days, $LogRunId) ConvertTo-TdLiveRun @($script:Db.Values) $LogRunId }
+    function script:Get-TdLiveRow { param($Days) $script:Reads++; if ($script:ReadDown) { throw 'the table is down' }; if ($script:OnRead) { & $script:OnRead }; $script:Db.Values }
+    function script:Get-TdChecklist { $script:List }
+    $script:LiveSeconds = 0; $script:Reads = 0; $script:ReadDown = $false; $script:OnRead = $null; $script:List = $null      # 0: every request reads for itself
     function script:Read-TdConfigBlob { param($Name) }              # no access list yet, so everyone signed in is a viewer. See Access.Tests.ps1
 }
 function Reset-Push { & $mod { $script:PushPausedUntil = [DateTime]::MinValue } }
@@ -31,7 +33,7 @@ if (-not ('HttpResponseContext' -as [type])) { Add-Type 'public class HttpRespon
 function global:Push-OutputBinding { param($Name, $Value) $global:TdAnswer = $Value }
 $me = '11111111-1111-1111-1111-111111111111'
 $signedIn = @{ 'x-ms-client-principal-id' = $me; 'x-ms-client-principal' = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ auth_typ = 'aad'; claims = @(@{ typ = 'http://schemas.microsoft.com/identity/claims/objectidentifier'; val = $me }) } | ConvertTo-Json -Depth 4))) }
-function Invoke-Function { param($Name, $Headers = $signedIn) $global:TdAnswer = $null; & "$root\LiveView\$Name\run.ps1" -Request ([pscustomobject]@{ Headers = $Headers; Query = @{} }) 2>$null; $global:TdAnswer }
+function Invoke-Function { param($Name, $Headers = $signedIn, $Query = @{}) $global:TdAnswer = $null; & "$root\LiveView\$Name\run.ps1" -Request ([pscustomobject]@{ Headers = $Headers; Query = $Query }) 2>$null; $global:TdAnswer }
 
 $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
 $at = "http://localhost:$port"
@@ -159,8 +161,86 @@ Describe 'SignalR trouble never hurts a report' {
         try { Assert-Throws { Send-Report 9 } '*storage is down*' } finally { & $mod { Set-Item function:script:Save-TdRun $script:Keep } }
     }
 }
+Describe 'Many open pages at once' {
+    & $off; $env:WEBSITE_AUTH_ENABLED = 'True'
+    $set = { param([hashtable]$To) & $mod { param($t) foreach ($k in $t.Keys) { Set-Variable -Name $k -Value $t[$k] -Scope Script } } $To }; $reads = { & $mod { $script:Reads } }
+    $clear = { foreach ($r in 'admin', 'viewer') { (& $mod { param($r) Get-TdLiveStore $r } $r).Data = $null }; & $set @{ Reads = 0; LiveSeconds = 60; ReadDown = $false; OnRead = $null; List = $null } }
+    $id = [guid]::NewGuid().ToString(); [void](Send-Report 1 started 'PRIVATE no' $id)
+    & $mod { param($k) $r = $script:Db.Values | Where-Object RowKey -eq $k; $r.State = 'completed'; $r.Decision = 'declined'; $r.DeclinedUtc = '2026-12-19T15:05:00Z'; $r.RecordId = 'TD-202612-0123456789ABCDEF0123'; $r.LogJson = $r.LogJson.Replace('"started"', '"declined"') } $id
+    try {
+        It 'reads the runs once for all of them, and still gives each the time of its own request' {
+            & $clear; $a = Invoke-Function Live; $n = ($a.Body | ConvertFrom-Json).runs.Count; Assert-True ($n -gt 1); foreach ($i in 1..5) { Assert-Equal ((Invoke-Function Live).Body | ConvertFrom-Json).runs.Count $n }; Assert-Equal (& $reads) 1
+            $was = ($a.Body | ConvertFrom-Json -DateKind String).serverUtc; Start-Sleep -Milliseconds 1100; Assert-True (((Invoke-Function Live).Body | ConvertFrom-Json -DateKind String).serverUtc -gt $was); Assert-Equal (& $reads) 1; Assert-True (((Invoke-Function Live).Body | ConvertFrom-Json).ageMs -ge 1100) 'and says how old it is'
+        }
+        It 'reads again after a moment, and after an error' {
+            & $clear; [void](Invoke-Function Live); & $set @{ LiveSeconds = 0.2 }; Start-Sleep -Milliseconds 300; [void](Invoke-Function Live); Assert-Equal (& $reads) 2
+            & $clear; & $set @{ ReadDown = $true }; Assert-Equal (Invoke-Function Live).StatusCode 503; & $set @{ ReadDown = $false }; Assert-Equal (Invoke-Function Live).StatusCode 200 'an error is not kept'
+        }
+        It 'never gives a viewer the answer of an admin, whoever asks first' {
+            foreach ($order in @('admin', 'viewer'), @('viewer', 'admin')) {
+                & $clear; $said = @{}; foreach ($r in $order + $order) { $said[$r] = & $mod { param($r) Get-TdLiveText -Role $r } $r }
+                Assert-True ($said.admin -match 'TD-202612'); Assert-True ($said.viewer -notmatch 'TD-202612'); Assert-Equal (& $reads) 2 'one for each role'
+            }
+            Assert-Throws { & $mod { Get-TdLiveText -Role 'someone' } } '*'
+        }
+        It 'reads the open log for each request, shares it with nobody, and hides what is private' {
+            & $clear; $q = @{ log = $id }; $a = (Invoke-Function Live $signedIn $q).Body; Assert-True ($a -notmatch 'PRIVATE|TD-202612') $a; $one = ($a | ConvertFrom-Json).runs | Where-Object runId -eq $id; Assert-Equal $one.log.Count 1
+            Assert-True ((& $mod { param($i) Get-TdLiveText -Role admin -LogRunId $i } $id) -match 'PRIVATE no'); foreach ($r in 'admin', 'viewer') { Assert-True ((& $mod { param($r) Get-TdLiveText -Role $r } $r) -notmatch 'PRIVATE|"log"') $r }
+            [void](Send-Report 2 info 'new line' $id); Assert-Equal @((((Invoke-Function Live $signedIn $q).Body | ConvertFrom-Json).runs | Where-Object runId -eq $id).log).Count 2 'the open one is fresh'; Assert-Equal (& $reads) 2
+        }
+        It 'shares it with requests that run side by side, and only one of them reads' {
+            & $clear; $all = 1..6 | ForEach-Object -Parallel {
+                Import-Module "$using:root\Relay\Modules\Touchdown.Relay"; $m = Get-Module Touchdown.Relay
+                & $m { $script:LiveSeconds = 60; function script:Get-TdLiveRow { Start-Sleep -Milliseconds 700; $script:Here = 1; [pscustomobject]@{ PartitionKey = 'd'; RowKey = 'x'; DeviceName = 'PC'; Serial = 'S'; User = ''; State = 'active'; StartedUtc = '2026-12-19T15:00:00Z'; FinishedUtc = ''; LastSeenUtc = '2026-12-19T15:00:00Z'; LastSeq = 1; OsBuild = ''; ChecksJson = '[]' } }; function script:Get-TdTrouble { }; function script:Get-TdChecklist { }; $script:Here = 0 }
+                $t = & $m { Get-TdLiveText -Role viewer }; "$(& $m { $script:Here }) $(($t | ConvertFrom-Json).runs[0].device)"
+            } -ThrottleLimit 6
+            Assert-Equal (($all | Sort-Object) -join ',') '0 PC,0 PC,0 PC,0 PC,0 PC,1 PC'; & $clear
+        }
+        It 'keeps nothing of a policy record' { Assert-True ((Get-Content "$root\LiveView\Record\run.ps1" -Raw) -notmatch 'Live'); Assert-Equal ((& $mod { (Get-Command Invoke-TdRecord).Definition + (Get-Command Get-TdRecordPage).Definition }) -match 'Get-TdLive|\$script:\w*(Kept|Cache)') $false }
+        It 'tells the page when the checklist has no policy, and nothing when it cannot know' {
+            foreach ($c in @(@{ accept = @{ mode = 'link' } }, $false), @(@{ items = @() }, $true), @(@{ accept = $null }, $true)) { & $clear; & $set @{ List = [pscustomobject]@{ Json = $c[0] } }; Assert-Equal ((Invoke-Function Live).Body -match '"noPolicy":true') $c[1] }
+            & $clear; Assert-True ((Invoke-Function Live).Body -notmatch 'noPolicy') 'nothing uploaded'
+            & $mod { $script:ListWas = ${function:script:Get-TdChecklist}; function script:Get-TdChecklist { throw 'no answer' } }; try { Assert-Equal (& $mod { Test-TdHasPolicy 3>$null }) $true } finally { & $mod { Set-Item function:script:Get-TdChecklist $script:ListWas } }
+        }
+    } finally { & $clear; & $set @{ LiveSeconds = 0 } }
+}
 Describe 'The page sorts out crossed messages' {
     $node = (Get-Command node -ErrorAction SilentlyContinue).Source
+    It 'has a script a browser can read' -Skip:(-not $node) {
+        $code = [regex]::Match((Get-Content "$root\LiveView\Page\index.html" -Raw), '(?s)<script>(.*)</script>').Groups[1].Value; Assert-True ($code.Length -gt 1000)
+        $said = @($code | & $node --check - 2>&1); Assert-Equal $LASTEXITCODE 0 "$said"
+    }
+    It 'does not take an answer that was shared for a moment for newer than an instant update' -Skip:(-not $node) {
+        $html = Get-Content "$root\LiveView\Page\index.html" -Raw; $line = [regex]::Match($html, 'const read = began - [^\r\n]+').Value; $code = [regex]::Match($html, '(?s)// <merge>.*?// </merge>').Value; Assert-True ([bool]$line)
+        $ask = @"
+$code
+const told = [1000, 2000], R = seq => ({ runId: '1', startedUtc: 'x', state: 's' + seq, lastSeq: seq, newsSeq: seq }), have = [{ ...R(5), at: 2 }];
+const load = (began, ageMs) => { const d = { ageMs }; $line return since + ' ' + mergeLoad(have, [R(4)], since)[0].state; };
+console.log([load(2500, 0), load(2500, 600), load(2500, 2000), load(2500)].join(','));
+"@
+        Assert-Equal ($ask | & $node -) '2 s4,1 s5,0 s5,2 s4'
+        foreach ($x in 'ready = linked = pushWorks = true; linkedAt = Date.now\(\); caughtUp = false;', 'if \(wasLinked && linked && caughtUp\)', 'gapTimer = setTimeout\(load, KEPT\)') { Assert-True ($html -match $x) $x }
+    }
+    It 'shows a computer that was set up again once, and the older setup as replaced' -Skip:(-not $node) {
+        $html = Get-Content "$root\LiveView\Page\index.html" -Raw; $code = [regex]::Match($html, '(?s)const ended = r.*?const inTab = [^\r\n]*').Value
+        $ask = @"
+const QUIET_MIN = 10, now = () => Date.now();
+$code
+let no = 0; const R = (day, id, serial, user, more) => ({ runId: String(++no), deviceId: id, serial, user, device: 'PC', state: 'active', startedUtc: '2026-12-0' + day + 'T10:00:00Z', lastSeenUtc: new Date().toISOString(), checks: [], ...more });
+const say = (...list) => { replaced = findReplaced(list); return list.map(r => groupOf(r)).join('+'); }, bad = { state: 'failed' }, setup = { fromSetup: true };
+console.log([
+  say(R(1, 'a', 'S1', 'pat', bad), R(2, 'b', 'S1', 'pat', setup)),
+  say(R(1, 'a', 'S1', 'pat', bad), R(2, 'a', 'S1', 'sam', setup)),
+  say(R(1, 'a', 'S1', 'pat', bad), R(2, 'a', 'S1', 'pat')),
+  say(R(1, 'a', 'S1', 'pat', setup), R(2, 'a', 'S1', 'sam')),
+  say(R(1, 'a', 'S1', 'pat', bad), R(2, 'b', 'S2', 'pat', setup)),
+  say(R(1, 'a', '', 'pat', bad), R(2, 'b', '', 'pat', setup)),
+  say(R(1, 'a', 'Default string', 'pat', bad), R(2, 'b', 'Default string', 'pat', setup)),
+  say(R(5, 'a', 'S1', 'pat', { ...bad, firstSeenUtc: '2026-12-01T10:00:00Z' }), R(2, 'b', ' s1 ', 'pat', { firstSeenUtc: '2026-12-02T10:00:00Z' }))
+].join(' ')); const three = [R(1, 'a', 'S1', 'x'), R(2, 'b', 'S1', 'x'), R(3, 'c', 'S1', 'x')]; say(...three); console.log(kind(three[0]) + ' ' + (replaced.get(three[0].runId) === three[2]) + ' ' + replaced.size);
+"@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'old+now old+now old+now now+now help+now help+now help+now old+now'; Assert-Equal $said[1] 'replaced true 2'
+    }
     It 'ignores repeats and old news, fills gaps, and lets storage win' -Skip:(-not $node) {
         $html = Get-Content "$root\LiveView\Page\index.html" -Raw
         $code = [regex]::Match($html, '(?s)// <merge>.*?// </merge>').Value; Assert-True ([bool]$code)
@@ -212,8 +292,10 @@ $code
 const item = (status, setup) => ({ name: 'x', required: true, setup, status }), apps = n => [0, 1, 2, 3].map(i => item(i < n ? 'ok' : 'waiting', true));
 const j = (state, checks, more) => { const x = journey({ state, lastSeenUtc: new Date().toISOString(), checks, ...more }); return x.at + ' ' + x.pct + '%:' + x.steps.map(s => s[2]).join('/'); }, me = item('waiting', false), did = item('ok', false);
 console.log([j('setup', [...apps(2), me]), j('setup', [...apps(4), me]), j('active', [...apps(4), me]), j('completed', [...apps(4), did]), j('completed', [...apps(4), did], { decision: { type: 'declined' } }), j('completed', [...apps(4), did], { decision: { type: 'accepted' } })].join(' | '));
+noPolicy = true; const w = more => { const x = journey({ state: 'completed', lastSeenUtc: new Date().toISOString(), checks: apps(4), ...more }); return [x.title, x.say, x.steps[3][0]].join('/'); }; console.log([w(), w({ closed: true }), w({ decision: { type: 'declined' } })].join(' | '));
 "@
-        Assert-Equal ($ask | & $node -) '0 37%:2 of 4/To do/To do/To do | 1 62%:Done/Waiting/To do/To do | 2 75%:Done/Done/4 of 5/To do | 3 87%:Done/Done/Done/Waiting | 3 87%:Done/Done/Done/Declined | 4 100%:Done/Done/Done/Done'
+        $said = @($ask | & $node -); Assert-Equal $said[1] 'Step 4 of 4: Close the window/Apps and sign-ins are done. The window is not closed yet./Close the window | All 4 steps done/Everything is done./Close the window | Step 4 of 4: Policy/The person said no to the policy./Policy'
+        Assert-Equal $said[0] '0 37%:2 of 4/To do/To do/To do | 1 62%:Done/Waiting/To do/To do | 2 75%:Done/Done/4 of 5/To do | 3 87%:Done/Done/Done/Waiting | 3 87%:Done/Done/Done/Declined | 4 100%:Done/Done/Done/Done'
     }
     It 'loads nothing from another site' { Assert-True ((Get-Content "$root\LiveView\Page\index.html" -Raw) -notmatch '(?i)<script[^>]+src|<link|https?://') }
 }

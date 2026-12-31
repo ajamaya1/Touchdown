@@ -72,6 +72,12 @@ function Get-TdChecklist {
     $value
 }
 
+function Test-TdHasPolicy {
+    <# False when the checklist has no policy, so nothing says that one is still open. When the checklist is not there or cannot be read: true, the way it always was. #>
+    try { $c = Get-TdChecklist 5 } catch { Write-Warning "Could not see whether there is a policy: $($_.Exception.Message)"; return $true }
+    -not $c -or [bool](Get-TdProp $c.Json 'accept')
+}
+
 function Test-TdETagMatch {
     param([string]$IfNoneMatch, [string]$ETag)
     foreach ($t in $IfNoneMatch -split ',') { $t = $t.Trim() -creplace '^W/', ''; if ($t -eq '*' -or $t -ceq $ETag) { return $true } }

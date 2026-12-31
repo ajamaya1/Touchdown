@@ -104,15 +104,29 @@ const now = () => Date.now() + skew;
 const span = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : Math.floor(m / 1440) + ' d ' + Math.floor(m % 1440 / 60) + ' h'; };
 const when = s => new Date(s).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-// A laptop that stops talking is shown as quiet instead of "setting up".
 // Finished means all of it: apps, sign-ins and the policy. The apps alone only get someone to the policy.
-const ended = r => r.state === 'completed' && !(r.decision && r.decision.type === 'declined') && (!!r.decision || !!r.closed);
+const ended = r => r.state === 'completed' && !refused(r) && (!!r.decision || !!r.closed);
+const refused = r => r.state === 'completed' && !!r.decision && r.decision.type === 'declined';
+let noPolicy = false;                 // the checklist online has no policy, so nobody waits for one
+// The same computer set up again, for example after it was wiped: the newest setup counts, and the ones before it are Replaced. By the Intune device or the serial number, never by the name alone.
+// Two people who share a computer both stay, unless it was set up from the start in between.
+const NO_SERIAL = /^(0+|none|n\/?a|unknown|invalid|not (specified|applicable|available)|default ?string|system serial number|to be filled.*)$/;
+let replaced = new Map();             // number of an older run -> the newest run of that computer
+function findReplaced(list) {
+  const out = new Map(), all = list.map(r => { const s = (r.serial || '').trim().toLowerCase(); return { r, at: Date.parse(r.firstSeenUtc || r.startedUtc), id: r.deviceId || '', serial: NO_SERIAL.test(s) ? '' : s }; }).sort((a, b) => a.at - b.at);
+  for (const a of all) for (const b of all) {
+    const same = !!a.id && a.id === b.id;
+    if (b.at > a.at && (same ? b.r.fromSetup || (b.r.user || '') === (a.r.user || '') : !!a.serial && a.serial === b.serial)) out.set(a.r.runId, b.r);
+  }
+  return out;
+}
+// A laptop that stops talking is shown as quiet instead of "setting up".
 // Somebody who closed the window for later gets a day. Then it is quiet too.
 const quietMin = r => r.state === 'paused' ? 1440 : QUIET_MIN;
-const kind = r => r.state === 'completed' && r.decision && r.decision.type === 'declined' ? 'declined' : ['active', 'setup', 'paused'].includes(r.state) || (r.state === 'completed' && !ended(r)) ? now() - Date.parse(r.lastSeenUtc) > quietMin(r) * 60000 ? 'quiet' : r.state === 'completed' ? 'policy' : r.state : r.state;
+const kind = r => replaced.has(r.runId) ? 'replaced' : refused(r) ? 'declined' : ['active', 'setup', 'paused'].includes(r.state) || (r.state === 'completed' && !ended(r)) ? now() - Date.parse(r.lastSeenUtc) > quietMin(r) * 60000 ? 'quiet' : r.state === 'completed' ? 'policy' : r.state : r.state;
 const open = r => !['completed', 'failed'].includes(r.state);
-// Each computer is under one tab and moves to the next by itself. Last 7 days has them all.
-const groupOf = r => ended(r) ? 'done' : ['overdue', 'failed', 'quiet', 'declined'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')) ? 'help' : 'now';
+// Each computer is under one tab and moves to the next by itself. Last 7 days has them all, also a setup that was replaced: the same computer was set up again later.
+const groupOf = r => replaced.has(r.runId) ? 'old' : ended(r) ? 'done' : ['overdue', 'failed', 'quiet', 'declined'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')) ? 'help' : 'now';
 const TABS = { now: ['Setting up now', 'Nobody is setting up a laptop right now.'], help: ['Needs attention', 'Nothing needs attention.'], done: ['Finished', 'Nobody has finished in the last 7 days.'], all: ['Last 7 days', 'No setups in the last 7 days.'] };
 const inTab = (r, t) => t === 'all' || groupOf(r) === t;
 
@@ -188,16 +202,16 @@ const needed = r => { const can = r.checks.filter(c => c.setup !== false), must 
 // <journey>
 const STEPS = ['Device setup', 'Desktop', 'Apps and sign-ins', 'Policy'];
 function journey(r) {
-  const must = needed(r), got = must.filter(c => c.status === 'ok').length, ready = must.length > 0 && got === must.length, all = r.checks.filter(c => c.status === 'ok').length, no = kind(r) === 'declined';
+  const must = needed(r), got = must.filter(c => c.status === 'ok').length, ready = must.length > 0 && got === must.length, all = r.checks.filter(c => c.status === 'ok').length, no = refused(r), last = noPolicy && !r.decision ? 'Close the window' : STEPS[3];
   const at = r.state === 'setup' ? (ready ? 1 : 0) : r.state === 'completed' ? (ended(r) ? 4 : 3) : 2;
   const left = (at === 0 ? must : r.checks).filter(c => c.status !== 'ok').map(c => c.name + (c.status === 'late' ? ' (late)' : '') + (c.required ? '' : ' (optional)'));
   const still = left.length ? ' Still open: ' + left.join(', ') + '.' : '';
   const say = [got + ' of ' + must.length + ' apps installed.' + still, 'Device setup is done. Next, the person reaches the desktop.', all + ' of ' + r.checks.length + ' done.' + still,
-    no ? 'The person said no to the policy.' : 'Apps and sign-ins are done. The policy still needs an answer.', r.decision ? 'Everything is done, and the policy is accepted.' : 'Everything is done.'][at];
+    no ? 'The person said no to the policy.' : 'Apps and sign-ins are done. ' + (last === STEPS[3] ? 'The policy still needs an answer.' : 'The window is not closed yet.'), r.decision ? 'Everything is done, and the policy is accepted.' : 'Everything is done.'][at];
   const bad = r.state === 'failed' || r.state === 'overdue' || no;
   // One count for the whole way: the computer prepared, every item on the checklist, the desktop and the policy. Only the very end is 100.
   const parts = r.checks.length + 3, met = at === 4 ? parts : at === 3 ? parts - 1 : 1 + all + (at === 2 ? 1 : 0), pct = Math.floor(100 * met / parts);
-  return { at, ready, say, pct, bad, title: at === 4 ? 'All 4 steps done' : 'Step ' + (at + 1) + ' of 4: ' + STEPS[at], steps: STEPS.map((name, i) => [name, i < at ? 'ok' : i > at ? '' : bad ? 'bad' : 'now', i < at ? 'Done' : i > at ? 'To do' : no ? 'Declined' : r.state === 'failed' ? 'Not finished' : i === 0 ? got + ' of ' + must.length : i === 2 ? all + ' of ' + r.checks.length : 'Waiting']) };
+  return { at, ready, say, pct, bad, title: at === 4 ? 'All 4 steps done' : 'Step ' + (at + 1) + ' of 4: ' + (at === 3 ? last : STEPS[at]), steps: STEPS.map((name, i) => [i === 3 ? last : name, i < at ? 'ok' : i > at ? '' : bad ? 'bad' : 'now', i < at ? 'Done' : i > at ? 'To do' : no ? 'Declined' : r.state === 'failed' ? 'Not finished' : i === 0 ? got + ' of ' + must.length : i === 2 ? all + ' of ' + r.checks.length : 'Waiting']) };
 }
 // </journey>
 // The bar never goes back, also when an app is checked again.
@@ -222,7 +236,7 @@ function whole(r) {
     for (const [name, cls, text, more, time] of rows) { const tr = el('tr'), a = el('td', '', name); if (more) a.append(el('div', 'sub', more)); tr.append(a, el('td', cls, text), el('td', '', time)); b.append(tr); }
     t.append(b); d.append(rows.length ? t : el('div', 'sub', none)); pair.append(d);
   };
-  const clock = (from, to) => !from ? '' : to ? to >= from ? took(to - from) : '' : kind(r) === 'quiet' || over ? '' : took(now() - from);
+  const clock = (from, to) => !from ? '' : to ? to >= from ? took(to - from) : '' : ['quiet', 'replaced'].includes(kind(r)) || over ? '' : took(now() - from);
   table('Apps from Intune', [...x.apps].map(([n, a]) => [n, a.cls, a.text, [a.version && 'Version ' + a.version, a.size].filter(Boolean).join(', '), clock(a.from, a.end)]), 'Nothing yet');
   table('Setup scripts', [...x.scripts].map(([n, s]) => [n, s.cls, s.text, s.code == null ? '' : 'Ended with code ' + s.code, s.from && s.to ? clock(s.from, s.to) : '']), 'Nothing yet');
   const bar = el('div', 'line'), pick = el('div', 'pick'); bar.append(el('h3', '', 'Timeline'), pick);
@@ -274,8 +288,8 @@ function row(r) {
   const k = kind(r), li = keyed(el('li', 'run ' + k), r.runId), must = needed(r), j = journey(r), ready = j.ready;
   const a = el('div'); a.append(el('div', 'name', r.user || (r.state === 'setup' ? 'Nobody signed in yet' : 'Unknown person')), el('div', 'sub', [r.device, r.serial].filter(Boolean).join(', ')));
   const b = el('div');
-  b.append(el('div', 'state', { setup: ready ? 'Going to the desktop' : 'Setting up the computer', active: 'Person is setting up', policy: 'Waiting for the policy', declined: 'Policy declined', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
-  const t = k === 'quiet' ? 'Last heard from ' + span(now() - Date.parse(r.lastSeenUtc)) + ' ago'
+  b.append(el('div', 'state', { setup: ready ? 'Going to the desktop' : 'Setting up the computer', active: 'Person is setting up', policy: noPolicy ? 'Window not closed yet' : 'Waiting for the policy', declined: 'Policy declined', replaced: 'Replaced', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
+  const t = k === 'replaced' ? 'Set up again ' + when(replaced.get(r.runId).startedUtc) : k === 'quiet' ? 'Last heard from ' + span(now() - Date.parse(r.lastSeenUtc)) + ' ago'
     : r.finishedUtc && ended(r) ? 'Took ' + span(Date.parse(r.finishedUtc) - Date.parse(r.startedUtc)) : span(now() - Date.parse(r.startedUtc)) + ' so far';
   b.append(el('div', 'sub', t), el('div', 'sub', 'Started ' + when(r.startedUtc)));
   if (r.decision) {
@@ -288,7 +302,7 @@ function row(r) {
   const pct = j.at === 4 ? 100 : Math.min(99, forward(r.runId, j.pct)), top = el('div', 'step'), bar = el('div', 'way' + (j.bad ? ' bad' : j.at === 4 ? ' ok' : '')), full = el('i');
   top.append(el('b', '', pct + '%'), el('span', '', j.title)); full.style.width = pct + '%'; bar.append(full);
   bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Whole setup'); bar.setAttribute('aria-valuemin', 0); bar.setAttribute('aria-valuemax', 100); bar.setAttribute('aria-valuenow', pct);
-  c.append(top, bar, steps, el('div', 'sub', j.say));
+  c.append(top, bar, steps, el('div', 'sub', k === 'replaced' ? 'This is how far the older setup got.' : j.say));
   const shown = r.runId === openRun, more = el('button', 'more', shown ? 'Hide details' : 'Show details');
   more.type = 'button'; more.dataset.run = r.runId; more.setAttribute('aria-expanded', shown);
   more.onclick = () => { openRun = shown ? '' : r.runId; draw(); if (openRun) load(); };
@@ -301,7 +315,7 @@ function row(r) {
     for (const [phase, title] of r.state === 'setup' ? PARTS : [...PARTS].reverse()) {
       const lines = r.log && byTime(r.log.filter(e => e.phase === phase && wanted(e, r))).reverse(), h = keyed(el('li', 'part', title), phase);
       h.append(phase === 'setup' ? el('span', ready || r.state === 'completed' ? 'good' : '', r.state === 'completed' ? 'Finished' : n + ' of ' + must.length + ' installed')
-        : el('span', ended(r) ? 'good' : '', r.state === 'setup' ? 'Not started' : r.state === 'completed' ? (ended(r) ? 'Finished' : 'Policy still open') : later.length ? later.filter(x => x.status === 'ok').length + ' of ' + later.length + ' done' : 'In progress'));
+        : el('span', ended(r) ? 'good' : '', r.state === 'setup' ? 'Not started' : r.state === 'completed' ? (ended(r) ? 'Finished' : noPolicy && !r.decision ? 'Window not closed yet' : 'Policy still open') : later.length ? later.filter(x => x.status === 'ok').length + ' of ' + later.length + ' done' : 'In progress'));
       log.append(h, ...(!lines ? [el('li', 'sub', 'Loading')] : lines.length ? lines.map(e => logLine(e, r)) : [el('li', 'sub', show !== 'all' && r.log.some(e => e.phase === phase) ? 'Nothing here with this filter' : phase === 'setup' ? 'No log lines yet' : 'Starts when the person signs in')]));
     }
     li.append(whole(r), log);
@@ -329,6 +343,7 @@ function fill(box, fresh) {
 }
 
 function draw() {
+  replaced = findReplaced(runs);
   const q = $('find').value.trim().toLowerCase(), hits = runs.filter(r => !q || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(q));
   // The counts follow the search, so they show which tab has the match.
   for (const b of $('tabs').children) {
@@ -380,8 +395,10 @@ function mergePush(have, m, at) {
 }
 // </merge>
 
-const SLOW = 3000, BACKUP = 10000, RESTING = 30000, SIGNED_OUT = 'Your sign-in has expired. Refresh the page.';
-let pushOn = false, linked = false, pushWorks = true, pushNo = 0, tries = 0, gapTimer = 0, retryTimer = 0, sleepTimer = 0, sock = null, joining = 0;
+const SLOW = 3000, BACKUP = 10000, RESTING = 30000, KEPT = 3000, SIGNED_OUT = 'Your sign-in has expired. Refresh the page.';
+// The server shares one answer for a few seconds and says how old it is. An instant update from that time is newer, and to read what it left out we wait KEPT.
+const told = [];                     // when each instant update came in
+let pushOn = false, linked = false, pushWorks = true, pushNo = 0, linkedAt = 0, caughtUp = false, tries = 0, gapTimer = 0, retryTimer = 0, sleepTimer = 0, sock = null, joining = 0;
 const owed = new Map();               // changes storage had first. If their instant update never comes, go back to checking every 3 seconds.
 const instant = () => linked && pushWorks;
 
@@ -391,8 +408,8 @@ function say(text, bad) {
 }
 const sayLive = () => say(instant() ? 'Live. Updates appear instantly.' : pushOn ? 'Updates every 3 seconds. Instant updates are not connected right now.' : 'Live. Updates every 3 seconds.');
 
-async function load(first) {
-  clearTimeout(timer); const mine = ++turn, since = pushNo, wasLinked = linked;
+async function load() {
+  clearTimeout(timer); const mine = ++turn, began = Date.now(), wasLinked = linked;
   try {
     const r = await fetch('live' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''), { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(20000) });          // a dropped network can leave a request waiting for minutes
     if (r.status === 401 || r.type === 'opaqueredirect') { unlink(); throw new Error(SIGNED_OUT); }
@@ -400,11 +417,13 @@ async function load(first) {
     if (!r.ok) throw new Error('Cannot reach the relay. Trying again.');
     const d = await r.json();
     if (mine !== turn) return;          // a newer request is already on its way
-    if (wasLinked && linked && first !== true) for (const n of d.runs) {
+    const read = began - (d.ageMs || 0), since = told.filter(t => t <= read).length;
+    if (wasLinked && linked && caughtUp) for (const n of d.runs) {
       const o = runs.find(x => x.runId === n.runId);
       if (o && n.newsSeq > o.newsSeq && !owed.has(n.runId)) owed.set(n.runId, { seq: n.newsSeq, by: Date.now() + 8000 });
     }
-    d.runs.forEach(splitSource); runs = mergeLoad(runs, d.runs, since); skew = Date.parse(d.serverUtc) - Date.now(); lastGood = Date.now();
+    if (linked && read >= linkedAt) caughtUp = true;          // from here on, a change without its instant update is a real miss
+    d.runs.forEach(splitSource); runs = mergeLoad(runs, d.runs, since); noPolicy = !!d.noPolicy; skew = Date.parse(d.serverUtc) - Date.now(); lastGood = Date.now();
     pushOn = !!d.push;
     if (!pushOn) unlink(); else if (!sock && !joining && !retryTimer && !document.hidden) join();
     sayLive();
@@ -426,10 +445,10 @@ async function load(first) {
 function onPush(m) {
   if (!m || m.version !== 1 || !m.run || !m.run.runId) return;
   const o = owed.get(m.run.runId); if (o && m.run.newsSeq >= o.seq) owed.delete(m.run.runId);
-  if (!pushWorks) { pushWorks = true; owed.clear(); clearTimeout(timer); timer = setTimeout(() => load(true), 1000); }
-  splitSource(m); const r = mergePush(runs, m, ++pushNo); runs = r.runs; lastGood = Date.now();
+  if (!pushWorks) { pushWorks = true; linkedAt = Date.now(); caughtUp = false; owed.clear(); clearTimeout(timer); timer = setTimeout(load, KEPT); }
+  told.push(Date.now()); splitSource(m); const r = mergePush(runs, m, ++pushNo); runs = r.runs; lastGood = Date.now();
   const d = runs.find(x => x.runId === m.run.runId).decision, held = records && (!!d && !d.recordId || (m.log || []).some(e => e.type === 'declined'));      // an admin may see more than an instant update says
-  if (r.gap || held) { clearTimeout(gapTimer); gapTimer = setTimeout(load, 500); }      // something in between was missed, so read it all again
+  if (r.gap || held) { clearTimeout(gapTimer); gapTimer = setTimeout(load, KEPT); }      // something in between was missed, so read it all again
   sayLive(); draw();
 }
 
@@ -478,7 +497,7 @@ function listen(s) {
     for (const bit of bits) {
       if (sock !== s) return;
       let m; try { m = JSON.parse(bit); } catch (e) { return dropped(); }
-      if (!ready) { if (m.error) return dropped(); ready = linked = pushWorks = true; load(true); }     // read everything once, in case something was missed
+      if (!ready) { if (m.error) return dropped(); ready = linked = pushWorks = true; linkedAt = Date.now(); caughtUp = false; clearTimeout(timer); timer = setTimeout(load, KEPT); }     // read everything once, in case something was missed
       else if (m.type === 1 && m.target === 'run') { tries = 0; onPush((m.arguments || [])[0]); }
       else if (m.type === 6) tries = 0;
       else if (m.type === 7) return dropped();

@@ -257,6 +257,13 @@ function Get-TdProblemText {
     if ($code) { "$why (error $code)" } else { $why }
 }
 
+function Get-TdOpenProblem {
+    <# The apps that did not install, the newest last. One that is on the checklist and done by now is no problem. #>
+    param([Parameter(Mandatory)]$Info)
+    $fine = @(Get-TdProp $Info 'checks' | Where-Object { $_ -and $_.status -eq 'ok' } | ForEach-Object { Get-TdBareName $_.name })
+    @(Get-TdProp $Info 'problems') + (Get-TdProp $Info 'error') | Where-Object { $_ -and (Get-TdBareName $_.item) -notin $fine }          # error: a message queued by the version before only has the newest
+}
+
 function Get-TdMessage {
     <# The words, the same for every kind of channel. Details $false leaves out the technical parts, for example for HR.
        Title says what happened to which computer. Lines are the person, and one sentence that says if there is anything to do.
@@ -279,12 +286,8 @@ function Get-TdMessage {
     $signed = [string](Get-TdProp $Run 'SignedInUtc'); $took = Get-TdSpan $Run.StartedUtc $when
     $decision = $Type -in 'accepted', 'declined'; $full = $Type -in 'completed', 'overdue', 'failed'; $p = $Info.policy
 
-    # Apps that did not install, the newest first. One that is on the checklist and done by now is no problem.
-    $problems = @()
-    if ($Details) {
-        $old = Get-TdProp $Info 'error'      # a message queued by the version before only has the newest
-        $fine = @($done | ForEach-Object { Get-TdBareName $_.name }); $problems = @(@(Get-TdProp $Info 'problems') + $old | Where-Object { $_ -and (Get-TdBareName $_.item) -notin $fine }); [array]::Reverse($problems)
-    }
+    # Apps that did not install, the newest first.
+    $problems = @(); if ($Details) { $problems = @(Get-TdOpenProblem $Info); [array]::Reverse($problems) }
     $value = @{
         user = $user; email = $email; device = $Run.DeviceName; time = Get-TdLocalTime $when; duration = $took
         deviceType = $kind; model = $model; serial = $Run.Serial; windows = $windows; error = $(if ($problems.Count) { Get-TdProblemText $problems[0] } else { $Detail })
