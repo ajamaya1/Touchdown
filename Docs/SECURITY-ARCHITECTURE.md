@@ -325,6 +325,7 @@ These are true of the code today. **Open** means that something can still be don
 | 23 | By design | The approximate location of a setup is on by default, also after an update of an older setup | It shows the home area of someone who sets up a computer at home, to admins and viewers | Decide before you run the deployment. `-ImagedAt:$false` turns it off |
 | 24 | By design | An admin can be added by address. Within 7 days, whoever signs in with that address becomes admin | A typing mistake, or an address that went to somebody else, gives the wrong person the role | Check the address when you add an admin. Or add a group, which goes by its object ID |
 | 25 | Open | Older versions of files in the records storage are never cleaned up | Names and addresses of former admins stay in old versions | A lifecycle rule in Azure, for the number of days your company wants |
+| 26 | Open | The pages allow scripts that are written inside the page itself (`script-src 'unsafe-inline'`) | If somebody ever found a way to put text on a page as code, the browser would run it. No such way was found: the pages only write plain text | Move the scripts to files of their own, or give each one a code that the browser checks |
 
 ## 10. Monitoring and incidents
 
