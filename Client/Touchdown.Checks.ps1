@@ -422,6 +422,12 @@ function Save-TdState {
     Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
 }
 
+function Get-TdReasonLeft {
+    <# How many more characters the reason for declining needs. 0 when it is long enough, or when a reason is optional. Extra spaces and empty lines do not count. #>
+    param($Config, [string]$Text)
+    [Math]::Max(0, [int](Get-TdProp (Get-TdProp $Config 'accept') 'declineReasonMin' 0) - ($Text -replace '\s+', ' ').Trim().Length)
+}
+
 function Test-TdSignOutOnDecline { param($Config) $a = Get-TdProp $Config 'accept'; [bool]((Get-TdProp $a 'allowDecline' $false) -and (Get-TdProp $a 'signOutOnDecline' $false)) }
 
 $script:PlannedSignOut = [uint32]2147483648          # 0x80000000. Written that way, PowerShell reads it as a negative number

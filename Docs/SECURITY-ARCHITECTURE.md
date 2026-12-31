@@ -140,7 +140,7 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 
 | Kind | Examples |
 |---|---|
-| About the person | Sign-in name, email address, policy answer, optional reason for declining |
+| About the person | Sign-in name, email address, policy answer, reason for declining (optional, unless the checklist sets a minimum length) |
 | About the computer | Name, serial number, make, model, Windows version, group tag, security state such as BitLocker and Secure Boot |
 | About the setup | Installed programs, app and script results, errors, whether OneDrive is signed in, backing up and syncing, health readings, times |
 

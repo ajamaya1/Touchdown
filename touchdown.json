@@ -18,6 +18,7 @@
     "linkLabel": "Read the policy",
     "linkUrl": "https://CHANGE-ME.sharepoint.com/sites/IT/policy",
     "allowDecline": true,
+    "declineReasonMin": 20,
     "mustAnswer": true,
     "signOutOnDecline": true
   },

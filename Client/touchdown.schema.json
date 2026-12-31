@@ -34,6 +34,7 @@
         "allowDecline": { "type": "boolean", "description": "true: also show a Decline button. The policy comes back at the next sign-in." },
         "mustAnswer": { "type": "boolean", "description": "true: the window can't be closed until the person accepts or declines. Leave out for false." },
         "signOutOnDecline": { "type": "boolean", "description": "true: declining signs the person out of the computer. They are told first. Needs allowDecline." },
+        "declineReasonMin": { "type": "integer", "minimum": 0, "maximum": 200, "description": "How many characters the reason for declining needs. 0 or left out: a reason is optional. Needs allowDecline." },
         "linkLabel": { "type": "string", "maxLength": 60 },
         "linkUrl": { "type": "string", "pattern": "^https://", "maxLength": 500 }
       },

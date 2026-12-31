@@ -288,6 +288,13 @@ function Show-TdDecline {
     $ui.Main.ScrollToVerticalOffset($ui.Main.VerticalOffset + $top.TranslatePoint((New-Object Windows.Point 0, 0), $ui.Main).Y - 8)
 }
 
+function Update-TdReason {
+    <# The button to decline turns on when the reason is long enough. #>
+    $ui = $script:TdView.Ui; $left = Get-TdReasonLeft $script:TdView.Config $ui.Reason.Text
+    $ui.DeclineYes.IsEnabled = -not $left; $ui.ReasonLeft.Text = $(if ($left) { "$left more to go" } else { 'Thank you' })
+    $ui.DeclineYes.ToolTip = $(if ($left) { 'Write a reason first.' })
+}
+
 function New-TdWindow {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$State, [string]$Folder = $PSScriptRoot, [string]$Theme, [Windows.Size]$Screen)
     # Theme and Screen are for trying things out. Left out, the window follows Windows.
@@ -297,7 +304,7 @@ function New-TdWindow {
     Set-TdTheme -Window $w -Theme $(if ($Theme) { $Theme } else { $look.Split('|')[0] }) -Accent $Config.brand.accent
     $ui = @{}
     foreach ($n in 'Page', 'Main', 'Top', 'Foot', 'BarClose', 'BarMin', 'Logo', 'Company', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
-        'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'PolicyArea', 'PolicyRow', 'PolicyMark', 'PolicyTitle', 'PolicyNote', 'PolicyStatus', 'PolicyText', 'Agree', 'Decline', 'DeclineArea', 'DeclineTitle', 'DeclineText', 'Reason', 'DeclineBack', 'DeclineYes', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
+        'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'PolicyArea', 'PolicyRow', 'PolicyMark', 'PolicyTitle', 'PolicyNote', 'PolicyStatus', 'PolicyText', 'Agree', 'Decline', 'DeclineArea', 'DeclineTitle', 'DeclineText', 'ReasonAsk', 'ReasonLeft', 'Reason', 'DeclineBack', 'DeclineYes', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
     $w.Title = "Touchdown: $($Config.brand.title)"
     $ui.Company.Text = $Config.brand.company; $ui.Heading.Text = $Config.brand.title; $ui.Subtitle.Text = $Config.brand.subtitle
     $ui.Support.Text = $Config.brand.support; $ui.Computer.Text = "This computer: $env:COMPUTERNAME"
@@ -416,6 +423,13 @@ function New-TdWindow {
             $ui.DeclineYes.Content = 'Decline and sign out'
             [Windows.Automation.AutomationProperties]::SetHelpText($ui.Reason, $ui.DeclineText.Text)
         }
+        $least = Get-TdReasonLeft $Config ''
+        if ($least) {
+            $ui.ReasonAsk.Text = "Why? Write at least $least characters."; $ui.ReasonLeft.Visibility = 'Visible'
+            [Windows.Automation.AutomationProperties]::SetName($ui.Reason, "Are you sure you want to decline? Reason, at least $least characters")
+            $ui.DeclineYes.ToolTip = 'Write a reason first.'; [Windows.Controls.ToolTipService]::SetShowOnDisabled($ui.DeclineYes, $true)
+            $ui.Reason.Add_TextChanged({ Update-TdReason }); Update-TdReason
+        }
         $ui.Agree.Add_Click({
             # The window stays: the policy turns green like every other step. Start-Touchdown.ps1 sends the answer.
             $v = $script:TdView; if (-not $v.Done -or -not $v.Ui.Accept.IsChecked -or -not (Test-TdNeedsAccept $v.Config $v.State)) { return }
@@ -426,7 +440,7 @@ function New-TdWindow {
         $ui.DeclineBack.Add_Click({ Show-TdDecline $false })
         $ui.DeclineArea.Add_PreviewKeyDown({ if ($_.Key -eq 'Escape') { $_.Handled = $true; Show-TdDecline $false } })
         $ui.DeclineYes.Add_Click({
-            $v = $script:TdView; $s = $v.State
+            $v = $script:TdView; $s = $v.State; if (Get-TdReasonLeft $v.Config $v.Ui.Reason.Text) { return }
             $s | Add-Member -NotePropertyName declinedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
             $s | Add-Member -NotePropertyName timesDeclined -NotePropertyValue (1 + [int](Get-TdProp $s 'timesDeclined' 0)) -Force
             $v.Reason = $v.Ui.Reason.Text.Trim(); $v.Declined = $true; $v.Answered = $true; $v.Pressed = $true

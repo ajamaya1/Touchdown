@@ -271,7 +271,10 @@
                   <StackPanel x:Name="DeclineArea" Visibility="Collapsed">
                     <TextBlock x:Name="DeclineTitle" Text="Are you sure you want to decline?" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level2" AutomationProperties.LiveSetting="Assertive"/>
                     <TextBlock x:Name="DeclineText" Text="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined." Margin="0,4,0,8" Foreground="{DynamicResource Soft}" TextWrapping="Wrap" LineHeight="18"/>
-                    <TextBlock Text="Why? You can leave this empty." FontSize="12" Foreground="{DynamicResource Ink}" Margin="0,0,0,4"/>
+                    <DockPanel Margin="0,0,0,4">
+                      <TextBlock x:Name="ReasonLeft" DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Soft}" Margin="12,0,0,0" Visibility="Collapsed"/>
+                      <TextBlock x:Name="ReasonAsk" Text="Why? You can leave this empty." FontSize="12" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+                    </DockPanel>
                     <TextBox x:Name="Reason" Style="{StaticResource Box}" MaxLength="500" Height="64" AutomationProperties.Name="Are you sure you want to decline? Reason, optional" AutomationProperties.HelpText="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined."/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,-3,0">
                       <Button x:Name="DeclineBack" Style="{StaticResource PlainButton}" Content="Go back"/>

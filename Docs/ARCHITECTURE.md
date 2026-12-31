@@ -267,6 +267,7 @@ The `accept` part of the checklist sets it up. The step can be answered once set
 | `mode: text` | Shows typed wording. The box turns on when the person has scrolled to the end. |
 | `mode: link` | Shows a link. The box turns on after the link was opened. |
 | `allowDecline` | Adds a Decline button. It asks "Are you sure?" with room for a reason, up to 500 characters. |
+| `declineReasonMin` | How many characters that reason needs, from 1 to 200. The decline button stays off until then. Extra spaces do not count. 0 or left out: a reason is optional. Only the window checks this. |
 | `mustAnswer` | The window cannot be closed until the person answers, except when setup is stuck. If the window goes missing, the sender starts it again within about a minute. |
 | `signOutOnDecline` | Declining signs the person out by force. **Unsaved work is lost.** The window warns first, and hands the answer over before it signs out. |
 

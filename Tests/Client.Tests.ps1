@@ -832,7 +832,7 @@ Describe 'The online checklist' {
         Refused 'must be required' { foreach ($i in $c.items) { $i.required = $false } }; Refused 'share the id' { $c.items[1].id = $c.items[0].id }
         foreach ($n in 'psobject', 'equals', 'gettype') { Refused "can't be used" { $c.items[0].id = $n } }
         Refused 'too long' { $c.accept.text = 'x' * 20001 }; Refused 'too long' { $c.accept.mode = 'link'; $c.accept.text = 'x' * 201 }; Refused "'linkUrl' is missing" { $c.accept.mode = 'link'; $c.accept.text = 'x'; $c.accept.PSObject.Properties.Remove('linkUrl') }
-        Refused 'one of text, link' { $c.accept.mode = 'Text' }; Refused 'true or false' { $c.accept.allowDecline = 'yes' }; Refused 'hidden' { $c.items[0].name = "a`nb" }; Refused 'hidden' { $c.accept.text = "a$([char]0)b" }
+        Refused 'one of text, link' { $c.accept.mode = 'Text' }; Refused 'true or false' { $c.accept.allowDecline = 'yes' }; Refused 'number' { $c.accept.declineReasonMin = '20' }; Refused 'at most' { $c.accept.declineReasonMin = 201 }; Refused 'hidden' { $c.items[0].name = "a`nb" }; Refused 'hidden' { $c.accept.text = "a$([char]0)b" }
         Refused 'not allowed' { $c | Add-Member messages ([pscustomobject]@{ hello = [pscustomobject]@{ title = 'x' } }) }
         Refused 'one of the kinds' { $c.items[0].check.type = 'onedriv' }
         # The backup setting of the OneDrive check: on, off or left out, and nothing else.
@@ -952,7 +952,7 @@ Describe 'Accept and decline' {
             }
         }
         foreach ($s in $sizes.Keys) { foreach ($k in $kinds.Keys) { foreach ($rows in 'done', 'waiting') {
-            $a = $kinds[$k].Clone(); $a.allowDecline = $true; $a.mustAnswer = $true; $a.signOutOnDecline = $true
+            $a = $kinds[$k].Clone(); $a.allowDecline = $true; $a.mustAnswer = $true; $a.signOutOnDecline = $true; $a.declineReasonMin = 20
             $st = New-TdState -Config $cfg; $st.result = 'completed'; if ($rows -eq 'done') { foreach ($i in $cfg.items) { $st.items.($i.id).status = 'ok' } }
             $v = Open-Policy $a $st -Screen (New-Object Windows.Size $sizes[$s][0], $sizes[$s][1]); $where = "$s, $k, rows $rows`:"
             try {
@@ -960,7 +960,7 @@ Describe 'Accept and decline' {
                 & $reach (@('Heading', 'Subtitle', 'PolicyTitle', 'Accept', 'AcceptLink', 'AcceptHint', 'Decline', 'Agree', 'Support') + $(if ($a.mode -eq 'text') { 'PolicyText' })) $where
                 if ($s -eq '1080p 100%' -and $k -in 'typed', 'link') { Assert-Equal $v.Ui.Main.ScrollableHeight 0 "$where all of it fits without scrolling" }
                 & $click $v.Ui.Decline; $v.Window.UpdateLayout(); $y = $v.Ui.DeclineTitle.TranslatePoint($zero, $v.Ui.Main).Y; Assert-True ($y -ge -1 -and $y -le $v.Ui.Main.ViewportHeight - 24) "$where the question is not in view"
-                & $reach ('DeclineTitle', 'DeclineText', 'Reason', 'DeclineBack', 'DeclineYes') "$where decline,"
+                & $reach ('DeclineTitle', 'DeclineText', 'ReasonAsk', 'ReasonLeft', 'Reason', 'DeclineBack', 'DeclineYes') "$where decline,"
             } finally { $v.Answered = $true; $v.Window.Close() }
         } } }
     }
@@ -995,6 +995,19 @@ Describe 'Accept and decline' {
             $v.Window.Close(); Assert-Equal $v.Window.IsVisible $true
         } finally { $v.Answered = $true; $v.Window.Close() }
         $a.Remove('mustAnswer'); $v = Open-Policy $a; Assert-Equal $v.Ui.Heading.Text $cfg.brand.doneTitle; Assert-Equal "$($v.Ui.BarClose.Visibility)" 'Visible'; $v.Window.Close(); Assert-Equal $v.Window.IsVisible $false 'without the setting it closes as before'
+    }
+    It 'a reason for declining can need a minimum length' {
+        $a = @{ mode = 'text'; title = 'House rules'; text = 'Be kind.'; allowDecline = $true; mustAnswer = $true; declineReasonMin = 20 }; $v = Open-Policy $a; $ui = $v.Ui
+        try {
+            & $click $ui.Decline; Assert-Equal "$($ui.DeclineYes.IsEnabled)|$($ui.ReasonAsk.Text)|$($ui.ReasonLeft.Text)" 'False|Why? Write at least 20 characters.|20 more to go'
+            $ui.Reason.Text = 'I do not'; Assert-Equal "$($ui.DeclineYes.IsEnabled)|$($ui.ReasonLeft.Text)" 'False|12 more to go'
+            $ui.Reason.Text = 'no' + (' ' * 30) + "`r`n" * 5 + 'no'; Assert-Equal "$($ui.DeclineYes.IsEnabled)|$($ui.ReasonLeft.Text)" 'False|15 more to go' 'spaces and empty lines do not count'
+            & $click $ui.DeclineYes; Assert-Equal "$($v.Window.IsVisible)|$($v.Declined)" 'True|False' 'too short is not taken, however it was clicked'
+            & $click $ui.DeclineBack; $ui.Accept.IsEnabled = $true; $ui.Accept.IsChecked = $true; Assert-Equal $ui.Agree.IsEnabled $true 'accepting needs no reason'; & $click $ui.Decline
+            $ui.Reason.Text = 'I want to ask HR first.'; Assert-Equal "$($ui.DeclineYes.IsEnabled)|$($ui.ReasonLeft.Text)" 'True|Thank you'
+            & $click $ui.DeclineYes; Assert-Equal "$($v.Window.IsVisible)|$($v.Declined)|$($v.Reason)" 'False|True|I want to ask HR first.'
+        } finally { $v.Answered = $true; $v.Window.Close() }
+        $a.Remove('declineReasonMin'); $v = Open-Policy $a; & $click $v.Ui.Decline; Assert-Equal "$($v.Ui.DeclineYes.IsEnabled)|$($v.Ui.ReasonLeft.Visibility)" 'True|Collapsed' 'without the setting a reason is optional'; & $click $v.Ui.DeclineYes; Assert-Equal $v.Declined $true
     }
     It 'sign out: people are told first, and only when declining is allowed' {
         $a = @{ mode = 'text'; title = 'House rules'; text = 'Be kind.'; allowDecline = $true; signOutOnDecline = $true }; $v = Open-Policy $a
