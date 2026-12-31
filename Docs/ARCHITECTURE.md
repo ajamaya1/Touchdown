@@ -370,6 +370,9 @@ These lines are about Touchdown itself. On Live they have the warning color and 
 
 - Windows reports a driver as failed while another install is running (code 0x80240016), again every few seconds. That becomes one line for each update: "Windows update waits for another install to finish". Every other code stays "Windows update FAILED".
 - Once device setup is done and nobody has signed in, the line after 15 quiet minutes is "Device setup is done. Nobody has signed in yet.", not "Nothing has moved". Neither counts as activity.
+- Until somebody signs in, Intune's own lines about "the person" are left out. So is its line about installing apps for the computer once they are all there, which it writes again after Reseal.
+- Intune first walks through all apps without installing them ("SimulatedExecution" in its log). Those lines are ignored.
+- A finished computer that waits for its person sends one health line every 5 minutes, not every 30 seconds, so there is room left in the log for the sign-in.
 - After a normal shutdown, the restart line also says how long the computer was off, from 3 minutes up. After a power cut it does not, because nobody knows.
 - Apps from the Store have almost no download of their own, so they get no line about it.
 

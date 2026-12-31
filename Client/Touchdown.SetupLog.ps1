@@ -246,7 +246,7 @@ function Read-TdPolicyList {
 function ConvertFrom-TdImeMessage {
     <# One Intune log message in, usually at most one key and sentence out. The start of an install can give three. #>
     param([string]$Message, $Config, [hashtable]$Seen, [DateTime]$TimeUtc = [DateTime]::MinValue, [string]$File = '')
-    if ($Message -notmatch 'Get policies = |Win32App|WinGet|StatusService|Agent version|Decryption|^\[HS\]|Policies\\Scripts|AAD token|DO TEL|^Powershell execution is done') { return }
+    if ($Message -notmatch 'Get policies = |Win32App|WinGet|StatusService|Agent version|Decryption|^\[HS\]|Policies\\Scripts|AAD token|DO TEL|^Powershell execution is done' -or $Message -match 'SimulatedExecution') { return }          # Intune first walks through every app without installing it
     $g = $script:GuidPattern
     if ($Message -match 'Get policies = ') { Read-TdPolicyList $Message $Seen; return }
     if ($Message -match "EspManager\].*?App ($g) has been registered.*?App name: (.+?)\s*$" -or $Message -match "for app \(id = ($g), name = (.*?)\)") { $Seen["name:$($Matches[1].ToLower())"] = Limit-TdText $Matches[2] 80 }
@@ -268,8 +268,8 @@ function ConvertFrom-TdImeMessage {
         $x = $Matches[2].ToLower(); $good = $Matches[3] -eq 'True'; $after = $Matches[1] -eq 'post'
         return [pscustomobject]@{ Key = "health:$x"; Text = "Health script '$(Get-TdIntuneName $Config $Seen $x 'Script')': $(if ($good) { if ($after) { 'fixed the problem' } else { 'all good' } } else { if ($after) { 'the problem is still there' } else { 'found a problem' } })." }
     }
-    if ($Message -match '^Failed to get AAD token') { return [pscustomobject]@{ Key = 'token'; Text = 'Intune could not sign in as the person yet. It keeps trying.' } }
-    if ($Message -match 'Completed user session \d+') { return [pscustomobject]@{ Key = 'usersession'; Text = 'Intune finished checking the apps for this person.' } }
+    if ($Message -match '^Failed to get AAD token') { if ($Seen['nobody']) { return }; return [pscustomobject]@{ Key = 'token'; Text = 'Intune could not sign in as the person yet. It keeps trying.' } }
+    if ($Message -match 'Completed user session \d+') { if ($Seen['nobody']) { return }; return [pscustomobject]@{ Key = 'usersession'; Text = 'Intune finished checking the apps for this person.' } }
     if ($Message -match 'Execute retry (\d+)\s*$' -and [int]$Matches[1] -gt 0 -and $current) { return & $say $current "is being tried again (try $([int]$Matches[1] + 1))." }
     if ($Message -match '^\[DO TEL\] = (\{.*\})') {
         try { $j = $Matches[1] | ConvertFrom-Json } catch { return }
@@ -279,6 +279,7 @@ function ConvertFrom-TdImeMessage {
     }
     if ($Message -match "Detection state for app with id: ($g).*?DetectedIdentityVersion`"+:\{.*?NewValue`"+:`"+([^`"]+)`"") { return & $say $Matches[1] "version $($Matches[2]) is on the computer." 'version' }
     if ($Message -match 'EspPhase: (\w+)') {
+        if ($Matches[1] -eq 'DeviceSetup' -and $Seen['all']) { return }          # Intune says it again after Reseal, with nothing left to install
         $p = switch ($Matches[1]) { 'DeviceSetup' { 'Intune is installing the apps for the computer.' } 'AccountSetup' { 'Intune is installing the apps for the person.' } 'NotInEsp' { 'Intune says the setup screens are finished.' } }
         if ($p) { return [pscustomobject]@{ Key = 'phase'; Text = $p } }
         return
@@ -674,6 +675,7 @@ function Update-TdSetupLog {
     elseif (Test-Path -LiteralPath $file) { try { (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { if ($_.Name -notmatch '^(cmd|saidcmd):') { $said[$_.Name] = $_.Value } }; $first = $false } catch { $said = @{} } }      # an older Touchdown kept install commands with less hidden
     if ($first) { $Part = 'all' }
     if (-not $was) { $script:EventFrom = '' }          # read from the file, maybe because the last look broke off: search every event log again
+    $said['nobody'] = if ($run.sid -eq $script:SetupSid -and -not $run.user) { 'yes' } else { '' }          # then a line about the person makes no sense
     $now = [DateTime]::UtcNow; $ime = @(Get-TdImeNews $Config $said $Folder)
     try { Save-TdProblem @($ime | ForEach-Object Text) } catch { Write-TdAudit $Paths 'problem-note' @{ reason = $_.Exception.Message } }
     # The clock can also be wrong early in setup, so a time in the future or from long ago is not trusted.
@@ -697,7 +699,16 @@ function Update-TdSetupLog {
         if ($d -isnot [string]) { $said[$key] = 'yes' }; $news += [pscustomobject]@{ Text = $text; TimeUtc = $now }
     }
     $news += $ime
-    foreach ($k in $facts.Keys) { if ($run.result -and $k -like 'health:*') { continue }; if ($said[$k] -ne $facts[$k]) { $said[$k] = $facts[$k]; if (-not $first -or $k -notmatch '^(boot$|prog:)') { $news += [pscustomobject]@{ Text = $facts[$k]; Source = (Get-TdLogSource $k); TimeUtc = $(if ($script:FactTime[$k]) { $script:FactTime[$k] } else { $now }) } } } }
+    # A computer that waits for its person can wait for days. One health line every 5 minutes then, so there is room left for the sign-in.
+    $idle = $said['nobody'] -and $said['all'] -and $said['heard'] -and ($now - ([DateTimeOffset]$said['heard']).UtcDateTime).TotalMinutes -ge 3
+    foreach ($k in $facts.Keys) {
+        if ($k -like 'health:*') {
+            if ($run.result) { continue }
+            if ($idle -and $said['healthat']) { $gap = ($now - ([DateTimeOffset]$said['healthat']).UtcDateTime).TotalMinutes; if ($gap -ge 0 -and $gap -lt 5) { continue } }
+            $said['healthat'] = $now.ToString('o')
+        }
+        if ($said[$k] -ne $facts[$k]) { $said[$k] = $facts[$k]; if (-not $first -or $k -notmatch '^(boot$|prog:)') { $news += [pscustomobject]@{ Text = $facts[$k]; Source = (Get-TdLogSource $k); TimeUtc = $(if ($script:FactTime[$k]) { $script:FactTime[$k] } else { $now }) } } }
+    }
     if ($run.sid -eq $script:SetupSid -and -not $said['all']) {
         $can = @($Config.items | Where-Object { Test-TdSetupItem $_ }); $ok = @($can | Where-Object { $run.checks.($_.id) -eq 'ok' })
         if ($can.Count -and $ok.Count -eq $can.Count) { $said['all'] = 'yes'; $news += [pscustomobject]@{ Text = "All $($can.Count) of $($can.Count) apps are installed. Device setup is done."; TimeUtc = $now } }

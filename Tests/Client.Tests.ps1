@@ -896,6 +896,26 @@ Describe 'The detailed log' {
             Assert-Equal (& $all) 'Device setup is done. Nobody has signed in yet.'; Assert-Equal (Read-TdRun $b).activeUtc $was 'waiting is no activity'
         } finally { Remove-Item $b.Root, $d -Recurse -Force }
     }
+    It 'leaves out Intune''s dry run, and what makes no sense while nobody has signed in' {
+        $say = { param($Seen, $Message) @(ConvertFrom-TdImeMessage $Message $named $Seen | ForEach-Object Text) -join '|' }
+        $dry = "[Win32App][SimulatedExecutionActionHandler] Handler invoked with execution type: Install for policy with id: $a1."; $seen = @{}
+        Assert-Equal (& $say $seen $dry) ''; Assert-Equal ([string]$seen['current']) '' 'a later exit code is not about this app'; Assert-Equal (& $say $seen ($dry -replace 'Simulated')) 'Google Chrome is installing.'
+        foreach ($m in 'Failed to get AAD token, will retry', '[Win32App] Completed user session 0') { Assert-Equal (& $say @{ nobody = 'yes' } $m) '' $m; Assert-True ((& $say @{ nobody = '' } $m) -match 'person') $m }
+        $phase = { param($p) "[Win32App][EspHelper] Returning device and account setup state: EspPhase: $p" }
+        Assert-Equal (& $say @{ all = 'yes' } (& $phase DeviceSetup)) ''; Assert-Equal (& $say @{} (& $phase DeviceSetup)) 'Intune is installing the apps for the computer.'
+        Assert-Equal (& $say @{ all = 'yes' } (& $phase NotInEsp)) 'Intune says the setup screens are finished.'; Assert-Equal (& $say @{ all = 'yes'; nobody = 'yes' } (& $phase AccountSetup)) 'Intune is installing the apps for the person.'
+    }
+    It 'sends a health line only every 5 minutes while a finished computer waits for its person' {
+        $script:DesktopNews = @(); $b = New-Box; $d = NewLogs; $f = "$($b.Root)\Private\said.json"; $n = @{ I = 0 }; $look = { $n.I++; @{ x = 'one'; "health:$($n.I)" = "Health: $($n.I)." } }.GetNewClosure()
+        $back = { param($Heard, $Health, $All = 'yes') $j = Get-Content $f -Raw | ConvertFrom-Json; $at = { param($m) [DateTime]::UtcNow.AddMinutes(-$m).ToString('o') }; foreach ($p in @{ heard = (& $at $Heard); healthat = (& $at $Health); all = $All }.GetEnumerator()) { $j | Add-Member $p.Key $p.Value -Force }; $j | ConvertTo-Json | Set-Content $f; Update-TdSetupLog $b $config $d $look; & $count }
+        $count = { @(Get-ChildItem $b.Queue -Recurse -Filter *.json | ForEach-Object { (Get-Content $_.FullName -Raw | ConvertFrom-Json).detail } | Where-Object { $_ -like 'Health:*' }).Count }
+        $who = @{ Name = '' }; Mock Get-TdEnrolledUser { $who.Name }
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look; Assert-Equal (& $count) 1
+            Assert-Equal (& $back 1 1) 2 'something just happened'; Assert-Equal (& $back 4 1) 2 'quiet, and there was one a minute ago'; Assert-Equal (& $back 9 6) 3 'after 5 minutes'; Assert-Equal (& $back 9 1 '') 4 'apps are still missing'
+            $who.Name = 'jdoe@contoso.example'; Assert-Equal (& $back 9 1) 4; Assert-Equal (& $back 9 1) 5 'somebody signed in'
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
+    }
     It 'carries on when Intune starts a new log file, and while it is writing' {
         $d = NewLogs; $f = "$d\AppWorkload.log"; $seen = @{}
         try {
