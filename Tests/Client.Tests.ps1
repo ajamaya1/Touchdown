@@ -413,6 +413,143 @@ Describe 'Window' {
         } finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
     }
 }
+Describe 'The look and words from the checklist' {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase; . "$root\Client\Touchdown.Window.ps1"
+    $cfg = Read-TdConfig "$root\touchdown.json"; $click = { param($b) $b.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+    # No logo.png or icon.png in here, whatever is in the Client folder.
+    $bare = Join-Path $TestDrive 'bare'; [void](New-Item -ItemType Directory $bare)
+    function script:New-Png {          # as bytes
+        param([int]$Wide, [int]$High)
+        $e = New-Object Windows.Media.Imaging.PngBitmapEncoder; $e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create([Windows.Media.Imaging.BitmapSource]::Create($Wide, $High, 96, 96, [Windows.Media.PixelFormats]::Bgra32, $null, (New-Object byte[] ($Wide * $High * 4)), $Wide * 4)))
+        $m = New-Object IO.MemoryStream; $e.Save($m); , $m.ToArray()
+    }
+    function script:ConvertTo-Url { param([byte[]]$Bytes) 'data:image/png;base64,' + [Convert]::ToBase64String($Bytes) }
+    function script:New-Look {          # the sample checklist with these changes
+        param([hashtable]$Brand = @{}, [hashtable]$Words, [hashtable]$Accept = @{})
+        $c = $cfg | ConvertTo-Json -Depth 20 | ConvertFrom-Json; foreach ($k in $Brand.Keys) { $c.brand | Add-Member $k $Brand[$k] -Force }; foreach ($k in $Accept.Keys) { $c.accept | Add-Member $k $Accept[$k] -Force }
+        if ($Words) { $c | Add-Member words ([pscustomobject]$Words) }; $c
+    }
+    function script:Open-Look {
+        param($Config, [string]$Theme, [string]$Folder = $bare, $State = (New-TdState -Config $Config))
+        $a = @{ Config = $Config; State = $State; Folder = $Folder }; if ($Theme) { $a.Theme = $Theme }; $v = New-TdWindow @a; Update-TdWindow; $v
+    }
+    function script:Stop-Look { param($View) $View.Answered = $true; $View.Window.Close() }
+    $wide = ConvertTo-Url (New-Png 300 64); $dark = ConvertTo-Url (New-Png 200 64); $square = ConvertTo-Url (New-Png 64 64)
+    $size = { param($v) "$($v.Ui.Logo.Source.PixelWidth)|$($v.Ui.Logo.Visibility)|$($v.Ui.Company.Visibility)" }
+
+    It 'the logo takes the place of the company name, up to 32 high' {
+        $c = New-Look @{ logo = $wide }; $v = Open-Look $c 'Light'; Assert-Equal (& $size $v) '300|Visible|Collapsed'
+        Assert-Equal "$($v.Ui.Logo.MaxHeight)|$($v.Ui.Logo.MaxWidth)|$($v.Ui.Logo.Margin)" '32|180|0,10,0,10'; Assert-Equal ([Windows.Automation.AutomationProperties]::GetName($v.Ui.Logo)) $c.brand.company 'screen readers hear the company'; Stop-Look $v
+    }
+    It 'a logo or icon in the checklist wins over the files, and the files still work' {
+        $dir = Join-Path $TestDrive 'files'; [void](New-Item -ItemType Directory $dir); [IO.File]::WriteAllBytes("$dir\logo.png", (New-Png 50 20)); [IO.File]::WriteAllBytes("$dir\icon.png", (New-Png 7 7))
+        $v = Open-Look (New-Look @{ logo = $wide; icon = $square }) 'Light' $dir; Assert-Equal "$(& $size $v)|$($v.Window.Icon.PixelWidth)" '300|Visible|Collapsed|64'; Stop-Look $v
+        $v = Open-Look $cfg 'Light' $dir; Assert-Equal "$(& $size $v)|$($v.Window.Icon.PixelWidth)" '50|Visible|Collapsed|7'; Assert-Equal "$($v.Ui.Logo.MaxHeight)|$($v.Ui.Logo.Margin)" '22|0,0,0,0' 'the same size as before'; Stop-Look $v
+        $v = Open-Look (New-Look @{ logo = 'data:image/png;base64,AAAA'; icon = 'data:image/png;base64,AAAA' }) 'Light' $dir; Assert-Equal "$(& $size $v)|$($v.Window.Icon.PixelWidth)" '50|Visible|Collapsed|7' 'broken: the files again'; Stop-Look $v
+    }
+    It 'without any of it the window is as it was' {
+        $v = Open-Look $cfg 'Light'; Assert-Equal (& $size $v) '|Collapsed|Visible'; Assert-Equal "$($v.Ui.Company.Text)|$($v.Window.Icon.PixelWidth)" "$($cfg.brand.company)|32"; Stop-Look $v
+    }
+    It 'the dark logo is used on dark, and else the normal one' {
+        $v = Open-Look (New-Look @{ logo = $wide; logoDark = $dark }) 'Dark'; Assert-Equal (& $size $v) '200|Visible|Collapsed'; Stop-Look $v
+        $v = Open-Look (New-Look @{ logo = $wide }) 'Dark'; Assert-Equal (& $size $v) '300|Visible|Collapsed' 'no dark one'; Stop-Look $v
+        $v = Open-Look (New-Look @{ logo = $wide; logoDark = 'data:image/png;base64,AAAA' }) 'Dark'; Assert-Equal (& $size $v) '300|Visible|Collapsed' 'a broken dark one'; Stop-Look $v
+        $black = [Windows.Media.Colors]::Black; $white = [Windows.Media.Colors]::White
+        Assert-Equal "$(Test-TdDarkBack 'Dark' $white)|$(Test-TdDarkBack 'Light' $black)|$(Test-TdDarkBack 'Contrast' $black)|$(Test-TdDarkBack 'Contrast' $white)" 'True|False|True|False' 'high contrast can be dark or light'
+    }
+    It 'the logo changes with the theme while the window is open' {
+        $now = @{ Look = 'Light' }; function Get-TdTheme { $now.Look }
+        $v = Open-Look (New-Look @{ logo = $wide; logoDark = $dark }); Assert-Equal (& $size $v) '300|Visible|Collapsed'
+        $now.Look = 'Dark'; Update-TdWindow; Assert-Equal (& $size $v) '200|Visible|Collapsed'; $now.Look = 'Light'; Update-TdWindow; Assert-Equal (& $size $v) '300|Visible|Collapsed'; Stop-Look $v
+        $v = Open-Look (New-Look @{ logoDark = $dark }); Assert-Equal (& $size $v) '|Collapsed|Visible' 'only a dark one'; $now.Look = 'Dark'; Update-TdWindow; Assert-Equal (& $size $v) '200|Visible|Collapsed'
+        $now.Look = 'Light'; Update-TdWindow; Assert-Equal (& $size $v) '|Collapsed|Visible' 'the name comes back'; Stop-Look $v
+    }
+    It 'always light or always dark, but high contrast wins, also while it is open' {
+        $now = @{ Look = 'Light' }; function Get-TdTheme { $now.Look }; $back = { param($v) "$($v.Window.Background.Color)" }; $contrast = "$([Windows.SystemColors]::WindowColor)"
+        $v = Open-Look (New-Look @{ theme = 'dark'; logo = $wide; logoDark = $dark }); Assert-Equal "$(& $back $v)|$($v.Ui.Logo.Source.PixelWidth)" '#FF1C2226|200' 'Windows is light'
+        $now.Look = 'Contrast'; Update-TdWindow; Assert-Equal (& $back $v) $contrast; Assert-Equal ($v.Look.Split('|')[0]) 'Contrast'; $now.Look = 'Light'; Update-TdWindow; Assert-Equal (& $back $v) '#FF1C2226' 'and back to dark'; Stop-Look $v
+        $now.Look = 'Contrast'; foreach ($t in 'light', 'dark', 'auto') { $v = Open-Look (New-Look @{ theme = $t }); Assert-Equal $v.Look.Split('|')[0] 'Contrast' $t; Stop-Look $v }
+        $now.Look = 'Dark'; $v = Open-Look (New-Look @{ theme = 'light' }); Assert-Equal (& $back $v) '#FFFFFFFF' 'Windows is dark'; Stop-Look $v
+        foreach ($t in 'auto', $null) { $now.Look = 'Dark'; $v = Open-Look (New-Look $(if ($t) { @{ theme = $t } } else { @{} })); Assert-Equal (& $back $v) '#FF1C2226'; $now.Look = 'Light'; Update-TdWindow; Assert-Equal (& $back $v) '#FFFFFFFF' 'follows Windows'; Stop-Look $v }
+    }
+    It 'a broken or too big picture is left out and never stops the window' {
+        $fine = New-Png 30 10; $claim = { param([int]$At, [byte[]]$Four) $b = [byte[]]$fine.Clone(); for ($n = 0; $n -lt 4; $n++) { $b[$At + $n] = $Four[$n] }; ConvertTo-Url $b }
+        $noise = [byte[]]$fine.Clone(); for ($n = 33; $n -lt $noise.Length; $n++) { $noise[$n] = 0xAA }
+        $jpg = New-Object Windows.Media.Imaging.JpegBitmapEncoder; $jpg.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create((New-Object IO.MemoryStream (, $fine)))); $m = New-Object IO.MemoryStream; $jpg.Save($m)
+        $bad = [ordered]@{ 'nothing' = ''; 'no data' = 'data:image/png;base64,'; 'not base64' = 'data:image/png;base64,A'; 'a few bytes' = 'data:image/png;base64,AAAA'; 'a web address' = 'https://contoso.example/logo.png'; 'a file' = 'C:\Windows\logo.png'
+            'a jpg that says png' = (ConvertTo-Url $m.ToArray()); 'another kind' = (ConvertTo-Url $fine).Replace('image/png', 'image/gif'); 'only the start' = (ConvertTo-Url $fine[0..39]); 'noise' = (ConvertTo-Url $noise)
+            '1001 wide' = (ConvertTo-Url (New-Png 1001 1)); '1001 high' = (ConvertTo-Url (New-Png 1 1001)); 'says it is huge' = (& $claim 16 @(0x7F, 0xFF, 0xFF, 0xFF)); 'says it is over the top' = (& $claim 20 @(0xFF, 0xFF, 0xFF, 0xFF)); 'says it has no width' = (& $claim 16 @(0, 0, 0, 0)); 'too long' = 'data:image/png;base64,' + 'A' * 40000 }
+        foreach ($k in $bad.Keys) { Assert-True ($null -eq (Read-TdPictureText $bad[$k])) "$k was taken" }
+        Assert-Equal (Read-TdPictureText (ConvertTo-Url (New-Png 1000 1000))).PixelWidth 1000 '1000 is still fine'
+        foreach ($k in 'noise', '1001 wide', 'not base64') { $v = Open-Look (New-Look @{ logo = $bad[$k]; logoDark = $bad[$k]; icon = $bad[$k] }) 'Dark'; Assert-Equal "$(& $size $v)|$($v.Window.Icon.PixelWidth)" '|Collapsed|Visible|32' $k; Stop-Look $v }
+    }
+
+    $names = @((Get-Content "$root\touchdown.schema.json" -Raw | ConvertFrom-Json).properties.words.properties.PSObject.Properties.Name)
+    It 'the schema and the window know the same words' { Assert-Equal (($names | Sort-Object) -join ',') ((@($script:OurWords.Keys) | Sort-Object) -join ',') }
+    # Goes through everything the window can show, and gives back each text, tooltip and screen reader name on the way.
+    function script:Get-Shown {
+        param([hashtable]$Words)
+        $seen = New-Object 'Collections.Generic.HashSet[string]'
+        $look = {
+            Update-TdWindow; $todo = New-Object Collections.Queue; $todo.Enqueue($v.Window)
+            while ($todo.Count) {
+                $e = $todo.Dequeue(); if ($e -isnot [Windows.DependencyObject]) { continue }
+                foreach ($t in $e.Text, $e.Content, $e.ToolTip, [Windows.Automation.AutomationProperties]::GetName($e), [Windows.Automation.AutomationProperties]::GetHelpText($e)) { if ($t -is [string] -and $t) { [void]$seen.Add($t) } }
+                foreach ($k in [Windows.LogicalTreeHelper]::GetChildren($e)) { $todo.Enqueue($k) }
+            }
+        }
+        foreach ($out in $true, $false) {
+            $c = New-Look -Words $Words -Accept @{ signOutOnDecline = $out; declineReasonMin = $(if ($out) { 20 } else { 0 }) }; $st = New-TdState -Config $c
+            $c.items += '{"id":"p","name":"Program","required":true,"check":{"type":"process","name":"x"}}', '{"id":"s","name":"Script","required":true,"check":{"type":"script","file":"x.ps1"}}' | ConvertFrom-Json
+            if (-not $out) { $c.items[1].check.backup = $false }; $st = New-TdState -Config $c; $v = Open-Look $c 'Light' -State $st; & $look
+            foreach ($s in 'late', 'ok') { foreach ($i in $c.items) { $st.items.($i.id).status = $s }; if ($s -eq 'ok') { $st.items.zscaler.status = 'waiting'; $st.result = 'completed' }; & $look }
+            $st.items.zscaler.status = 'ok'; & $look; $st | Add-Member acceptedUtc ([DateTime]::UtcNow.ToString('o')) -Force; & $look; $v.CopiedAt = [DateTime]::UtcNow.AddSeconds(-9); & $look; Stop-Look $v
+        }
+        @($seen)
+    }
+    It 'every word can be changed, and none of ours is left behind' {
+        $mine = @{}; foreach ($n in $names) { $mine[$n] = "Mine-$n" }; $mine.reasonAsk = 'Mine-reasonAsk {n}/{n}'; $all = Get-Shown $mine
+        foreach ($n in $names) { Assert-True ([bool]@($all | Where-Object { $_ -match "Mine-$n\b" }).Count) "$n is never shown" }
+        foreach ($n in $names) { Assert-True (-not @($all | Where-Object { ($_ -split "`n")[0] -ceq $script:OurWords[$n] }).Count) "our own $n is still there" }
+        Assert-True ($all -contains 'Mine-reasonAsk 20/20'); Assert-True (-not @($all | Where-Object { $_ -match '\{n\}' }).Count) 'the number is filled in'
+        foreach ($say in 'Microsoft 365 apps, Mine-inProgress', 'Mine-declineTitle Mine-reasonAsk 20/20', 'Mine-declineTitle Mine-reasonOptional') { Assert-True ($all -ccontains $say) "a screen reader does not hear: $say" }
+    }
+    It 'words left out, or empty, are ours, exactly as they were' {
+        $all = Get-Shown; foreach ($n in $names | Where-Object { $_ -notin 'reasonAsk', 'declineText' }) { Assert-True ([bool]@($all | Where-Object { ($_ -split "`n")[0] -ceq $script:OurWords[$n] }).Count) "$n is missing" }
+        foreach ($t in 'Why? Write at least 20 characters.', 'Are you sure you want to decline? Reason, at least 20 characters', 'Are you sure you want to decline? Reason, optional', "You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined.",
+            "You'll be signed out of this computer right away, and anything you haven't saved will be lost. Save your work first. We'll ask you again the next time you sign in. Your company will see that you declined.") { Assert-True ($all -ccontains $t) "missing: $t" }
+        $blank = @{}; foreach ($n in $names) { $blank[$n] = ' ' }; Assert-Equal ((Get-Shown $blank | Where-Object { $_ -notmatch '\d:\d' } | Sort-Object) -join '|') (($all | Where-Object { $_ -notmatch '\d:\d' } | Sort-Object) -join '|')
+    }
+    It 'the sign-out warning is always there, whatever the words are' {
+        foreach ($own in 'Nothing will happen.', ' ', $null) {
+            $v = Open-Look (New-Look -Words $(if ($null -ne $own) { @{ declineText = $own; declineSignOut = 'OK' } } else { @{} }) -Accept @{ signOutOnDecline = $true }) 'Light'
+            foreach ($t in $v.Ui.DeclineText.Text, [Windows.Automation.AutomationProperties]::GetHelpText($v.Ui.Reason)) { Assert-True ($t.StartsWith("You'll be signed out of this computer right away, and anything you haven't saved will be lost. Save your work first. ")) "gone with '$own'" }; Stop-Look $v
+        }
+        $v = Open-Look (New-Look -Words @{ declineText = 'Talk to us first.' } -Accept @{ signOutOnDecline = $false }) 'Light'; Assert-Equal $v.Ui.DeclineText.Text 'Talk to us first.' 'no warning without the sign-out'; Stop-Look $v
+    }
+    It 'the log keeps our words' {
+        $v = Open-Look (New-Look -Words @{ copy = 'Grab it'; ticket = 'Shout'; waiting = 'Hold on' }) 'Light'; $said = New-Object Collections.ArrayList; $v.Report = { param($n) [void]$said.Add($n.detail) }.GetNewClosure()
+        Mock Copy-TdText { '' }; Mock Start-Process { }; & $click $v.Ui.Copy; & $click $v.Ui.Ticket; Assert-Equal ($said -join '|') "Clicked 'Copy details'. It copied.|Clicked 'Open a ticket'."
+        $v.CopiedAt = [DateTime]::UtcNow.AddSeconds(-9); Update-TdWindow; Assert-Equal "$($v.Ui.Copy.Content)" 'Grab it' 'their word comes back'; Stop-Look $v
+    }
+    It 'the longest words fit on every screen' {
+        $long = @{}; foreach ($n in $names) { $long[$n] = ('Longer words than anyone needs ' * 7).Substring(0, 199) + '.' }
+        $c = New-Look @{ logo = $wide } $long @{ declineReasonMin = 20 }; $cut = { param($e) [Windows.Controls.Primitives.LayoutInformation]::GetLayoutClip($e) }
+        foreach ($s in @(1920, 1032), @(1280, 672), @(911, 464)) { foreach ($phase in 'working', 'answer', 'decline', 'stuck') {
+            $st = New-TdState -Config $c; if ($phase -eq 'stuck') { foreach ($i in $c.items) { $st.items.($i.id).status = 'late' } } elseif ($phase -ne 'working') { foreach ($i in $c.items) { $st.items.($i.id).status = 'ok' }; $st.result = 'completed' }
+            $v = New-TdWindow -Config $c -State $st -Folder $bare -Theme 'Light' -Screen (New-Object Windows.Size $s[0], $s[1]); $w = $v.Window; $w.ShowActivated = $false; $w.ShowInTaskbar = $false; $w.Tag = New-Object Windows.Point 0, 0; $w.Left = -4000; $ui = $v.Ui
+            try {
+                Update-TdWindow; $w.Show(); if ($phase -eq 'decline') { Show-TdDecline $true }; $w.UpdateLayout(); $w.UpdateLayout()
+                $look = @($ui.Heading, $ui.YouTitle, $ui.AutoTitle, $ui.Copy, $ui.PolicyStatus) + @(switch ($phase) { 'answer' { $ui.Decline, $ui.Agree, $ui.AcceptText } 'decline' { $ui.DeclineTitle, $ui.DeclineText, $ui.ReasonAsk, $ui.DeclineBack, $ui.DeclineYes } 'stuck' { $ui.Ticket, $ui.Action, $ui.Support } }) + @($v.Rows.Values | ForEach-Object { $_.Name, $_.Status })
+                foreach ($e in $look | Where-Object { $_.IsVisible }) {
+                    Assert-Equal (& $cut $e) '' "$($s[0]) $phase $($e.Name) is cut"; Assert-True ($e.ActualWidth -ge 40 -or -not $e.Text) "$($s[0]) $phase $($e.Name) $($e.Text) has no room"
+                    Assert-True ($e.TranslatePoint((New-Object Windows.Point $e.ActualWidth, 0), $ui.Page).X -le $ui.Page.ActualWidth + 1) "$($s[0]) $phase $($e.Name) sticks out"
+                }
+                Assert-True ($ui.Main.ViewportHeight -ge 100) "$($s[0]) $phase the page has only $($ui.Main.ViewportHeight) left"
+            } finally { Stop-Look $v }
+        } }
+    }
+}
 Describe 'Opening an app for the person' {
     It 'keeps trying after a failure, gives a started app time, and stops in the end' {
         Assert-Equal (Get-TdOpenWait 1 $false) 15; Assert-Equal (Get-TdOpenWait 40 $false) -1
@@ -779,6 +916,16 @@ Describe 'The online checklist' {
         Assert-Equal ($x.Problems -join ' ') ''; Assert-Equal $x.Config.relayUrl 'http://localhost:1'; Assert-Equal $x.Config.version $built.version; Assert-Equal $x.Version '9.9.9'
         Assert-Equal $x.Config.brand.title 'New title'; Assert-Equal $x.Config.items[-1].id 'new-app'
         $c.relayUrl = 7; Assert-True ([bool](ConvertFrom-TdChecklist ($c | ConvertTo-Json -Depth 20) $built $h.Root).Config) 'a broken relay address is ignored too'
+    }
+    It 'takes a logo, an icon, a theme and words, and refuses bad ones' {
+        $png = 'data:image/png;base64,iVBORw0KGgo='
+        Assert-Equal (Problems { foreach ($n in 'logo', 'logoDark', 'icon') { $c.brand | Add-Member $n $png }; $c.brand | Add-Member theme 'dark'; $c | Add-Member words ([pscustomobject]@{ accept = 'I agree'; reasonAsk = 'Tell us why, in {n} characters.'; declineText = 'w' * 200 }) }) ''
+        foreach ($t in 'auto', 'light') { Assert-Equal (Problems { $c.brand | Add-Member theme $t }) '' }; Assert-Equal (Problems { $c.brand | Add-Member logo ('data:image/png;base64,' + 'A' * 39978) }) '' 'the longest one'
+        foreach ($bad in 'https://contoso.example/logo.png', 'C:\logo.png', 'data:image/svg+xml;base64,AAAA', 'DATA:image/png;base64,AAAA', 'data:image/png;base64,', 'data:image/png;base64,AA=A', 'data:image/png;base64,AAAA===', 'data:image/png;base64,A A', '') { foreach ($n in 'logo', 'logoDark', 'icon') { Refused "brand, $n`: not written the right way" { $c.brand | Add-Member $n $bad } } }
+        Refused 'brand, icon: too long' { $c.brand | Add-Member icon ('data:image/png;base64,' + 'A' * 39979) }; Refused 'hidden characters' { $c.brand | Add-Member logo "$png`n" }; Refused 'brand, logo: this should be text' { $c.brand | Add-Member logo 7 }
+        foreach ($bad in 'Dark', 'contrast', '', $true) { Refused 'brand, theme: must be one of auto, light, dark' { $c.brand | Add-Member theme $bad } }
+        Refused 'words: this should be a group' { $c | Add-Member words 'x' }; Refused 'words, warning: Touchdown does not know this setting' { $c | Add-Member words ([pscustomobject]@{ warning = 'x' }) }; Refused 'words, Accept: Touchdown does not know' { $c | Add-Member words ([pscustomobject]@{ Accept = 'x' }) }
+        Refused 'words, close: this is empty' { $c | Add-Member words ([pscustomobject]@{ close = '' }) }; Refused 'words, close: too long, 200' { $c | Add-Member words ([pscustomobject]@{ close = 'x' * 201 }) }; Refused 'words, close: this should be text' { $c | Add-Member words ([pscustomobject]@{ close = 5 }) }; Refused 'hidden characters' { $c | Add-Member words ([pscustomobject]@{ close = "a`nb" }) }
     }
     It 'cannot open a program, a Store app or anything with arguments that is not built in' {
         $fix = { param($o, $a) $f = [pscustomobject]@{ label = 'Open'; open = @($o) }; if ($a) { $f | Add-Member arguments $a }; $f }

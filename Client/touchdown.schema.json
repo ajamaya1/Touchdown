@@ -21,7 +21,11 @@
         "ticketUrl": { "type": "string", "pattern": "^https://", "maxLength": 500, "description": "Help desk website. Shows an Open a ticket button when apps don't finish." },
         "stuckTitle": { "type": "string", "maxLength": 80 },
         "stuckText": { "type": "string", "maxLength": 300 },
-        "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+        "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "logo": { "$ref": "#/definitions/picture" },
+        "logoDark": { "$ref": "#/definitions/picture" },
+        "icon": { "$ref": "#/definitions/picture" },
+        "theme": { "enum": ["auto", "light", "dark"], "description": "auto or left out: the same as Windows. Windows high contrast always wins." }
       }
     },
     "accept": {
@@ -43,6 +47,43 @@
         "properties": { "text": { "maxLength": 200 } },
         "if": { "properties": { "mode": { "const": "link" } }, "required": ["mode"] },
         "then": { "required": ["linkUrl"] }
+      }
+    },
+    "words": {
+      "type": "object", "additionalProperties": false,
+      "description": "Your own words for the window. Leave one out to use ours. In the log they always have our names.",
+      "properties": {
+        "youTitle": { "$ref": "#/definitions/word" },
+        "youDoneTitle": { "$ref": "#/definitions/word" },
+        "appsTitle": { "$ref": "#/definitions/word" },
+        "appsDoneTitle": { "$ref": "#/definitions/word" },
+        "backgroundTitle": { "$ref": "#/definitions/word" },
+        "lastStepTitle": { "$ref": "#/definitions/word" },
+        "lastStepText": { "$ref": "#/definitions/word" },
+        "installed": { "$ref": "#/definitions/word" },
+        "running": { "$ref": "#/definitions/word" },
+        "done": { "$ref": "#/definitions/word" },
+        "backedUp": { "$ref": "#/definitions/word" },
+        "syncing": { "$ref": "#/definitions/word" },
+        "inProgress": { "$ref": "#/definitions/word" },
+        "optional": { "$ref": "#/definitions/word" },
+        "waiting": { "$ref": "#/definitions/word" },
+        "notInstalled": { "$ref": "#/definitions/word" },
+        "notDone": { "$ref": "#/definitions/word" },
+        "accept": { "$ref": "#/definitions/word" },
+        "decline": { "$ref": "#/definitions/word" },
+        "goBack": { "$ref": "#/definitions/word" },
+        "declineYes": { "$ref": "#/definitions/word" },
+        "declineSignOut": { "$ref": "#/definitions/word" },
+        "finishLater": { "$ref": "#/definitions/word" },
+        "close": { "$ref": "#/definitions/word" },
+        "closeStuck": { "$ref": "#/definitions/word" },
+        "ticket": { "$ref": "#/definitions/word" },
+        "copy": { "$ref": "#/definitions/word" },
+        "declineTitle": { "$ref": "#/definitions/word" },
+        "declineText": { "$ref": "#/definitions/word" },
+        "reasonAsk": { "$ref": "#/definitions/word" },
+        "reasonOptional": { "$ref": "#/definitions/word" }
       }
     },
     "messages": {
@@ -78,6 +119,8 @@
   },
   "definitions": {
     "text": { "type": "string", "minLength": 1, "maxLength": 260 },
+    "word": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "picture": { "type": "string", "maxLength": 40000, "pattern": "^data:image/png;base64,[A-Za-z0-9+/]+={0,2}$", "description": "A PNG picture written as text. Logos are shown at most 180 by 32, so save them at most 360 by 64. The icon is 64 by 64." },
     "plainName": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9 ._()+$&-]*$", "description": "The exact name of a program (without .exe) or service. No * or other patterns." },
     "item": {
       "type": "object",

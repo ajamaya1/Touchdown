@@ -5,7 +5,7 @@
     ... -Stage start | working | attention | stuck | done | done-background                   one moment, held still
     ... -Stage policy | decline                                                         the policy question, and "Are you sure?"
     ... -Policy Typed | Short | Link                                                    with another kind of policy than the checklist has
-    ... -Theme Light | Dark | Contrast                                                   instead of what Windows is set to
+    ... -Theme Light | Dark | Contrast                                                   instead of what the checklist or Windows says
     ... -Screen 960x492                                                                  as if the screen had this much room (1080p at 200%)
     ... -ThisComputer                                                                    your real name and computer instead of made-up ones
     ... -ConfigPath .\touchdown.test.json                                                another checklist instead of touchdown.json

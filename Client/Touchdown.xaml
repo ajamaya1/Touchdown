@@ -33,7 +33,9 @@
           <ControlTemplate TargetType="Button">
             <Border x:Name="F" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent" Padding="1">
               <Border x:Name="B" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="4" MinHeight="32" Padding="14,4">
-                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <ContentPresenter.Resources><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="TextAlignment" Value="Center"/></Style></ContentPresenter.Resources>
+                </ContentPresenter>
               </Border>
             </Border>
             <ControlTemplate.Triggers>
@@ -52,7 +54,9 @@
           <ControlTemplate TargetType="Button">
             <Border x:Name="F" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent" Padding="1">
               <Border x:Name="B" Background="{DynamicResource Fill}" CornerRadius="4" MinHeight="32" Padding="15,5">
-                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <ContentPresenter.Resources><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="TextAlignment" Value="Center"/></Style></ContentPresenter.Resources>
+                </ContentPresenter>
               </Border>
             </Border>
             <ControlTemplate.Triggers>
@@ -199,8 +203,8 @@
 
       <Border x:Name="Foot" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,8,21,8">
         <DockPanel>
-          <Button x:Name="Action" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource PlainButton}" Content="Finish later" ToolTip="This comes back the next time you sign in."/>
-          <Button x:Name="Ticket" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource MainButton}" Content="Open a ticket" Visibility="Collapsed" ToolTip="Copies your details and opens the IT help desk website."/>
+          <Button x:Name="Action" MaxWidth="170" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource PlainButton}" Content="Finish later" ToolTip="This comes back the next time you sign in."/>
+          <Button x:Name="Ticket" MaxWidth="170" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource MainButton}" Content="Open a ticket" Visibility="Collapsed" ToolTip="Copies your details and opens the IT help desk website."/>
           <StackPanel VerticalAlignment="Center">
             <TextBlock x:Name="Support" FontSize="12" Foreground="{DynamicResource Soft}" TextWrapping="Wrap"/>
             <TextBlock x:Name="Computer" FontSize="12" Foreground="{DynamicResource Ink}" Margin="0,3,0,0" Visibility="Collapsed"/>
@@ -230,11 +234,11 @@
           </StackPanel>
           <StackPanel Margin="24,12,24,10">
             <StackPanel x:Name="YouArea" Margin="0,0,0,12">
-              <TextBlock x:Name="YouTitle" Text="For you to do" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,2" AutomationProperties.HeadingLevel="Level2"/>
+              <TextBlock x:Name="YouTitle" Text="For you to do" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,2" AutomationProperties.HeadingLevel="Level2"/>
               <StackPanel x:Name="YouRows"/>
             </StackPanel>
             <StackPanel x:Name="AutoArea" Margin="0,0,0,8">
-              <TextBlock x:Name="AutoTitle" Text="Installing on its own" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,2" AutomationProperties.HeadingLevel="Level2"/>
+              <TextBlock x:Name="AutoTitle" Text="Installing on its own" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,2" AutomationProperties.HeadingLevel="Level2"/>
               <Grid x:Name="AutoRows"/>
             </StackPanel>
             <Border x:Name="PolicyRow" CornerRadius="6" BorderThickness="1" BorderBrush="Transparent" Margin="-13,0" Padding="12,6" Visibility="Collapsed">
@@ -246,7 +250,7 @@
                     <TextBlock x:Name="PolicyTitle" FontSize="14" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
                     <TextBlock x:Name="PolicyNote" FontSize="12" Foreground="{DynamicResource Soft}" TextWrapping="Wrap" Margin="0,1,0,0"/>
                   </StackPanel>
-                  <TextBlock x:Name="PolicyStatus" Grid.Column="2" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                  <TextBlock x:Name="PolicyStatus" MaxWidth="150" TextWrapping="Wrap" TextAlignment="Right" Grid.Column="2" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0"/>
                 </Grid>
                 <StackPanel x:Name="AcceptArea" Margin="30,4,0,4" Visibility="Collapsed">
                   <StackPanel x:Name="PolicyArea">
@@ -263,8 +267,8 @@
                         </WrapPanel>
                       </StackPanel>
                       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="12,0,-3,0">
-                        <Button x:Name="Decline" Style="{StaticResource PlainButton}" Content="Decline" Visibility="Collapsed"/>
-                        <Button x:Name="Agree" Style="{StaticResource MainButton}" Content="Accept" Margin="8,0,0,0" IsEnabled="False" ToolTip="Tick the box first." ToolTipService.ShowOnDisabled="True"/>
+                        <Button x:Name="Decline" MaxWidth="140" Style="{StaticResource PlainButton}" Content="Decline" Visibility="Collapsed"/>
+                        <Button x:Name="Agree" MaxWidth="140" Style="{StaticResource MainButton}" Content="Accept" Margin="8,0,0,0" IsEnabled="False" ToolTip="Tick the box first." ToolTipService.ShowOnDisabled="True"/>
                       </StackPanel>
                     </Grid>
                   </StackPanel>
@@ -277,8 +281,8 @@
                     </DockPanel>
                     <TextBox x:Name="Reason" Style="{StaticResource Box}" MaxLength="500" Height="64" AutomationProperties.Name="Are you sure you want to decline? Reason, optional" AutomationProperties.HelpText="You can keep using your computer. We'll ask you again the next time you sign in. Your company will see that you declined."/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,-3,0">
-                      <Button x:Name="DeclineBack" Style="{StaticResource PlainButton}" Content="Go back"/>
-                      <Button x:Name="DeclineYes" Style="{StaticResource MainButton}" Content="Yes, decline" Margin="12,0,0,0"/>
+                      <Button x:Name="DeclineBack" MaxWidth="200" Style="{StaticResource PlainButton}" Content="Go back"/>
+                      <Button x:Name="DeclineYes" MaxWidth="200" Style="{StaticResource MainButton}" Content="Yes, decline" Margin="12,0,0,0"/>
                     </StackPanel>
                   </StackPanel>
                 </StackPanel>

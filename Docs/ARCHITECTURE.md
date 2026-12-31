@@ -247,6 +247,23 @@ Good to know:
 
 "Copy details" puts the details on the left of the window (model, memory, network name and so on) on the clipboard. The button says whether it copied, and so does the log. The window does not send the details. The sender reports some of the same facts itself, such as the model and the Windows version.
 
+**Your own look and words.** All of these are optional parts of the checklist. A checklist without them looks the way it always did.
+
+| Setting | What it does |
+|---|---|
+| `brand.logo` | A PNG picture, written as text, in place of the company name. Shown at most 180 by 32. Save it at most 360 by 64, so it is sharp on every screen. |
+| `brand.logoDark` | The logo on a dark window. Left out: `logo` is used there too. High contrast uses it when its background is dark. |
+| `brand.icon` | The taskbar icon, 64 by 64. |
+| `brand.theme` | `auto` follows Windows, and is what you get when you leave it out. `light` and `dark` stay that way. Windows high contrast always wins. |
+| `words` | Your own headings, row words, button texts and decline question, at most 200 characters each. The names are in `touchdown.schema.json`. Left out: our wording. `{n}` in `reasonAsk` becomes the smallest number of characters. |
+
+- A picture in the checklist wins over `logo.png` and `icon.png` in the Client folder.
+- Each picture is at most 40,000 characters of text. One that is broken, not a PNG, or over 1000 pixels on a side is left out, and the window opens without it.
+- The logo and colors change along when Windows changes its look while the window is open.
+- With `signOutOnDecline` on, the warning about being signed out and losing unsaved work always comes before your `declineText`. It cannot be changed.
+- Screen readers hear your words too. The log always keeps our wording, so it can be searched.
+- A Touchdown from before these settings refuses an online checklist that has them. Update the computers first.
+
 ### 4.5 The online checklist
 
 You can change the checklist in Azure without a new package (`Azure\Set-TouchdownChecklist.ps1`). The copy in the package is the built-in one. The code is in `Client\Touchdown.Config.ps1`.

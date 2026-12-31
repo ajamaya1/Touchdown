@@ -192,6 +192,8 @@ Whether this is enough as legal evidence is a question for a lawyer.
 - The installer makes its folders together with their permissions. A folder that someone planted is moved aside, and a link is removed.
 - The private folder, logs and program files cannot be changed by people without admin rights.
 - An online checklist has less power than the built-in one. It cannot add a program to open, a scheduled task or a check script, and it cannot change the relay address. SYSTEM checks it before use, and the window checks it again. One bad line refuses the whole checklist.
+- An online checklist can carry three pictures (two logos and an icon). Only PNG written as text is taken, never a web address or a file path, so showing one makes no connection. The window checks the length (40,000 characters), the kind and the size (1000 pixels a side) before it unpacks a picture. It does this as the signed-in person, not as SYSTEM. A picture that fails is left out.
+- An online checklist can change the wording of buttons and headings, but not the warning that declining signs the person out and loses unsaved work. The log and the policy record do not use the changed button words.
 - After the first person is done, everything but the logs and a small registry note is removed.
 - For the OneDrive step the window reads, as the person: OneDrive's work account in their registry, where Windows keeps Desktop, Documents and Pictures, and the sync state of those folders. It opens no files and changes nothing. Only the outcome is logged, such as "Your Pictures folder is not backed up yet", never a path, file name or account. An online checklist can only switch the folder part (`backup`) on or off.
 - If the policy is set to sign people out when they decline, Windows closes their programs without asking. Unsaved work is lost. The window warns them first.
@@ -206,7 +208,7 @@ Whether this is enough as legal evidence is a question for a lawyer.
 | A stolen device certificate | Only SYSTEM and administrators can use the key. Removing the device from Intune stops it within about 10 minutes | Until it is removed, it can report as that computer |
 | A flood from one computer | Each day: 5,000 events, 200 saved runs, 30 messages, 40 policy records | Many computers at once could still fill the small server. There is no firewall or flood protection in front of it |
 | Harmful text in a name or log line | Cleaned by the relay, encoded in pages and messages | |
-| Someone changes the checklist | Only people with a write role on `touchdown-config`. Computers refuse risky changes | They could still change wording, links and the policy |
+| Someone changes the checklist | Only people with a write role on `touchdown-config`. Computers refuse risky changes | They could still change wording, button texts, the logo, links and the policy. For example, they could swap the words on Accept and Decline. The record keeps what was really chosen, not the button text |
 | Someone changes a policy record | The relay cannot. A retention rule blocks changes and deletion | The rule is unlocked. See gap 1 |
 | The live page app is broken into | It cannot read Key Vault or change run status | It can read all records, and change files in the storage the relay also uses. See gap 4 |
 | The relay is broken into | It cannot change Intune, change records or send from other mailboxes | It can read device details and webhook links, fake status, and add false records |

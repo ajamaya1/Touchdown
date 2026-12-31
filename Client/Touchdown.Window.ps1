@@ -15,34 +15,51 @@ function Format-TdDuration {
     if ($r) { "$h hr $r min" } else { "$h hr" }
 }
 
+# Every word an admin can change with "words" in the checklist. The same names are in touchdown.schema.json.
+$script:OurWords = @{
+    youTitle = 'For you to do'; youDoneTitle = 'Your part is done'; appsTitle = 'Installing on its own'; appsDoneTitle = 'Installed for you'; backgroundTitle = 'Still finishing in the background'
+    lastStepTitle = 'One last step'; lastStepText = 'Your computer is ready. Please answer the policy below to finish.'
+    installed = 'Installed'; running = 'Running'; done = 'Done'; backedUp = 'Backed up'; syncing = 'Syncing'; inProgress = 'In progress'; optional = 'Optional'; waiting = 'Waiting'; notInstalled = 'Not installed'; notDone = 'Not done'
+    accept = 'Accept'; decline = 'Decline'; goBack = 'Go back'; declineYes = 'Yes, decline'; declineSignOut = 'Decline and sign out'; finishLater = 'Finish later'; close = 'Close'; closeStuck = 'Close for now'; ticket = 'Open a ticket'; copy = 'Copy details'
+    declineTitle = 'Are you sure you want to decline?'; declineText = "We'll ask you again the next time you sign in. Your company will see that you declined."
+    reasonAsk = 'Why? Write at least {n} characters.'; reasonOptional = 'Why? You can leave this empty.'
+}
+
+function Get-TdOwnWord { <# What the admin wrote for this word, or ''. #> param($Words, [string]$Key) $own = Get-TdProp $Words $Key; if ($own -is [string] -and $own.Trim()) { $own } else { '' } }
+function Get-TdWord {
+    <# A word for the window: the admin's own, or ours. Never for the log: that keeps our words, so it can be searched. #>
+    param($Words, [string]$Key)
+    $own = Get-TdOwnWord $Words $Key; if ($own) { $own } else { $script:OurWords[$Key] }
+}
+
 function Get-TdStatusWord {
     <# The short word at the end of a row. #>
-    param($Item, [string]$Mark)
+    param($Item, [string]$Mark, $Words)
     $type = [string](Get-TdProp (Get-TdProp $Item 'check') 'type'); $app = $type -in 'app', 'appx', 'msi'
-    switch ($Mark) {
-        'ok'   { if ($app) { 'Installed' } elseif ($type -eq 'onedrive') { if (Get-TdProp $Item.check 'backup' $false) { 'Backed up' } else { 'Syncing' } } elseif ($type -in 'process', 'service' -and -not (Get-TdProp $Item 'fix')) { 'Running' } else { 'Done' } }
-        'late' { if ($app) { 'Not installed' } else { 'Not done' } }
-        'todo' { '' }
-        default { 'In progress' }
-    }
+    if ($Mark -eq 'todo') { return '' }
+    Get-TdWord $Words $(switch ($Mark) {
+        'ok'   { if ($app) { 'installed' } elseif ($type -eq 'onedrive') { if (Get-TdProp $Item.check 'backup' $false) { 'backedUp' } else { 'syncing' } } elseif ($type -in 'process', 'service' -and -not (Get-TdProp $Item 'fix')) { 'running' } else { 'done' } }
+        'late' { if ($app) { 'notInstalled' } else { 'notDone' } }
+        default { 'inProgress' }
+    })
 }
 
 function Get-TdRowView {
     <# What one row should look like. Pure, so it can be tested. Problem is what the installer said, when we know it. #>
-    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$ItemState, [bool]$Animate = $true, [double]$Minutes = 0, [string]$Problem = '')
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$ItemState, [bool]$Animate = $true, [double]$Minutes = 0, [string]$Problem = '', $Words)
     $forYou = [bool](Get-TdProp $Item 'fix')
     $help = Get-TdProp $Item 'help' $ItemState.detail
     if ((Get-TdProp (Get-TdProp $Item 'check') 'type') -eq 'onedrive' -and $ItemState.detail) { $help = $ItemState.detail; if (-not $Problem) { $Problem = $ItemState.detail } }          # it has several parts, so say which one is missing
     # Big installs get a calm note once they have taken a while, so people don't worry.
     $slowAfter = Get-TdProp $Item 'slowAfterMinutes' 0
     if ($slowAfter -and $Minutes -ge $slowAfter) { $help = Get-TdProp $Item 'slowNote' $help }
-    $row = { param($Mark, $Word, $Note, $Button) [pscustomobject]@{ Mark = $Mark; Word = $Word; Note = $Note; Button = $Button; Status = (Get-TdStatusWord $Item $Mark) } }
+    $row = { param($Mark, $Word, $Note, $Button) [pscustomobject]@{ Mark = $Mark; Word = $Word; Note = $Note; Button = $Button; Status = (Get-TdStatusWord $Item $Mark $Words) } }
     switch ($ItemState.status) {
-        'ok'    { return & $row 'ok' 'Done' '' $false }
+        'ok'    { return & $row 'ok' (Get-TdWord $Words 'done') '' $false }
         'late'  { return & $row 'late' 'Needs attention' "$(if ($Problem) { $Problem } else { 'Taking longer than expected.' }) Contact IT if it doesn't finish soon." $forYou }
         default {
             if ($forYou) { return & $row 'todo' 'To do' $help $true }
-            return & $row $(if ($Animate) { 'working' } else { 'still' }) 'In progress' $help $false
+            return & $row $(if ($Animate) { 'working' } else { 'still' }) (Get-TdWord $Words 'inProgress') $help $false
         }
     }
 }
@@ -216,16 +233,36 @@ function Set-TdTheme {
 }
 
 function Get-TdLook {
-    <# Changes when Windows changes its look. High contrast themes differ only in their colors, so those are part of it. #>
+    <# Changes when Windows changes its look. High contrast themes differ only in their colors, so those are part of it. Always is brand.theme: light or dark, whatever Windows says, but never instead of high contrast. #>
+    param([string]$Always)
     $t = Get-TdTheme; $c = [Windows.SystemColors]
+    if ($t -ne 'Contrast') { if ($Always -eq 'light') { $t = 'Light' } elseif ($Always -eq 'dark') { $t = 'Dark' } }
     if ($t -eq 'Contrast') { "$t|$($c::WindowColor)|$($c::WindowTextColor)|$($c::HighlightColor)|$($c::HighlightTextColor)|$($c::HotTrackColor)|$($c::GrayTextColor)" } else { $t }
 }
 
 function Update-TdLook {
     <# Follows light, dark and high contrast while the window is open. #>
     $v = $script:TdView; if (-not $v.Look) { return }          # a look was asked for by name
-    $now = Get-TdLook
-    if ($now -ne $v.Look) { $v.Look = $now; Set-TdTheme -Window $v.Window -Theme $now.Split('|')[0] -Accent $v.Config.brand.accent }
+    $now = Get-TdLook (Get-TdProp $v.Config.brand 'theme')
+    if ($now -ne $v.Look) { $v.Look = $now; Set-TdTheme -Window $v.Window -Theme $now.Split('|')[0] -Accent $v.Config.brand.accent; Set-TdLogo $now.Split('|')[0] }
+}
+
+function Test-TdDarkBack {
+    <# Is the window dark? High contrast can be either, so then its own background color decides. #>
+    param([string]$Theme, [Windows.Media.Color]$Back = [Windows.SystemColors]::WindowColor)
+    $Theme -eq 'Dark' -or ($Theme -eq 'Contrast' -and $Back.R * 0.3 + $Back.G * 0.59 + $Back.B * 0.11 -lt 128)
+}
+
+function Set-TdLogo {
+    <# Shows the logo that fits the theme: from the checklist, else logo.png, else the company name. #>
+    param([string]$Theme)
+    $ui = $script:TdView.Ui; $l = $script:TdView.Logos
+    $own = if ($l.Dark -and (Test-TdDarkBack $Theme)) { $l.Dark } else { $l.Light }
+    $ui.Logo.Source = if ($own) { $own } else { $l.File }
+    # One from the checklist gets more room. A logo.png keeps the size it always had.
+    $ui.Logo.MaxHeight = if ($own) { 32 } else { 22 }; $ui.Logo.Margin = if ($own) { '0,10' } else { '0' }
+    [Windows.Media.RenderOptions]::SetBitmapScalingMode($ui.Logo, $(if ($own) { 'HighQuality' } else { 'Unspecified' }))
+    $ui.Logo.Visibility = if ($ui.Logo.Source) { 'Visible' } else { 'Collapsed' }; $ui.Company.Visibility = if ($ui.Logo.Source) { 'Collapsed' } else { 'Visible' }
 }
 
 function Send-TdSpoken {
@@ -310,13 +347,26 @@ function Read-TdPicture {
     try { $img = New-Object Windows.Media.Imaging.BitmapImage; $img.BeginInit(); $img.CacheOption = 'OnLoad'; $img.CreateOptions = 'IgnoreImageCache'; $img.UriSource = [Uri](Resolve-Path -LiteralPath $Path).ProviderPath; $img.EndInit(); $img } catch { }
 }
 
+function Read-TdPictureText {
+    <# A picture that is written as text in the checklist. That can come from the internet, so its kind and size are checked before it is unpacked. Nothing if anything is wrong. #>
+    param([string]$Text)
+    if ($Text.Length -gt 40000 -or -not $Text.StartsWith('data:image/png;base64,', [StringComparison]::Ordinal)) { return }
+    try {
+        $b = [Convert]::FromBase64String($Text.Substring(22))
+        # Every PNG starts with these 16 bytes, then its width and height.
+        if ($b.Length -lt 33 -or [BitConverter]::ToString($b, 0, 16) -ne '89-50-4E-47-0D-0A-1A-0A-00-00-00-0D-49-48-44-52') { return }
+        foreach ($at in 16, 20) { $size = [long]$b[$at] * 16777216 + [long]$b[$at + 1] * 65536 + [long]$b[$at + 2] * 256 + $b[$at + 3]; if ($size -lt 1 -or $size -gt 1000) { return } }
+        $img = New-Object Windows.Media.Imaging.BitmapImage; $img.BeginInit(); $img.CacheOption = 'OnLoad'; $img.CreateOptions = 'IgnoreColorProfile'; $img.StreamSource = New-Object IO.MemoryStream (, $b); $img.EndInit(); $img.Freeze(); $img
+    } catch { }
+}
+
 function New-TdWindow {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$State, [string]$Folder = $PSScriptRoot, [string]$Theme, [Windows.Size]$Screen)
     # Theme and Screen are for trying things out. Left out, the window follows Windows.
     [xml]$xaml = Get-Content -LiteralPath "$PSScriptRoot\Touchdown.xaml" -Raw
     $w = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $xaml))
-    $look = if ($Theme) { '' } else { Get-TdLook }
-    Set-TdTheme -Window $w -Theme $(if ($Theme) { $Theme } else { $look.Split('|')[0] }) -Accent $Config.brand.accent
+    $look = if ($Theme) { '' } else { Get-TdLook (Get-TdProp $Config.brand 'theme') }; $as = if ($Theme) { $Theme } else { $look.Split('|')[0] }; $words = Get-TdProp $Config 'words'
+    Set-TdTheme -Window $w -Theme $as -Accent $Config.brand.accent
     $ui = @{}
     foreach ($n in 'Page', 'Main', 'Top', 'Foot', 'BarClose', 'BarMin', 'Logo', 'Company', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
         'Computer', 'Copy', 'Ticket', 'AcceptArea', 'Accept', 'AcceptText', 'AcceptLink', 'AcceptHint', 'PolicyArea', 'PolicyRow', 'PolicyMark', 'PolicyTitle', 'PolicyNote', 'PolicyStatus', 'PolicyText', 'Agree', 'Decline', 'DeclineArea', 'DeclineTitle', 'DeclineText', 'ReasonAsk', 'ReasonLeft', 'Reason', 'DeclineBack', 'DeclineYes', 'Side', 'Initials', 'PersonName', 'PersonMail', 'AboutRows', 'YouArea', 'YouTitle', 'YouRows', 'AutoArea', 'AutoTitle', 'AutoRows') { $ui[$n] = $w.FindName($n) }
@@ -324,20 +374,21 @@ function New-TdWindow {
     $ui.Company.Text = $Config.brand.company; $ui.Heading.Text = $Config.brand.title; $ui.Subtitle.Text = $Config.brand.subtitle
     $ui.Support.Text = $Config.brand.support; $ui.Computer.Text = "This computer: $env:COMPUTERNAME"
 
-    # Put a logo.png in the Client folder and it replaces the company name.
-    $logo = Read-TdPicture (Join-Path $Folder 'logo.png')
-    if ($logo) {
-        $ui.Logo.Source = $logo; $ui.Logo.Visibility = 'Visible'; $ui.Company.Visibility = 'Collapsed'
-        [Windows.Automation.AutomationProperties]::SetName($ui.Logo, $Config.brand.company)
-    }
+    # Buttons whose words stay the same. The others are set in Update-TdWindow.
+    foreach ($b in @{ Copy = 'copy'; Ticket = 'ticket'; Agree = 'accept'; Decline = 'decline'; DeclineBack = 'goBack'; DeclineYes = 'declineYes' }.GetEnumerator()) { $ui[$b.Key].Content = Get-TdWord $words $b.Value }
+    [Windows.Automation.AutomationProperties]::SetName($ui.BarClose, (Get-TdWord $words 'close'))
 
-    # The taskbar icon: icon.png from the Client folder, or a small check mark in the brand color.
+    # A logo in the checklist, or a logo.png in the Client folder, replaces the company name.
+    $logos = @{ Light = Read-TdPictureText (Get-TdProp $Config.brand 'logo'); Dark = Read-TdPictureText (Get-TdProp $Config.brand 'logoDark'); File = Read-TdPicture (Join-Path $Folder 'logo.png') }
+    [Windows.Automation.AutomationProperties]::SetName($ui.Logo, $Config.brand.company)
+
+    # The taskbar icon: from the checklist, or icon.png from the Client folder, or a small check mark in the brand color.
     $dv = New-Object Windows.Media.DrawingVisual; $dc = $dv.RenderOpen()
     $dc.DrawEllipse($w.Resources['Fill'], $null, '16,16', 16, 16)
     $pen = New-Object Windows.Media.Pen ([Windows.Media.Brushes]::White), 3.5
     $dc.DrawLine($pen, '9,16.5', '14,21.5'); $dc.DrawLine($pen, '13,21.5', '23,11.5'); $dc.Close()
     $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap 32, 32, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
-    $bmp.Render($dv); $own = Read-TdPicture (Join-Path $Folder 'icon.png'); $w.Icon = $(if ($own) { $own } else { $bmp })
+    $bmp.Render($dv); $own = Read-TdPictureText (Get-TdProp $Config.brand 'icon'); if (-not $own) { $own = Read-TdPicture (Join-Path $Folder 'icon.png') }; $w.Icon = $(if ($own) { $own } else { $bmp })
 
     # Items with a button are the person's job. The rest install by themselves.
     $rows = [ordered]@{}
@@ -350,7 +401,7 @@ function New-TdWindow {
         $note = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 12; TextWrapping = 'Wrap'; Margin = '0,1,0,0' }
         $name.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Ink')
         [void]$text.Children.Add($name); [void]$text.Children.Add($note)
-        $end = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 12; VerticalAlignment = 'Center'; Margin = '12,0,0,0' }
+        $end = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 12; MaxWidth = 130; TextWrapping = 'Wrap'; TextAlignment = 'Right'; VerticalAlignment = 'Center'; Margin = '12,0,0,0' }
         [Windows.Controls.Grid]::SetColumn($text, 1); [Windows.Controls.Grid]::SetColumn($end, 2); [void]$g.Children.Add($end)
         [void]$g.Children.Add($mark); [void]$g.Children.Add($text)
         $btn = $null
@@ -370,8 +421,9 @@ function New-TdWindow {
     $script:TdView = [pscustomobject]@{
         Window = $w; Ui = $ui; Rows = $rows; Config = $Config; State = $State; Done = $false; Stuck = $false; Phase = ''; PolicyAs = ''; Took = $null; CopiedAt = $null; About = $null; Report = $null; Open = $null; Opening = ''; Pressed = $false
         LinkOpened = $null; PolicyRead = $false; Declined = $false; Reason = ''; Answered = $false; TriedToClose = $false; Look = $look; Screen = $null
-        Animate = [Windows.SystemParameters]::ClientAreaAnimation
+        Logos = $logos; Words = $words; Animate = [Windows.SystemParameters]::ClientAreaAnimation
     }
+    Set-TdLogo $as
     foreach ($r in $rows.Values) {
         if ($r.Button) {
             $r.Button.Add_Click({
@@ -430,15 +482,17 @@ function New-TdWindow {
         })
         $tick = { $v = $script:TdView; if ($v.Done) { $on = [bool]$v.Ui.Accept.IsChecked; $v.Ui.Agree.IsEnabled = $on; Send-TdClick $(if ($on) { 'ticked' } else { 'unticked' }) } }
         $ui.Accept.Add_Checked($tick); $ui.Accept.Add_Unchecked($tick)      # not Click: screen readers tick the box without one
-        if (Test-TdSignOutOnDecline $Config) {
-            $ui.DeclineText.Text = "You'll be signed out of this computer right away, and anything you haven't saved will be lost. Save your work first. We'll ask you again the next time you sign in. Your company will see that you declined."
-            $ui.DeclineYes.Content = 'Decline and sign out'
-            [Windows.Automation.AutomationProperties]::SetHelpText($ui.Reason, $ui.DeclineText.Text)
-        }
-        $least = Get-TdReasonLeft $Config ''
+        $ui.DeclineTitle.Text = Get-TdWord $words 'declineTitle'; $out = Test-TdSignOutOnDecline $Config; $say = Get-TdWord $words 'declineText'
+        # The admin's words come after this warning and never instead of it: people lose unsaved work.
+        if ($out) { $say = "You'll be signed out of this computer right away, and anything you haven't saved will be lost. Save your work first. $say"; $ui.DeclineYes.Content = Get-TdWord $words 'declineSignOut' }
+        elseif (-not (Get-TdOwnWord $words 'declineText')) { $say = "You can keep using your computer. $say" }
+        $ui.DeclineText.Text = $say; [Windows.Automation.AutomationProperties]::SetHelpText($ui.Reason, $say)
+        $least = Get-TdReasonLeft $Config ''; $key = if ($least) { 'reasonAsk' } else { 'reasonOptional' }
+        $ui.ReasonAsk.Text = (Get-TdWord $words $key).Replace('{n}', "$least")
+        $hear = if (Get-TdOwnWord $words $key) { $ui.ReasonAsk.Text } elseif ($least) { "Reason, at least $least characters" } else { 'Reason, optional' }
+        [Windows.Automation.AutomationProperties]::SetName($ui.Reason, "$($ui.DeclineTitle.Text) $hear")
         if ($least) {
-            $ui.ReasonAsk.Text = "Why? Write at least $least characters."; $ui.ReasonLeft.Visibility = 'Visible'
-            [Windows.Automation.AutomationProperties]::SetName($ui.Reason, "Are you sure you want to decline? Reason, at least $least characters")
+            $ui.ReasonLeft.Visibility = 'Visible'
             $ui.DeclineYes.ToolTip = 'Write a reason first.'; [Windows.Controls.ToolTipService]::SetShowOnDisabled($ui.DeclineYes, $true)
             $ui.Reason.Add_TextChanged({ Update-TdReason }); Update-TdReason
         }
@@ -521,7 +575,7 @@ function Set-TdPolicyRow {
     $v.PolicyAs = $As; $ui.PolicyRow.Visibility = 'Visible'
     $ui.PolicyMark.Tag = $(if ($As -eq 'yes') { 'ok' } else { 'todo' })
     $ui.PolicyNote.Text = $(if ($As -eq 'later') { 'You can answer this once setup is done.' } else { '' }); $ui.PolicyNote.Visibility = $(if ($As -eq 'later') { 'Visible' } else { 'Collapsed' })
-    $ui.PolicyStatus.Text = $(switch ($As) { 'later' { 'Waiting' } 'ask' { '' } 'yes' { "Accepted $(([DateTimeOffset]$v.State.acceptedUtc).LocalDateTime.ToString('t'))" } })
+    $ui.PolicyStatus.Text = $(switch ($As) { 'later' { Get-TdWord $v.Words 'waiting' } 'ask' { '' } 'yes' { "Accepted $(([DateTimeOffset]$v.State.acceptedUtc).LocalDateTime.ToString('t'))" } })
     $ui.PolicyStatus.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $(if ($As -eq 'yes') { 'Ok' } else { 'Soft' }))
     [Windows.Automation.AutomationProperties]::SetName($ui.PolicyTitle, "$($ui.PolicyTitle.Text)$(if ($As -ne 'yes') { ', To do' })")
     $ui.AcceptArea.Visibility = $(if ($As -eq 'ask') { 'Visible' } else { 'Collapsed' })
@@ -539,7 +593,7 @@ function Update-TdWindow {
     # Another screen or another size of text and apps: fit again, or the buttons could end up below the edge.
     $area = [Windows.SystemParameters]::WorkArea.Size
     if ($area -ne $v.Screen) { $v.Screen = $area; Set-TdSize $area.Width $area.Height }
-    if ($v.CopiedAt -and ([DateTime]::UtcNow - $v.CopiedAt).TotalSeconds -gt 8) { $ui.Copy.Content = 'Copy details'; $v.CopiedAt = $null }
+    if ($v.CopiedAt -and ([DateTime]::UtcNow - $v.CopiedAt).TotalSeconds -gt 8) { $ui.Copy.Content = Get-TdWord $v.Words 'copy'; $v.CopiedAt = $null }
 
     # working, stuck (what is left went past its limit), answer (only the policy is left) or done
     $outcome = Get-TdOutcome $v.Config $state; $asks = [bool](Get-TdProp $v.Config 'accept'); $needs = Test-TdNeedsAccept $v.Config $state
@@ -557,7 +611,7 @@ function Update-TdWindow {
     foreach ($r in $v.Rows.Values) {
         $s = $state.items.($r.Item.id)
         if ($r.Item.required -and $s.status -eq 'ok') { $done++ }
-        $view = Get-TdRowView -Item $r.Item -ItemState $s -Animate $v.Animate -Minutes $minutes -Problem $(if ($s.status -eq 'late') { Get-TdItemProblem $r.Item } else { '' })
+        $view = Get-TdRowView -Item $r.Item -ItemState $s -Animate $v.Animate -Minutes $minutes -Problem $(if ($s.status -eq 'late') { Get-TdItemProblem $r.Item } else { '' }) -Words $v.Words
         # Only the next thing to do gets the solid button, so it is clear where to click.
         $main = $false
         if ($view.Button) { $main = $next -and $phase -ne 'answer'; $next = $false; $youOpen++ } elseif ($s.status -ne 'ok') { $autoOpen++ }
@@ -568,7 +622,7 @@ function Update-TdWindow {
         [Windows.Automation.AutomationProperties]::SetName($r.Name, $(if ($view.Mark -eq 'ok') { $r.Item.name } else { "$($r.Item.name), $($view.Word)" }))        # the mark is only a picture, so the name says it. The word at the end already says it is done
         $r.Note.Text = $view.Note; $r.Note.Visibility = if ($view.Note) { 'Visible' } else { 'Collapsed' }
         $r.Note.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $(if ($view.Mark -eq 'late') { 'Bad' } else { 'Soft' }))
-        $r.Status.Text = if ($r.Item.required -or $view.Mark -eq 'ok') { $view.Status } else { 'Optional' }
+        $r.Status.Text = if ($r.Item.required -or $view.Mark -eq 'ok') { $view.Status } else { Get-TdWord $v.Words 'optional' }
         $r.Status.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $(switch ($view.Mark) { 'ok' { 'Ok' } 'late' { 'Bad' } default { 'Soft' } }))
         if ($r.Button) {
             $r.Button.Visibility = if ($view.Button) { 'Visible' } else { 'Collapsed' }
@@ -578,8 +632,8 @@ function Update-TdWindow {
     if ($asks) { Set-TdPolicyRow $(if (-not $needs) { 'yes' } elseif ($phase -eq 'answer') { 'ask' } else { 'later' }) }
     $ui.YouArea.Visibility  = if ($ui.YouRows.Children.Count) { 'Visible' } else { 'Collapsed' }
     $ui.AutoArea.Visibility = if ($ui.AutoRows.Children.Count) { 'Visible' } else { 'Collapsed' }
-    $ui.YouTitle.Text = if ($youOpen -or $needs) { 'For you to do' } else { 'Your part is done' }
-    $ui.AutoTitle.Text = if (-not $autoOpen) { 'Installed for you' } elseif ($outcome -eq 'done') { 'Still finishing in the background' } else { 'Installing on its own' }
+    $ui.YouTitle.Text = Get-TdWord $v.Words $(if ($youOpen -or $needs) { 'youTitle' } else { 'youDoneTitle' })
+    $ui.AutoTitle.Text = Get-TdWord $v.Words $(if (-not $autoOpen) { 'appsDoneTitle' } elseif ($outcome -eq 'done') { 'backgroundTitle' } else { 'appsTitle' })
 
     # The policy counts as a step too.
     $all = $required.Count + [int]$asks; if ($asks -and -not $needs) { $done++ }
@@ -597,11 +651,11 @@ function Update-TdWindow {
         'working' { $ui.Heading.Text = $b.title; $ui.Subtitle.Text = $b.subtitle }
         # Say so plainly, and keep checking in case it finishes.
         'stuck'   { $ui.Heading.Text = Get-TdProp $b 'stuckTitle' "Some apps didn't finish"; $ui.Subtitle.Text = Get-TdProp $b 'stuckText' "You can start using your computer. We'll keep trying in the background, and this will change to ""You're all set"" if they finish." }
-        'answer'  { $ui.Heading.Text = if ($must) { 'One last step' } else { $b.doneTitle }; $ui.Subtitle.Text = $(if ($must) { 'Your computer is ready. Please answer the policy below to finish.' } else { $b.doneText }) + $took }
+        'answer'  { $ui.Heading.Text = if ($must) { Get-TdWord $v.Words 'lastStepTitle' } else { $b.doneTitle }; $ui.Subtitle.Text = $(if ($must) { Get-TdWord $v.Words 'lastStepText' } else { $b.doneText }) + $took }
         'done'    { $ui.Heading.Text = $b.doneTitle; $ui.Subtitle.Text = $b.doneText + $took }
     }
     $ui.Ticket.Visibility = if ($phase -eq 'stuck' -and (Get-TdProp $b 'ticketUrl')) { 'Visible' } else { 'Collapsed' }; $ui.Support.Text = $b.support
-    $ui.Action.Content = switch ($phase) { 'stuck' { 'Close for now' } 'done' { 'Close' } default { 'Finish later' } }
+    $ui.Action.Content = Get-TdWord $v.Words $(switch ($phase) { 'stuck' { 'closeStuck' } 'done' { 'close' } default { 'finishLater' } })
     if ($phase -eq 'done') { $ui.Action.Style = $w.FindResource('MainButton'); $ui.Action.ToolTip = $null }
     $was = $v.Phase; $v.Stuck = $phase -eq 'stuck'; $v.Done = $outcome -eq 'done'
     $v.Phase = $phase          # last: if something above fails, all of it is tried again
