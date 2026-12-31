@@ -485,6 +485,13 @@ function Get-TdHelloFact {
 }
 
 # ---------------------------------------------------------------- the computer itself
+function Get-TdModelName {
+    <# "Contoso" and "Book 5" is "Contoso Book 5". Many models have the maker in front already: "HP" and "HP EliteBook 840" is "HP EliteBook 840". The relay has the same rules. #>
+    param([string]$Maker, [string]$Model)
+    $Maker = $Maker.Trim(); $Model = $Model.Trim(); $short = $Maker -replace '[, ]+(inc|corp|corporation|co|ltd|limited|gmbh)\b.*$'
+    if ($short -and $Model -match "^$([regex]::Escape($short))(?![\w-])") { $Model } else { "$Maker $Model".Trim() }
+}
+
 function Get-TdComputerFact {
     <# Hardware, security, network and health. Slow to ask, so once a minute is enough. A part that fails is left out. #>
     param([DateTime]$NowUtc = [DateTime]::UtcNow, [switch]$Again)      # Again: skip what cannot change
@@ -495,7 +502,7 @@ function Get-TdComputerFact {
     }
     if (-not $Again) { . $try {
         $c = Get-CimInstance Win32_ComputerSystem; $p = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0'
-        $facts['hardware'] = Format-TdText 'Computer: {0} {1}, {2:N0} GB memory, {3}.' $c.Manufacturer, $c.Model, ($c.TotalPhysicalMemory / 1GB), (($p.ProcessorNameString -replace '\s+', ' ').Trim())
+        $facts['hardware'] = Format-TdText 'Computer: {0}, {1:N0} GB memory, {2}.' (Get-TdModelName $c.Manufacturer $c.Model), ($c.TotalPhysicalMemory / 1GB), (($p.ProcessorNameString -replace '\s+', ' ').Trim())
     } }
     if ($admin -and -not $Again) { . $try { $t = Get-CimInstance -Namespace root\cimv2\Security\MicrosoftTpm -ClassName Win32_Tpm -ErrorAction Stop; if ($t) { $facts['tpm'] = "Security chip (TPM): version $(($t.SpecVersion -split ',')[0]), $(if ($t.IsEnabled_InitialValue -and $t.IsActivated_InitialValue) { 'on' } else { 'NOT ready' })." } else { $facts['tpm'] = 'Security chip (TPM): NOT found.' } } }
     . $try { $s = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -ErrorAction Stop; $facts['secureboot'] = "Secure Boot is $(if ($s.UEFISecureBootEnabled) { 'on' } else { 'OFF' })." }

@@ -978,6 +978,13 @@ Describe 'Log lines that go out soon' {
             Update-TdSetupLog $b $config $d $look -Part ime; Update-TdSetupLog $b $config $d $look; Assert-Equal ((& $info $b)[-1]) 'App 10000002 is downloading.'; Assert-Equal (& $info $b).Count 4; Assert-Equal $script:EventFrom '' 'and the event logs are searched again'
         } finally { Remove-Item $b.Root, $d -Recurse -Force }
     }
+    It 'names the maker once, by the same rules as the relay' {
+        foreach ($x in @('HP', 'HP EliteBook 840', 'HP EliteBook 840'), @('HP Inc.', 'HP EliteBook', 'HP EliteBook'), @('HP', 'HPE Server', 'HP HPE Server'), @('Contoso', 'Book 5', 'Contoso Book 5'), @('Contoso', '', 'Contoso'), @('', 'Book 5', 'Book 5'), @($null, $null, ''), @('A+ (B)', 'A+ (B) One', 'A+ (B) One')) { Assert-Equal (Get-TdModelName $x[0] $x[1]) $x[2] "$($x[0]) + $($x[1])" }
+        $code = { param($f) $t = [IO.File]::ReadAllText("$root\$f"); $i = $t.IndexOf('function Get-TdModelName'); $t.Substring($t.IndexOf('param(', $i), $t.IndexOf("`n}", $i) - $t.IndexOf('param(', $i)) }
+        Assert-Equal (& $code 'Client\Touchdown.SetupLog.ps1') (& $code 'Relay\Modules\Touchdown.Relay\Touchdown.Messages.ps1') 'change both'
+        Mock Get-CimInstance { [pscustomobject]@{ Manufacturer = 'HP'; Model = 'HP EliteBook'; TotalPhysicalMemory = 16GB } } -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' }
+        Assert-True ((Get-TdComputerFact)['hardware'] -match '^Computer: HP EliteBook, 16 GB memory, .+\.$') 'the line itself'
+    }
     It 'reads back from the newest event' {
         $i = [Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.GetLogInformation('Application', 'LogName'); $last = $i.OldestRecordNumber + $i.RecordCount - 1; $was = $script:EventIds['Application']
         try { $script:EventIds['Application'] = @(-1); Assert-Equal (Test-TdEventSince 'Application' ($last - 5)) $false; Assert-Equal (Test-TdEventSince 'Application' ($last - 5000)) $true 'too many to look at'; $script:EventIds['Application'] = 0..65535; Assert-Equal (Test-TdEventSince 'Application' ($last - 5)) $true } finally { $script:EventIds['Application'] = $was }
@@ -1440,6 +1447,36 @@ Describe 'Never losing an answer' {
             $x = @($web.Seen | ForEach-Object { $_.Body | ConvertFrom-Json }); Assert-Equal $x.Count 2; Assert-Equal $x[1].events[0].timeUtc $t 'the event keeps its own time'
             Assert-True ((([DateTimeOffset]$x[1].sentUtc) - ([DateTimeOffset]$x[0].sentUtc)).TotalSeconds -ge 1); Assert-True ([Math]::Abs(([DateTimeOffset]::UtcNow - [DateTimeOffset]$x[1].sentUtc).TotalSeconds) -lt 20)
         } finally { Stop-Web $web; Remove-Item $b.Root -Recurse -Force }
+    }
+    It 'looks for the relay without sending anything, and gives up quickly' {          # before the next one, whose pretend answers stay
+        $l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0; $l.Start(); $url = "http://127.0.0.1:$($l.LocalEndpoint.Port)/api"
+        try { Assert-Equal (Test-TdReach $url) $true; Assert-True $l.Pending(); $s = $l.AcceptTcpClient(); Assert-Equal $s.GetStream().ReadByte() (-1) 'closed, and not one byte'; $s.Close() } finally { $l.Stop() }
+        foreach ($u in $url, 'https://192.0.2.1', 'https://relay.invalid', 'not an address', '') { $w = [Diagnostics.Stopwatch]::StartNew(); Assert-Equal (Test-TdReach $u) $false $u; Assert-True ($w.Elapsed.TotalSeconds -lt 3) "$u took $($w.Elapsed.TotalSeconds) seconds" }
+    }
+    It 'notices once that the network is back, and never hurries a relay that answers' {
+        $script:reach = $false; $script:asked = 0; Mock Test-TdReach { $script:asked++; $script:reach }; $now = 1000; $script:NetCut = $false; $script:NextReach = 0
+        try {
+            $script:LastSendError = 'Unable to connect to the remote server'
+            Assert-Equal (Test-TdNetBack 'x' $now) $false; $script:reach = $true; Assert-Equal (Test-TdNetBack 'x' ($now + 14)) $false; Assert-Equal $script:asked 1 'not asked again within 15 seconds'
+            Assert-Equal (Test-TdNetBack 'x' ($now + 20)) $true 'it is back'; Assert-Equal (Test-TdNetBack 'x' ($now + 40)) $false 'only once: the network works, so the relay has the problem'; Assert-Equal $script:asked 3
+            $script:reach = $false; [void](Test-TdNetBack 'x' ($now + 60)); $script:reach = $true
+            foreach ($no in 'HTTP 503', 'HTTP 429', 'HTTP 400, many times in a row', '') { $script:LastSendError = $no; Assert-Equal (Test-TdNetBack 'x' ($now + 500)) $false $no }; Assert-Equal $script:asked 4 'an answer is not a cut network'
+            $script:LastSendError = 'timed out'; Assert-Equal (Test-TdNetBack 'x' ($now + 600)) $false 'the cut from before that answer is forgotten'
+        } finally { $script:LastSendError = ''; $script:NetCut = $false; $script:NextReach = 0 }
+    }
+    It 'sends soon after the network is back, not after the whole wait' {
+        # The real loop, in its own program, with the longest wait from the start. Nothing listens at the relay's address at first.
+        $web = New-Web; $web.Reply['/events'] = @{ Code = 200 }; $web.Listener.Stop(); $h = New-Box; $d = $h.Root; Copy-Item "$root\Client\*.ps1", "$root\Client\touchdown.schema.json" $d; [void](New-Item -ItemType Directory "$d\ime"); $again = $null
+        $c2 = $config | ConvertTo-Json -Depth 9 | ConvertFrom-Json; $c2.relayUrl = $web.Url; [IO.File]::WriteAllText("$d\touchdown.json", ($c2 | ConvertTo-Json -Depth 9))
+        $x = [IO.File]::ReadAllText("$d\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'; $long = '$wait       = 5'; Assert-True ($x.Contains($at) -and $x.Contains($long))
+        [IO.File]::WriteAllText("$d\Send-Touchdown.ps1", $x.Replace($long, '$wait = 300').Replace($at, "$at; $('$script:ImeLogFolder = "$PSScriptRoot\ime"; function Start-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }')"))
+        $p = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$d\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
+        try {
+            for ($i = 0; $i -lt 240 -and -not ((Test-Path $h.Audit) -and (Get-Content $h.Audit -Raw) -match 'send-delayed'); $i++) { Start-Sleep -Milliseconds 250 }; Assert-True ((Get-Content $h.Audit -Raw) -match 'send-delayed') 'the first try has to fail'
+            Start-Sleep 8; $again = New-Object Net.HttpListener; $again.Prefixes.Add("$($web.Url)/"); $again.Start(); $ask = $again.BeginGetContext($null, $null); $w = [Diagnostics.Stopwatch]::StartNew(); $path = ''
+            while ($w.Elapsed.TotalSeconds -lt 60 -and $path -ne '/events') { if ($ask.AsyncWaitHandle.WaitOne(500)) { $c = $again.EndGetContext($ask); $path = $c.Request.Url.AbsolutePath; $c.Response.StatusCode = $(if ($path -eq '/events') { 200 } else { 404 }); $c.Response.Close(); $ask = $again.BeginGetContext($null, $null) } }
+            Assert-Equal $path '/events' 'still waiting after a minute'
+        } finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }; if ($again) { $again.Close() }; Stop-Web $web; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'a relay that does not know "declined" yet loses nothing' {
         $web = New-Web; $b = New-Box; $c2 = $ask | ConvertTo-Json -Depth 9 | ConvertFrom-Json; $c2.relayUrl = $web.Url; $web.Reply['/events'] = @{ Pick = 'param($b) @{ Code = $(if ($b -match ''"type":"(declined|junk)"'') { 400 } else { 200 }) }' }

@@ -24,6 +24,8 @@ $script:LastSendError = ''
 $script:Clock = [Diagnostics.Stopwatch]::StartNew()      # for waiting. Windows can set the real clock back during setup
 $script:Beat = [hashtable]::Synchronized(@{ N = 0; At = ''; Stop = $false })      # counts up while the sender gets on with its work. Start-TdWatch looks at it
 $script:LastPost = -60                # when the relay last heard from us, on that clock
+$script:NetCut = $false               # the relay's address could not be reached since the last failed report
+$script:NextReach = 0                 # when to look at that again, on that clock
 $script:SetupChecks = 'app', 'appx', 'msi', 'service', 'file'      # these can turn green during Windows setup, before anyone is at the desktop
 $script:AfterFinish = 'info', 'policy', 'ticked', 'unticked', 'accepted', 'declined', 'done', 'paused', 'resumed'      # still worth logging once setup is complete
 
@@ -1078,6 +1080,24 @@ function Send-TdQueue {
     }
     if ($left) { $script:OnlyHeld = $true; $script:LastSendError = 'Something the relay refused is kept and tried again.' }
     -not $left
+}
+
+function Test-TdReach {
+    <# Does the relay's address take a connection? Nothing is sent. Takes 1.5 seconds at most, also when looking up the name hangs. #>
+    param([string]$Url)
+    $c = New-Object Net.Sockets.TcpClient
+    try { $u = [Uri]$Url; $a = $c.BeginConnect($u.Host, $u.Port, $null, $null); $a.AsyncWaitHandle.WaitOne(1500) -and $c.Connected } catch { $false } finally { $c.Close() }
+}
+
+function Test-TdNetBack {
+    <# True once, when the network works again after it was cut. Asked while the sender waits after a failed report, and looks every 15 to 20 seconds at most.
+       An answer from the relay, even a no, means the network is fine: then the normal wait counts. The same when the address was never out of reach. #>
+    param([string]$Url, [double]$Now)
+    if (-not $script:LastSendError -or $script:LastSendError -match '^HTTP \d') { $script:NetCut = $false; return $false }
+    if ($Now -lt $script:NextReach) { return $false }
+    $script:NextReach = $Now + 15 + (Get-Random -Maximum 5.0)
+    $was = $script:NetCut; $script:NetCut = -not (Test-TdReach $Url)
+    $was -and -not $script:NetCut
 }
 
 function Send-TdHeartbeat {
