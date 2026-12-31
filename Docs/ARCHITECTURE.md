@@ -366,6 +366,13 @@ These lines are about Touchdown itself. On Live they have the warning color and 
 
 **What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health until setup is finished: every 30 seconds for about the first 2 hours, then every 5 minutes, later every 30 minutes, and 500 lines at most. The processor number is the average since the last health line, and only the first one is a snapshot. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
 
+**What the detailed log leaves out or says differently.** These four keep it from sounding worse than it is:
+
+- Windows reports a driver as failed while another install is running (code 0x80240016), again every few seconds. That becomes one line for each update: "Windows update waits for another install to finish". Every other code stays "Windows update FAILED".
+- Once device setup is done and nobody has signed in, the line after 15 quiet minutes is "Device setup is done. Nobody has signed in yet.", not "Nothing has moved". Neither counts as activity.
+- After a normal shutdown, the restart line also says how long the computer was off, from 3 minutes up. After a power cut it does not, because nobody knows.
+- Apps from the Store have almost no download of their own, so they get no line about it.
+
 **App problems.** When Intune's logs say why an app failed, the sender saves the reason in `HKLM\SOFTWARE\Touchdown\Problems`, one value per app. It removes the value when the app is fixed.
 
 **Script results.** Intune's log gives an exit code without saying which script it belongs to. The sender gives it to the script that started last, but never to one whose result is already in the registry. Health scripts write the same kind of line.

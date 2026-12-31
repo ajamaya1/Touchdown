@@ -284,7 +284,7 @@ function ConvertFrom-TdImeMessage {
         return
     }
     if ($Message -match "Downloading app \(id = ($g).*?bytes (\d+)/(\d+)") {
-        $id = $Matches[1]; $have = [double]$Matches[2]; $all = [double]$Matches[3]; if ($all -le 0) { return }
+        $id = $Matches[1]; $have = [double]$Matches[2]; $all = [double]$Matches[3]; if ($all -lt 52429) { return }          # it would say 0.0 MB. Apps from the Store do that
         $step = [Math]::Floor($have / $all * 10) * 10; $x = $id.ToLower()
         if ("$($Seen["step:$x"])" -eq "$step") { return }          # every 10%, once
         $Seen["step:$x"] = "$step"; $was = $script:Pace[$x]; $speed = ''
@@ -478,7 +478,7 @@ function Get-TdHelloFact {
         $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime()
         if (Test-TdRestart $Seen $boot) {
             foreach ($k in @($Seen.Keys | Where-Object { $_ -eq 'boot' -or $_ -like 'desk:*' })) { $Seen.Remove($k) }      # new sign-ins from here on
-            [TimeZoneInfo]::ClearCachedData(); $facts['boot'] = "The computer restarted at $(Format-TdTime $boot.ToLocalTime() 'HH:mm') (computer time)."
+            [TimeZoneInfo]::ClearCachedData(); $facts['boot'] = "The computer restarted at $(Format-TdTime $boot.ToLocalTime() 'HH:mm') (computer time).$(Get-TdOffWords)"
         }
     } catch { } }
     $facts
@@ -589,13 +589,24 @@ function Get-TdProgramFact {
     $facts
 }
 
+function Get-TdOffWords {
+    <# How long the computer was off before it last started, or nothing: too short to matter, or it stopped without shutting down. #>
+    try {
+        $two = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-General'; Id = 12, 13 } -MaxEvents 2 -ErrorAction Stop | Sort-Object TimeCreated -Descending)
+        if ($two.Count -ne 2 -or $two[0].Id -ne 12 -or $two[1].Id -ne 13) { return '' }          # 12 is a start, 13 a shutdown
+        $m = ($two[0].TimeCreated - $two[1].TimeCreated).TotalMinutes; if ($m -lt 3 -or $m -gt 525600) { return '' }
+        $long = if ($m -lt 90) { "$([int]$m) minutes" } elseif ($m -lt 2880) { "$([int]($m / 60)) hours" } else { "$([int]($m / 1440)) days" }
+        " It was off for about $long."
+    } catch { '' }
+}
+
 function Get-TdWindowsFact {
     <# Updates, restarts, sleep, sign-in trouble and Autopilot problems, from the Windows event logs. Only: the logs worth searching. #>
     param([DateTime]$Since, [string[]]$Only = $script:EventLogs)
     $facts = [ordered]@{}; $from = $Since.ToLocalTime()
-    $ask = { param($Filter) if ($Filter.LogName -notin $Only) { return }; $Filter.StartTime = $from; Get-WinEvent -FilterHashtable $Filter -MaxEvents 40 -ErrorAction SilentlyContinue }
+    $ask = { param($Filter, $Most = 40) if ($Filter.LogName -notin $Only) { return }; $Filter.StartTime = $from; Get-WinEvent -FilterHashtable $Filter -MaxEvents $Most -ErrorAction SilentlyContinue }
     $all = @(
-        & $ask @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WindowsUpdateClient'; Id = 19, 20, 21, 43 }
+        & $ask @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WindowsUpdateClient'; Id = 19, 20, 21, 43 } 200          # a new computer gets dozens of drivers at once
         & $ask @{ LogName = 'System'; ProviderName = 'User32'; Id = 1074 }
         & $ask @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41, 42, 107 }
         & $ask @{ LogName = 'Application'; ProviderName = 'MsiInstaller'; Id = 1033, 1034 }
@@ -606,7 +617,7 @@ function Get-TdWindowsFact {
     foreach ($e in @($all | Where-Object { $_ } | Sort-Object TimeCreated)) {
         $one = if ($e.Properties.Count) { Limit-TdText $e.Properties[0].Value 90 } else { '' }
         $who = [IO.Path]::GetFileName(($one -split ' \(')[0])
-        $setting = ''; $result = ''
+        $setting = ''; $result = ''; $busy = ''
         if ($e.Id -eq 404) {
             # The parts of the event are the same in every language. The sentence around them is not.
             $whole = $e.Properties.Count -ge 6; $uri = if ($whole) { [string]$e.Properties[4].Value } elseif ($e.Message -match 'CSP URI: \((.+?)\)') { $Matches[1] }
@@ -614,11 +625,17 @@ function Get-TdWindowsFact {
             $result = if ($e.Message -match 'Result: \((.+?)\)') { Limit-TdText $Matches[1] 80 } elseif ($whole) { try { 'error 0x{0:X8}' -f [int]$e.Properties[5].Value } catch { try { 'error 0x{0:X8}' -f [uint32]$e.Properties[5].Value } catch { '' } } }
         }
         $code = if ($e.Id -in 1033, 1034 -and $e.Properties.Count -gt 3) { $e.Properties[3].Value }
+        if ($e.Id -eq 20) {
+            # Code 0x80240016 only means that another install is running. Windows says it again every few seconds, for every update that waits.
+            $name = if ($e.Properties.Count -gt 1) { Limit-TdText $e.Properties[1].Value 80 } else { 'unknown' }
+            if ($one -match '\A-?\d+\z') { $one = '0x{0:X8}' -f ([long]$one -band 4294967295) }
+            if ($one -eq '0x80240016') { $busy = $name }
+        }
         $t = switch ([int]$e.Id) {
             1033 { "Windows Installer finished: $one $(Limit-TdText $e.Properties[1].Value 30), code $code." } 1034 { "Windows Installer removed: $one, code $code." }
             404 { if ($setting) { "A setting was not accepted by Windows: $setting$(if ($result) { " ($result)" })." } }
             43  { "Windows update started: $one." } 19 { "Windows update installed: $one." }
-            20  { "Windows update FAILED: $(if ($e.Properties.Count -gt 1) { Limit-TdText $e.Properties[1].Value 80 }) ($one)." }
+            20  { if ($busy) { "Windows update waits for another install to finish: $busy." } else { "Windows update FAILED: $name ($one)." } }
             21  { 'Windows updates need a restart.' }
             1074 { "A restart or shutdown was asked for by $who." }
             41  { 'The computer stopped without shutting down properly.' } 42 { 'The computer went to sleep.' } 107 { 'The computer woke up.' }
@@ -627,7 +644,7 @@ function Get-TdWindowsFact {
             172 { 'Autopilot: the profile could NOT be saved.' } 180 { 'Autopilot: a step of joining FAILED.' } 185 { 'Autopilot: could NOT get its settings.' }
         }
         if (-not $t -or $setting -match 'FakePolicy') { continue }          # Windows tests itself with a setting that never exists
-        $key = if ($setting) { "setting:$setting" } elseif ($e.LogName -like '*ModernDeployment*') { "win:autopilot:$($e.Id)" } else { "win:$($e.LogName):$($e.RecordId)" }      # Autopilot repeats itself, so each of its messages counts once
+        $key = if ($setting) { "setting:$setting" } elseif ($busy) { "win:waits:$($busy.ToLower())" } elseif ($e.LogName -like '*ModernDeployment*') { "win:autopilot:$($e.Id)" } else { "win:$($e.LogName):$($e.RecordId)" }      # Autopilot repeats itself, so each of its messages counts once
         if (-not $facts.Contains($key)) { $facts[$key] = $t; $script:FactTime[$key] = $e.TimeCreated.ToUniversalTime() }
     }
     $facts
@@ -691,7 +708,8 @@ function Update-TdSetupLog {
     if (@($news | Where-Object { $_.Text -notmatch '^Health:' }).Count -or -not $said['heard']) { $said['heard'] = $now.ToString('o'); $said['quiet'] = ''; $script:LastNews = $script:Clock.Elapsed.TotalSeconds }
     elseif (-not $run.result -and -not $said['quiet'] -and ($now - ([DateTimeOffset]$said['heard']).UtcDateTime).TotalMinutes -ge 15) {
         $wait = @($Config.items | Where-Object { $_.required -and $run.checks.($_.id) -ne 'ok' } | ForEach-Object name)
-        if ($wait.Count) { $said['quiet'] = 'yes'; $news += [pscustomobject]@{ Text = "Nothing has moved for 15 minutes. Still waiting for: $($wait -join ', ')."; TimeUtc = $now } }
+        $text = if ($run.sid -eq $script:SetupSid -and $said['all'] -and -not $run.user) { 'Device setup is done. Nobody has signed in yet.' } elseif ($wait.Count) { "Nothing has moved for 15 minutes. Still waiting for: $($wait -join ', ')." }
+        if ($text) { $said['quiet'] = 'yes'; $news += [pscustomobject]@{ Text = $text; TimeUtc = $now } }
     }
     # Written first: if sending breaks halfway, nothing is said twice. Without news it can wait a while: after a restart the same lines are read again, and still are no news.
     $tick = $script:Clock.Elapsed.TotalSeconds

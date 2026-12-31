@@ -762,7 +762,7 @@ function Step-TdRun {
     if ($Event.type -eq 'accepted') { & $set acceptedUtc $Event.timeUtc }
     if ($declines.Count) { & $set declines $declines }
     # When something last moved. The Intune fix script leaves a run alone while this is recent.
-    if ($Event.type -notin 'setup', 'failed' -and -not ($Event.type -eq 'info' -and $Event.detail -match '^(Health:|Nothing has moved)')) { & $set activeUtc $NowUtc.ToString('o') }
+    if ($Event.type -notin 'setup', 'failed' -and -not ($Event.type -eq 'info' -and $Event.detail -match '^(Health:|Nothing has moved|Device setup is done\. Nobody)')) { & $set activeUtc $NowUtc.ToString('o') }
     if ($Event.type -eq 'overdue') { & $set overdueUtc $Event.timeUtc }
     if ($Event.type -eq 'started') { & $set startedSeen $true }
     if ($Event.type -eq 'done' -and $Run.result) { & $set closedUtc $Event.timeUtc }

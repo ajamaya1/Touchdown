@@ -801,7 +801,18 @@ Describe 'The detailed log' {
         Assert-Equal (& $look $t) $false 'nothing to compare with yet'; Assert-Equal (& $look $t.AddMinutes(2)) $false 'the clock was set a little'; Assert-Equal (& $look $t.AddHours(1)) $true 'started again'
         Assert-Equal (& $look $t.AddHours(5) $false) $false 'this program still runs, so it was the clock'; Assert-Equal (& $look $t.AddHours(5)) $false 'and that is remembered'; Assert-Equal (& $look $t) $false 'the clock went back'
         $script:BootKnown = $false; $seen = @{}; Assert-True (-not (Get-TdSetupFact $named 'S-1' ([DateTime]::UtcNow) $seen).Contains('boot')); $seen['bootUtc'] = [DateTime]::UtcNow.AddDays(-900).ToString('o'); $script:BootKnown = $false
-        Assert-True ((Get-TdSetupFact $named 'S-1' ([DateTime]::UtcNow) $seen)['boot'] -match '^The computer restarted at \d\d:\d\d \(computer time\)\.$')
+        Assert-True ((Get-TdSetupFact $named 'S-1' ([DateTime]::UtcNow) $seen)['boot'] -match '^The computer restarted at \d\d:\d\d \(computer time\)\.( It was off for about \d+ (minutes|hours|days)\.)?$')
+    }
+    It 'says how long the computer was off, only when it is sure' {
+        $t = [DateTime]::Now; $ev = { param($Id, $Minutes) [pscustomobject]@{ Id = $Id; TimeCreated = $t.AddMinutes(-$Minutes) } }
+        foreach ($c in @(@(8, ' It was off for about 8 minutes.'), @(1, ''), @(300, ' It was off for about 5 hours.'), @(8640, ' It was off for about 6 days.'))) { $script:evs = @((& $ev 12 0), (& $ev 13 $c[0])); Mock Get-WinEvent { $script:evs }; Assert-Equal (Get-TdOffWords) $c[1] }
+        $script:evs = @((& $ev 12 0), (& $ev 12 500)); Assert-Equal (Get-TdOffWords) '' 'the power went out'; Mock Get-WinEvent { throw 'no log' }; Assert-Equal (Get-TdOffWords) ''
+    }
+    It 'does not call an update failed while it waits for another install' {
+        $script:n = 0; $ev = { param($Id, $Code, $Name) $script:n++; [pscustomobject]@{ Id = $Id; LogName = 'System'; RecordId = $script:n; TimeCreated = [DateTime]::Now.AddSeconds($script:n); Message = ''; Properties = @($(if ($Id -eq 20) { [pscustomobject]@{ Value = $Code } }), [pscustomobject]@{ Value = $Name } | Where-Object { $_ }) } }
+        $script:evs = @((& $ev 20 -2145124330 'Example Driver 1'), (& $ev 20 -2145124330 'Example Driver 1'), (& $ev 20 ([uint32]2149842966) 'Example Driver 2'), (& $ev 19 '' 'Example Driver 1'), (& $ev 20 -2145116147 'Example Driver 2'))
+        $script:FactTime = @{}; Mock Get-WinEvent { if ($FilterHashtable.ProviderName -like '*WindowsUpdateClient') { $script:evs } }
+        Assert-Equal (@((Get-TdWindowsFact ([DateTime]::UtcNow) @('System')).Values) -join '|') 'Windows update waits for another install to finish: Example Driver 1.|Windows update waits for another install to finish: Example Driver 2.|Windows update installed: Example Driver 1.|Windows update FAILED: Example Driver 2 (0x8024200D).'
     }
     It 'stops the health lines once setup is finished, but still says it is here' {
         $script:DesktopNews = @(); $b = New-Box; $d = NewLogs; $n = @{ I = 0 }; $look = { $n.I++; @{ "health:$($n.I)" = "Health: $($n.I)."; "x$($n.I)" = "news $($n.I)" } }.GetNewClosure(); $script:beats = 0; Mock Send-TdReport { $script:beats++ }
@@ -873,6 +884,16 @@ Describe 'The detailed log' {
             Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look; Assert-Equal (& $count) 0
             & $old; Update-TdSetupLog $b $config $d $look; & $old; Update-TdSetupLog $b $config $d $look; Assert-Equal (& $count) 1
             $state.x = 'two'; Update-TdSetupLog $b $config $d $look; & $old; Update-TdSetupLog $b $config $d $look; Assert-Equal (& $count) 2
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
+    }
+    It 'waits for the person instead of calling setup stuck once device setup is done' {
+        $script:DesktopNews = @(); $b = New-Box; $d = NewLogs; $look = { @{ x = 'one' } }; $f = "$($b.Root)\Private\said.json"
+        $old = { $j = Get-Content $f -Raw | ConvertFrom-Json; $j.heard = [DateTime]::UtcNow.AddMinutes(-16).ToString('o'); $j | Add-Member all 'yes' -Force; $j | ConvertTo-Json | Set-Content $f }
+        $all = { @(Get-ChildItem $b.Queue -Recurse -Filter *.json | ForEach-Object { (Get-Content $_.FullName -Raw | ConvertFrom-Json).detail } | Where-Object { $_ -match 'Nothing has moved|Nobody has signed in' }) -join '|' }
+        Mock Get-TdEnrolledUser { '' }
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look; & $old; $was = (Read-TdRun $b).activeUtc; Update-TdSetupLog $b $config $d $look; & $old; Update-TdSetupLog $b $config $d $look
+            Assert-Equal (& $all) 'Device setup is done. Nobody has signed in yet.'; Assert-Equal (Read-TdRun $b).activeUtc $was 'waiting is no activity'
         } finally { Remove-Item $b.Root, $d -Recurse -Force }
     }
     It 'carries on when Intune starts a new log file, and while it is writing' {
