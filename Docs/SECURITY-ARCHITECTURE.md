@@ -92,6 +92,7 @@ Good to know:
 - A lookup is remembered for 10 minutes, so a computer removed from Intune can report for that long. "Not ours" is remembered for 3 minutes.
 - Certificate revocation is not checked. The Intune lookup takes its place.
 - The sender never follows a redirect, so the certificate and report cannot be sent on to another address.
+- After a report that got no answer, the sender checks every 15 to 20 seconds whether the relay can be reached. It opens a TCP connection to the relay's own address on port 443 and closes it: no certificate, no TLS and no data. It does not use the proxy, so a firewall that only lets a proxy out may log these as blocked. That is harmless. They stop when a report gets through, or when the relay answers.
 - **Never turn off "client certificate required" on the relay.** Azure passes the certificate on in a header. Without the setting, a caller could write that header.
 
 **Proven:** which device sent the report. **Not proven:** which person used it, the times, and the results. Those are what the computer says.

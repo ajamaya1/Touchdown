@@ -137,8 +137,13 @@ while ($true) {
                     Write-TdAudit $paths 'send-delayed' @{ reason = $script:LastSendError; hasCertificate = [bool]$cert }
                     $lastWarned = $script:LastSendError
                 }
-                $nextSend = (& $tick) + $wait; $wait = [Math]::Min($wait * 2, 300)
+                # Not all computers at the same moment, so up to a fifth sooner.
+                $nextSend = (& $tick) + $wait * (Get-Random -Minimum 0.8 -Maximum 1.0); $wait = [Math]::Min($wait * 2, 300)
             }
+        }
+        elseif ($now -lt $nextSend -and (Test-TdNetBack $config.relayUrl $now)) {
+            # The network is back: do not sit out a long wait. Spread a little, because a whole office can come back at once.
+            $nextSend = [Math]::Min($nextSend, $now + (Get-Random -Maximum 10.0)); $wait = [Math]::Min($wait, 20)
         }
     }
 

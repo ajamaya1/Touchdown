@@ -351,7 +351,7 @@ Accepting counts when the person checks the box and clicks Accept. After a decli
    - **A quick look**, as soon as one of Intune's log files gets longer or an event we care about is written. It reads only what is new. Its lines go out before the full look starts.
    - **A full look** at everything: also the registry, running and installed programs, and health. It pauses at least twice as long as the look took: 2 to 5 seconds, and 5 seconds when nothing happened for 2 minutes.
 4. Gives up on setups that are too old: `giveUpHours` with the computer on, or 14 days (`Stop-TdOldRun`).
-5. Sends what is waiting, at most one round of reports every 2 seconds (`$breathe`), so a busy setup does not flood the relay. While a setup is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
+5. Sends what is waiting, at most one round of reports every 2 seconds (`$breathe`), so a busy setup does not flood the relay. After a failed report it waits, but [not longer than needed when the network comes back](#52-from-the-sender-to-the-relay). While a setup is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
 6. When the first person is done, writes the result to the registry and cleans up.
 
 With nothing to do for 10 minutes it stops. The task starts it again.
@@ -466,7 +466,13 @@ A note with a policy answer that cannot be handled is tried again and never thro
 | `400`, not readable, or over the limit for policy records | Sends them one by one. A refused event that says how the setup is doing (started, a check, finished, a policy answer and so on) is set aside in `Held`, and the rest goes on. It is tried again right away, then after 5 minutes, up to an hour apart, and not anymore when newer news has replaced it. Detailed log lines, opened links and box clicks are deleted. Both are in the audit log as `refused`. The sender does not clean up while something is set aside, for 7 days at most. |
 | `409`, a report format this relay does not know yet | Keeps everything and tries again later. Update the relay. |
 | A redirect | Never followed. Tried again like no answer. |
-| Anything else, or no answer | Keeps them. Waits 5 seconds, then doubles the wait each time, up to 5 minutes. New notes from the window are tried at once. |
+| Anything else, or no answer | Keeps them. Waits 5 seconds, then doubles the wait each time, up to 5 minutes. Each wait is up to a fifth shorter by chance, so computers do not all try at the same moment. New notes from the window are tried at once. When the network was cut, see below. |
+
+**When the network comes back.** After a report that got no answer at all, the sender checks every 15 to 20 seconds whether the relay's address takes a connection (`Test-TdNetBack`). It opens a TCP connection to the relay's own address and port (443), sends nothing, and closes it. That takes 1.5 seconds at most. When the address was out of reach and now takes a connection, the waiting reports go out within about 10 seconds, and the next wait is 20 seconds at most. So reports are on their way about half a minute after the network works again, not up to 5 minutes later. Whether the cable or Wi-Fi says it is connected does not matter.
+
+- After an answer from the relay, also a "no" like `403` or `503`, there is no check. The normal wait counts.
+- When the address takes connections but gives no good answer, nothing is sped up. The relay itself has the problem.
+- The check goes straight to the relay, not through a proxy. Where only a proxy may go out, it never succeeds, and the normal wait counts. The same on a network with only IPv6.
 
 Rounds of reports start at least 2 seconds apart. More lines waiting than fit in one report (25) follow right behind it.
 
