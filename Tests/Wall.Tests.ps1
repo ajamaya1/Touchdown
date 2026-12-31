@@ -18,12 +18,12 @@ Describe 'The page of the wall display' {
     It 'takes only the allowed fields, by name' -Skip:(-not $node) {
         $bad = @'
 const n = { inProgress: 1, needsAttention: 0, finishedToday: 2 };
-const d = { ...n, typicalMinutes: 47, typicalFrom: 9, device: 'SECRET', message: 'SECRET', runs: [{ device: 'SECRET' }], stages: [{ name: 'Apps', count: 3, device: 'SECRET' }, { name: 'SECRET', count: 9 }, null, 'SECRET'],
+const d = { ...n, typicalMinutes: 47, typicalFrom: 9, preProvisioned: 'SECRET', device: 'SECRET', message: 'SECRET', runs: [{ device: 'SECRET' }], stages: [{ name: 'Apps', count: 3, device: 'SECRET' }, { name: 'SECRET', count: 9 }, null, 'SECRET'],
   sites: [{ name: 'Lyon', ...n, serial: 'SECRET' }, { name: ' Austin ', ...n }, { name: 'SECRET@contoso.example', ...n }, { name: 'SECRET, Texas', ...n }, { name: { a: 'SECRET' }, ...n }, { name: 'SECRET'.repeat(9), ...n }, { ...n }, { name: 'other', ...n }, 'SECRET', null, { name: 'Chicago', inProgress: 'SECRET', needsAttention: -4, finishedToday: 1e99 }] };
 console.log(JSON.stringify(read(d)));
 '@
         $said = Invoke-Page $bad; Assert-True ($said -notmatch 'SECRET') $said; $r = $said | ConvertFrom-Json
-        Assert-Equal ($r.PSObject.Properties.Name -join ' ') 'inProgress needsAttention finishedToday typical from stages sites'
+        Assert-Equal ($r.PSObject.Properties.Name -join ' ') 'inProgress needsAttention finishedToday prep typical from stages sites'
         Assert-Equal (($r.sites | ForEach-Object { "$($_.name) $($_.inProgress) $($_.needsAttention) $($_.finishedToday)" }) -join ';') 'Austin 1 0 2;Chicago 0 0 999999;Lyon 1 0 2;Other 6 0 12'
         Assert-Equal (($r.stages | ForEach-Object { "$($_.name) $($_.count)" }) -join ';') 'Started 0;Device setup 0;Apps 3;Account setup 0;Desktop 0;Checklist 0;Policy 0'
     }

@@ -73,7 +73,7 @@ function read(d) {
     for (const [k] of KINDS) was[k] += n[k]; sites.set(name, was);
   }
   const other = sites.get(OTHER); sites.delete(OTHER);
-  return { ...three(d), typical: from >= FEW ? whole(d.typicalMinutes) : 0, from: from >= FEW ? from : 0,
+  return { ...three(d), prep: whole(d.preProvisioned), typical: from >= FEW ? whole(d.typicalMinutes) : 0, from: from >= FEW ? from : 0,
     stages: FLOW.map(name => ({ name, count: whole((stages.find(s => s && s.name === name) || {}).count) })),
     sites: [...[...sites.values()].sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })), ...(other && total(other) ? [other] : [])] };
 }
@@ -97,7 +97,7 @@ strip.append(el('a', { class: 'mark', href: 'board', title: 'Back to Live' }, td
 
 const box = (name, icon, kind, text, none, small) => { const b = el('b', none ? 'none' : null, text); b.style.setProperty('--len', Math.max(2, text.length)); return el('div', '', el('span', kind ? 's-' + kind : null, td.icon(icon), name), b, el('small', '', small)); };
 const big = (x, one) => { const n = k => [x[k].toLocaleString('en-US'), !x[k]]; return el('div', one ? 'big three' : 'big',
-  box('In progress', 'go', 'go', ...n('inProgress'), 'right now'), box('Needs attention', 'warn', x.needsAttention ? 'warn' : '', ...n('needsAttention'), 'right now'), box('Finished', 'ok', 'ok', ...n('finishedToday'), 'today'),
+  box('In progress', 'go', 'go', ...n('inProgress'), x.prep ? 'and ' + x.prep.toLocaleString('en-US') + ' pre-provisioned' : 'right now'), box('Needs attention', 'warn', x.needsAttention ? 'warn' : '', ...n('needsAttention'), 'right now'), box('Finished', 'ok', 'ok', ...n('finishedToday'), 'today'),
   one ? null : box('Typical duration', 'late', '', x.typical ? td.span(x.typical * 60000) : '\u2013', !x.typical, x.typical ? 'last 7 days' : `after ${FEW} computers`)); };
 const flow = x => { const all = x.stages.reduce((n, s) => n + s.count, 0); return td.panel('Where the computers in progress are now', '', el('ol', 'flow', x.stages.map(s => el('li', '', count(s.count), td.bar(s.count, all), el('span', '', s.name))))); };
 // Sites with nothing to count today are left out.

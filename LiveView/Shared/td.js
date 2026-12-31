@@ -50,7 +50,7 @@ const td = (() => {
     replaced: { word: 'Replaced', icon: 'swap', kind: 'idle', tab: '' },
   };
   const STAGES = ['Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy', 'Finished'];
-  const TABS = { now: 'In progress', help: 'Needs attention', done: 'Finished' };
+  const TABS = { now: 'In progress', prep: 'Pre-provisioned', help: 'Needs attention', done: 'Finished' };
   // One app or script inside a setup.
   const WORK = {
     waiting: { word: 'Waiting', icon: '', kind: '' }, downloading: { word: 'Downloading', icon: 'go', kind: 'go' }, installing: { word: 'Installing', icon: 'go', kind: 'go' },

@@ -828,7 +828,7 @@ The deployment makes the person who runs it the first admin, but only when there
 
 **What it shows.** Each computer is a card with its setup, apps, network and up to 3 lines about what it is doing or what went wrong. Up to 24 computers show as cards, and more show as a list. **Cards** and **List** change that, and the browser remembers it. The Finished tab is always a list. Open a computer for its stages, details, apps and scripts, the live log and **Export log**.
 
-**Tabs.** In progress, Needs attention and Finished, each with a count. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
+**Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that have all their apps while nobody is known for them yet, so they can be handed out. A computer leaves it when someone signs in. Like every tab it goes back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
 
 **Period.** The numbers at the top are for the last 1, 7 or 30 days. A computer that is still being set up is always shown. "Typical duration" is the middle value of all finished setups, so one very slow computer does not change it much. Metrics uses the same.
 
@@ -849,7 +849,7 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Status | Meaning | Tab |
 |---|---|---|
 | In progress | Setup is going on. The card shows the stage it is in | In progress |
-| Ready for its person | All apps are there and nobody has signed in yet. It may still be in its box | In progress |
+| Ready for its person | All apps are there and nobody has signed in yet. It may still be in its box | Pre-provisioned, or In progress when its person is known already |
 | Window closed | The person closed the window before the end. It comes back at the next sign-in | In progress |
 | Taking too long | Past `overdueMinutes`, 120 by default, or a step is past its own time limit | Needs attention |
 | Gone quiet | No news for more than 10 minutes, or for a day after someone closed the window. The alert waits longer: 30 minutes | Needs attention |
@@ -894,7 +894,7 @@ Setups from before this was kept still count. They have a total time, and someti
 
 `/wall` is made for a screen on the wall. It reads only `/wall-data`, every 15 seconds, and does not use instant updates.
 
-- **Totals only:** how many computers are in progress, need attention and finished today, how many are in each stage, the typical duration of the last 7 days, and the same three counts for each site. The names of computers, people, models and locations are never in it. The totals are shared for 10 seconds.
+- **Totals only:** how many computers are in progress, need attention and finished today, how many are in each stage, the typical duration of the last 7 days, and the same three counts for each site. Pre-provisioned computers are not in progress: they are a number of their own, below that count. The names of computers, people, models and locations are never in it. The totals are shared for 10 seconds.
 - **Sites** are named by their group tag, and only when at least 3 computers of the last 7 days have that tag. All others count under Other. So does a tag with an @ or a comma in it. The typical duration is there from 3 computers up.
 - **`/wall?site=Austin`** shows one site, with its three counts. **`/wall?theme=light`** is the light look. Dark is the default. Escape or a click on the logo goes to Live.
 - **It needs the same sign-in as the other pages.** The page loads itself again after 4 AM. When the sign-in ends, the screen says "Sign in again to keep this display going". The sign-in session in Entra decides how long that takes.

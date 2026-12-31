@@ -60,7 +60,7 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 | Function | What it does | Example |
 |---|---|---|
 | `td.STATUS` | For each status: `word`, `icon`, `kind`, `tab` (now, help, done). Keys: progress ready paused late quiet declined failed finished replaced | `td.STATUS.late.word` |
-| `td.STAGES`, `td.TABS` | The stage names in order; the names of the three tabs | `td.TABS.help` |
+| `td.STAGES`, `td.TABS` | The stage names in order; the names of the four tabs | `td.TABS.help` |
 | `td.statusOf(run)` | The key for a setup from `/live`. Reads `status`, else `state`, and knows a declined policy. `''` from a relay that sends neither | `td.statusOf(r)` |
 | `td.pill(status, word)` | The pill. For a setup in progress give the stage as the word ("Apps", "Policy"). `ready` is a computer whose setup is done and that waits for its person | `td.pill('progress', r.stage)` |
 | `td.work(what, percent)`, `td.workWord(what, percent)` | One app or script, with icon or only the words: waiting downloading installing installed already skipped late failed done | `td.work('downloading', 40)` |

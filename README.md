@@ -107,7 +107,7 @@ One sign-in opens all four. The links are at the top of each page.
 
 | Page | What it is for |
 |---|---|
-| **Live** | Every setup of the last 7 days (or 1 or 30), under In progress, Needs attention and Finished. Open a computer for its stages, details, apps, scripts and log. Export the list or a log, or copy a link to what you see |
+| **Live** | Every setup of the last 7 days (or 1 or 30), under In progress, Pre-provisioned, Needs attention and Finished. Open a computer for its stages, details, apps, scripts and log. Export the list or a log, or copy a link to what you see |
 | **Metrics** | The last 1, 7 or 30 days: typical duration, setups without problems, the top problems, slow stages and apps, sites and policy answers. No names of people or computers |
 | **Settings** | Admins only. Change what new computers show, choose who gets alerts, and say who may open the pages |
 | **Wall display** | Totals for a screen on the wall. No names of people, computers, models or locations |

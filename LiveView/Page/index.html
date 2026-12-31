@@ -85,10 +85,12 @@ function older2(list) { if (list.every(r => td.statusOf(r))) return list; const 
 // Every setup with its status word. A declined policy is a word of its own here.
 const sorted = list => older2(list).map(r => ({ ...r, status: td.statusOf(r) }));
 // Each computer is under one tab and moves to the next by itself. A setup that was replaced is under none, because the same computer was set up again later. A search finds it under Finished.
-const groupOf = r => (STATUS[r.status] || STATUS.progress).tab || 'old';
+// Pre-provisioned: all apps are there and nobody is known for this computer yet, so it can be handed out. With a person it stays under In progress.
+const prepped = r => r.status === 'ready' && !r.user && !(r.about && r.about.email);
+const groupOf = r => prepped(r) ? 'prep' : (STATUS[r.status] || STATUS.progress).tab || 'old';
 const inTab = (r, t, find) => groupOf(r) === t || !!find && t === 'done' && groupOf(r) === 'old';
-// The period never hides a computer that is still being set up.
-const inPeriod = (r, days) => groupOf(r) === 'now' || td.now() - Date.parse(r.lastSeenUtc) < days * 864e5;
+// The period never hides a computer that is still being set up or waits to be handed out.
+const inPeriod = (r, days) => ['now', 'prep'].includes(groupOf(r)) || td.now() - Date.parse(r.lastSeenUtc) < days * 864e5;
 // </tabs>
 
 // Touchdown puts where a line came from behind it: "… (Log: C:\…\AppWorkload.log)". Take that apart, so the sentence can be read on its own.
@@ -376,14 +378,14 @@ const pickDays = td.select('Period', Object.entries(LAST), days, v => { days = +
 const pickSite = td.select('Site', [['', 'All sites']], '', v => { spot = v; paint(); }), typed = td.search('Person, computer or serial', v => { find = v.trim().toLowerCase(); draw(); });
 const pickView = td.seg('View', [['cards', 'Cards', 'cards'], ['list', 'List', 'list']], 'cards', v => { views[tab] = td.keep('view.' + tab, v, 1); paint(); });
 const counts = () => { const got = lastGood > 0, n = t => got ? hits.filter(r => inTab(r, t, find)).length : null, bad = n('help');
-  return [{ id: 'now', name: td.TABS.now, value: n('now'), small: 'right now', icon: 'go', kind: 'go' }, { id: 'help', name: td.TABS.help, value: bad, small: 'right now', ...(bad ? { icon: 'warn', kind: 'warn' } : {}) }, { id: 'done', name: td.TABS.done, value: n('done'), small: LAST[days], icon: 'ok', kind: 'ok' }]; };
+  return [{ id: 'now', name: td.TABS.now, value: n('now'), small: 'right now', icon: 'go', kind: 'go' }, { id: 'prep', name: td.TABS.prep, value: n('prep'), small: 'ready to hand out', icon: 'laptop', kind: 'idle' }, { id: 'help', name: td.TABS.help, value: bad, small: 'right now', ...(bad ? { icon: 'warn', kind: 'warn' } : {}) }, { id: 'done', name: td.TABS.done, value: n('done'), small: LAST[days], icon: 'ok', kind: 'ok' }]; };
 let all = [], hits = [], byNumber = new Map(), siteList = '', autoView = {};
 const tabs = td.tabs(counts(), tab, t => { if (t === tab && !openRun) return; tab = t; openRun = ''; asked = ''; allDone = false; paint(); }, { panel: 'panel' });
 // Cards or the list: what was picked for this tab, for a day. Without a choice, the list for many computers and always under Finished.
 const views = Object.fromEntries(Object.keys(td.TABS).map(t => [t, td.keep('view.' + t)])); const keepViews = () => { for (const t in views) if (views[t]) td.keep('view.' + t, views[t], 1); }; keepViews(); setInterval(keepViews, 36e5);
 function view(n) { if (!openRun || !autoView[tab]) autoView[tab] = tab === 'done' || n > CARDS ? 'list' : 'cards'; return ['cards', 'list'].includes(views[tab]) ? views[tab] : autoView[tab]; }          // it does not switch by itself under someone who reads a log
 
-const EMPTY = { now: ['go', 'Nothing is in progress right now', 'A computer appears here a few seconds after its setup starts.'], help: ['ok', 'Nothing needs attention', 'Computers that are taking too long, gone quiet or not finished show up here.'], done: ['list', 'Nothing finished in this period', 'Pick a longer period at the top.'] };
+const EMPTY = { now: ['go', 'Nothing is in progress right now', 'A computer appears here a few seconds after its setup starts.'], prep: ['laptop', 'No pre-provisioned computers right now', 'A computer appears here when its apps are installed and nobody has signed in yet. Pick last 30 days to look further back.'], help: ['ok', 'Nothing needs attention', 'Computers that are taking too long, gone quiet or not finished show up here.'], done: ['list', 'Nothing finished in this period', 'Pick a longer period at the top.'] };
 function nothing() {
   if (!find) return td.empty(EMPTY[tab][0], EMPTY[tab][1], spot ? 'This is for one site. Pick All sites to see the others.' : EMPTY[tab][2]);
   const other = Object.keys(td.TABS).filter(t => t !== tab).map(t => [td.TABS[t], hits.filter(r => inTab(r, t, find)).length]).filter(x => x[1]);

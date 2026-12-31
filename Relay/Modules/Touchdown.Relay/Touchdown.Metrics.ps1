@@ -370,7 +370,7 @@ function Get-TdWallTotal {
        a group tag that at least 3 computers have. A tag with fewer, an approximate place and no tag at all are counted under Other, so nobody can be found by a rare one. #>
     param([object[]]$Row, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)
     $rows = @($Row | Where-Object { $_ }); $gone = Find-TdReplaced $rows; $zone = Get-TdReportZone; $today = [TimeZoneInfo]::ConvertTime($Now, $zone).Date
-    $go = $help = $done = 0; $took = [Collections.Generic.List[double]]::new(); $sites = @{}
+    $go = $help = $done = $box = 0; $took = [Collections.Generic.List[double]]::new(); $sites = @{}
     $stages = [ordered]@{}; foreach ($n in $script:StageNames) { $stages[$n] = 0 }
     foreach ($r in $rows) {
         try {
@@ -381,6 +381,7 @@ function Get-TdWallTotal {
                 if ($t.Ended -and [TimeZoneInfo]::ConvertTime([DateTimeOffset]$t.Ended, $zone).Date -eq $today) { $done++; $kind = 'finishedToday' }
             }
             elseif (Test-TdNeedsAttention $f $status) { $help++; $kind = 'needsAttention' }
+            elseif ($status -eq 'ready' -and -not (Get-TdProp $r 'User') -and (Get-TdProp $r 'Provisioned') -ne 'person') { $box++ }          # pre-provisioned: the same rule as "prepped" on the Live page
             else { $go++; $kind = 'inProgress'; $stages[(Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy).Name]++ }
             $tag = ([string](Get-TdProp $r 'GroupTag')).Trim(); if (-not $sites.ContainsKey($tag)) { $sites[$tag] = @{ all = 0; inProgress = 0; needsAttention = 0; finishedToday = 0 } }      # upper and lower case are the same
             $sites[$tag].all++; if ($kind) { $sites[$tag][$kind]++ }
@@ -394,7 +395,7 @@ function Get-TdWallTotal {
     }
     if ($other.inProgress + $other.needsAttention + $other.finishedToday) { $named.Add((& $line 'Other' $other)) }
     [ordered]@{
-        inProgress = $go; needsAttention = $help; finishedToday = $done
+        inProgress = $go; needsAttention = $help; finishedToday = $done; preProvisioned = $box
         typicalMinutes = $(if ($took.Count -ge $script:FewComputers) { [int][Math]::Round((Get-TdMiddle @($took))) }); typicalFrom = $(if ($took.Count -ge $script:FewComputers) { $took.Count } else { 0 })
         stages = @(foreach ($n in $stages.Keys) { [ordered]@{ name = $n; count = $stages[$n] } }); sites = @($named)
     }
@@ -403,7 +404,7 @@ function Get-TdWallTotal {
 function Get-TdWallText {
     <# What /wall-data answers: setups heard from in the last 7 days. Names of computers and people are not even read from the table, except the two that are needed to see that a computer was set up again. #>
     (Get-TdShared 'Wall' $script:WallSeconds {
-        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag')
+        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag,Provisioned')
         @{ Text = (ConvertTo-Json (Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy)) -Depth 5 -Compress) }
     }).Text
 }

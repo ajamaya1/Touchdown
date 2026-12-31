@@ -289,10 +289,12 @@ console.log([r('completed', 1), r('completed', 30), r('completed', 900, 'ok', { 
 // B12: everything is installed and the computer waits for its person. That is not trouble, however long it takes.
 console.log(R('setup', 600).status + ' ' + r('setup', 600) + ' | ' + R('setup', 600, '', half).status);
 console.log(one({ runId: '1', status: 'progress', state: 'completed', decision: { type: 'declined' }, checks: [] }).status);
+// Pre-provisioned: only while nobody is known for the computer, and the period never hides it.
+const box = more => ({ runId: '1', status: 'ready', state: 'setup', startedUtc: ago(20), lastSeenUtc: ago(12), checks: [], ...more }); console.log([{}, { user: 'pat' }, { about: { email: 'pat@contoso.example' } }].map(m => groupOf(one(box(m)))).join(' ') + ' ' + inPeriod(one(box()), 1));
 '@
-        $said = @($ask | & $node -); Assert-Equal $said[0] 'now now now help help help help help help done now+help+done'
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'now prep now help help help help help help done now+prep+help+done'
         Assert-Equal $said[1] 'now'; Assert-Equal $said[2] '111 111 011 001'; Assert-Equal $said[3] '|done' 'an older setup of the same computer only shows in a search'; Assert-Equal $said[4] 'now help done help' 'apps done is not finished while the policy is open'
-        Assert-Equal $said[5] 'ready now | quiet'; Assert-Equal $said[6] 'declined'
+        Assert-Equal $said[5] 'ready prep | quiet'; Assert-Equal $said[6] 'declined'; Assert-Equal $said[7] 'prep now now true'
     }
     It 'says the maker of a computer once' -Skip:(-not $node) {
         $ask = (Get-TdPageCode model) + "`nconsole.log([['HP', 'HP EliteBook 840'], ['HP Inc.', 'HP EliteBook'], ['HP', 'HPE Server'], ['Dell Inc.', 'Latitude 5450'], ['LENOVO', 'ThinkPad T14'], ['HP', ''], ['', 'Book 5']].map(([manufacturer, model_]) => model({ about: { manufacturer, model: model_ } })).join('|'));"

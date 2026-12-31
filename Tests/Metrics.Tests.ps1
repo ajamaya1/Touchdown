@@ -334,7 +334,7 @@ Describe 'The wall display' {
             $t = $a.Body | ConvertFrom-Json; Assert-Equal ($t.inProgress + $t.needsAttention + $t.finishedToday) 1 $state          # it was read, and counted
         }
         # The fields, and nothing else.
-        Assert-Equal ($t.PSObject.Properties.Name -join ',') 'inProgress,needsAttention,finishedToday,typicalMinutes,typicalFrom,stages,sites'
+        Assert-Equal ($t.PSObject.Properties.Name -join ',') 'inProgress,needsAttention,finishedToday,preProvisioned,typicalMinutes,typicalFrom,stages,sites'
         Assert-Equal ($t.stages[0].PSObject.Properties.Name -join ',') 'name,count'; Assert-Equal ($t.stages.name -join ',') ((Get-TdStageName) -join ','); Assert-Equal ($t.sites[0].PSObject.Properties.Name -join ',') 'name,inProgress,needsAttention,finishedToday'; Assert-Equal $t.sites[0].name 'Other'
     }
     It 'names a site only by a group tag that 3 computers have, and never by an approximate place' {
@@ -350,6 +350,10 @@ Describe 'The wall display' {
         Assert-Equal (& $total @()).inProgress 0
         # Set up again: one computer, not two.
         $a = & $busy @{ Serial = 'SAME'; StartedUtc = (Ago 90) }; Assert-Equal (& $total @($a, (& $busy @{ Serial = 'SAME'; StartedUtc = (Ago 30) }))).inProgress 1
+    }
+    It 'counts a pre-provisioned computer apart, and one with a known person as in progress' {
+        $ok = '[{"id":"a","name":"A","required":true,"setup":true,"status":"ok"}]'; $box = & $busy @{ User = ''; ChecksJson = $ok; GroupTag = 'Austin'; LastSeenUtc = (Ago 3000) }; $known = & $busy @{ User = ''; ChecksJson = $ok; Provisioned = 'person' }
+        $t = & $total @($box, $known, (& $busy @{ User = 'pat'; ChecksJson = $ok }), (& $busy @{ User = '' })); Assert-Equal "$($t.preProvisioned) $($t.inProgress) $($t.needsAttention) $(($t.stages | Measure-Object count -Sum).Sum)" '1 3 0 3'
     }
     It 'asks for the same sign-in as the live page, and says nothing about why when the table is down' {
         Reset-Fake; Assert-Equal (Invoke-Function WallData (New-SignIn $lee)).StatusCode 403; Assert-Equal (Invoke-Function WallData @{}).StatusCode 401; Assert-Equal (Get-Reads) 0; $env:WEBSITE_AUTH_ENABLED = 'False'; try { Assert-Equal (Invoke-Function WallData (New-SignIn $sam)).StatusCode 401 } finally { $env:WEBSITE_AUTH_ENABLED = 'True' }

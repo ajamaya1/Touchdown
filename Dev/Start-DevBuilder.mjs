@@ -146,7 +146,7 @@ function wallTotals() {
   const site = (name, inProgress, needsAttention, finishedToday) => ({ name, inProgress, needsAttention, finishedToday }), names = ['Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy', 'Finished'];
   const sites = which === 'empty' ? [] : which === 'one' ? [site('Other', 1, 0, 0)] : which === 'failed' ? [site('Other', 0, 1, 0)] : [site('Austin', 9, 2, 7), site('Chicago', 6, 0, 4), site('Lyon', 4, 1, 3), ...(which === 'many' ? Array.from({ length: 20 }, (_, i) => site('Site ' + (i + 1), i % 5, i % 7 === 0 ? 1 : 0, i % 4)) : []), site('Other', 1, 0, 1)];
   const sum = k => sites.reduce((a, s) => a + s[k], 0), go = sum('inProgress'), parts = [0, .3, .4, 0, .05, .15, .1, 0].map(p => Math.floor(p * go)); parts[2] += go - parts.reduce((a, b) => a + b, 0);
-  return { inProgress: go, needsAttention: sum('needsAttention'), finishedToday: sum('finishedToday'), typicalMinutes: sites.length > 1 ? 47 : null, typicalFrom: sites.length > 1 ? 31 : 0, stages: names.map((name, i) => ({ name, count: parts[i] })), sites };
+  return { inProgress: go, needsAttention: sum('needsAttention'), finishedToday: sum('finishedToday'), preProvisioned: sites.length > 1 ? 3 : 0, typicalMinutes: sites.length > 1 ? 47 : null, typicalFrom: sites.length > 1 ? 31 : 0, stages: names.map((name, i) => ({ name, count: parts[i] })), sites };
 }
 function runs() {
   const names = ['Company Portal', 'OneDrive', 'Microsoft 365 Apps', 'Microsoft Teams'];
