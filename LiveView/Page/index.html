@@ -145,8 +145,9 @@ function digest(r) {
       s.health = true; s.to = at; s.why = ''; s.cls = found ? 'warn' : 'ok'; s.text = { 'found a problem': 'Found a problem', 'the problem is still there': 'Not fixed', 'fixed the problem': 'Fixed a problem' }[rest] || 'All good';
     } else if (m) {
       const s = scripts.get(m[1]) || {}, rest = d.slice(m[0].length).replace(/\.$/, ''); scripts.set(m[1], s);
-      if (/ started\.$/.test(d)) { s.from = at; s.to = 0; s.text = 'Running'; s.cls = 'go'; s.code = null; s.why = ''; }
-      else { s.to = at; if (/ ended with code -?\d+\.$/.test(d)) { s.code = rest; s.cls = rest === '0' ? 'ok' : 'bad'; } else { s.why = rest; s.cls = /fail|problem/i.test(rest) && !/fixed/.test(rest) ? 'bad' : 'ok'; } s.text = s.cls === 'ok' ? 'Done' : 'Failed' + (s.code && s.code !== '0' ? ', code ' + s.code : ''); }
+      // Intune runs scripts one after the other. So the next start is the end of the one before, also when its result is only read minutes later.
+      if (/ started\.$/.test(d)) { for (const o of scripts.values()) if (o !== s && o.from && !o.to) o.over ||= at; s.from = at; s.to = s.over = 0; s.text = 'Running'; s.cls = 'go'; s.code = null; s.why = ''; }
+      else { s.to ||= s.over || at; if (/ ended with code -?\d+\.$/.test(d)) { s.code = rest; s.cls = rest === '0' ? 'ok' : 'bad'; } else { s.why = rest; s.cls = /fail|problem/i.test(rest) && !/fixed/.test(rest) ? 'bad' : 'ok'; } s.text = s.cls === 'ok' ? 'Done' : 'Failed' + (s.code && s.code !== '0' ? ', code ' + s.code : ''); }
     } else if (m = /^Health: processor (\d+)%, memory (\d+)% used, (\d[\d.,'’\s]*) GB disk free(?:, network ([\d.,]+) Mbps down and ([\d.,]+) Mbps up)?(?:, busiest program (.+))?\.$/.exec(d)) { const num = v => +v.replace(/\D/g, '') / 10; if (m[4]) x.net = { now: num(m[4]), down: Math.max(x.net?.down || 0, num(m[4])), up: Math.max(x.net?.up || 0, num(m[5])) }; x.health = { cpu: +m[1], mem: +m[2], disk: m[3], down: m[4] ? num(m[4]) : null, up: m[5] ? num(m[5]) : null, top: m[6] }; }
     else if (m = /^Computer: (.+), (\d[\d.,'’\s]* GB) memory, (.+)\.$/.exec(d)) { x.facts.Computer = m[1]; x.facts.Memory = m[2]; }
     else if (m = /^Windows: (.+)\.$/.exec(d)) x.facts.Windows = m[1];

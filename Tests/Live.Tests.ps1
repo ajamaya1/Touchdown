@@ -353,6 +353,14 @@ console.log(['0', '1707', '3010', '1641', '1603', '17070'].map(c => (logText(run
 '@
         Assert-Equal ($ask | & $node -) 'fine+go fine+go fine+go fine+go warn+warn warn+warn'
     }
+    It 'ends a script where the next one starts, when its result comes later' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, script, app, time, digest) + @'
+const said = [[0, "Script 'A' started."], [2, "Script 'B' started."], [3, "Script 'B' ended with code 0."], [8, "Script 'A' finished: Success."], [8, "Script 'B' finished: Success."]];
+const s = digest({ checks: [], log: said.map(([m, detail], i) => ({ seq: i + 1, type: 'info', timeUtc: '2026-12-19T15:0' + m + ':00Z', detail })) }).scripts;
+console.log(['A', 'B'].map(n => (s.get(n).to - s.get(n).from) / 60000).join(' '));
+'@
+        Assert-Equal ($ask | & $node -) '2 1'
+    }
     It 'does not call something a health script found a failure' -Skip:(-not $node) {
         $ask = (Get-TdPageCode text, script, app, time, digest) + @'
 const run = (...said) => { const s = digest({ checks: [], log: said.map((detail, i) => ({ seq: i + 1, type: 'info', timeUtc: '2026-12-19T15:0' + i + ':00Z', detail })) }).scripts.get('A'); return s.text + '/' + s.cls; };
