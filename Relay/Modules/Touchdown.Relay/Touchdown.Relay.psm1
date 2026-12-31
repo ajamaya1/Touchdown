@@ -398,6 +398,8 @@ function Update-TdRun {
     $provisioned = [string](Get-TdProp $Previous 'Provisioned'); $provisionedSeq = [int](Get-TdProp $Previous 'ProvisionedSeq'); $provisionedUtc = [string](ConvertTo-TdUtc (Get-TdProp $Previous 'ProvisionedUtc'))
     $continuedSeq = [int](Get-TdProp $Previous 'ContinuedSeq'); $awayMinutes = [int](Get-TdProp $Previous 'AwayMinutes')          # when it went on after that, and how long it was switched off
     $new = @($Report.Events | Where-Object { $_.Seq -gt $lastSeq })
+    # The newest time of any line so far, only while one of the two lines is missing. The newest and not the last, because a line can be about something that happened earlier.
+    $heard = ''; if ($new.Count -and $provisioned -in 'apps', 'screens') { foreach ($l in Read-TdLogText $Previous 'SetupLogJson') { if ($l -match '"timeUtc":"([^"]+)"' -and $Matches[1] -gt $heard) { $heard = $Matches[1] } } }
     foreach ($e in $new) {
         $lastSeq = $e.Seq; if (-not (Test-TdHealthLine $e)) { $newsSeq = $e.Seq }
         if ($e.Type -eq 'setup') { $desk = $false } elseif ($e.Type -ne 'check' -and $e.Type -ne 'info') { $desk = $true }      # everything until the person's window starts is device setup
@@ -411,9 +413,12 @@ function Update-TdRun {
         if ($e.Type -in 'accepted', 'declined' -and -not $settled) { $decision = $e.Type; $policyName = Limit-TdText (Get-TdProp $e.Policy 'name') 120; $record = Get-TdRecordId -DeviceId $DeviceId -RunId $Report.RunId -Seq $e.Seq -TimeUtc $e.TimeUtc }
         if ($e.Type -in 'setup', 'started' -and -not $startSeq -and -not $signedIn) { $startSeq = $e.Seq }
         if ($e.Type -eq 'done' -and $state -eq 'completed' -and -not $doneSeq) { $doneSeq = $e.Seq }
-        # Only while nobody signed in, and only a real info line: an event this relay does not know has a status. In a normal Autopilot the computer knows its person from the start.
+        # In a normal Autopilot the computer knows its person from the start.
+        if ($Report.User -or $about['email']) { $provisioned = 'person' } elseif (Test-TdHalfStepOld $provisioned $heard $e.TimeUtc) { $provisioned = 'late' }
+        if ($e.TimeUtc -gt $heard) { $heard = $e.TimeUtc }
+        # Only while nobody signed in, and only a real info line: an event this relay does not know has a status.
         if ($e.Type -eq 'info' -and -not $e.Status -and -not $desk -and -not $signedIn -and -not $provisionedSeq) {
-            $provisioned = if ($Report.User -or $about['email']) { 'person' } else { Step-TdProvisioned $provisioned $e.Detail }
+            $provisioned = Step-TdProvisioned $provisioned $e.Detail
             if ($provisioned -eq 'done') { $provisionedSeq = $e.Seq; $provisionedUtc = $e.TimeUtc }
         }
         elseif ($provisionedSeq -and -not $continuedSeq -and ($e.Type -eq 'started' -or ($e.Type -eq 'info' -and -not $e.Status -and $e.Detail -clike 'The computer restarted at *'))) {
@@ -1062,7 +1067,7 @@ function Invoke-TdConfig {
 
 function Get-TdLiveRow {
     <# Everything the live view shows: runs heard from in the last N days, without their logs. The relay's own clock decides, because a new computer's clock can be far off. #>
-    param([ValidateRange(1, 30)][int]$Days = 7, [string]$Select = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account,NowJson,GroupTag,ImagedAt')
+    param([ValidateRange(1, 30)][int]$Days = 7, [string]$Select = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account,NowJson,GroupTag,ImagedAt,Provisioned,ContinuedSeq')
     $filter = "LastSeenUtc ge '$([DateTime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ'))'"
     $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString($filter) + '&' + $Select
     $next = ''
@@ -1174,7 +1179,7 @@ function ConvertTo-TdLiveRun {
         $about = Get-TdProp $r 'AboutJson'; $out.about = if ($about) { $about | ConvertFrom-Json -DateKind String }
         $site = Get-TdSite $r; if ($site) { $out.site = $site }; $place = [string](Get-TdProp $r 'ImagedAt'); if ($place) { $out.imagedAt = $place }
         $f = Get-TdRunFact -Run $r -Check $out.checks -Now $Now; $s = Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy; $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc')
-        $out.replacedBy = [string]$Replaced[[string]$r.RowKey]; $out.status = Get-TdRunStatus -Fact $f -Replaced ([bool]$out.replacedBy); $out.needsAttention = Test-TdNeedsAttention $f $out.status
+        $out.replacedBy = [string]$Replaced[[string]$r.RowKey]; $out.status = Get-TdRunStatus -Fact $f -Replaced ([bool]$out.replacedBy); $out.needsAttention = Test-TdNeedsAttention $f $out.status; $out.preProvisioned = Test-TdPreProvisioned $r $out.status
         $out.stage = $s.Name; $out.stagePercent = $s.Percent; $out.startedAt = $t.Began; $out.endedAt = $t.Ended
         $busy = [string](Get-TdProp $r 'NowJson'); if ($busy) { $out.now = $busy | ConvertFrom-Json -DateKind String }      # left out for a row from before this was kept
         if ($LogRunId -and $_.RowKey -eq $LogRunId) {

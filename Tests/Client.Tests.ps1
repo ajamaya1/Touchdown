@@ -12,6 +12,8 @@ function Set-Used {
     param($Box, [double]$Hours)
     foreach ($f in Get-ChildItem $Box.Runs -Filter *.json) { $r = Get-Content $f.FullName -Raw | ConvertFrom-Json; $r | Add-Member usedSeconds ($Hours * 3600) -Force; $r | Add-Member lookedUtc ([DateTime]::UtcNow.ToString('o')) -Force; $r | ConvertTo-Json -Depth 5 | Set-Content $f.FullName }
 }
+# The checklist of the test tenant is not in GitHub. Without it, one with the same parts is used.
+$testList = "$root\touchdown.test.json"; if (-not (Test-Path $testList)) { $testList = "$PSScriptRoot\checklist.json" }
 $json = '{"version":"1.0.0","relayUrl":"http://localhost:1","brand":{"company":"A & <B>"},"timing":{"overdueMinutes":120,"giveUpHours":48},"items":[
  {"id":"a","name":"Item A","required":true,"latch":true,"check":{"type":"process","name":"nope-nope"}},
  {"id":"b","name":"Item <B>","required":true,"timeoutMinutes":30,"check":{"type":"file","path":"%WINDIR%\\notepad.exe"}},
@@ -933,7 +935,7 @@ function New-Home {
     param([string]$Relay = 'http://localhost:1')
     $p = New-Box; [void](New-Item -ItemType Directory "$($p.Root)\Checks"); Set-Content "$($p.Root)\Checks\vpn.ps1" '$true'
     Copy-Item "$root\Client\touchdown.schema.json" $p.Root
-    $c = Get-Content "$root\touchdown.test.json" -Raw | ConvertFrom-Json; $c.relayUrl = $Relay
+    $c = Get-Content $testList -Raw | ConvertFrom-Json; $c.relayUrl = $Relay
     [IO.File]::WriteAllText("$($p.Root)\touchdown.json", ($c | ConvertTo-Json -Depth 20)); $p
 }
 $owners = @($script:SafeOwners) + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -1000,13 +1002,13 @@ Describe 'Log lines that go out soon' {
 }
 
 Describe 'The online checklist' {
-    $h = New-Home; $built = Read-TdConfig "$($h.Root)\touchdown.json"; $good = Get-Content "$root\touchdown.test.json" -Raw
+    $h = New-Home; $built = Read-TdConfig "$($h.Root)\touchdown.json"; $good = Get-Content $testList -Raw
     # Takes the good checklist, lets the test change it, and gives back what is wrong with it.
     function script:Problems { param([scriptblock]$Change, [string]$Text) if ($Change) { $c = ConvertFrom-Json -InputObject $good; . $Change; $Text = $c | ConvertTo-Json -Depth 20 }; $x = ConvertFrom-TdChecklist $Text $built $h.Root; if (-not $x.Config -and -not $x.Problems.Count) { throw 'refused without a reason' }; $x.Problems -join ' ' }
     function script:Refused { param([string]$Like, [scriptblock]$Change) $p = Problems $Change; if ($p -notmatch $Like) { throw "Wanted a problem like '$Like' for {$Change} but got '$p'" } }
     It 'is checked against the same schema that builds the package' {
         Assert-Equal (Get-FileHash "$root\Client\touchdown.schema.json").Hash (Get-FileHash "$root\touchdown.schema.json").Hash 'copy touchdown.schema.json into Client again'
-        foreach ($f in 'touchdown.json', 'touchdown.test.json') { $t = Get-Content "$root\$f" -Raw; $b = ConvertFrom-Json -InputObject $t; Assert-Equal (@((ConvertFrom-TdChecklist $t $b $h.Root).Problems) -join ' ') '' $f }
+        foreach ($f in "$root\touchdown.json", $testList, "$PSScriptRoot\checklist.json") { $t = Get-Content $f -Raw; $b = ConvertFrom-Json -InputObject $t; Assert-Equal (@((ConvertFrom-TdChecklist $t $b $h.Root).Problems) -join ' ') '' $f }
     }
     It 'takes words, links, timing and new apps, but never the relay address or version' {
         $c = ConvertFrom-Json -InputObject $good; $c.relayUrl = 'https://evil.example'; $c.version = '9.9.9'; $c.brand.title = 'New title'; $c.timing.overdueMinutes = 90
@@ -1134,7 +1136,7 @@ Describe 'The online checklist' {
 
 Describe 'Getting the online checklist' {
     $web = New-Web; $h = New-Home $web.Url; $built = Read-TdConfig "$($h.Root)\touchdown.json"; $f = "$($h.Root)\touchdown.online.json"
-    $c = Get-Content "$root\touchdown.test.json" -Raw | ConvertFrom-Json; $c.version = '2.0.0'; $c.brand.title = 'From Azure'; $c | Add-Member messages ([pscustomobject]@{ failed = [pscustomobject]@{ body = 'IT only' } })
+    $c = Get-Content $testList -Raw | ConvertFrom-Json; $c.version = '2.0.0'; $c.brand.title = 'From Azure'; $c | Add-Member messages ([pscustomobject]@{ failed = [pscustomobject]@{ body = 'IT only' } })
     $serve = { param($Tag, $Body, $Code = 200) $web.Reply['/api/config'] = @{ Code = $Code; Body = $Body; ETag = $Tag; Type = 'application/json' } }
     $get = { Update-TdOnlineChecklist $h $built $null $owners }
     try {
@@ -2089,7 +2091,7 @@ Describe 'Updating Touchdown' {
     It 'asks again for a checklist that an older Touchdown refused' {
         $web = New-Web; $h = New-Home $web.Url
         try {
-            $built = Read-TdConfig "$($h.Root)\touchdown.json"; $built.version = '1.0.0'; $c = Get-Content "$root\touchdown.test.json" -Raw | ConvertFrom-Json; $c.startTasks = @('New task'); $web.Reply['/api/config'] = @{ Code = 200; Body = ($c | ConvertTo-Json -Depth 20); ETag = '"v1"' }
+            $built = Read-TdConfig "$($h.Root)\touchdown.json"; $built.version = '1.0.0'; $c = Get-Content $testList -Raw | ConvertFrom-Json; $c.startTasks = @('New task'); $web.Reply['/api/config'] = @{ Code = 200; Body = ($c | ConvertTo-Json -Depth 20); ETag = '"v1"' }
             Assert-True ((Update-TdOnlineChecklist $h $built $null $owners).Say -match 'NOT used'); Assert-Equal (Update-TdOnlineChecklist $h $built $null $owners).Say ''; Assert-Equal $web.Seen[-1].Tag '"v1"' 'the same Touchdown does not download it again'
             $built.version = '1.0.1'; Assert-Equal (Update-TdOnlineChecklist $h $built $null $owners).Say '' 'still refused, and not said twice'; Assert-Equal $web.Seen[-1].Tag ''; [void](Update-TdOnlineChecklist $h $built $null $owners); Assert-Equal $web.Seen[-1].Tag '"v1"'
             $built.version = '1.0.2'; $built.startTasks = @('New task'); $x = Update-TdOnlineChecklist $h $built $null $owners; Assert-Equal $web.Seen[-1].Tag ''; Assert-True ([bool]$x.Config) 'the new one takes it'

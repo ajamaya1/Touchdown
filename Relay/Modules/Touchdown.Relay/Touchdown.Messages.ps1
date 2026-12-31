@@ -11,6 +11,7 @@
 $script:MessageTypes = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined'
 # What people call each alert. The titles start with it.
 $script:TypeNames = [ordered]@{ started = 'Setup started'; provisioned = 'Pre-provisioning done'; continued = 'Setup resumed'; completed = 'Ready to work'; overdue = 'Taking too long'; failed = 'Setup did not finish'; quiet = 'Gone quiet'; accepted = 'Policy accepted'; declined = 'Policy declined'; daily = 'Daily summary' }
+$script:MaxSilentMinutes = 40                 # longer without any line, and the computer was off or asleep. A computer that is on says something every 30 minutes at least. See Test-TdLogRoom on the computer
 $script:MaxWaitHours = 144                    # how long an alert may wait because Teams or Slack is busy. A queue keeps a message for at most 7 days
 # What some common codes mean, and what to try.
 $script:ErrorHelp = @{
@@ -45,9 +46,11 @@ function Step-TdProvisioned {
     <# How far pre-provisioning is, after one more line from the computer. Two lines say that it is done, and they come in any order: all the apps are there, and the setup screen is finished with them.
        The setup screen says that itself. Intune says it too, up to a minute later. So the first of the two counts.
        '' nothing yet, 'apps' or 'screens' one of the two, 'done' both, 'person' somebody is setting this computer up, so it is not pre-provisioning. The last two never change any more.
+       'late' the computer was off for a while with only one of the two. See Test-TdHalfStepOld. From there it can only become 'person'.
        The lines come from Touchdown.SetupLog.ps1 on the computer. #>
     param([string]$Step, [string]$Text)
     if ($Step -in 'done', 'person') { return $Step }
+    if ($Step -eq 'late') { return $(if ((Remove-TdLogSource $Text) -ceq 'Intune is installing the apps for the person.') { 'person' } else { $Step }) }
     switch -CaseSensitive -Regex (Remove-TdLogSource $Text) {
         '^All \d+ of \d+ apps are installed\. Device setup is done\.\z' { return $(if ($Step -eq 'screens') { 'done' } else { 'apps' }) }
         '^(?:Intune says the setup screens are finished|Setup screen, device setup: (?:finished|Apps \(([1-9]\d*) of \1 installed\)))\.\z' { return $(if ($Step -eq 'apps') { 'done' } else { 'screens' }) }
@@ -55,6 +58,14 @@ function Step-TdProvisioned {
         '^Intune is installing the apps for the person\.\z'             { return 'person' }
     }
     $Step
+}
+
+function Test-TdHalfStepOld {
+    <# True when a computer has one of the two lines, and then was off for a while. It may be on somebody's desk by now, so the other line no longer means that a technician can reseal it.
+       A restart alone does not count: the computer says only once that all the apps are there, and that line would be lost. The time between the two lines does not count either:
+       Windows can go on for an hour with apps that are not on the checklist. All times are from the computer's own clock. #>
+    param([string]$Step, [string]$LastUtc, [Parameter(Mandatory)][string]$TimeUtc)
+    $Step -in 'apps', 'screens' -and $LastUtc -and ([DateTimeOffset]$TimeUtc - [DateTimeOffset]$LastUtc).TotalMinutes -gt $script:MaxSilentMinutes
 }
 
 function ConvertFrom-TdWebhookList {
@@ -149,12 +160,17 @@ function Read-TdSecurity {
 }
 
 function Get-TdAwayMinutes {
-    <# How long a pre-provisioned computer was switched off: the longest time without a line, from the one that said it was done until the one it came back with.
-       Between Reseal and the button there are still some lines, and Windows can write a few before Touchdown says that it restarted. A computer that is on says something every few minutes. #>
+    <# How long a pre-provisioned computer was switched off: the time without a line just before the one it came back with. Not the longest one since it was done:
+       a long log loses its older health lines, and that leaves holes that look the same.
+       Windows can write a few lines before Touchdown says that it restarted, so the 10 minutes before that line are looked at too. Without that line it came back with "started",
+       and account setup can be in between: then it is the last silence of 10 minutes or more. Never one further back where lines are missing. #>
     param([object[]]$Line, [int]$From, [int]$To)
-    $most = 0; $was = $null
-    foreach ($l in @($Line | Where-Object { $_ -and [int]$_.seq -ge $From -and [int]$_.seq -le $To } | Sort-Object { [int]$_.seq })) {
-        $at = [DateTimeOffset]$l.timeUtc; if ($null -ne $was) { $most = [Math]::Max($most, ($at - $was).TotalMinutes) }; $was = $at
+    $all = @($Line | Where-Object { $_ -and [int]$_.seq -ge $From -and [int]$_.seq -le $To } | Sort-Object { [int]$_.seq }); if ($all.Count -lt 2) { return 0 }
+    $last = $all.Count - 1; $back = [DateTimeOffset]$all[$last].timeUtc; $boot = $all[$last].type -eq 'info'; $most = 0
+    for ($i = $last; $i -gt 0; $i--) {
+        $end = [DateTimeOffset]$all[$i].timeUtc
+        if ($i -lt $last -and ([int]$all[$i].seq - [int]$all[$i - 1].seq -gt 1 -or ($boot -and ($back - $end).TotalMinutes -gt 10))) { break }
+        $most = [Math]::Max($most, ($end - [DateTimeOffset]$all[$i - 1].timeUtc).TotalMinutes); if ($most -ge 10) { break }
     }
     [int]$most
 }

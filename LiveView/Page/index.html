@@ -86,7 +86,8 @@ function older2(list) { if (list.every(r => td.statusOf(r))) return list; const 
 const sorted = list => older2(list).map(r => ({ ...r, status: td.statusOf(r) }));
 // Each computer is under one tab and moves to the next by itself. A setup that was replaced is under none, because the same computer was set up again later. A search finds it under Finished.
 // Pre-provisioned: all apps are there and nobody is known for this computer yet, so it can be handed out. With a person it stays under In progress.
-const prepped = r => r.status === 'ready' && !r.user && !(r.about && r.about.email);
+// The relay says so in preProvisioned. A relay from before that does not, and then the page goes by the person alone.
+const prepped = r => typeof r.preProvisioned === 'boolean' ? r.preProvisioned : r.status === 'ready' && !r.user && !(r.about && r.about.email);
 const groupOf = r => prepped(r) ? 'prep' : (STATUS[r.status] || STATUS.progress).tab || 'old';
 const inTab = (r, t, find) => groupOf(r) === t || !!find && t === 'done' && groupOf(r) === 'old';
 // The period never hides a computer that is still being set up or waits to be handed out.

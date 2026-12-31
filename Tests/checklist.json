@@ -1,0 +1,53 @@
+{
+  "version": "1.0.0",
+  "brand": {
+    "company": "Contoso",
+    "title": "Finishing your setup",
+    "subtitle": "You can keep working while this finishes.",
+    "doneTitle": "You're all set",
+    "doneText": "Your computer is ready to use. You can close this window.",
+    "support": "Need help? Contact the IT help desk.",
+    "ticketUrl": "https://help.contoso.example/new",
+    "accent": "#0B5C6B"
+  },
+  "accept": {
+    "mode": "link",
+    "title": "Computer use policy",
+    "text": "I have read and agree to the computer use policy.",
+    "linkLabel": "Read the policy",
+    "linkUrl": "https://contoso.example/policy",
+    "allowDecline": true,
+    "declineReasonMin": 20
+  },
+  "relayUrl": "https://relay.contoso.example",
+  "runFor": "firstUser",
+  "newDevicesOnly": true,
+  "startTasks": ["Autopilot - Disable Do Not Disturb Once"],
+  "timing": {
+    "checkSeconds": 5,
+    "waitForProcess": "CompanyPortal",
+    "openDelaySeconds": 5,
+    "openAnywayMinutes": 5,
+    "overdueMinutes": 120,
+    "giveUpHours": 48
+  },
+  "items": [
+    {
+      "id": "company-portal",
+      "name": "Company Portal",
+      "required": true,
+      "latch": true,
+      "check": { "type": "process", "name": "CompanyPortal", "loaded": true }
+    },
+    {
+      "id": "teams",
+      "name": "Microsoft Teams",
+      "help": "Chat, calls and meetings.",
+      "required": true,
+      "timeoutMinutes": 60,
+      "check": { "type": "appx", "name": "MSTeams" },
+      "fix": { "label": "Open", "open": ["shell:AppsFolder\\MSTeams_8wekyb3d8bbwe!MSTeams"] },
+      "autoOpen": "MSTeams"
+    }
+  ]
+}

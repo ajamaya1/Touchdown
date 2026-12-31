@@ -709,6 +709,28 @@ Describe 'Pre-provisioning' {
         Assert-Equal (& $send @($first, (& $say 2 $screens), (& $say 3 'Intune is installing the apps for the computer.'), (& $say 4 $apps))) '1 started' 'the screens came back'
         Assert-Equal (& $send @($first, (& $say 2 $screens), (& $say 3 'Intune is installing the apps for the computer.'), (& $say 4 $apps), (& $say 5 $screens))) '1 started,5 provisioned'
     }
+    It 'sends nothing when the computer was off for a while with only one of the two lines' {
+        Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; $own = 'Setup screen, device setup: Apps (4 of 4 installed).'; $d = '2026-12-22T14:0'
+        # Days later at the person's desk: the other line comes, or both do.
+        $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $say 2 $screens), @((& $say 3 $boot "${d}0:00Z"), (& $say 4 $own "${d}3:00Z"), (& $say 5 $apps "${d}5:00Z"))) '' $id) '1 started'; Assert-Equal (Get-Row $id).Provisioned 'late'
+        Assert-Equal (& $send @((& $say 6 $screens "${d}6:00Z"), (& $say 7 'Intune is installing the apps for the person.' "${d}7:00Z"), (& $say 8 $apps "${d}8:00Z")) '' $id) ''; Assert-Equal (Get-Row $id).Provisioned 'person'
+        Assert-Equal (& $send @($first, (& $say 2 $apps), @((& $say 3 $boot "${d}0:00Z"), (& $say 4 'Intune is installing the apps for the computer.' "${d}2:00Z"), (& $say 5 $own "${d}3:00Z")))) '1 started'
+        # The first line after it can be any kind, and can come before the one about the restart.
+        Assert-Equal (& $send @($first, (& $say 2 $apps), @((Ev 3 check ok "${d}0:00Z"), (& $say 4 $own "${d}0:10Z"), (& $say 5 $boot "${d}0:20Z")))) '1 started'
+        Assert-Equal (& $send @(, @($first, (& $say 2 $apps), (& $say 3 $own "${d}0:00Z")))) '1 started' 'all in one report'
+    }
+    It 'still sends it after a restart in the middle of setup, and when the two lines are far apart' {
+        Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; $own = 'Setup screen, device setup: Apps (4 of 4 installed).'
+        # The computer says only once that all the apps are there, so that line does not come again.
+        Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $boot '2026-12-19T15:28:00Z'), (& $say 4 $own '2026-12-19T15:30:00Z'))) '1 started,4 provisioned'
+        Assert-Equal (& $send @($first, (& $say 2 $screens), (& $say 3 $boot '2026-12-19T15:28:00Z'), (& $say 4 $own '2026-12-19T15:30:00Z'), (& $say 5 $apps '2026-12-19T15:31:00Z'))) '1 started,5 provisioned' 'both came again'
+        Assert-Equal (& $send @($first, (& $say 2 $boot '2026-12-22T14:00:00Z'), (& $say 3 $apps '2026-12-22T14:05:00Z'), (& $say 4 $own '2026-12-22T14:06:00Z'))) '1 started,4 provisioned' 'off for days, but before either line'
+        # Windows goes on for two hours with apps that are not on the checklist. The computer was on all the time.
+        $busy = foreach ($n in 1..4) { & $say (2 + $n) 'Health: processor 5%' "2026-12-19T$(15 + [Math]::Floor((23 + 30 * $n) / 60)):$('{0:00}' -f ((23 + 30 * $n) % 60)):00Z" }
+        Assert-Equal (& $send @($first, (& $say 2 $apps), $busy[0], $busy[1], @($busy[2], $busy[3]), (& $say 7 $own '2026-12-19T17:30:00Z'))) '1 started,6 provisioned'
+        # A line about something from an hour ago is no silence.
+        Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 'Windows update installed: Example.' '2026-12-19T14:20:00Z'), (& $say 4 $own '2026-12-19T15:25:00Z'))) '1 started,4 provisioned'
+    }
     It 'sends nothing in a normal Autopilot, where the person is known' {
         Reset-Fake; $two = (& $say 2 $apps), (& $say 3 $screens); Assert-Equal (& $send @($first, $two) 'jdoe@x.com') '1 started'
         $known = Ev 1 setup; $known.about = $about; Assert-Equal (& $send @($known, $two)) '1 started' 'only the email is known'
@@ -760,6 +782,35 @@ Describe 'Pre-provisioning' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $screens '2026-12-19T15:24:00Z')) '' $id) '1 started,3 provisioned'
         Assert-Equal (& $send @((& $say 4 'Health: processor 5%'), (Ev 5 started '' '2026-12-19T17:24:00Z'), (& $say 6 'The computer restarted at 08:00 (computer time).')) 'jdoe@x.com' $id) '2 continued'
         Assert-Equal ((Get-Lines (Get-TdMessage -Run $script:LastAlert.Run -Type continued -TimeUtc $script:LastAlert.TimeUtc -Info $script:LastAlert.Info)) -join '|') 'Person: jdoe@x.com|Pre-provisioned: Dec 19, 9:24 AM|Switched off for: 2 h 1 min'
+    }
+    It 'takes the time it was off from just before it came back, not from a hole in a long log' {
+        $away = { param([object[]]$List) $n = 0; $l = foreach ($x in $List) { $n++; [pscustomobject]@{ seq = $(if ($x[2]) { $x[2] } else { $n }); type = $(if ($x[1]) { $x[1] } else { 'info' }); timeUtc = ([DateTimeOffset]'2026-12-19T15:00:00Z').AddMinutes($x[0]).ToString('yyyy-MM-ddTHH:mm:ssZ') } }; & $mod { param($l) Get-TdAwayMinutes $l 1 100000 } $l }
+        # A night on the green screen: only the newest health lines are still there, and nothing is known about the hole.
+        Assert-Equal (& $away @(@(0), @(470, 'info', 900), @(480, 'info', 901), @(500, 'info', 902))) 20
+        Assert-Equal (& $away @(@(0), @(470, 'info', 900), @(480, 'info', 901), @(500, 'info', 902), @(500.5, 'info', 903))) 20 'Windows wrote a line before the one about the restart'
+        Assert-Equal (& $away @(@(0), @(479.5, 'info', 900), @(480, 'info', 901), @(483, 'info', 902))) 3 'a short restart'
+        # Asleep for a night first, and really off for 20 minutes after that.
+        Assert-Equal (& $away @(@(0), @(480), @(490), @(510))) 20
+        # Without a line about the restart: account setup goes on for half an hour before the desktop.
+        Assert-Equal (& $away @(@(0), @(4000), @(4005), @(4010), @(4030.5), @(4031, 'started'))) 20; Assert-Equal (& $away @(@(0), @(4000), @(4005), @(4010), @(4015), @(4016, 'started'))) 4000
+        Assert-Equal (& $away @(@(0), @(470, 'info', 900), @(475, 'info', 901), @(480, 'started', 902))) 5 'a hole is no silence'; Assert-Equal (& $away @(, @(0))) 0
+        # The same with a log that the relay itself made shorter.
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); $t = { param($Min) ([DateTimeOffset]'2026-12-19T15:24:00Z').AddMinutes($Min).ToString('yyyy-MM-ddTHH:mm:ssZ') }; $n = 3
+        [void](& $send @(, @($first, (& $say 2 $apps '2026-12-19T15:23:00Z'), (& $say 3 $screens '2026-12-19T15:24:00Z'))) '' $id); $r = Get-Row $id
+        $lines = @(& $mod { param($r) Read-TdLogText $r 'SetupLogJson' } $r) + @(1..1100 | ForEach-Object { $n++; [ordered]@{ seq = $n; timeUtc = (& $t ($_ / 2)); type = 'info'; itemId = ''; status = ''; detail = 'Health: processor 5%'; phase = 'setup' } })
+        $cells = & $mod { param($l) ConvertTo-TdLogColumn 'SetupLogJson' $l } $lines; foreach ($k in $cells.Keys) { $r | Add-Member $k $cells[$k] -Force }; $r.LastSeq = $n
+        Assert-Equal (& $send @(, @((& $say ($n + 1) 'The computer restarted at 08:00 (computer time).' (& $t 570)))) '' $id) '1 continued'; Assert-Equal (Get-Row $id).AwayMinutes 20
+    }
+    It 'is no longer in its box after it was switched on again, on Live and on the wall' {
+        Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; $now = [DateTimeOffset]::UtcNow
+        $where = { param($Id) $r = Get-Row $Id; $l = @(ConvertTo-TdLiveRun @($r))[0]; $w = & $mod { param($r, $n) Get-TdWallTotal -Row $r -Now $n } $r $now; "$($l.status) $($l.preProvisioned) $($w.preProvisioned) $($w.inProgress)" }
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check ok), (& $say 3 $apps), (& $say 4 $screens))) '' $id); Assert-Equal (& $where $id) 'ready True 1 0' 'in its box'
+        Assert-Equal (& $send @(, (& $say 5 $boot '2026-12-22T14:00:00Z')) '' $id) '1 continued'; Assert-Equal (& $where $id) 'ready False 0 1' 'nobody is known yet, but Setup resumed was sent'
+        # Both go by the same thing when only Intune or only the email knows about a person.
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check ok), (& $say 3 'Intune is installing the apps for the person.'))) '' $id); Assert-Equal (& $where $id) 'ready False 0 1'
+        $known = Ev 1 setup; $known.about = $about; $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($known, (Ev 2 check ok))) '' $id); Assert-Equal (& $where $id) 'ready False 0 1'
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check ok), (& $say 3 $apps), (& $say 4 $screens))) '' $id); [void](& $send @(, (Ev 5 check ok)) 'jdoe@x.com' $id); Assert-Equal (& $where $id) 'ready False 0 1' 'the name came later'
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check waiting))) '' $id); Assert-True ((& $where $id) -like '* False 0 *') 'an app is missing'
     }
     It 'never says that a setup goes on when there was no pre-provisioning' {
         Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $screens), (& $say 4 $boot), (Ev 5 started)) 'jdoe@x.com') '1 started'

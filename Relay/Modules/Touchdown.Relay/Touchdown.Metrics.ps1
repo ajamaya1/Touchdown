@@ -237,6 +237,13 @@ function Get-TdRunStatus {
 
 function Test-TdNeedsAttention { param([Parameter(Mandatory)]$Fact, [Parameter(Mandatory)][string]$Status) $Status -in 'late', 'quiet', 'failed' -or ($Status -eq 'progress' -and $Fact.State -eq 'completed' -and $Fact.Answer -eq 'declined') }
 
+function Test-TdPreProvisioned {
+    <# True when all apps are there and nobody is known for this computer yet, so it can be handed out. Not when it was switched on again after that ("Setup resumed"): then its person has it.
+       Live and Wall display both use this. An email address alone also makes it 'person'. See Update-TdRun. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Status)
+    $Status -eq 'ready' -and -not (Get-TdProp $Run 'User') -and (Get-TdProp $Run 'Provisioned') -ne 'person' -and -not [int](Get-TdProp $Run 'ContinuedSeq')
+}
+
 function Get-TdRunStage {
     <# The stage a setup is in, and how far it is on the whole way, in percent. Only the stages this company uses count. The same steps as journey on the live page. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Fact, [bool]$HasPolicy = $true)
@@ -381,7 +388,7 @@ function Get-TdWallTotal {
                 if ($t.Ended -and [TimeZoneInfo]::ConvertTime([DateTimeOffset]$t.Ended, $zone).Date -eq $today) { $done++; $kind = 'finishedToday' }
             }
             elseif (Test-TdNeedsAttention $f $status) { $help++; $kind = 'needsAttention' }
-            elseif ($status -eq 'ready' -and -not (Get-TdProp $r 'User') -and (Get-TdProp $r 'Provisioned') -ne 'person') { $box++ }          # pre-provisioned: the same rule as "prepped" on the Live page
+            elseif (Test-TdPreProvisioned $r $status) { $box++ }
             else { $go++; $kind = 'inProgress'; $stages[(Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy).Name]++ }
             $tag = ([string](Get-TdProp $r 'GroupTag')).Trim(); if (-not $sites.ContainsKey($tag)) { $sites[$tag] = @{ all = 0; inProgress = 0; needsAttention = 0; finishedToday = 0 } }      # upper and lower case are the same
             $sites[$tag].all++; if ($kind) { $sites[$tag][$kind]++ }
@@ -404,7 +411,7 @@ function Get-TdWallTotal {
 function Get-TdWallText {
     <# What /wall-data answers: setups heard from in the last 7 days. Names of computers and people are not even read from the table, except the two that are needed to see that a computer was set up again. #>
     (Get-TdShared 'Wall' $script:WallSeconds {
-        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag,Provisioned')
+        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag,Provisioned,ContinuedSeq')
         @{ Text = (ConvertTo-Json (Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy)) -Depth 5 -Compress) }
     }).Text
 }

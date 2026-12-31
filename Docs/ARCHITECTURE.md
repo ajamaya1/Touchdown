@@ -630,13 +630,16 @@ The alert goes out with the last of the two, once for each setup. They can come 
 - the setup has a person. In a normal Autopilot the computer knows who signed in from the start, and sends the name with every report,
 - someone has signed in at the desktop, or Intune says that it installs the apps for the person,
 - only one of the two came, for example because an app is missing,
+- only one of the two came, and then nothing at all for more than 40 minutes, by the computer's own clock. It was off or asleep, and may be on its person's desk by now. So the alert never goes out days late,
 - the first of the two came before the relay was updated.
 
-A computer cannot ask for this alert by name. The row of the setup keeps `apps`, `screens`, `done` or `person` in `Provisioned`, and the number of the line that sent the alert in `ProvisionedSeq`. Self-deploying mode has no person either, so there the alert goes out too, although there is nothing to reseal.
+A restart in the middle of setup does not stop the alert. The computer says only once that all the apps are installed, so the relay keeps that line. The two lines may also be hours apart, as long as the computer is on: Windows can go on with apps that are not on the checklist. A computer that is on sends a health line every 30 minutes at least, for the first days.
+
+A computer cannot ask for this alert by name. The row of the setup keeps `apps`, `screens`, `done`, `late` (off for too long with only one of the two) or `person` in `Provisioned`, and the number of the line that sent the alert in `ProvisionedSeq`. Self-deploying mode has no person either, so there the alert goes out too, although there is nothing to reseal.
 
 **Setup resumed.** After Reseal the computer is off, often for days. The alert goes out once, with the first of these two after `ProvisionedSeq`: the line `The computer restarted at ...`, or the event `started`. A setup without `Pre-provisioning done` never sends it. When both come in one report, both alerts go out, in that order. A computer that is restarted before it is resealed uses up this alert.
 
-The row keeps `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`: the longest time without a line between the two alerts. That time is taken off the duration in later alerts and in the daily summary.
+The row keeps `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`: the time without a line just before the computer came back. It is not the longest one between the two alerts, because a long log loses its older health lines and that leaves holes. When it came back with `started`, it is the last silence of 10 minutes or more. That time is taken off the duration in later alerts and in the daily summary.
 
 **Gone quiet.** Only the relay's own timer can ask for it, never a computer. It looks every 15 minutes, for up to 50 setups at a time. Each setup gets this alert once. None goes out for:
 
@@ -821,14 +824,14 @@ The deployment makes the person who runs it the first admin, but only when there
 6. Instant updates go to every open page, so they never contain a record number or what a person wrote about declining. The page keeps the ones it already has for the same answer, and an admin's page asks `/live` for the rest.
 7. `/live/older` gives the setups last heard from 7 to 30 days ago, without logs. It has the same shape and the same rules for each role as `/live`. The page asks for it only when someone picks 30 days, and again every 5 minutes. The answer is shared for 60 seconds, one for each role.
 8. `/live?log=<setup ID>` also works for a setup in that older list. It is then added to the answer, with its log. A number that is not in either list adds nothing.
-9. The server decides for each setup: `status`, `needsAttention`, `stage`, `stagePercent`, `startedAt` and `endedAt` on the relay's clock, and `replacedBy`. Metrics and the alert "Gone quiet" use the same functions. `state` is still what the computer said last. `now` says what is going on: which apps install, download or wait, what failed and why, the network, and how many scripts worked. It is made when a report is saved.
+9. The server decides for each setup: `status`, `needsAttention`, `preProvisioned`, `stage`, `stagePercent`, `startedAt` and `endedAt` on the relay's clock, and `replacedBy`. Metrics and the alert "Gone quiet" use the same functions. `state` is still what the computer said last. `now` says what is going on: which apps install, download or wait, what failed and why, the network, and how many scripts worked. It is made when a report is saved.
 10. The page has a small copy of these rules, in one block between `<older>` and `</older>`. It is only used for the few minutes when the relay and the pages are updated one after the other. A test proves that both give the same answers.
 11. The page draws at most 4 times a second, however many instant updates come in.
 12. When the sign-in ends, the page loads itself again once, and Microsoft signs the person in again. If that does not work it says "Your sign-in has ended. Refresh the page." Someone who is taken off the access list sees nothing more: the page closes its connection, clears the screen and stops asking.
 
 **What it shows.** Each computer is a card with its setup, apps, network and up to 3 lines about what it is doing or what went wrong. Up to 24 computers show as cards, and more show as a list. **Cards** and **List** change that, and the browser remembers it. The Finished tab is always a list. Open a computer for its stages, details, apps and scripts, the live log and **Export log**.
 
-**Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that have all their apps while nobody is known for them yet, so they can be handed out. A computer leaves it when someone signs in. Like every tab it goes back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
+**Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that have all their apps while nobody is known for them yet, so they can be handed out. A computer leaves it when its person is known or when "Setup resumed" was sent. So one that is restarted before it is resealed leaves it too. One where Intune already installs the apps for the person never gets there. The relay decides this in one place, `Test-TdPreProvisioned`, for Live and Wall display. With a relay from before `preProvisioned`, the page goes by the name and email alone. Like every tab it goes back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
 
 **Period.** The numbers at the top are for the last 1, 7 or 30 days. A computer that is still being set up is always shown. "Typical duration" is the middle value of all finished setups, so one very slow computer does not change it much. Metrics uses the same.
 
@@ -849,7 +852,7 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Status | Meaning | Tab |
 |---|---|---|
 | In progress | Setup is going on. The card shows the stage it is in | In progress |
-| Ready for its person | All apps are there and nobody has signed in yet. It may still be in its box | Pre-provisioned, or In progress when its person is known already |
+| Ready for its person | All apps are there and nobody has signed in yet. It may still be in its box | Pre-provisioned, or In progress when its person is known already or it was switched on again |
 | Window closed | The person closed the window before the end. It comes back at the next sign-in | In progress |
 | Taking too long | Past `overdueMinutes`, 120 by default, or a step is past its own time limit | Needs attention |
 | Gone quiet | No news for more than 10 minutes, or for a day after someone closed the window. The alert waits longer: 30 minutes | Needs attention |
@@ -894,7 +897,7 @@ Setups from before this was kept still count. They have a total time, and someti
 
 `/wall` is made for a screen on the wall. It reads only `/wall-data`, every 15 seconds, and does not use instant updates.
 
-- **Totals only:** how many computers are in progress, need attention and finished today, how many are in each stage, the typical duration of the last 7 days, and the same three counts for each site. Pre-provisioned computers are not in progress: they are a number of their own, below that count. The names of computers, people, models and locations are never in it. The totals are shared for 10 seconds.
+- **Totals only:** how many computers are in progress, need attention and finished today, how many are in each stage, the typical duration of the last 7 days, and the same three counts for each site. Pre-provisioned computers are not in progress: they are a number of their own, below that count, by the same rule as the tab on Live. The names of computers, people, models and locations are never in it. The totals are shared for 10 seconds.
 - **Sites** are named by their group tag, and only when at least 3 computers of the last 7 days have that tag. All others count under Other. So does a tag with an @ or a comma in it. The typical duration is there from 3 computers up.
 - **`/wall?site=Austin`** shows one site, with its three counts. **`/wall?theme=light`** is the light look. Dark is the default. Escape or a click on the logo goes to Live.
 - **It needs the same sign-in as the other pages.** The page loads itself again after 4 AM. When the sign-in ends, the screen says "Sign in again to keep this display going". The sign-in session in Entra decides how long that takes.

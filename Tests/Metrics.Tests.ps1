@@ -355,6 +355,14 @@ Describe 'The wall display' {
         $ok = '[{"id":"a","name":"A","required":true,"setup":true,"status":"ok"}]'; $box = & $busy @{ User = ''; ChecksJson = $ok; GroupTag = 'Austin'; LastSeenUtc = (Ago 3000) }; $known = & $busy @{ User = ''; ChecksJson = $ok; Provisioned = 'person' }
         $t = & $total @($box, $known, (& $busy @{ User = 'pat'; ChecksJson = $ok }), (& $busy @{ User = '' })); Assert-Equal "$($t.preProvisioned) $($t.inProgress) $($t.needsAttention) $(($t.stages | Measure-Object count -Sum).Sum)" '1 3 0 3'
     }
+    It 'and Live read what they need for that from the table, and agree' {
+        $ok = '[{"id":"a","name":"A","required":true,"setup":true,"status":"ok"}]'
+        foreach ($c in @(@{}, $true), @(@{ ContinuedSeq = 5 }, $false), @(@{ Provisioned = 'person' }, $false), @(@{ User = 'pat' }, $false), @(@{ ContinuedSeq = 0; Provisioned = 'late' }, $true)) {
+            $h = @{ User = ''; ChecksJson = $ok; Provisioned = 'done' }; foreach ($k in $c[0].Keys) { $h[$k] = $c[0][$k] }; Reset-Fake; Add-Row (& $busy $h); $say = "$($c[0].Keys) $($c[0].Values)"
+            $w = (Invoke-Function WallData).Body | ConvertFrom-Json; Assert-Equal "$($w.preProvisioned) $($w.inProgress)" "$([int]$c[1]) $([int](-not $c[1]))" $say
+            $l = (Invoke-Function Live).Body | ConvertFrom-Json; Assert-True ($l.runs[0].preProvisioned -is [bool]); Assert-Equal $l.runs[0].preProvisioned $c[1] $say
+        }
+    }
     It 'asks for the same sign-in as the live page, and says nothing about why when the table is down' {
         Reset-Fake; Assert-Equal (Invoke-Function WallData (New-SignIn $lee)).StatusCode 403; Assert-Equal (Invoke-Function WallData @{}).StatusCode 401; Assert-Equal (Get-Reads) 0; $env:WEBSITE_AUTH_ENABLED = 'False'; try { Assert-Equal (Invoke-Function WallData (New-SignIn $sam)).StatusCode 401 } finally { $env:WEBSITE_AUTH_ENABLED = 'True' }
         $a = (Invoke-Function WallData (New-SignIn $sam)).Body; Assert-Equal (Invoke-Function WallData (New-SignIn $kim)).Body $a; Assert-Equal (Get-Reads) 1 'shared'
