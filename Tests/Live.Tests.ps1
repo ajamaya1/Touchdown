@@ -353,6 +353,13 @@ console.log(['0', '1707', '3010', '1641', '1603', '17070'].map(c => (logText(run
 '@
         Assert-Equal ($ask | & $node -) 'fine+go fine+go fine+go fine+go warn+warn warn+warn'
     }
+    It 'does not call something a health script found a failure' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, script, app, time, digest) + @'
+const run = (...said) => { const s = digest({ checks: [], log: said.map((detail, i) => ({ seq: i + 1, type: 'info', timeUtc: '2026-12-19T15:0' + i + ':00Z', detail })) }).scripts.get('A'); return s.text + '/' + s.cls; };
+console.log([['found a problem'], ['found a problem', 'fixed the problem'], ['found a problem', 'the problem is still there'], ['all good']].map(l => run(...l.map(w => "Health script 'A': " + w + '.'))).join('|') + '|' + run("Script 'A' started.", "Script 'A' ended with code 1."));
+'@
+        Assert-Equal ($ask | & $node -) 'Found a problem/warn|Fixed a problem/ok|Not fixed/warn|All good/ok|Failed, code 1/bad'
+    }
     It 'sorts and colors the lines of an old and a new Touchdown the same way' -Skip:(-not $node) {
         $pairs = @("Intune's helper is running, version 1.2.", 'Intune Management Extension is running, version 1.2.', 'Intune/'), @("Intune's helper service: running.", 'Intune Management Extension service: running.', 'Intune/'), @('Microsoft 365 apps are on the computer, version 16.0.', 'Microsoft 365 Apps are on the computer, version 16.0.', 'App/'),
             @('The computer is joined to Microsoft Entra.', 'The computer is joined to Microsoft Entra ID.', 'Computer/'), @('Joining Microsoft Entra FAILED.', 'Joining Microsoft Entra ID FAILED.', 'Computer/bad'), @('Signing in to Microsoft Entra for the computer FAILED.', 'Signing in to Microsoft Entra ID for the computer FAILED.', 'Computer/bad'),

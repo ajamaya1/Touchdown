@@ -379,7 +379,7 @@ These lines are about Touchdown itself. On Live they have the warning color and 
 
 **App problems.** When Intune's logs say why an app failed, the sender saves the reason in `HKLM\SOFTWARE\Touchdown\Problems`, one value per app. It removes the value when the app is fixed.
 
-**Script results.** Intune's log gives an exit code without saying which script it belongs to. The sender gives it to the script that started last, but never to one whose result is already in the registry. Health scripts write the same kind of line.
+**Script results.** Intune's log gives an exit code without saying which script it belongs to. The sender gives it to the script that started last, but never to one whose result is already in the registry. Health scripts write the same kind of line. On Live, a health script that found something is yellow ("Found a problem"), never red: nothing failed to install. It does not count in the number of scripts.
 
 **When it cleans up,** with `runFor` set to `firstUser`:
 

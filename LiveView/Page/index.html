@@ -139,7 +139,11 @@ function digest(r) {
   for (const e of byTime(r.log || [])) {
     if (e.type !== 'info' || OWN.test(e.detail)) continue;
     const d = e.detail, at = Date.parse(e.timeUtc);
-    if (m = SCRIPT.exec(d)) {
+    // A health script only looks at something. What it finds is worth a look, but nothing failed to install.
+    if ((m = SCRIPT.exec(d)) && d.startsWith('Health')) {
+      const s = scripts.get(m[1]) || {}, rest = d.slice(m[0].length).replace(/\.$/, ''), found = rest.includes('problem') && !rest.startsWith('fixed'); scripts.set(m[1], s);
+      s.health = true; s.to = at; s.why = ''; s.cls = found ? 'warn' : 'ok'; s.text = { 'found a problem': 'Found a problem', 'the problem is still there': 'Not fixed', 'fixed the problem': 'Fixed a problem' }[rest] || 'All good';
+    } else if (m) {
       const s = scripts.get(m[1]) || {}, rest = d.slice(m[0].length).replace(/\.$/, ''); scripts.set(m[1], s);
       if (/ started\.$/.test(d)) { s.from = at; s.to = 0; s.text = 'Running'; s.cls = 'go'; s.code = null; s.why = ''; }
       else { s.to = at; if (/ ended with code -?\d+\.$/.test(d)) { s.code = rest; s.cls = rest === '0' ? 'ok' : 'bad'; } else { s.why = rest; s.cls = /fail|problem/i.test(rest) && !/fixed/.test(rest) ? 'bad' : 'ok'; } s.text = s.cls === 'ok' ? 'Done' : 'Failed' + (s.code && s.code !== '0' ? ', code ' + s.code : ''); }
@@ -240,7 +244,7 @@ function open(id, to) {
 }
 // The bars, the quiet line, and what is happening. The same on a card, on an open card and in an open row.
 function body(r, x) {
-  const kind = KIND[r.status] || 'go', { got, all } = installed(r), pct = forward(r.runId, journey(r).percent), n = r.now || {}, net = n.net || (x && x.net && { down: x.net.now, peak: x.net.down }), sc = n.scripts || (x && x.scripts.size ? { done: [...x.scripts.values()].filter(s => s.cls === 'ok').length, total: x.scripts.size } : null);
+  const kind = KIND[r.status] || 'go', { got, all } = installed(r), pct = forward(r.runId, journey(r).percent), n = r.now || {}, net = n.net || (x && x.net && { down: x.net.now, peak: x.net.down }), own = x ? [...x.scripts.values()].filter(s => !s.health) : [], sc = n.scripts || (own.length ? { done: own.filter(s => s.cls === 'ok').length, total: own.length } : null);
   const meters = keyed(el('div', 'meters', td.meter('Setup', pct + '%', pct, 100, { kind, wide: !all }), all ? td.meter('Apps', got + ' of ' + all, got, all, { kind: got === all ? 'ok' : kind }) : null), 'meters');
   if (net && net.peak > 0 && ['progress', 'late', 'ready'].includes(r.status)) { const whole = v => v < 10 ? Math.round(v * 10) / 10 : Math.round(v), m = td.meter('Network in use', whole(net.down || 0) + ' Mbps now \u00b7 peak ' + whole(net.peak), net.down || 0, net.peak, { kind: 'info', wide: true, title: $('nethelp').textContent }); m.querySelector('.bar').setAttribute('aria-describedby', 'nethelp'); meters.append(m); }
   const facts = keyed(el('div', 'facts', [site(r), person(r), sc && 'Scripts ' + sc.done + ' of ' + sc.total, calm(r) && r.status !== 'finished' && hint(r)].filter(Boolean).map(t => el('span', '', t)), el('span', { class: 'end', title: 'Started ' + td.when(r.startedAt) }, long(r))), 'facts');
@@ -286,7 +290,7 @@ function inside(r, x) {
   const took = (from, to) => !from ? '' : to ? to >= from ? td.took(to - from) : '' : live ? td.took(td.now() - from) : '';
   const cell = (n, small) => [n, small ? el('small', '', small) : null], state = (text, cls) => cls ? td.mark(cls, text) : el('span', 'soft', text);
   let list = [...[...x.apps].map(([n, v]) => [v.cls, cell(n, v.why || [v.version && 'Version ' + v.version, v.size].filter(Boolean).join(', ')), state(v.text, v.cls), took(v.from, v.end)]),
-    ...[...x.scripts].map(([n, v]) => [v.cls, cell('Script "' + n + '"', v.cls === 'bad' && v.why && !/^failed$/i.test(v.why) ? v.why[0].toUpperCase() + v.why.slice(1) : ''), state(v.text, v.cls), v.to ? took(v.from, v.to) : took(v.from)])];
+    ...[...x.scripts].map(([n, v]) => [v.cls, cell((v.health ? 'Health script "' : 'Script "') + n + '"', v.cls === 'bad' && v.why && !/^failed$/i.test(v.why) ? v.why[0].toUpperCase() + v.why.slice(1) : ''), state(v.text, v.cls), v.to ? took(v.from, v.to) : took(v.from)])];
   const whole = longApps.has(r.runId), total = list.length; if (total > 5 && !whole) list = [...list.filter(v => v[0] === 'bad'), ...list.filter(v => v[0] === 'go'), ...list.filter(v => !['bad', 'go'].includes(v[0]))].slice(0, 5);          // what failed is never behind the button
   const apps = el('div', 'doc', el('h3', '', 'Apps and scripts'), !r.log ? el('p', 'soft', 'Loading') : total ? td.table(['Name', 'Status', ['Duration', 'r']], list.map(v => v.slice(1)), { label: 'Apps and scripts' }) : el('p', 'soft', 'Nothing yet'),
     total > 5 ? el('button', { type: 'button', class: 'more', 'aria-expanded': String(whole), onclick: () => { if (whole) longApps.delete(r.runId); else longApps.add(r.runId); paint(); } }, whole ? 'Show fewer' : 'Show all ' + total) : null,
