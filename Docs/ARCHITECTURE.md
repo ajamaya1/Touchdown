@@ -627,7 +627,7 @@ The list of places is in `alerts.json`, in the container `touchdown-access`, and
 
 The alert goes out with the last of the two, once for each setup. They can come in any order and in different reports. None goes out when:
 
-- the setup has a person. In a normal Autopilot the computer knows who signed in from the start, and sends the name with every report,
+- the setup has a person. In a normal Autopilot the computer knows who signed in from the start, and sends the name with every report. After pre-provisioning it looks for the name until somebody signs in on the setup screen. It then says `Somebody signed in to Windows setup.` once, without the name in that line, and sends the name with every report from there on,
 - someone has signed in at the desktop, or Intune says that it installs the apps for the person,
 - only one of the two came, for example because an app is missing,
 - the first of the two came before the relay was updated.

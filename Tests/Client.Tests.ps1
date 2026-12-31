@@ -646,6 +646,14 @@ Describe 'Before anyone signs in' {
         } finally { Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue }
         Mock Get-TdEnrolledUser { 'pat@contoso.com' }
         $b3 = New-Box; Start-TdSetupRun $b3 $config; Assert-Equal @(Read-TdRun $b3)[0].user 'pat@contoso.com'; Remove-Item $b3.Root -Recurse -Force
+        # Pre-provisioned: nobody at first. The person signs in on the setup screen later, and that is said once, without the name in the line.
+        Mock Get-TdEnrolledUser { '' }; $b4 = New-Box; $d = Join-Path $b4.Root 'none'; $look = { @{} }
+        $said = { @(Get-ChildItem $b4.Queue -Recurse -Filter *.json | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } | Where-Object detail -like '*signed in*' | ForEach-Object detail) }
+        Start-TdSetupRun $b4 $config; Update-TdSetupLog $b4 $config $d $look; Assert-Equal "$(@(Read-TdRun $b4)[0].user)|$((& $said).Count)" '|0'
+        Mock Get-TdEnrolledUser { 'pat@contoso.com' }
+        Update-TdSetupLog $b4 $config $d $look; Update-TdSetupLog $b4 $config $d $look; Assert-Equal "$(@(Read-TdRun $b4)[0].user)|$((& $said) -join '|')" 'pat@contoso.com|Somebody signed in to Windows setup.'
+        Assert-Equal @(Get-ChildItem $b4.Queue -Recurse -Filter *.info | ForEach-Object { (Get-Content $_.FullName -Raw | ConvertFrom-Json).user })[-1] 'pat@contoso.com' 'the next report has the name'
+        Remove-Item $b4.Root -Recurse -Force
         Mock Get-TdEnrolledUser { '' }      # the mock would otherwise carry into the tests below
     }
     It 'reports the computer once, with no person' {

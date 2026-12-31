@@ -659,8 +659,14 @@ function Update-TdSetupLog {
     # Before anyone is at the desktop, look further back: setup was going on before Touchdown arrived.
     $script:FactTime = @{}
     $facts = if ($Part -ne 'ime') { & $Look $Config $run.sid ([DateTimeOffset]$run.firstSeenUtc).UtcDateTime.AddMinutes($(if ($run.sid -eq $script:SetupSid) { -60 } else { -5 })) $said $Part } else { @{} }
+    $news = @()
+    # After pre-provisioning the person signs in on the setup screen, long before the desktop. Windows then knows who it is, and every report from here on says so.
+    if ($Part -eq 'all' -and $run.sid -eq $script:SetupSid -and -not $run.user) {
+        $who = Get-TdEnrolledUser
+        if ($who) { $run.user = $who; Save-TdRunFile $Paths $run; $news += [pscustomobject]@{ Text = 'Somebody signed in to Windows setup.'; TimeUtc = $now } }
+    }
     # Once for each sign-in, also when the desktop itself restarts or this program does.
-    $news = @(); $desk = @($script:DesktopNews); $script:DesktopNews = @()
+    $desk = @($script:DesktopNews); $script:DesktopNews = @()
     foreach ($d in $desk) {
         $text = [string](Get-TdProp $d 'Text' $d); $key = "desk:$(Get-TdProp $d 'Key' $text)"
         if (($d -is [string] -and @($news | Where-Object { $_.Text -eq $text }).Count) -or ($d -isnot [string] -and $said[$key])) { continue }
