@@ -232,6 +232,7 @@ function Hide-TdGroup {
     <# Takes out the groups this place does not want. "Needs attention" always stays. #>
     param([Parameter(Mandatory)]$Message, [string[]]$Hide)
     $Message.Groups = @($Message.Groups | Where-Object { $_.Key -eq 'attention' -or $_.Key -cnotin $Hide })
+    $who = Get-TdProp $Message 'Who'; if ($who -and 'policy' -cin $Hide) { $Message.Lines = @($who) + @($Message.Lines) }          # only the policy line said who it is
     $Message
 }
 

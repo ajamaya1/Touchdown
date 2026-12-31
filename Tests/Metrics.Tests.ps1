@@ -105,6 +105,13 @@ Describe 'What is kept on the run' {
         $next = Send-Run (Rep (, @(11, 'info', 'Setup screen, account setup: Working on it.'))) $next -Id $old.RowKey -Start (Ago 60); Assert-Equal (& $live $next).account 'running'
         Assert-Equal (& $mod { param($r) ConvertTo-TdLivePush $r 0 } $r).arguments[0].run.account 'done'
     }
+    It 'keeps the fastest network speed that was seen, however the computer writes numbers' {
+        $h = { param($At, $Down, $Up) , @($At, 'info', "Health: processor 5%, memory 40% used, 100 GB disk free, network $Down Mbps down and $Up Mbps up, busiest program Edge (12%).") }
+        $m = Get-Sums (Send-Run (Rep (@(, @(0, 'setup')) + @(, (& $h 1 '12.5' '3.0')) + @(, (& $h 2 '184.2' '1.5')) + @(, (& $h 3 '0.0' '22.1')) + @(, @(50, 'completed'))))); Assert-Equal "$($m.setups[0].down) $($m.setups[0].up)" '184.2 22.1'
+        foreach ($x in @('1,234.5', 1234.5), @('1.234,5', 1234.5), @("1$([char]0xA0)234,5", 1234.5), @('7,5', 7.5)) { Assert-Equal (& $mod { param($t) (Get-TdNetFact "Health: processor 5%, memory 40% used, 100 GB disk free, network $t Mbps down and 1.0 Mbps up.").Down } $x[0]) $x[1] $x[0] }
+        foreach ($x in 'Health: processor 5%, memory 40% used, 100 GB disk free.', 'Contoso network 5.0 Mbps down and 1.0 Mbps up', 'Health: x, network 99999999999.9 Mbps down and 1.0 Mbps up.') { Assert-True ($null -eq (& $mod { param($t) Get-TdNetFact $t } $x)) $x }
+        $m = Get-Sums @((New-OldRow)); Assert-True ($null -eq $m.setups[0].down) 'a row from before has none'
+    }
     It 'adds up every try of an app, and remembers whether the last one failed' {
         $a = { param([object[]]$Events) $m = Get-Sums (Send-Run (Rep (@(, @(0, 'setup')) + $Events + @(@(50, 'completed'), @(51, 'done'))))); $x = $m.setups[0].apps; "$(($x | ForEach-Object { "$($m.apps[$_[0]]) $($_[1]) $($_[2])" }) -join ';')|$(Get-Issues $m)" }
         Assert-Equal (& $a @(@(1, 'info', 'Fabrikam Reader is installing.'), @(3, 'info', 'Fabrikam Reader is downloading: 10% of 5.0 MB.'), @(4, 'info', 'Fabrikam Reader is installing.'), @(6, 'info', 'Fabrikam Reader installer ended with code 1603 (fatal error during the installation, see the installer log).'), @(6, 'info', 'Fabrikam Reader FAILED to install.'), @(10, 'info', 'Fabrikam Reader is installing.'), @(12, 'info', 'Fabrikam Reader finished installing.'))) 'Fabrikam Reader 7 0|'
@@ -237,11 +244,15 @@ setTimeout(() => console.log(JSON.stringify({ tags: [...tags].sort().join(), all
             $f = Join-Path ([IO.Path]::GetTempPath()) "td-$([guid]::NewGuid()).js"; [IO.File]::WriteAllText($f, $ask); try { (& $node $f | Out-String) | ConvertFrom-Json } finally { Remove-Item $f }
         }
         $json = { param($r) & $mod { param($r) New-TdMetrics -Row $r -Days 30 -Now ([DateTimeOffset]::UtcNow) } $r | ConvertTo-Json -Depth 8 -Compress }
-        $p = & $run (& $json $rows); Assert-Equal $p.tags 'b,div,h2,i,option,span,table,tbody,td,th,thead,tr' 'no tag from data'
+        $p = & $run (& $json $rows); Assert-Equal $p.tags 'b,div,h2,i,option,p,span,table,tbody,td,th,thead,tr' 'no tag from data'
         Assert-True ($p.all.big -match '^3computers set up' -and $p.all.big -match '35 minaverage time, from 2 computers' -and $p.all.big -match '75%finished without help, 3 of 4') $p.all.big; Assert-True ($p.all.left -match '1 computer needed help and is not finished') $p.all.left
         foreach ($s in 'sites', 'issues', 'policy', 'models', 'apps', 'site') { Assert-True ($p.all.$s.Contains($evil)) $s }; Assert-True ($p.all.sites.Contains('No site')); Assert-True ($p.all.stages -match 'Verification\|25 min\|1')
         $p = & $run (& $json $rows) '=Austin'; Assert-True ($p.all.big -match '^1computer set up' -and $p.all.big -match 'No datafor the average time') $p.all.big
         $p = & $run (& $json @($rows[0])); Assert-True ($p.all.sites -like '(hidden)*' -and $p.all.site -like '(hidden)*' -and $p.all.by -notmatch 'site') 'no site anywhere'; Assert-True ($p.all.issues -notmatch 'Where'); Assert-Equal $p.all.fresh.Substring(0, 7) 'Updated'
+        Assert-True ($p.all.net -match 'No network speeds in this period') $p.all.net
+        $fast = { param($Tag, $Down, $Up) New-OldRow @{ GroupTag = $Tag; StatsJson = "{`"times`":{},`"late`":[],`"bad`":[],`"apps`":[],`"net`":{`"d`":$Down,`"u`":$Up}}" } }
+        $p = & $run (& $json @((& $fast 'Austin' 100 10), (& $fast 'Austin' 200 20.4), (& $fast $evil 7.5 1))); Assert-True ($p.all.net -match 'Austin\|150 Mbps\|15 Mbps\|100 Mbps\|2') $p.all.net; Assert-True ($p.all.net.Contains("$evil|7.5 Mbps|1 Mbps|7.5 Mbps|1")) $p.all.net
+        $p = & $run (& $json @((& $fast '' 50 5))); Assert-True ($p.all.net -match 'All computers\|50 Mbps') $p.all.net
         $p = & $run (& $json @()); foreach ($s in 'issues', 'policy', 'models', 'stages', 'week', 'apps') { Assert-True ($p.all.$s -match '(in this period|No policy)\.?$') "$s $($p.all.$s)" }; Assert-True ($p.all.perDay -like '(hidden)*'); Assert-True ($p.all.big -match '^0computers set up') $p.all.big
     }
 }

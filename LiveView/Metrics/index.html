@@ -45,6 +45,7 @@ details{margin-top:10px;font-size:13px;color:var(--soft)}summary{cursor:pointer}
     <div class="big" id="big"></div><p id="left"></p>
     <section id="sites"></section>
     <section id="issues"></section>
+    <section><div id="net"></div><p class="soft">The fastest each computer went during setup, averaged. This is not a speed test, so the connection itself can be faster.</p></section>
     <section><div class="head"><h2>Policy answers</h2><select id="by" aria-label="Policy answers by"></select></div><div id="policy"></div></section>
     <section><h2>Computers set up per day</h2><div id="perDay"><div class="days" id="chart" aria-hidden="true"></div><div class="axis" id="axis"></div><details><summary>Show as a table</summary><div id="dayTable"></div></details></div><p id="noDays" class="soft">No computers were set up in this period.</p></section>
     <div class="two"><section id="models"></section><section id="stages"></section><section id="week"></section><section id="apps"></section></div>
@@ -80,6 +81,9 @@ function sums(d, site) {
     apps: apps.sort((a, b) => b.bad - a.bad || (b.t || 0) - (a.t || 0)).slice(0, 10)
   };
 }
+// The fastest each computer went, averaged for each site. No sites: one line for all of them.
+const speeds = (list, sites) => group(list.filter(r => r.down != null), r => sites ? r.site : null).map(([site, all]) => ({ site, down: avg(all.map(r => r.down)), up: avg(all.map(r => r.up)), low: Math.min(...all.map(r => r.down)), n: all.length })).sort((a, b) => b.n - a.n);
+const mbps = v => (v < 10 ? Math.round(v * 10) / 10 : Math.round(v)) + ' Mbps';
 // </sums>
 
 const siteName = i => data.sites[i] || 'No site';
@@ -110,6 +114,9 @@ function draw() {
   }), NONE);
   const top = max(s.issues, x => x.n);
   fill('issues', 'Top issues', [['Issue'], ['Computers', 'w'], ...(sites ? [['Where', 'n wide']] : [])], s.issues.map(x => [x.name, bar(x.n, top, x.n), ...(sites ? [x.where.map(([i, n]) => siteName(i) + ' ' + n).join(', ')] : [])]), s.here.length ? 'No issues in this period.' : NONE);
+
+  const net = speeds(s.here, sites), fast = max(net, x => x.down);
+  fill('net', 'Network speed', [[sites ? 'Site' : 'Where'], ['Download', 'w'], ['Upload', 'n'], ['Slowest computer', 'n'], ['Computers', 'n']], net.map(x => [sites ? siteName(x.site) : 'All computers', bar(x.down, fast, mbps(x.down)), mbps(x.up), mbps(x.low), x.n]), 'No network speeds in this period.');
 
   const by = $('by').value, asked = s.here.filter(r => r.answer), count = (list, a) => list.filter(r => r.answer === a).length;
   const name = { maker: r => d.makers[r.maker] || 'Unknown', model: r => d.models[r.model] || 'Unknown', site: r => siteName(r.site) }[by], sets = group(asked, name).sort((a, b) => b[1].length - a[1].length);

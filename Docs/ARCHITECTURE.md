@@ -552,9 +552,11 @@ A link must start with `https` and point to Teams workflows or Slack. This is ch
 
 **Setups from before `alerts.json`** have the whole list in one secret, `touchdown-webhooks`. The relay uses it exactly as before until `alerts.json` exists, and never after that. `Deploy-TouchdownRelay.ps1` moves the list once: first the links, then the file. If one place cannot be moved, nothing is moved, and the script says which place and why. The old secret stays where it is.
 
-All six messages are built the same way:
+**"Ready to work" is short.** It has the title, a line with the model and serial number, and one line for each part: started, duration, apps, after sign-in, scripts, security and policy. Each line says how many went well, like "Apps: 3 of 3 installed", and names only what failed or is still open. A part without content has no line. The person is in the policy line. When that line is not there, they have a line of their own. Versions, times and the record number are on the live page and in the record. A place can hide a line, but never one with something wrong in it. Without technical details there is no model, serial number, scripts or security. `New-TdShortGroup` makes these lines.
 
-1. **Title:** what happened and which computer, like "Ready to work: LDRY-1". A phone notification shows this first.
+The other five messages are built the same way:
+
+1. **Title:** what happened and which computer, like "Taking too long: LDRY-1". A phone notification shows this first.
 2. **The person,** with their email, or "Not signed in yet".
 3. **One sentence** that says if there is anything to do. `started` has none.
 4. **Groups of rows.** A group without content is left out, and every item is in one group only.
@@ -750,7 +752,7 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 
 ### The Metrics page
 
-`/metrics` shows numbers over the last 1, 7 or 30 days: computers set up, average time, how many finished without help, sites, issues, policy answers, computers per day, time per model and per stage, weekdays and apps. Admins and viewers see the same.
+`/metrics` shows numbers over the last 1, 7 or 30 days: computers set up, average time, how many finished without help, sites, issues, network speed, policy answers, computers per day, time per model and per stage, weekdays and apps. Admins and viewers see the same.
 
 The page asks `/metrics/data` once for each period. The answer is one short line for each setup, without a person, a computer, a serial number or an ID. The page adds the lines up, so it can pick a site without asking again. The answer is shared for 60 seconds. 90 days is not offered, because finished runs are only kept 30 days.
 
@@ -760,6 +762,7 @@ The page asks `/metrics/data` once for each period. The answer is one short line
 - **Needed help** means one of these: an app did not install, an item was late at any time, the setup was overdue or failed, the computer went quiet, the policy was declined or never answered, or account setup was still running at the end.
 - A setup that is still going well is not counted yet. One that has all its apps and waits for its person is not counted either, because it may still be in its box.
 - When a computer was set up again, only the newest setup counts. The rule is the same as on the live page.
+- **Network speed** comes from the health line that a computer writes every 30 seconds during setup. It is the traffic at that moment. The relay keeps the highest download and upload of each run, and the page shows the average of those for each site, and the slowest computer. It is what setup used and not a speed test, so the connection itself can be faster. Setups from before this was kept have none.
 - **Average time** goes from the start of the run to the moment every required item was done.
 
 **The stages**

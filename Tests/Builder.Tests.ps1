@@ -240,12 +240,13 @@ function ConvertTo-Message {
     <# A message from the file, the way Get-TdMessage gives it, without the groups that are left out. #>
     param($From, [string[]]$Hide)
     $table = { param($o) $t = [ordered]@{}; foreach ($p in $o.PSObject.Properties) { $t[$p.Name] = $p.Value }; $t }
-    $m = $From | Select-Object *; $m.Links = & $table $m.Links
+    $m = $From | Select-Object *; $m.Links = & $table $m.Links; if ($m.Who -and 'policy' -in $Hide) { $m.Lines = @($m.Who) + @($m.Lines) }
     $m.Groups = @($m.Groups | Where-Object { $_.Key -eq 'attention' -or $_.Key -notin $Hide } | ForEach-Object { [pscustomobject]@{ Title = $_.Title; Rows = (& $table $_.Rows); More = $_.More } }); $m
 }
 function Get-Drawn {
     <# Every piece of text in a drawing, in order. #>
     param([string]$Html)
+    $Html = $Html -replace '<b>([^<>]+:)</b> ', '$1 '          # a line of the short message is one piece of text
     [regex]::Matches($Html, '>([^<>]+)<') | ForEach-Object { [regex]::Replace($_.Groups[1].Value, '&#(\d+);', { param($m) [string][char][int]$m.Groups[1].Value }).Replace('&nbsp;', ' ').Trim() } | Where-Object { $_ -and $_ -ne '|' }
 }
 
@@ -292,7 +293,7 @@ return [[e(), ''], [e({ id: '' }), ''], [e({ id: '' }), ok], [e(), 'x'], [e({ na
         foreach ($d in $drawn) {
             $m = ConvertTo-Message $sample.($d.t).$(if ($d.details) { 'full' } else { 'plain' }) $d.hide; $about = "$($d.t), details $($d.details), without $($d.hide)"
             $said = [Collections.Generic.List[string]]::new()
-            $walk = { param($Node) foreach ($n in @($Node)) { if ($n.text) { $said.Add(($n.text -replace '\\([\\*_\[\]~`#<>])', '$1' -replace '</?at>', '')) }; if ($n.items) { & $walk $n.items }; if ($n.columns) { & $walk $n.columns } } }
+            $walk = { param($Node) foreach ($n in @($Node)) { if ($n.text) { $said.Add(($n.text -replace '^\*\*(.+?:)\*\* ', '$1 ' -replace '\\([\\*_\[\]~`#<>])', '$1' -replace '</?at>', '')) }; if ($n.items) { & $walk $n.items }; if ($n.columns) { & $walk $n.columns } } }
             $card = (ConvertTo-TdTeamsBody $m 'alex.kim@contoso.example' | ConvertTo-Json -Depth 20 | ConvertFrom-Json -DateKind String).attachments[0].content; & $walk $card.body; foreach ($a in $card.actions) { $said.Add($a.title) }
             Assert-Equal ((Get-Drawn $d.teams) -join "`n") ($said -join "`n") "Teams: $about"
             $slack = foreach ($b in (ConvertTo-TdSlackBody $m | ConvertTo-Json -Depth 20 | ConvertFrom-Json -DateKind String).blocks) {
@@ -300,7 +301,7 @@ return [[e(), ''], [e({ id: '' }), ''], [e({ id: '' }), ok], [e(), 'x'], [e({ na
                 if ($b.text) { $(if ($b.text.type -eq 'mrkdwn') { $b.text.text.Trim('*') } else { $b.text.text }) -split "`n" }; foreach ($f in $b.fields) { $f.text -split "`n" }
             }
             Assert-Equal ((Get-Drawn $d.slack) -join "`n") ($slack -join "`n") "Slack: $about"
-            $mail = (ConvertTo-TdEmailBody $m 'it@contoso.example').message.body.content; $mail = [regex]::Matches($mail, '>([^<>]+)<') | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value).Trim() } | Where-Object { $_ }
+            $mail = (ConvertTo-TdEmailBody $m 'it@contoso.example').message.body.content -replace '<b>([^<>]+:)</b> ', '$1 '; $mail = [regex]::Matches($mail, '>([^<>]+)<') | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value).Trim() } | Where-Object { $_ }
             Assert-Equal ((Get-Drawn $d.email) -join "`n") ($mail -join "`n") "Email: $about"
         }
     }

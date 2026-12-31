@@ -7,26 +7,27 @@
       "Lines": [
         "jordan.lee@contoso.example"
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Model": "Contoso Laptop 14",
             "Serial": "4F7K2M3",
             "Status": "Setting up"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Computer",
+          "Key": "computer",
           "Rows": {
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
-          "More": 0,
-          "Key": "computer"
+          "More": 0
         }
       ],
       "Log": [],
@@ -44,15 +45,16 @@
       "Lines": [
         "jordan.lee@contoso.example"
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Status": "Setting up"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         }
       ],
       "Log": [],
@@ -69,88 +71,58 @@
       "Device": "LT-4F7K2M3",
       "Body": "",
       "Lines": [
-        "jordan.lee@contoso.example",
-        "Nothing to do. All 5 steps done."
+        "Contoso Laptop 14, serial 4F7K2M3"
       ],
+      "Who": "jordan.lee@contoso.example",
       "Groups": [
         {
-          "Title": "Overview",
+          "Title": "",
+          "Key": "overview",
           "Rows": {
-            "Device name": "LT-4F7K2M3",
-            "Model": "Contoso Laptop 14",
-            "Serial": "4F7K2M3",
-            "Session start": "Dec 18, 9:18 AM",
-            "Duration": "31 min",
-            "Status": "✅ Ready to work"
+            "Started": "Dec 18, 9:18 AM",
+            "Duration": "31 min"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
-          "Title": "Applications",
+          "Title": "",
+          "Key": "applications",
           "Rows": {
-            "Microsoft 365 apps": "✅ installed",
-            "Contoso VPN": "✅ installed",
-            "Google Chrome": "✅ 143.0.7499.41"
+            "Apps": "✅ 3 of 3 installed"
           },
-          "More": 0,
-          "Key": "applications"
+          "More": 0
         },
         {
-          "Title": "After sign-in",
+          "Title": "",
+          "Key": "afterSignIn",
           "Rows": {
-            "Company Portal": "✅ done",
-            "Microsoft Teams": "✅ done",
-            "OneDrive": "✅ done"
+            "After sign-in": "✅ 3 of 3 done"
           },
-          "More": 0,
-          "Key": "afterSignIn"
+          "More": 0
         },
         {
-          "Title": "Scripts",
+          "Title": "",
+          "Key": "scripts",
           "Rows": {
-            "Finished": "✅ 2 of 2"
+            "Scripts": "✅ 2 of 2"
           },
-          "More": 0,
-          "Key": "scripts"
+          "More": 0
         },
         {
-          "Title": "Security",
+          "Title": "",
+          "Key": "security",
           "Rows": {
-            "TPM": "✅ on",
-            "Secure Boot": "✅ on",
-            "BitLocker": "✅ on"
+            "Security": "✅ TPM, Secure Boot and BitLocker on"
           },
-          "More": 0,
-          "Key": "security"
+          "More": 0
         },
         {
-          "Title": "Policy",
+          "Title": "",
+          "Key": "policy",
           "Rows": {
-            "Computer use policy": "✅ accepted by jordan.lee@contoso.example",
-            "When": "Dec 18, 9:49 AM",
-            "Record": "TD-202612-00000000000000000001"
+            "Policy": "✅ accepted by jordan.lee@contoso.example"
           },
-          "More": 0,
-          "Key": "policy"
-        },
-        {
-          "Title": "Timing",
-          "Rows": {
-            "Device setup": "18 min",
-            "At the desktop": "13 min"
-          },
-          "More": 0,
-          "Key": "timing"
-        },
-        {
-          "Title": "Computer",
-          "Rows": {
-            "Windows": "11 Enterprise 25H2 (26200.1)",
-            "Group tag": "Standard"
-          },
-          "More": 0,
-          "Key": "computer"
+          "More": 0
         }
       ],
       "Log": [],
@@ -166,59 +138,41 @@
       "Title": "Ready to work: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
       "Body": "",
-      "Lines": [
-        "jordan.lee@contoso.example",
-        "Nothing to do. All 5 steps done."
-      ],
+      "Lines": [],
+      "Who": "jordan.lee@contoso.example",
       "Groups": [
         {
-          "Title": "Overview",
+          "Title": "",
+          "Key": "overview",
           "Rows": {
-            "Device name": "LT-4F7K2M3",
-            "Session start": "Dec 18, 9:18 AM",
-            "Duration": "31 min",
-            "Status": "✅ Ready to work"
+            "Started": "Dec 18, 9:18 AM",
+            "Duration": "31 min"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
-          "Title": "Applications",
+          "Title": "",
+          "Key": "applications",
           "Rows": {
-            "Microsoft 365 apps": "✅ installed",
-            "Contoso VPN": "✅ installed"
+            "Apps": "✅ 2 of 2 installed"
           },
-          "More": 0,
-          "Key": "applications"
+          "More": 0
         },
         {
-          "Title": "After sign-in",
+          "Title": "",
+          "Key": "afterSignIn",
           "Rows": {
-            "Company Portal": "✅ done",
-            "Microsoft Teams": "✅ done",
-            "OneDrive": "✅ done"
+            "After sign-in": "✅ 3 of 3 done"
           },
-          "More": 0,
-          "Key": "afterSignIn"
+          "More": 0
         },
         {
-          "Title": "Policy",
+          "Title": "",
+          "Key": "policy",
           "Rows": {
-            "Computer use policy": "✅ accepted by jordan.lee@contoso.example",
-            "When": "Dec 18, 9:49 AM",
-            "Record": "TD-202612-00000000000000000001"
+            "Policy": "✅ accepted by jordan.lee@contoso.example"
           },
-          "More": 0,
-          "Key": "policy"
-        },
-        {
-          "Title": "Timing",
-          "Rows": {
-            "Device setup": "18 min",
-            "At the desktop": "13 min"
-          },
-          "More": 0,
-          "Key": "timing"
+          "More": 0
         }
       ],
       "Log": [],
@@ -239,9 +193,11 @@
         "jordan.lee@contoso.example",
         "Waiting for Contoso VPN and OneDrive, 3 of 5 steps done. Restart the computer. If it fails again, look at the app's own install log."
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Model": "Contoso Laptop 14",
@@ -250,67 +206,67 @@
             "Duration": "2 h 0 min",
             "Status": "⚠️ Taking too long"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Needs attention",
+          "Key": "attention",
           "Rows": {
             "Contoso VPN": "⚠️ the installer ran into a problem (error 1603), at Dec 18, 9:28 AM",
             "OneDrive": "⚠️ not done yet, waiting for 1 h 42 min",
             "Last thing that happened": "Disk encryption (BitLocker): done, protection is on.",
             "Log on the computer": "C:\\ProgramData\\Touchdown\\Logs\\Touchdown.log"
           },
-          "More": 0,
-          "Key": "attention"
+          "More": 0
         },
         {
           "Title": "Applications",
+          "Key": "applications",
           "Rows": {
             "Microsoft 365 apps": "✅ installed",
             "Google Chrome": "✅ 143.0.7499.41"
           },
-          "More": 0,
-          "Key": "applications"
+          "More": 0
         },
         {
           "Title": "After sign-in",
+          "Key": "afterSignIn",
           "Rows": {
             "Company Portal": "✅ done",
             "Microsoft Teams": "✅ done"
           },
-          "More": 0,
-          "Key": "afterSignIn"
+          "More": 0
         },
         {
           "Title": "Scripts",
+          "Key": "scripts",
           "Rows": {
             "Finished": "✅ 2 of 2"
           },
-          "More": 0,
-          "Key": "scripts"
+          "More": 0
         },
         {
           "Title": "Security",
+          "Key": "security",
           "Rows": {
             "TPM": "✅ on",
             "Secure Boot": "✅ on",
             "BitLocker": "✅ on"
           },
-          "More": 0,
-          "Key": "security"
+          "More": 0
         },
         {
           "Title": "Timing",
+          "Key": "timing",
           "Rows": {
             "Device setup": "18 min",
             "At the desktop": "1 h 42 min"
           },
-          "More": 0,
-          "Key": "timing"
+          "More": 0
         },
         {
           "Title": "Computer",
+          "Key": "computer",
           "Rows": {
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard",
@@ -318,8 +274,7 @@
             "Memory": "46% in use",
             "Network": "184 Mbps down, 22 Mbps up"
           },
-          "More": 0,
-          "Key": "computer"
+          "More": 0
         }
       ],
       "Log": [],
@@ -338,52 +293,53 @@
         "jordan.lee@contoso.example",
         "Waiting for Contoso VPN and OneDrive, 3 of 5 steps done. IT can see why."
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Session start": "Dec 18, 9:18 AM",
             "Duration": "2 h 0 min",
             "Status": "⚠️ Taking too long"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Needs attention",
+          "Key": "attention",
           "Rows": {
             "Contoso VPN": "⚠️ not installed yet, waiting for 2 h 0 min",
             "OneDrive": "⚠️ not done yet, waiting for 1 h 42 min"
           },
-          "More": 0,
-          "Key": "attention"
+          "More": 0
         },
         {
           "Title": "Applications",
+          "Key": "applications",
           "Rows": {
             "Microsoft 365 apps": "✅ installed"
           },
-          "More": 0,
-          "Key": "applications"
+          "More": 0
         },
         {
           "Title": "After sign-in",
+          "Key": "afterSignIn",
           "Rows": {
             "Company Portal": "✅ done",
             "Microsoft Teams": "✅ done"
           },
-          "More": 0,
-          "Key": "afterSignIn"
+          "More": 0
         },
         {
           "Title": "Timing",
+          "Key": "timing",
           "Rows": {
             "Device setup": "18 min",
             "At the desktop": "1 h 42 min"
           },
-          "More": 0,
-          "Key": "timing"
+          "More": 0
         }
       ],
       "Log": [],
@@ -403,9 +359,11 @@
         "jordan.lee@contoso.example",
         "Contoso VPN did not install, and OneDrive is not done. Restart the computer. If it fails again, look at the app's own install log."
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Model": "Contoso Laptop 14",
@@ -414,73 +372,72 @@
             "Duration": "48 h 0 min",
             "Status": "⚠️ Did not finish"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Needs attention",
+          "Key": "attention",
           "Rows": {
             "Contoso VPN": "⚠️ the installer ran into a problem (error 1603), at Dec 18, 9:28 AM",
             "OneDrive": "⚠️ not done yet",
             "Log on the computer": "C:\\ProgramData\\Touchdown\\Logs\\Touchdown.log"
           },
-          "More": 0,
-          "Key": "attention"
+          "More": 0
         },
         {
           "Title": "Applications",
+          "Key": "applications",
           "Rows": {
             "Microsoft 365 apps": "✅ installed",
             "Google Chrome": "✅ 143.0.7499.41"
           },
-          "More": 0,
-          "Key": "applications"
+          "More": 0
         },
         {
           "Title": "After sign-in",
+          "Key": "afterSignIn",
           "Rows": {
             "Company Portal": "✅ done",
             "Microsoft Teams": "✅ done"
           },
-          "More": 0,
-          "Key": "afterSignIn"
+          "More": 0
         },
         {
           "Title": "Scripts",
+          "Key": "scripts",
           "Rows": {
             "Finished": "✅ 2 of 2"
           },
-          "More": 0,
-          "Key": "scripts"
+          "More": 0
         },
         {
           "Title": "Security",
+          "Key": "security",
           "Rows": {
             "TPM": "✅ on",
             "Secure Boot": "✅ on",
             "BitLocker": "✅ on"
           },
-          "More": 0,
-          "Key": "security"
+          "More": 0
         },
         {
           "Title": "Timing",
+          "Key": "timing",
           "Rows": {
             "Device setup": "18 min",
             "At the desktop": "47 h 42 min",
             "Stopped": "Dec 20, 9:18 AM"
           },
-          "More": 0,
-          "Key": "timing"
+          "More": 0
         },
         {
           "Title": "Computer",
+          "Key": "computer",
           "Rows": {
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
-          "More": 0,
-          "Key": "computer"
+          "More": 0
         }
       ],
       "Log": [
@@ -505,53 +462,54 @@
         "jordan.lee@contoso.example",
         "Contoso VPN and OneDrive are not done. IT can see why."
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Session start": "Dec 18, 9:18 AM",
             "Duration": "48 h 0 min",
             "Status": "⚠️ Did not finish"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Needs attention",
+          "Key": "attention",
           "Rows": {
             "Contoso VPN": "⚠️ not installed yet",
             "OneDrive": "⚠️ not done yet"
           },
-          "More": 0,
-          "Key": "attention"
+          "More": 0
         },
         {
           "Title": "Applications",
+          "Key": "applications",
           "Rows": {
             "Microsoft 365 apps": "✅ installed"
           },
-          "More": 0,
-          "Key": "applications"
+          "More": 0
         },
         {
           "Title": "After sign-in",
+          "Key": "afterSignIn",
           "Rows": {
             "Company Portal": "✅ done",
             "Microsoft Teams": "✅ done"
           },
-          "More": 0,
-          "Key": "afterSignIn"
+          "More": 0
         },
         {
           "Title": "Timing",
+          "Key": "timing",
           "Rows": {
             "Device setup": "18 min",
             "At the desktop": "47 h 42 min",
             "Stopped": "Dec 20, 9:18 AM"
           },
-          "More": 0,
-          "Key": "timing"
+          "More": 0
         }
       ],
       "Log": [],
@@ -571,9 +529,11 @@
         "jordan.lee@contoso.example",
         "Nothing to do. The answer is saved."
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Model": "Contoso Laptop 14",
@@ -582,27 +542,26 @@
             "Duration": "31 min",
             "Status": "✅ Policy accepted"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Policy",
+          "Key": "policy",
           "Rows": {
             "Computer use policy": "✅ accepted by jordan.lee@contoso.example",
             "When": "Dec 18, 9:49 AM",
             "Record": "TD-202612-00000000000000000001"
           },
-          "More": 0,
-          "Key": "policy"
+          "More": 0
         },
         {
           "Title": "Computer",
+          "Key": "computer",
           "Rows": {
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
-          "More": 0,
-          "Key": "computer"
+          "More": 0
         }
       ],
       "Log": [],
@@ -622,27 +581,28 @@
         "jordan.lee@contoso.example",
         "Nothing to do. The answer is saved."
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Session start": "Dec 18, 9:18 AM",
             "Duration": "31 min",
             "Status": "✅ Policy accepted"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Policy",
+          "Key": "policy",
           "Rows": {
             "Computer use policy": "✅ accepted by jordan.lee@contoso.example",
             "When": "Dec 18, 9:49 AM",
             "Record": "TD-202612-00000000000000000001"
           },
-          "More": 0,
-          "Key": "policy"
+          "More": 0
         }
       ],
       "Log": [],
@@ -662,9 +622,11 @@
         "jordan.lee@contoso.example",
         "Talk to them about it. They are asked again at the next sign-in."
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Model": "Contoso Laptop 14",
@@ -673,28 +635,27 @@
             "Duration": "31 min",
             "Status": "⚠️ Policy declined"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Policy",
+          "Key": "policy",
           "Rows": {
             "Computer use policy": "⚠️ declined by jordan.lee@contoso.example",
             "When": "Dec 18, 9:49 AM",
             "Reason": "I want to ask my manager first.",
             "Record": "TD-202612-00000000000000000001"
           },
-          "More": 0,
-          "Key": "policy"
+          "More": 0
         },
         {
           "Title": "Computer",
+          "Key": "computer",
           "Rows": {
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
-          "More": 0,
-          "Key": "computer"
+          "More": 0
         }
       ],
       "Log": [],
@@ -714,27 +675,28 @@
         "jordan.lee@contoso.example",
         "Talk to them about it. They are asked again at the next sign-in."
       ],
+      "Who": "",
       "Groups": [
         {
           "Title": "Overview",
+          "Key": "overview",
           "Rows": {
             "Device name": "LT-4F7K2M3",
             "Session start": "Dec 18, 9:18 AM",
             "Duration": "31 min",
             "Status": "⚠️ Policy declined"
           },
-          "More": 0,
-          "Key": "overview"
+          "More": 0
         },
         {
           "Title": "Policy",
+          "Key": "policy",
           "Rows": {
             "Computer use policy": "⚠️ declined by jordan.lee@contoso.example",
             "When": "Dec 18, 9:49 AM",
             "Record": "TD-202612-00000000000000000001"
           },
-          "More": 0,
-          "Key": "policy"
+          "More": 0
         }
       ],
       "Log": [],

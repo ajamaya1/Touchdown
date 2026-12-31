@@ -3,7 +3,6 @@ param([string]$Repo = (Split-Path $PSScriptRoot))
 $env:TOUCHDOWN_TIMEZONE = 'America/Chicago'; $env:TOUCHDOWN_LIVE_URL = 'https://touchdown.contoso.example'
 Import-Module "$Repo\Relay\Modules\Touchdown.Relay" -Force
 $out = & (Get-Module Touchdown.Relay) {
-    $keys = @{ Overview = 'overview'; 'Needs attention' = 'attention'; Applications = 'applications'; 'After sign-in' = 'afterSignIn'; Scripts = 'scripts'; Security = 'security'; Policy = 'policy'; Timing = 'timing'; Computer = 'computer' }
     $n = 0; $line = { param($Type, $Item, $Status, $Detail, $Utc) $script:n++; [ordered]@{ seq = $script:n; timeUtc = "2026-12-18T$($Utc)Z"; type = $Type; phase = 'desktop'; itemId = $Item; status = $Status; detail = $Detail } }
     $script:n = 0
     $log = @(
@@ -33,7 +32,6 @@ $out = & (Get-Module Touchdown.Relay) {
         $pair = [ordered]@{}
         foreach ($d in $true, $false) {
             $m = Get-TdMessage -Run $run -Type $type -TimeUtc $utc -Info (New-TdMessageInfo -Run $run -Type $type -Policy $policy -RecordId $record) -Details $d
-            foreach ($g in $m.Groups) { $g | Add-Member Key $keys[$g.Title] -Force }
             $pair[$(if ($d) { 'full' } else { 'plain' })] = $m
         }
         $all[$type] = $pair

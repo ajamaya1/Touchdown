@@ -236,6 +236,36 @@ function Join-TdName {
     "$($n[0]), $($n[1]) and $($n.Count - 2) more"
 }
 
+function New-TdShortGroup {
+    <# "Ready to work" in a few lines: one for each part, with how many went well and the names of what did not.
+       Every line is a group without a title, so a place can still leave one out. A line with something wrong has the key of "Needs attention", which always stays. #>
+    param([string]$Started, [string]$Duration, [object[]]$Apps, [object[]]$Steps, [object[]]$Tools, [object[]]$Wrong, [int]$More, $Scripts, [Collections.IDictionary]$Safe, [string]$Policy)
+    $yes = "`u{2705}"; $no = "`u{274C}"; $wait = "`u{23F3}"; $wrongIn = { param($Group) @($Wrong | Where-Object { $_ -and $_.Group -eq $Group }) }
+    $out = { param($Key, $Label, $Text) if ($Text) { $r = [ordered]@{}; Add-TdRow $r $Label $Text; [pscustomobject]@{ Title = ''; Key = $(if ("$Text".StartsWith($no)) { 'attention' } else { $Key }); Rows = $r; More = 0 } } }
+    $top = [ordered]@{}; Add-TdRow $top 'Started' $Started; Add-TdRow $top 'Duration' $Duration
+    if ($top.Count) { [pscustomobject]@{ Title = ''; Key = 'overview'; Rows = $top; More = 0 } }
+    $count = { param($Entry, $Bad, $Extra, $Word)
+        $Bad = @($Bad | Where-Object { $_ }); $list = @($Entry | Where-Object { $_ }); $good = @($list | Where-Object { $_.Done }).Count + $Extra; $all = $list.Count + $Extra + $Bad.Count; if (-not $all) { return }
+        $failed = @($Bad | Where-Object { $_.Problem } | ForEach-Object { $_.Name }); $late = @($Bad | Where-Object { -not $_.Problem } | ForEach-Object { $_.Name }); $open = @($list | Where-Object { -not $_.Done } | ForEach-Object { $_.Name })
+        $said = @("$good of $all$(if ($good -eq $all) { " $Word" })", $(if ($failed.Count) { "$(Join-TdName $failed) failed" }), $(if ($late.Count + $open.Count) { "$(Join-TdName ($late + $open)) not $Word yet" }) | Where-Object { $_ }) -join ', '
+        "$(if ($Bad.Count) { $no } elseif ($open.Count) { $wait } else { $yes }) $said"
+    }
+    & $out applications 'Apps' (& $count $Apps (& $wrongIn app) $More 'installed')
+    & $out afterSignIn 'After sign-in' (& $count $Steps (& $wrongIn person) 0 'done')
+    if ($Scripts) {
+        $bad = @($Scripts.names | Where-Object status -eq 'failed' | ForEach-Object { $_.name }); $busy = @($Scripts.names | Where-Object status -eq 'running' | ForEach-Object { $_.name })
+        $names = if ([int]$Scripts.failed -gt $bad.Count -and $bad.Count -ge 2) { "$($bad[0]), $($bad[1]) and $([int]$Scripts.failed - 2) more" } else { Join-TdName $bad }
+        & $out scripts 'Scripts' "$(if ($Scripts.failed) { $no } elseif ($Scripts.running) { $wait } else { $yes }) $($Scripts.ok) of $($Scripts.total)$(if ($names) { ", $names failed" })$(if ($busy.Count) { ", $(Join-TdName $busy) still running" })"
+    }
+    # First what is wrong, then what finishes by itself, then what is on.
+    $list = { param($n) if ($n.Count -gt 1) { "$($n[0..($n.Count - 2)] -join ', ') and $($n[-1])" } else { "$n" } }
+    $wrongTools = @(& $wrongIn security); $goodTools = @($Tools | Where-Object { $_ -and $_.Done } | ForEach-Object { $_.Name }); $openTools = @($Tools | Where-Object { $_ -and -not $_.Done } | ForEach-Object { $_.Name })
+    $on = @(); $soon = @(); $off = @(); foreach ($k in $Safe.Keys) { $v = [string]$Safe[$k]; if ($v.StartsWith($yes)) { $on += $k } elseif ($v.StartsWith($wait)) { $soon += "$k $($v.Substring(1).Trim())" } else { $off += "$k $($v -replace '^\S+ ')" } }
+    $said = @($(foreach ($x in $wrongTools) { "$($x.Name) $(if ($x.Problem) { 'failed' } else { 'not in place yet' })" }), $off, $soon, $(if ($openTools.Count) { "$(Join-TdName $openTools) not in place yet" }), $(if ($on.Count) { "$(& $list $on) on" }), $(if ($goodTools.Count) { "$(Join-TdName $goodTools) in place" }) | ForEach-Object { $_ } | Where-Object { $_ }) -join ', '
+    if ($said) { & $out security 'Security' "$(if ($wrongTools.Count + $off.Count) { $no } elseif ($soon.Count + $openTools.Count) { $wait } else { $yes }) $said" }
+    & $out policy 'Policy' $Policy
+}
+
 function Get-TdItemGroup {
     <# Which group a checklist item belongs to: app, person (a step after sign-in) or security.
        The item's own "group" decides, when the computer sends one. Without it: an item with the word security in its name is security,
@@ -268,6 +298,8 @@ function Get-TdMessage {
     <# The words, the same for every kind of channel. Details $false leaves out the technical parts, for example for HR.
        Title says what happened to which computer. Lines are the person, and one sentence that says if there is anything to do.
        Groups each have a title and rows of a label and a value, and an empty one is left out. More is how many rows a long list left out.
+       "completed" is short: Lines are the computer, and the groups have no title and one line each. See New-TdShortGroup.
+       Who is the person when only the policy line names them, for a place that leaves that line out.
        Key is the name of a group in the settings of a place. Log has the last log lines. Note is a small line at the end. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Type, [string]$Detail, [Parameter(Mandatory)][string]$TimeUtc, $Info, $Wording, [bool]$Details = $true, [string]$LiveUrl = (Get-TdSetting TOUCHDOWN_LIVE_URL ''))
     if (-not $Info) { $Info = New-TdMessageInfo -Run $Run -Type $Type }
@@ -322,7 +354,7 @@ function Get-TdMessage {
         }
         switch ($group) { 'app' { $apps += $e } 'security' { $tools += $e } default { $steps += $e } }
     }
-    $safe = [ordered]@{}; $scripts = [ordered]@{}; $more = 0; $loose = @()
+    $safe = [ordered]@{}; $scripts = [ordered]@{}; $more = 0
     if ($full -and $Details) {
         # The other apps Intune installed. A step like "Company Portal" is about opening it, so the app itself is still shown.
         $here = @($checks | Where-Object { (Get-TdItemGroup $_) -ne 'person' } | ForEach-Object { Get-TdBareName $_.name }); $more = [int](Get-TdProp $Info 'more')
@@ -338,7 +370,7 @@ function Get-TdMessage {
         # Encrypting takes a while and finishes by itself. Anything else that is not on is worth a look.
         foreach ($k in 'TPM', 'Secure Boot', 'BitLocker') {
             $v = [string](Get-TdProp (Get-TdProp $Info 'security') $k); if (-not $v) { continue }; $soon = $v -cin 'encrypting now', 'not on yet'
-            Add-TdRow $safe $k "$(if ($v -ceq 'on') { $yes } elseif ($soon) { $wait } else { $warn }) $v"; if ($v -cne 'on' -and -not $soon) { $loose += $k }
+            Add-TdRow $safe $k "$(if ($v -ceq 'on') { $yes } elseif ($soon) { $wait } else { $warn }) $v"
         }
     }
     $wrong = @($wrong | Sort-Object Rank -Stable); $main = $wrong | Select-Object -First 1
@@ -350,10 +382,7 @@ function Get-TdMessage {
     $fix = if ($main -and $main.Problem) { $h = $script:ErrorHelp[[string]$main.Problem.code]; if ($h) { $h[1] } else { 'Restart the computer, then check the app in Intune.' } }
     $sum = switch ($Type) {
         'started' { '' }          # only who and which computer. What is still to come is the same every time
-        'completed' {
-            $ready = if ($count) { "$(& $big $count)." }; $look = @(@($wrong | ForEach-Object { $_.Name }) + $loose)
-            if ($look.Count) { "$(if ($Details) { 'Please check' } else { 'Still open' }): $(Join-TdName $look). $ready" } elseif ($answer -eq 'declined') { "The policy is not accepted yet. $ready" } else { "Nothing to do. $ready" }
-        }
+        'completed' { '' }        # each line says it already
         'overdue' {
             $names = @($wrong | Where-Object { $_.Name -in $openNames } | ForEach-Object { $_.Name }); $theirs = @($wrong | Where-Object { $_.Name -in $openNames -and $_.Group -eq 'person' -and $signed } | ForEach-Object { $_.Name })
             "$(if ($names.Count) { "Waiting for $(Join-TdName $names), $count." } elseif ($count) { "$(& $big $count)." }) " +
@@ -399,13 +428,7 @@ function Get-TdMessage {
         }
         Add-TdRow $policy 'Record' $record; Add-TdRow $policy 'Note' $note
     }
-    elseif ($Type -eq 'completed' -and $answer) {
-        $name = [string](Get-TdProp $Run 'PolicyName'); if (-not $name) { $name = 'Policy' }
-        if ($answer -eq 'accepted') {
-            $record = [string](Get-TdProp $Run 'RecordId')
-            Add-TdRow $policy $name "$yes accepted$by"; Add-TdRow $policy 'When' (& $short (Get-TdProp $Run 'AcceptedUtc')); Add-TdRow $policy 'Record' $record
-        } else { Add-TdRow $policy $name "$warn not accepted yet" }
-    }
+    elseif ($Type -eq 'completed' -and $answer -eq 'accepted') { $record = [string](Get-TdProp $Run 'RecordId') }      # only for the button
 
     # First in every message: which computer, since when, and how it is going. A setup that just started has no duration yet.
     $top = [ordered]@{}; Add-TdRow $top 'Device name' $Run.DeviceName
@@ -414,16 +437,13 @@ function Get-TdMessage {
         Add-TdRow $top 'Serial' $Run.Serial
     }
     if ($Type -ne 'started') { Add-TdRow $top 'Session start' (& $short $Run.StartedUtc); Add-TdRow $top 'Duration' $took }
-    Add-TdRow $top 'Status' $(switch ($Type) { 'started' { 'Setting up' } 'completed' { if ($wrong.Count) { "$warn Ready, but check what is below" } else { "$yes Ready to work" } } 'overdue' { "$warn Taking too long" } 'failed' { "$warn Did not finish" } 'accepted' { "$yes Policy accepted" } 'declined' { "$warn Policy declined" } })
+    Add-TdRow $top 'Status' $(switch ($Type) { 'started' { 'Setting up' } 'overdue' { "$warn Taking too long" } 'failed' { "$warn Did not finish" } 'accepted' { "$yes Policy accepted" } 'declined' { "$warn Policy declined" } })
 
     # How long each part took. A run without device setup has only one part.
     $timing = [ordered]@{}; $parts = $signed -and (Get-TdProp $Run 'SetupUtc')
     if (-not $decision -and $Type -ne 'started') {
         if ($parts) { Add-TdRow $timing 'Device setup' (Get-TdSpan $Run.StartedUtc $signed); if ($full) { Add-TdRow $timing 'At the desktop' (Get-TdSpan $signed $when) } }
-        switch ($Type) {
-            'completed' { Add-TdRow $timing 'Note' $note }
-            'failed'    { Add-TdRow $timing 'Stopped' (& $short $TimeUtc) }
-        }
+        if ($Type -eq 'failed') { Add-TdRow $timing 'Stopped' (& $short $TimeUtc) }
     }
 
     $computer = [ordered]@{}
@@ -440,7 +460,15 @@ function Get-TdMessage {
         $over['Security'] = Add-TdList $all['Security'] $tools -Max 8; foreach ($k in $safe.Keys) { Add-TdRow $all['Security'] $k $safe[$k] }
     }
     $keys = [ordered]@{ Overview = 'overview'; 'Needs attention' = 'attention'; Applications = 'applications'; 'After sign-in' = 'afterSignIn'; Scripts = 'scripts'; Security = 'security'; Policy = 'policy'; Timing = 'timing'; Computer = 'computer' }
-    $groups = @(foreach ($k in $keys.Keys) { if ($all[$k].Count) { [pscustomobject]@{ Title = $k; Key = $keys[$k]; Rows = $all[$k]; More = [int]$over[$k] } } })
+    $groups = @(foreach ($k in $keys.Keys) { if ($all[$k].Count) { [pscustomobject]@{ Title = $k; Key = $keys[$k]; Rows = $all[$k]; More = [int]$over[$k] } } }); $who = ''
+    if ($Type -eq 'completed') {
+        $agreed = if ($answer -eq 'accepted') { "$yes accepted$by" } elseif ($answer) { "$warn not accepted yet" }; $person = $lines | Where-Object { $_ -eq $user -or $_ -like "$user, *" } | Select-Object -First 1
+        $groups = @(New-TdShortGroup -Started (& $short $Run.StartedUtc) -Duration $took -Apps $apps -Steps $steps -Tools $tools -Wrong $wrong -More $more -Scripts $(if ($full -and $Details) { Get-TdProp $Info 'scripts' }) -Safe $safe -Policy $agreed)
+        $which = @($model, $(if ($Run.Serial) { "serial $($Run.Serial)" }) | Where-Object { $_ }) -join ', '
+        # The policy line names the person already.
+        if ($answer -eq 'accepted' -and $by) { $who = $person }
+        $lines = @($(if (-not (Test-TdNamesDevice $title $Run.DeviceName)) { $Run.DeviceName }), $(if (-not $who) { $person }), $(if ($Details) { $which }) | Where-Object { $_ })
+    }
 
     $links = [ordered]@{}; $rowKey = [string](Get-TdProp $Run 'RowKey'); $base = $LiveUrl.TrimEnd('/'); $id = [guid]::Empty
     # A run is kept under the number Intune gave the computer.
@@ -452,7 +480,7 @@ function Get-TdMessage {
     [pscustomobject]@{
         Title = $title; Device = [string]$Run.DeviceName
         Body  = ConvertTo-TdFilled ([string](Get-TdProp $Wording 'Body')) $value
-        Lines = $lines; Groups = $groups; Log = @(if ($Type -eq 'failed' -and $Details) { $Info.lines }); Note = ''; Links = $links
+        Lines = $lines; Who = $who; Groups = $groups; Log = @(if ($Type -eq 'failed' -and $Details) { $Info.lines }); Note = $(if ($Type -eq 'completed' -and $note) { $note } else { '' }); Links = $links
         Tone  = $(switch ($Type) { { $_ -in 'completed', 'accepted' } { 'good' } 'started' { 'accent' } 'failed' { 'attention' } default { 'warning' } })
     }
 }
@@ -495,6 +523,8 @@ function New-TdTeamsCard {
     # Teams reads markdown in cards, so text from devices is escaped.
     $esc = { param($t) [string]$t -replace '([\\*_\[\]~`#<>])', '\$1' }
     $body = Get-TdProp $Message 'Body'; $log = @(Get-TdProp $Message 'Log' | Where-Object { $_ }); $links = Get-TdProp $Message 'Links'; $note = Get-TdProp $Message 'Note'
+    # Rows of a group without a title are one line each: "Apps: 3 of 3 installed".
+    $flat = @(foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ -and -not $_.Title })) { foreach ($r in $g.Rows.GetEnumerator()) { "**$(& $esc $r.Key):** $(& $esc $r.Value)" } })
     $row = { param($Label, $Value) @{ type = 'ColumnSet'; spacing = 'Small'; columns = @(
         @{ type = 'Column'; width = 2; items = @(@{ type = 'TextBlock'; text = (& $esc $Label); weight = 'Bolder'; wrap = $true }) }
         @{ type = 'Column'; width = 3; items = @(@{ type = 'TextBlock'; text = (& $esc $Value); wrap = $true }) }) } }
@@ -505,7 +535,8 @@ function New-TdTeamsCard {
             @{ type = 'TextBlock'; text = (& $esc $Message.Title); weight = 'Bolder'; size = 'Large'; wrap = $true; color = $Message.Tone }
             if ($body) { @{ type = 'TextBlock'; text = (& $esc $body).Replace("`n", "`n`n"); wrap = $true } }
             foreach ($l in @(Get-TdProp $Message 'Lines' | Where-Object { $_ })) { @{ type = 'TextBlock'; text = (& $esc $l); wrap = $true; spacing = 'None' } }
-            foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ })) { & $group $g.Title @($g.Rows.GetEnumerator() | ForEach-Object { & $row $_.Key $_.Value }) }
+            for ($i = 0; $i -lt $flat.Count; $i++) { @{ type = 'TextBlock'; text = $flat[$i]; wrap = $true; spacing = $(if ($i) { 'Small' } else { 'Medium' }) } }
+            foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ -and $_.Title })) { & $group $g.Title @($g.Rows.GetEnumerator() | ForEach-Object { & $row $_.Key $_.Value }) }
             if ($log.Count) { & $group 'Last log lines' @($log | ForEach-Object { @{ type = 'TextBlock'; text = (& $esc $_); size = 'Small'; spacing = 'None'; wrap = $true } }) }
             if ($note) { @{ type = 'TextBlock'; text = (& $esc $note); size = 'Small'; isSubtle = $true; wrap = $true; separator = $true } }
         )
@@ -528,7 +559,9 @@ function ConvertTo-TdSlackBody {
         @{ type = 'header'; text = @{ type = 'plain_text'; text = (Limit-TdText $Message.Title 150); emoji = $true } }
         if ($body) { @{ type = 'section'; text = (& $plain $body) } }
         if ($lines.Count) { @{ type = 'section'; text = (& $plain ($lines -join "`n")) } }
-        foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ })) {
+        $flat = @(foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ -and -not $_.Title })) { foreach ($r in $g.Rows.GetEnumerator()) { "$($r.Key): $($r.Value)" } })
+        if ($flat.Count) { @{ type = 'section'; text = (& $plain ($flat -join "`n")) } }
+        foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ -and $_.Title })) {
             $fields = @($g.Rows.GetEnumerator() | ForEach-Object { @{ type = 'plain_text'; text = (Limit-TdLength "$($_.Key)`n$($_.Value)" 1990); emoji = $false } })
             @{ type = 'divider' }
             for ($i = 0; $i -lt $fields.Count; $i += 10) {      # Slack takes at most 10 in one section
@@ -557,7 +590,8 @@ function ConvertTo-TdEmailBody {
     $html = "<div style=`"font:15px/1.45 'Segoe UI',Arial,sans-serif;color:#17232b;max-width:640px`"><p style=`"font-size:18px;font-weight:600;color:$color;margin:0 0 4px`">$(& $esc $Message.Title)</p>"
     if ($body) { $html += "<p style=`"margin:0 0 12px`">$((& $esc $body).Replace("`n", '<br>'))</p>" }
     foreach ($l in @(Get-TdProp $Message 'Lines' | Where-Object { $_ })) { $html += "<p style=`"margin:0`">$(& $esc $l)</p>" }
-    foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ })) {
+    $first = 12; foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ -and -not $_.Title })) { foreach ($r in $g.Rows.GetEnumerator()) { $html += "<p style=`"margin:$($first)px 0 0`"><b>$(& $esc $r.Key):</b> $(& $esc $r.Value)</p>"; $first = 4 } }
+    foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ -and $_.Title })) {
         $rows = @($g.Rows.GetEnumerator() | ForEach-Object { "<tr><td style=`"width:40%;padding:4px 16px 4px 0;font-weight:600;vertical-align:top`">$(& $esc $_.Key)</td><td style=`"padding:4px 0;vertical-align:top`">$(& $esc $_.Value)</td></tr>" }) -join ''
         $html += "$(& $head $g.Title)<table style=`"width:100%;border-collapse:collapse;font-size:14px`">$rows</table>"
     }

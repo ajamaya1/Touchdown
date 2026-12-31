@@ -17,16 +17,18 @@ $script:Stages        = 'ESP', 'Apps', 'Account setup', 'Desktop', 'Verification
 
 # ---------------------------------------------------------------- kept on the run
 function Read-TdStats {
-    <# times: when each part began or ended. late: items that were ever late. bad: ever overdue or failed. apps: name -> seconds, when the current try began, failed or not. #>
+    <# times: when each part began or ended. late: items that were ever late. bad: ever overdue or failed. apps: name -> seconds, when the current try began, failed or not.
+       net: the most network traffic seen at one moment, down and up, in Mbps. That is what setup used, not a speed test. #>
     param($Run)
-    $s = @{ times = [ordered]@{}; late = @(); bad = @(); apps = [ordered]@{} }
+    $s = @{ times = [ordered]@{}; late = @(); bad = @(); apps = [ordered]@{}; net = @{ d = $null; u = $null } }
     try {
         $json = [string](Get-TdProp $Run 'StatsJson'); if (-not $json) { return $s }
         $j = $json | ConvertFrom-Json -AsHashtable -DateKind String
         foreach ($k in @($j['times'].Keys)) { $s.times[$k] = $j['times'][$k] }
         $s.late = @($j['late'] | Where-Object { $_ }); $s.bad = @($j['bad'] | Where-Object { $_ })
         foreach ($a in @($j['apps'])) { if ($a) { $s.apps[[string]$a['n']] = @{ s = $a['s']; b = [string]$a['b']; f = [bool]$a['f'] } } }
-    } catch { Write-Warning 'The numbers kept on a run could not be read. They start again.'; $s = @{ times = [ordered]@{}; late = @(); bad = @(); apps = [ordered]@{} } }
+        if ($j['net']) { $s.net = @{ d = [double]$j['net']['d']; u = [double]$j['net']['u'] } }
+    } catch { Write-Warning 'The numbers kept on a run could not be read. They start again.'; $s = @{ times = [ordered]@{}; late = @(); bad = @(); apps = [ordered]@{}; net = @{ d = $null; u = $null } } }
     $s
 }
 
@@ -36,7 +38,8 @@ function ConvertTo-TdStats {
     # Too many: the ones that are done, worked and were quick go first.
     if ($names.Count -gt $script:MaxStatApps) { $names = @($names | Sort-Object { -not $Stats.apps[$_].f }, { -not $Stats.apps[$_].b }, { -[int]$Stats.apps[$_].s } | Select-Object -First $script:MaxStatApps) }
     $apps = @(foreach ($n in $names) { $a = $Stats.apps[$n]; $o = [ordered]@{ n = $n; s = $a.s }; if ($a.b) { $o.b = $a.b }; if ($a.f) { $o.f = 1 }; $o })
-    ConvertTo-Json ([ordered]@{ times = $Stats.times; late = @($Stats.late); bad = @($Stats.bad); apps = $apps }) -Compress -Depth 4
+    $o = [ordered]@{ times = $Stats.times; late = @($Stats.late); bad = @($Stats.bad); apps = $apps }; if ($null -ne $Stats.net.d) { $o.net = [ordered]@{ d = $Stats.net.d; u = $Stats.net.u } }
+    ConvertTo-Json $o -Compress -Depth 4
 }
 
 function Get-TdClockShift {
@@ -76,6 +79,14 @@ function Get-TdAppStep {
     if ($step) { [pscustomobject]@{ Name = $name; Step = $step } }
 }
 
+function Get-TdNetFact {
+    <# The network traffic in a health line, in Mbps, or nothing. The computer writes one decimal in its own language, like 1,234.5 or 1.234,5, so only the digits count. #>
+    param([string]$Text)
+    if ($Text -cnotmatch '^Health: .*, network (\d[^A-Za-z]*[.,]\d) Mbps down and (\d[^A-Za-z]*[.,]\d) Mbps up') { return }
+    $n = foreach ($x in $Matches[1], $Matches[2]) { $d = $x -replace '[^0-9]'; if ($d.Length -gt 7) { return }; [int]$d / 10 }
+    [pscustomobject]@{ Down = $n[0]; Up = $n[1] }
+}
+
 function Update-TdStats {
     <# One event in. The log on the run is no help here, because old lines drop out of it. At: when it happened, on the relay's clock. #>
     param([Parameter(Mandatory)][hashtable]$Stats, [Parameter(Mandatory)]$Event, [Parameter(Mandatory)][string]$At, [bool]$Desk)
@@ -91,6 +102,7 @@ function Update-TdStats {
     }
     if ($Event.Type -ne 'info') { return }
     $text = Remove-TdLogSource $Event.Detail
+    $n = Get-TdNetFact $text; if ($n) { $Stats.net = @{ d = [Math]::Max([double]$Stats.net.d, $n.Down); u = [Math]::Max([double]$Stats.net.u, $n.Up) }; return }
     if ($text -cmatch '^All \d+ of \d+ apps are installed\. Device setup is done\.$' -and -not $t['device']) { $t['device'] = $At }
     $s = Get-TdScreenFact $text
     if ($s) {
@@ -180,7 +192,7 @@ function ConvertTo-TdMetric {
     $aj = & $get 'AboutJson'; $about = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     [pscustomobject]@{
         When = [DateTimeOffset]$when; Site = Get-TdSite $Run; Maker = Limit-TdText (Get-TdProp $about 'manufacturer') 60; Model = Limit-TdText (Get-TdProp $about 'model') 80
-        Done = $done; Minutes = $total; Stage = $stage; Answer = $(if ($answer -eq 'accepted') { 'a' } elseif ($answer -eq 'declined') { 'd' } elseif ($done -and $HasPolicy) { 'n' } else { '' })
+        Down = $stats.net.d; Up = $stats.net.u; Done = $done; Minutes = $total; Stage = $stage; Answer = $(if ($answer -eq 'accepted') { 'a' } elseif ($answer -eq 'declined') { 'd' } elseif ($done -and $HasPolicy) { 'n' } else { '' })
         Issues = @($issues | Select-Object -Unique)
         Apps = @(foreach ($n in $stats.apps.Keys) { $a = $stats.apps[$n]; if ($null -ne $a.s -or $a.f) { [pscustomobject]@{ Name = $n; Minutes = $(if ($null -ne $a.s) { [Math]::Round($a.s / 60, 1) }); Failed = $a.f } } })
     }
@@ -205,7 +217,7 @@ function New-TdMetrics {
             $m = ConvertTo-TdMetric -Run $r -Now $Now -HasPolicy $HasPolicy; if (-not $m -or $m.When -lt $since) { continue }
             [ordered]@{
                 day = [int]($today - [TimeZoneInfo]::ConvertTime($m.When, $zone).Date).TotalDays; done = [int]$m.Done; site = (& $no 'sites' $m.Site); maker = (& $no 'makers' $m.Maker); model = (& $no 'models' $m.Model)
-                min = $m.Minutes; stages = $m.Stage; answer = $m.Answer; issues = @($m.Issues | ForEach-Object { & $no 'issues' $_ }); apps = @($m.Apps | ForEach-Object { , @((& $no 'apps' $_.Name), $_.Minutes, [int]$_.Failed) })
+                min = $m.Minutes; down = $m.Down; up = $m.Up; stages = $m.Stage; answer = $m.Answer; issues = @($m.Issues | ForEach-Object { & $no 'issues' $_ }); apps = @($m.Apps | ForEach-Object { , @((& $no 'apps' $_.Name), $_.Minutes, [int]$_.Failed) })
             }
         } catch { Write-Warning "Run $(Get-TdProp $r 'RowKey') could not be read for the metrics: $($_.Exception.Message)" }
     })

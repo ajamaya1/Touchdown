@@ -183,7 +183,7 @@ function digest(r) {
     if (m = SCRIPT.exec(d)) {
       const s = scripts.get(m[1]) || {}; scripts.set(m[1], s);
       if (/ started\.$/.test(d)) { s.from = at; s.text = 'Running'; s.cls = 'go'; } else if (/ ended with code -?\d+\.$/.test(d)) s.code = d.slice(m[0].length).replace(/\.$/, ''); else { s.to = at; s.text = d.slice(m[0].length).replace(/\.$/, ''); s.cls = /fail|problem/i.test(s.text) && !/fixed/.test(s.text) ? 'bad' : 'ok'; }
-    } else if (m = /^Health: processor (\d+)%, memory (\d+)% used, (\d[\d.,'’\s]*) GB disk free(?:, network ([\d.,]+) Mbps down and ([\d.,]+) Mbps up)?(?:, busiest program (.+))?\.$/.exec(d)) x.health = { cpu: +m[1], mem: +m[2], disk: m[3], down: m[4], up: m[5], top: m[6] };
+    } else if (m = /^Health: processor (\d+)%, memory (\d+)% used, (\d[\d.,'’\s]*) GB disk free(?:, network ([\d.,]+) Mbps down and ([\d.,]+) Mbps up)?(?:, busiest program (.+))?\.$/.exec(d)) { const num = v => +v.replace(/\D/g, '') / 10; if (m[4]) x.net = { down: Math.max(x.net?.down || 0, num(m[4])), up: Math.max(x.net?.up || 0, num(m[5])) }; x.health = { cpu: +m[1], mem: +m[2], disk: m[3], down: m[4], up: m[5], top: m[6] }; }
     else if (m = /^Computer: (.+), (\d[\d.,'’\s]* GB) memory, (.+)\.$/.exec(d)) { x.facts.Computer = m[1]; x.facts.Memory = m[2]; }
     else if (m = /^Windows: (.+)\.$/.exec(d)) x.facts.Windows = m[1];
     else if (m = /^Setup screen, preparing the computer: (finished|FAILED)/.exec(d)) x.prep = m[1];
@@ -248,7 +248,7 @@ function whole(r) {
   if (a.groupTag) add('Group tag', a.groupTag); if (a.touchdownVersion) add('Touchdown version', a.touchdownVersion);
   if (x.prep === 'FAILED') add('Preparing the computer', 'Failed');
   add('Restarts seen', String(x.restarts));
-  if (x.health) { add('Processor', x.health.cpu + '%', x.health.cpu, x.health.cpu > 95); add('Memory in use', x.health.mem + '%', x.health.mem, x.health.mem > 95); add('Disk free', x.health.disk + ' GB'); if (x.health.down) add('Network', x.health.down + ' Mbps down, ' + x.health.up + ' up'); if (x.health.top) add('Busiest program', x.health.top); }
+  if (x.health) { add('Processor', x.health.cpu + '%', x.health.cpu, x.health.cpu > 95); add('Memory in use', x.health.mem + '%', x.health.mem, x.health.mem > 95); add('Disk free', x.health.disk + ' GB'); if (x.health.down) add('Network now', x.health.down + ' Mbps down, ' + x.health.up + ' up'); if (x.net) add('Fastest so far', x.net.down + ' Mbps down, ' + x.net.up + ' up'); if (x.health.top) add('Busiest program', x.health.top); }
   const pair = el('div', 'pair'), table = (title, rows, none) => {
     const d = el('div'), t = el('table'), b = el('tbody'); d.append(el('h3', '', title));
     for (const [name, cls, text, more, time] of rows) { const tr = el('tr'), a = el('td', '', name); if (more) a.append(el('div', 'sub', more)); tr.append(a, el('td', cls, text), el('td', '', time)); b.append(tr); }
