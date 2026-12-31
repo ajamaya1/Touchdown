@@ -6,4 +6,5 @@ out/
 *.pem
 *.pfx
 touchdown.test.json
+touchdown.production.json
 Lab/data/

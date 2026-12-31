@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+#Requires -Version 7.5
 #Requires -Modules Az.Accounts
 <#
   Sets up Touchdown alerts. Run it and answer the questions. The only thing to copy is a link from Teams.
@@ -9,7 +9,7 @@
   Email: messages come from one mailbox you pick. Touchdown cannot send from any other.
 
   Who can run it
-    Both:   Owner or Contributor on the Touchdown resource group, and Key Vault Secrets Officer (whoever installed Touchdown has it)
+    Both:   Owner or Contributor on the Touchdown resource group, Key Vault Secrets Officer on its vault, and Storage Blob Data Contributor on the container touchdown-config (whoever installed Touchdown has them)
     Teams:  someone in the team who can add a workflow to the channel
     Email:  Exchange Administrator
 #>
@@ -28,14 +28,14 @@ Step 'Finding Touchdown'
 $relays = @(Get-TdRelayApp)
 if (-not $relays.Count) { throw 'There is no Touchdown in the subscriptions you can see. Run Deploy-TouchdownRelay.ps1 first, or sign in with another account.' }
 $relay = if ($relays.Count -eq 1) { $relays[0] } else { Read-TdChoice 'Which Touchdown?' $relays { "$($_.Name) in $($_.Subscription)" } }
-$set = Get-TdRelaySetting $relay; $vault = $set.TOUCHDOWN_VAULT; Write-Host "  $($relay.Name)"
-$old = @(Get-TdAlert $vault); $entry = $null
+$set = Get-TdRelaySetting $relay; $vault = $set.TOUCHDOWN_VAULT; $storage = $set.TOUCHDOWN_RECORDS; Write-Host "  $($relay.Name)"
+$old = @(Get-TdAlert $vault $storage); $entry = $null
 $ok = '\A[^@\s,;<>"'']+@[^@\s,;<>"'']+\.[^@\s,;<>"'']+\z'          # an email address
 
 $do = (Read-TdChoice 'What would you like to do?' @(@{ Do = 'teams'; Text = 'Send alerts to a Teams channel' }, @{ Do = 'email'; Text = 'Send alerts by email' }, @{ Do = 'test'; Text = 'Send a test to a place that is already set up' }) { $_.Text }).Do
 if ($do -eq 'test') {
     if (-not $old.Count) { throw 'No alerts are set up yet.' }
-    $name = (Read-TdChoice 'Which one?' $old { $_.name }).name
+    $key = Get-TdAlertKey (Read-TdChoice 'Which one?' $old { $_.name })
 } else {
     $at = Get-TdHourText $set.TOUCHDOWN_REPORT_HOUR
     $what = Read-TdChoice 'Which alerts?' @(
@@ -53,9 +53,9 @@ if ($do -eq 'teams') {
     Write-Host '  2. Pick "Send webhook alerts to a channel" and follow the steps.'
     Write-Host '  3. Copy the link it gives you.'
     do {
-        $u = $null; $link = "$(ConvertFrom-SecureString (Read-Host 'Paste the link here (it stays hidden)' -AsSecureString) -AsPlainText)".Trim()
-        $good = [uri]::TryCreate($link, 'Absolute', [ref]$u) -and $u.Scheme -eq 'https'; if (-not $good) { Write-Host '  That is not a link that starts with https.' }
-    } until ($good)
+        $link = "$(ConvertFrom-SecureString (Read-Host 'Paste the link here (it stays hidden)' -AsSecureString) -AsPlainText)".Trim()
+        $why = Get-TdLinkProblem teams $link -New; if ($why) { Write-Host "  $why" }
+    } until (-not $why)
     do { $label = New-TdAlertName teams (Read-Host 'What should we call this channel? For example IT alerts') } until ($label -ne 'teams')
     do { $who = @("$(Read-Host 'Who should Teams alert by name? Email addresses with a comma between, or press Enter for nobody')" -split ',' | ForEach-Object Trim | Where-Object { $_ }) } until (-not @($who | Where-Object { $_ -notmatch $ok }).Count)
     $entry.name = $label; $entry.kind = 'teams'; $entry.url = $link; $entry.mention = $who
@@ -79,10 +79,10 @@ if ($do -eq 'email') {
     $entry.name = $label; $entry.kind = 'email'; $entry.from = $from; $entry.to = $to
 }
 
-if ($entry) { Save-TdAlert $vault $entry; $name = $entry.name; Write-Host "`nSaved as $name." }
+if ($entry) { $name = $entry.name; $key = Save-TdAlert $vault $storage $entry; Write-Host "`nSaved as $name." }
 
 Step 'Sending a test'
-for ($n = 1; ; $n++) { try { Send-TdTestAlert $relay $name; break } catch { if ($n -ge 6) { throw }; Write-Host '  The relay is still starting. Trying again.'; Start-Sleep 20 } }
+for ($n = 1; ; $n++) { try { Send-TdTestAlert $relay $key; break } catch { if ($n -ge 6) { throw }; Write-Host '  The relay is still starting. Trying again.'; Start-Sleep 20 } }
 Write-Host '  The relay has the test. It should show up within a minute.'
 if ($do -eq 'email') { Write-Host '  The first time, Exchange can take up to 2 hours to allow it. If nothing comes, run this again later and pick the test.' }
 if ($entry -and $entry.types -contains 'daily') { Write-Host "  The first summary comes at the next $at. To get yesterday's now: .\Azure\Send-TouchdownReport.ps1 -Name $name" }

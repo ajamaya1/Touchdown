@@ -5,8 +5,8 @@ Set-StrictMode -Off
 $oldPath = $env:PSModulePath; $env:PSModulePath = "$root\Relay\Modules;$oldPath"
 Import-Module "$root\Relay\Modules\Touchdown.Relay" -Force
 $mod = Get-Module Touchdown.Relay
-$keepEnv = @{}; foreach ($k in 'WEBSITE_AUTH_ENABLED', 'WEBSITE_HOSTNAME', 'TOUCHDOWN_RECORDS', 'TOUCHDOWN_STORAGE', 'TOUCHDOWN_SIGNALR') { $keepEnv[$k] = [Environment]::GetEnvironmentVariable($k) }
-$env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12.azurewebsites.net'; $env:TOUCHDOWN_RECORDS = 'recs'; $env:TOUCHDOWN_STORAGE = 'work'; $env:TOUCHDOWN_SIGNALR = ''
+$keepEnv = @{}; foreach ($k in 'WEBSITE_AUTH_ENABLED', 'WEBSITE_HOSTNAME', 'TOUCHDOWN_RECORDS', 'TOUCHDOWN_STORAGE', 'TOUCHDOWN_SIGNALR', 'TOUCHDOWN_VAULT') { $keepEnv[$k] = [Environment]::GetEnvironmentVariable($k) }
+$env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12.azurewebsites.net'; $env:TOUCHDOWN_RECORDS = 'recs'; $env:TOUCHDOWN_STORAGE = 'work'; $env:TOUCHDOWN_SIGNALR = ''; $env:TOUCHDOWN_VAULT = 'touchdown-ab12'
 
 & $mod {
     # Blobs in a table, with the ETag rules of the real thing.
@@ -80,7 +80,7 @@ function Send-Change {
     Invoke-Function $Name $h -Body $(if ($Sent -is [string]) { $Sent } else { $Sent | ConvertTo-Json -Depth 30 })
 }
 function Get-Role { param($Headers = (New-SignIn)) $a = Invoke-Function Me $Headers; if ($a.StatusCode -eq 200) { $a.Json.role } else { [int]$a.StatusCode } }
-$all = @(@('Me', 'get'), @('Live', 'get'), @('Record', 'get'), @('Negotiate', 'post'), @('Page', 'get'), @('Builder', 'get'), @('BuilderData', 'get'), @('BuilderVersion', 'get'), @('BuilderPublish', 'post'), @('BuilderAccess', 'post'))
+$all = @(@('Me', 'get'), @('Live', 'get'), @('Record', 'get'), @('Negotiate', 'post'), @('Page', 'get'), @('Builder', 'get'), @('BuilderData', 'get'), @('BuilderVersion', 'get'), @('BuilderPublish', 'post'), @('BuilderAccess', 'post'), @('BuilderAlerts', 'get'), @('BuilderAlertSave', 'post'), @('BuilderAlertRemove', 'post'), @('BuilderAlertTest', 'post'))
 
 try {
 Describe 'Who gets in' {
@@ -176,7 +176,7 @@ Describe 'What a viewer never sees' {
         Assert-Equal ([regex]::Matches($script:Log, "AUDIT \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ $sam record $record").Count) 1; Assert-True ($script:Log -notmatch 'contoso')
         $a = Invoke-Function Record -Params @{ id = "x`nAUDIT fake" }; Assert-Equal $a.StatusCode 404; Assert-True ($script:Log -notmatch 'AUDIT')
     }
-    It 'refuses a viewer on every builder address' { Reset-Azure; foreach ($f in 'BuilderData', 'BuilderVersion', 'BuilderPublish', 'BuilderAccess') { Assert-Equal (Send-Change $f '{}' $viewer).StatusCode 403 $f } }
+    It 'refuses a viewer on every builder address' { Reset-Azure; foreach ($f in 'BuilderData', 'BuilderVersion', 'BuilderPublish', 'BuilderAccess', 'BuilderAlerts', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest') { Assert-Equal (Send-Change $f '{}' $viewer).StatusCode 403 $f } }
 }
 Describe 'The pages' {
     It 'shows the live page to every role, and the builder to an admin' {
@@ -186,7 +186,7 @@ Describe 'The pages' {
         try { $h = New-SignIn; $a = & $mod { param($h, $f) New-TdPageAnswer ([pscustomobject]@{ Headers = $h }) $f -Admin } $h $f; Assert-Equal $a.StatusCode 200; Assert-Equal $a.Body '<p>builder</p>'; Assert-True ($a.Headers['Content-Security-Policy'] -match "default-src 'none'.*connect-src 'self';.*; img-src data: blob:$") } finally { Remove-Item $f }
     }
     It 'has the addresses from the plan' {
-        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'post api/builder/access'; Builder = 'get builder'; Live = 'get live'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get board' }
+        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; Builder = 'get builder'; Live = 'get live'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get board' }
         foreach ($n in $want.Keys) { $b = (Get-Content "$root\LiveView\$n\function.json" -Raw | ConvertFrom-Json).bindings[0]; Assert-Equal "$($b.methods) $($b.route)" $want[$n] }
         Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -ne 'Modules' }).Count $want.Count 'a new address needs a role check and a line here'
     }
@@ -217,7 +217,7 @@ Describe 'The builder reads' {
 Describe 'A change must come from our own page' {
     It 'refuses every change that misses one of the three marks, or is too big' {
         Reset-Azure; $sent = @{ checklist = ($good | ConvertFrom-Json); etag = 'x' }
-        foreach ($f in 'BuilderPublish', 'BuilderAccess') {
+        foreach ($f in 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest') {
             foreach ($g in @{ origin = '' }, @{ origin = 'null' }, @{ origin = 'https://evil.example' }, @{ origin = 'http://touchdown-live-ab12.azurewebsites.net' }, @{ origin = 'https://touchdown-live-ab12.azurewebsites.net.evil.example' }, @{ 'x-touchdown' = '' }, @{ 'x-touchdown' = '1,1' }, @{ 'content-type' = '' }, @{ 'content-type' = 'text/plain' }, @{ 'content-type' = 'application/jsonx' }, @{ 'content-type' = 'text/plain;application/json' }) {
                 $h = $page.Clone(); foreach ($k in $g.Keys) { $h[$k] = $g[$k] }; $a = Send-Change $f $sent -Guard $h; Assert-Equal $a.StatusCode 403 "$f $($g.Keys) $($g.Values)"; Assert-True ($script:Log -match "AUDIT \S+ $sam \w+ refused 403") $script:Log
             }
@@ -227,7 +227,7 @@ Describe 'A change must come from our own page' {
         Assert-Equal (& $mod { $script:Puts.Count }) 0 'nothing was written'
     }
     It 'says so when what was sent cannot be read, without repeating it' {
-        Reset-Azure; foreach ($f in 'BuilderPublish', 'BuilderAccess') { foreach ($bad in '', 'SECRET', '[1]', '"SECRET"', '{"checklist":"SECRET","access":"SECRET"}', '{"checklist":{"a":1},"etag":{"SECRET":1}}', ('{"checklist":' * 60 + '1' + '}' * 60)) { $a = Send-Change $f $bad; Assert-Equal $a.StatusCode 400 "$f $bad"; Assert-True ($a.Json.problems.Count -ge 1); Assert-True ("$($a.Body)$script:Log" -notmatch 'SECRET') } }
+        Reset-Azure; Set-Blob 'alerts.json' '{"places":[]}'; foreach ($f in 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest') { foreach ($bad in '', 'SECRET', '[1]', '"SECRET"', '{"checklist":"SECRET","access":"SECRET"}', '{"checklist":{"a":1},"etag":{"SECRET":1}}', ('{"checklist":' * 60 + '1' + '}' * 60)) { $a = Send-Change $f $bad; Assert-Equal $a.StatusCode 400 "$f $bad"; Assert-True ($a.Json.problems.Count -ge 1); Assert-True ("$($a.Body)$script:Log" -notmatch 'SECRET') } }
     }
 }
 Describe 'Publishing' {
@@ -331,9 +331,9 @@ Describe 'The rules in the live page app' {
 Describe 'Azure' {
     $plan = Get-Content "$root\Azure\azuredeploy.json" -Raw | ConvertFrom-Json -Depth 60
     It 'lets the live page app write next to the checklist, only there, and never delete' {
-        $live = @($plan.resources | Where-Object { $_.type -like '*roleAssignments' -and "$($_.properties.principalId)" -match "variables\('live'\)" }); Assert-Equal $live.Count 2
-        Assert-Equal (($live.scope | Sort-Object) -join ',') "[variables('configScope')],[variables('recordScope')]"
-        $c = $live | Where-Object scope -eq "[variables('configScope')]"; Assert-True ($c.properties.roleDefinitionId -match 'config-writer'); Assert-True (($live | Where-Object scope -ne $c.scope).properties.roleDefinitionId -match 'roleBlobReader')
+        $live = @($plan.resources | Where-Object { $_.type -like '*roleAssignments' -and "$($_.properties.principalId)" -match "variables\('live'\)" }); Assert-Equal $live.Count 4
+        Assert-Equal (($live.scope | Sort-Object) -join ',') "[concat('Microsoft.KeyVault/vaults/', variables('vault'))],[variables('configScope')],[variables('recordScope')],[variables('testScope')]"
+        $c = $live | Where-Object scope -eq "[variables('configScope')]"; Assert-True ($c.properties.roleDefinitionId -match 'config-writer'); Assert-True (($live | Where-Object scope -eq "[variables('recordScope')]").properties.roleDefinitionId -match 'roleBlobReader')
         $role = @($plan.resources | Where-Object { $_.type -like '*roleDefinitions' -and $_.name -match 'config-writer' })[0].properties.permissions[0]; Assert-Equal @($role.actions).Count 0; Assert-Equal (($role.dataActions | ForEach-Object { $_ -replace '.*/blobs/' }) -join ',') 'read,write,add/action'
         Assert-Equal @($plan.resources | Where-Object { "$($_.properties.roleDefinitionId)" -match 'config-writer' }).Count 1
     }

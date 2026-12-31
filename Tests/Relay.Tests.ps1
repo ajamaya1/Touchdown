@@ -1036,10 +1036,16 @@ Describe 'Azure plan' {
 }
 Describe 'Packager' {
     $text = Get-Content "$root\touchdown.json" -Raw; $schema = "$root\touchdown.schema.json"
-    $ready = Set-TdJsonText $text relayUrl 'https://relay.example'
-    It 'accepts the checklist we ship once it has a relay address' {
+    $ready = Set-TdJsonText $text.Replace('CHANGE-ME', 'contoso') relayUrl 'https://relay.example'
+    It 'accepts the checklist we ship once it has your addresses' {
         Assert-Equal @(Test-TdConfigText $ready $schema "$root\Client\Checks").Count 0
         Assert-True (@(Test-TdConfigText (Set-TdJsonText $text relayUrl 'https://CHANGE-ME.x') $schema "$root\Client\Checks") -match 'placeholder')
+    }
+    It 'refuses every address that is still the example, and names it' {
+        $say = { param($t) @(Test-TdConfigText $t $schema "$root\Client\Checks") }
+        Assert-Equal ((& $say $text | ForEach-Object { ($_ -split ' ')[0] }) -join ',') 'relayUrl,brand.ticketUrl,accept.linkUrl'
+        foreach ($n in 'ticketUrl', 'linkUrl') { $p = @(& $say ($ready -replace "(`"$n`": `"https://)contoso", '$1change-me')); Assert-Equal $p.Count 1; Assert-True ($p[0] -match "^(brand|accept)\.$n is still an example address") $p[0] }
+        $x = $ready | ConvertFrom-Json; $x.items[3] | Add-Member fix ([pscustomobject]@{ label = 'Open'; open = @('https://CHANGE-ME.example') }); $p = @(& $say ($x | ConvertTo-Json -Depth 20)); Assert-Equal $p.Count 1; Assert-True ($p[0] -match '^items\.teams\.fix\.open is still') $p[0]
     }
     It 'catches mistakes in the checklist' {
         foreach ($bad in $ready.Replace('"type": "onedrive"', '"type": "onedriv"'), $ready.Replace('"id": "teams"', '"id": "office"'), $ready.Replace('"required": true', '"required": false'), $ready.Replace('"checkSeconds": 5', '"checkSeconds": "5"'), ($ready + '}')) {
@@ -1047,7 +1053,7 @@ Describe 'Packager' {
         }
     }
     It 'refuses at upload what every computer would refuse' {
-        $online = { param($Text) , @(Test-TdConfigText $Text $schema "$root\Client\Checks" $ready) }; $link = $ready.Replace('https://CHANGE-ME', 'https://x'); $c = { $link | ConvertFrom-Json }
+        $online = { param($Text) , @(Test-TdConfigText $Text $schema "$root\Client\Checks" $ready) }; $link = $ready; $c = { $link | ConvertFrom-Json }
         Assert-Equal (& $online $link).Count 0 "$(& $online $link)"
         $x = & $c; $x.items[3] | Add-Member fix ([pscustomobject]@{ label = 'Open'; open = @('%WinDir%\System32\calc.exe') }); $x = $x | ConvertTo-Json -Depth 20
         Assert-Equal @(Test-TdConfigText $x $schema "$root\Client\Checks").Count 0 'fine in a new package'; $p = & $online $x; Assert-Equal $p.Count 1; Assert-True ($p[0] -match "^Every computer would refuse this: 'Microsoft Teams' wants to open something") $p[0]
@@ -1090,6 +1096,30 @@ Describe 'Early install script' {
         $good9 = Get-Content $made.FullName -Raw; $bad = $good9.Replace("= 'UEsDB", "= 'UEsDC"); Assert-True ($bad -cne $good9) 'the test did not damage the file'; [IO.File]::WriteAllText("$work\bad.ps1", $bad)
         $say = powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$work\bad.ps1" -ExtractTo "$work\bad"; Assert-Equal $LASTEXITCODE 1; Assert-True ("$say" -match 'damaged'); Assert-True (-not (Test-Path "$work\bad"))
     }
-    It 'fits what Intune allows' { Assert-True ($made.Length -lt 200KB) }
+    It 'fits what Intune allows' { Assert-True ($made.Length -lt 200KB); Assert-Equal $made.TooBig $false; Assert-Equal $made.Left (200KB - $made.Length) }
+    It 'still fits when the scripts are signed, and gives back the exact signed files' {
+        # Made-up signatures as big as real ones: about 9 KB of certificates that are the same in each, and 2.5 KB that is not.
+        $rnd = [Random]::new(7); $new = { param($n) $b = [byte[]]::new($n); $rnd.NextBytes($b); , $b }; $chain = & $new 9000; $n = 0
+        $block = { $b = [byte[]]((& $new (300 + $n)) + $chain + (& $new 2200)); "`r`n# SIG # Begin signature block`r`n" + ([Convert]::ToBase64String($b) -replace '.{1,64}', "# `$0`r`n") + "# SIG # End signature block`r`n" }
+        $src = "$work\signed"; Copy-Item "$root\Client" $src -Recurse; [void](New-Item -ItemType Directory "$src\Checks" -Force); [IO.File]::WriteAllText("$src\Checks\Mine.ps1", "'caf$([char]0xE9)'", [Text.UTF8Encoding]::new($true)); $all = 0
+        foreach ($f in Get-ChildItem $src -Filter *.ps1 -Recurse) { $n++; $s = & $block; $all += $s.Length; [IO.File]::AppendAllText($f.FullName, $s) }
+        Assert-True ($all / $n -gt 15000) 'as big as a real one'
+        [IO.File]::WriteAllText("$src\Checks\Odd.ps1", "'x'`n# SIG # Begin signature block`n# QUJD`n# SIG # End signature block`n")          # not written the way Windows does, so it stays as it is
+        $want = @(Get-ChildItem $src -Recurse -File); $sum = ($want | Get-FileHash).Hash -join ','
+        $m = New-TdPlatformScript -SourceFolder $src -OutFile "$work\big.ps1" -Version '9.8.7'
+        Assert-True ($m.Left -gt 25KB) "$($m.Left) left, and the signature of the script itself still has to be added"; Assert-Equal (($want | Get-FileHash).Hash -join ',') $sum 'the source is not touched'
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File $m.FullName -ExtractTo "$work\bigout" | Out-Null; Assert-Equal $LASTEXITCODE 0
+        Assert-Equal @(Get-ChildItem "$work\bigout" -Recurse -File).Count $want.Count; foreach ($f in $want) { Assert-Equal (Get-FileHash $f.FullName.Replace($src, "$work\bigout")).Hash (Get-FileHash $f.FullName).Hash $f.Name }
+    }
+    It 'signs the script itself when there is a certificate' {
+        function Set-TdSignature { param($Path, $Certificate, $TimestampServer) [IO.File]::AppendAllText($Path, "`r`n# $Certificate $TimestampServer") }
+        $m = New-TdPlatformScript -SourceFolder "$root\Client" -OutFile "$work\cert.ps1" -Version '9.8.7' -Certificate 'cert' -TimestampServer 'time'; Assert-True ((Get-Content $m.FullName -Raw).EndsWith('# cert time')); Assert-Equal $m.Length (Get-Item $m.FullName).Length 'measured after signing'
+    }
+    It 'finishes the app package when the script is too big, and says so' {
+        $r = "$work\repo"; [void](New-Item -ItemType Directory $r); Copy-Item "$root\Build-TouchdownPackage.ps1", "$root\touchdown.schema.json", "$root\Lib", "$root\Client" $r -Recurse
+        [IO.File]::WriteAllText("$r\touchdown.json", [IO.File]::ReadAllText("$root\touchdown.json").Replace('CHANGE-ME', 'contoso')); $b = [byte[]]::new(90KB); [Random]::new(1).NextBytes($b); [IO.File]::WriteAllBytes("$r\Client\logo.png", $b)
+        $say = "$(pwsh -NoProfile -File "$r\Build-TouchdownPackage.ps1" *>&1)"; Assert-Equal $LASTEXITCODE 0 $say
+        Assert-True ($say -match 'too big for Intune: \d+ KB' -and $say -match 'Built Touchdown 1\.0\.1') $say; Assert-True (Test-Path "$r\Output\Touchdown.intunewin"); Assert-Equal (Get-Content "$r\touchdown.json" -Raw | ConvertFrom-Json).version '1.0.1'
+    }
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }

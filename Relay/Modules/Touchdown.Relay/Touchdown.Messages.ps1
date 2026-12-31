@@ -6,7 +6,7 @@
   2. Get-TdMessage       turns them into a title, the person, one sentence that says if there is anything to do, groups of rows and links (the same for every channel)
   3. ConvertTo-Td*Body   writes that the way one kind of channel wants it
   A new kind of channel (a ticket system) needs its own step 3, a line in Send-TdNotification,
-  and its name in ConvertFrom-TdWebhookList.
+  and its name in ConvertFrom-TdWebhookList and Touchdown.PlaceRules.ps1.
 #>
 $script:MessageTypes = 'started', 'completed', 'overdue', 'failed', 'accepted', 'declined'
 # What some common codes mean, and what to try.
@@ -34,13 +34,13 @@ function Get-TdMessageType {
     if ($Event.Seq -eq $Run.DoneSeq) { return 'completed' }
     if ($Event.Type -in $script:MessageTypes -and $Event.Type -notin 'started', 'completed') { $Event.Type }
 }
-function Test-TdMailAddress { param($Address) $Address -is [string] -and $Address.Length -le 254 -and $Address -match '\A[A-Za-z0-9.!#$%&''*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\z' }
 
 function ConvertFrom-TdWebhookList {
     <# Teams and Slack channels have an address in "url", and Teams can have people to alert in "mention". Email has a mailbox in "from" and people in "to". Only an administrator can fill these in, never a computer. #>
     param([string]$Json)
     if (-not $Json) { return }
-    foreach ($w in @($Json | ConvertFrom-Json)) {
+    try { $all = @($Json | ConvertFrom-Json) } catch { throw 'The webhook list in Key Vault is not valid.' }      # the real error can repeat a part of it, and there are links in it
+    foreach ($w in $all) {
         $u = $null
         if ((Get-TdProp $w 'name') -and (Get-TdProp $w 'kind') -eq 'email') { if ((Test-TdMailAddress (Get-TdProp $w 'from')) -and @(Get-TdProp $w 'to').Count -and -not @(@(Get-TdProp $w 'to') | Where-Object { -not (Test-TdMailAddress $_) }).Count) { $w } }
         elseif ((Get-TdProp $w 'name') -and (Get-TdProp $w 'kind') -in 'teams', 'slack' -and [uri]::TryCreate([string](Get-TdProp $w 'url'), 'Absolute', [ref]$u) -and $u.Scheme -eq 'https') { $w }
@@ -261,8 +261,8 @@ function Get-TdMessage {
     <# The words, the same for every kind of channel. Details $false leaves out the technical parts, for example for HR.
        Title says what happened to which computer. Lines are the person, and one sentence that says if there is anything to do.
        Groups each have a title and rows of a label and a value, and an empty one is left out. More is how many rows a long list left out.
-       Log has the last log lines. Note is a small line at the end. #>
-    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Type, [string]$Detail, [Parameter(Mandatory)][string]$TimeUtc, $Info, $Wording, [bool]$Details = $true)
+       Key is the name of a group in the settings of a place. Log has the last log lines. Note is a small line at the end. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Type, [string]$Detail, [Parameter(Mandatory)][string]$TimeUtc, $Info, $Wording, [bool]$Details = $true, [string]$LiveUrl = (Get-TdSetting TOUCHDOWN_LIVE_URL ''))
     if (-not $Info) { $Info = New-TdMessageInfo -Run $Run -Type $Type }
     $aj = Get-TdProp $Run 'AboutJson'; $a = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     $get = { param($n) [string](Get-TdProp $a $n) }; $short = { param($t) Get-TdLocalTime $t 'MMM d, h:mm tt' }
@@ -437,9 +437,10 @@ function Get-TdMessage {
         $over['Applications'] = Add-TdList $all['Applications'] $apps -Max $max -More $more; $over['After sign-in'] = Add-TdList $all['After sign-in'] $steps -Max $max
         $over['Security'] = Add-TdList $all['Security'] $tools -Max 8; foreach ($k in $safe.Keys) { Add-TdRow $all['Security'] $k $safe[$k] }
     }
-    $groups = @(foreach ($k in 'Needs attention', 'Applications', 'After sign-in', 'Scripts', 'Security', 'Policy', 'Timing', 'Computer') { if ($all[$k].Count) { [pscustomobject]@{ Title = $k; Rows = $all[$k]; More = [int]$over[$k] } } })
+    $keys = [ordered]@{ 'Needs attention' = 'attention'; Applications = 'applications'; 'After sign-in' = 'afterSignIn'; Scripts = 'scripts'; Security = 'security'; Policy = 'policy'; Timing = 'timing'; Computer = 'computer' }
+    $groups = @(foreach ($k in $keys.Keys) { if ($all[$k].Count) { [pscustomobject]@{ Title = $k; Key = $keys[$k]; Rows = $all[$k]; More = [int]$over[$k] } } })
 
-    $links = [ordered]@{}; $rowKey = [string](Get-TdProp $Run 'RowKey'); $base = (Get-TdSetting TOUCHDOWN_LIVE_URL '').TrimEnd('/'); $id = [guid]::Empty
+    $links = [ordered]@{}; $rowKey = [string](Get-TdProp $Run 'RowKey'); $base = $LiveUrl.TrimEnd('/'); $id = [guid]::Empty
     # A run is kept under the number Intune gave the computer.
     if ($Details -and [guid]::TryParseExact([string](Get-TdProp $Run 'PartitionKey'), 'D', [ref]$id)) { $links['Open in Intune'] = "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/$id" }
     if ($base) {
@@ -584,10 +585,13 @@ function Send-TdNotification {
     }
     if (-not $Item.Webhook) {
         # The webhook list could not be read when the report arrived. Find out now who wants this, and queue one for each.
-        foreach ($h in @(Get-TdWebhook | Where-Object { Test-TdHookWants $_ $Item.Type })) { $copy = $Item | Select-Object *; $copy.Webhook = $h.name; Add-TdQueueMessage -Queue touchdown-notify -Message $copy }
+        foreach ($h in @(Get-TdWebhook | Where-Object { Test-TdHookWants $_ $Item.Type })) {
+            $copy = @{}; foreach ($p in $Item.PSObject.Properties) { $copy[$p.Name] = $p.Value }
+            Add-TdQueueMessage -Queue touchdown-notify -Message (New-TdPlaceMessage $h $copy)
+        }
         return $false
     }
-    $hook = Get-TdWebhook | Where-Object name -eq $Item.Webhook | Select-Object -First 1
+    $hook = Find-TdPlace $Item
     if (-not $hook) { Write-Warning "Webhook '$($Item.Webhook)' no longer exists. Message dropped."; return $false }
     if ($again) {
         $device = [string](Get-TdProp $again 'DeviceId'); $id = [string](Get-TdProp $again 'RunId')
@@ -602,9 +606,16 @@ function Send-TdNotification {
     }
     $m = if ($test) { [pscustomobject]@{ Title = 'Touchdown alerts are working'; Body = 'This is a test. The next message comes when a computer starts its setup.'; Tone = 'good'; Groups = @([pscustomobject]@{ Title = 'Details'; Rows = [ordered]@{ Channel = $hook.name; Gets = @(Get-TdProp $hook 'types') -join ', ' } }) } } else { Get-TdMessage -Run $Item.Run -Type $Item.Type -Detail $Item.Detail -TimeUtc $Item.TimeUtc -Info (Get-TdProp $Item 'Info') -Wording (Get-TdWording $Item.Type) -Details ((Get-TdProp $hook 'details') -ne $false) }
     if ($again) { $m.Note = 'Sent again by an administrator' }          # so nobody takes it for something new
+    $hide = @(Get-TdProp $hook 'hide' | Where-Object { $_ }); if ($hide.Count -and -not $test) { $m = Hide-TdGroup $m $hide }
     $b = switch ($hook.kind) { 'slack' { ConvertTo-TdSlackBody $m } 'email' { ConvertTo-TdEmailBody $m @($hook.to) } default { ConvertTo-TdTeamsBody $m @(Get-TdProp $hook 'mention') } }
     # Email leaves from one mailbox, with the relay's own identity. Exchange decides which mailbox that may be. See Azure\Set-TouchdownMailbox.ps1.
     $where = if ($hook.kind -eq 'email') { @{ Uri = "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($hook.from))/sendMail"; Headers = @{ Authorization = 'Bearer ' + (Get-TdToken 'https://graph.microsoft.com') } } }
+        elseif ($id = [string](Get-TdProp $hook 'id')) {
+            # A place from alerts.json. Its link is read now, so it is always the newest one, and the same rules count as when it was saved.
+            $link = Get-TdLink $id; $why = if ($link) { Get-TdLinkProblem $hook.kind $link } else { 'It has no link. Paste a new one on the Alerts tab.' }
+            if ($why) { Write-Error -ErrorAction Continue "Nothing was sent to '$($hook.name)' ($id). $why"; return $false }
+            @{ Uri = $link; MaximumRedirection = 0 }
+        }
         else { @{ Uri = $hook.url } }
     try {
         [void](Invoke-WebRequest -Method Post @where -Body ([Text.Encoding]::UTF8.GetBytes(($b | ConvertTo-Json -Depth 20 -Compress))) -ContentType 'application/json; charset=utf-8' -TimeoutSec 20)

@@ -50,7 +50,15 @@ function Connect-Page {
     $ws
 }
 function Send-Raw { param($Socket, $Text) [void]$Socket.SendAsync([ArraySegment[byte]][Text.Encoding]::UTF8.GetBytes("$Text$([char]0x1e)"), 'Text', $true, [Threading.CancellationToken]::None).Wait(5000) }
-function Read-Raw { param($Socket) $b = [byte[]]::new(65536); $r = $Socket.ReceiveAsync([ArraySegment[byte]]$b, [Threading.CancellationToken]::None); if (-not $r.Wait(5000)) { throw 'Nothing arrived.' }; [Text.Encoding]::UTF8.GetString($b, 0, $r.Result.Count).TrimEnd([char]0x1e) }
+function Read-Raw {
+    <# The next message. The service also says '{"type":6}' every 10 seconds to keep the line open. That is not a message. #>
+    param($Socket)
+    do {
+        $b = [byte[]]::new(65536); $r = $Socket.ReceiveAsync([ArraySegment[byte]]$b, [Threading.CancellationToken]::None); if (-not $r.Wait(5000)) { throw 'Nothing arrived.' }
+        $said = [Text.Encoding]::UTF8.GetString($b, 0, $r.Result.Count).TrimEnd([char]0x1e)
+    } while ($said -eq '{"type":6}')
+    $said
+}
 
 try {
 Describe 'Instant updates are off' {

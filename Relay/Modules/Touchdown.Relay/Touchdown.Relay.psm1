@@ -11,6 +11,7 @@
     5. If instant updates are on, tell the open live view pages. Nothing depends on this step.
 
   Touchdown.Records.ps1 has the checklist and the policy records, Touchdown.Messages.ps1 the messages,
+  Touchdown.Places.ps1 the places alerts go to and Touchdown.PlaceRules.ps1 the rules for them,
   Touchdown.Builder.ps1 who may do what on the live page, and the page that changes the checklist.
 
   The relay signs in to everything with its managed identity. No keys in code or settings.
@@ -46,8 +47,10 @@ $script:MaxEventsPerDay = 5000                # the largest real setup so far ha
 $script:TrustedCa     = $null
 
 . (Join-Path $PSScriptRoot 'Touchdown.Records.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.PlaceRules.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Messages.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Builder.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.Places.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Report.ps1')
 
 # ---------------------------------------------------------------- plumbing
@@ -422,7 +425,7 @@ function Test-TdRunBusy {
 }
 
 function Add-TdQueueMessage {
-    param([Parameter(Mandatory)][ValidateSet('touchdown-history', 'touchdown-notify')][string]$Queue, [Parameter(Mandatory)]$Message)
+    param([Parameter(Mandatory)][ValidateSet('touchdown-history', 'touchdown-notify', 'touchdown-test')][string]$Queue, [Parameter(Mandatory)]$Message)
     $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($Message | ConvertTo-Json -Depth 6 -Compress)))
     $uri = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).queue.core.windows.net/$Queue/messages"
     [void](Invoke-WebRequest -Method Post -Uri $uri -Headers (Get-TdStorageHeader) -Body "<QueueMessage><MessageText>$b64</MessageText></QueueMessage>" -ContentType 'application/xml' -TimeoutSec 15)
@@ -572,10 +575,12 @@ function Send-TdHistory {
     [void](Invoke-RestMethod -Method Post -Uri $uri -Headers @{ Authorization = 'Bearer ' + (Get-TdToken 'https://monitor.azure.com') } -Body $body -ContentType 'application/json' -TimeoutSec 30)
 }
 
-# ---------------------------------------------------------------- the webhook list
+# ---------------------------------------------------------------- the places alerts go to
 function Get-TdWebhook {
-    <# The list lives in one Key Vault secret. Re-read every 5 minutes, so changes need no redeploy. #>
+    <# The list is in alerts.json, and each link in a secret of its own, which Get-TdLink reads. A setup from before that file has everything in one Key Vault secret. Re-read every 5 minutes, so changes need no redeploy. #>
     if ($script:HookCache -and $script:HookCache.Expires -gt [DateTime]::UtcNow) { return $script:HookCache.List }
+    $places = Get-TdPlaceList
+    if ($null -ne $places) { $script:HookCache = @{ List = $places; Expires = [DateTime]::UtcNow.AddMinutes(5) }; return $places }
     $uri = 'https://{0}.vault.azure.net/secrets/touchdown-webhooks?api-version=7.4' -f (Get-TdSetting TOUCHDOWN_VAULT)
     $status = 0
     $r = Invoke-RestMethod -Uri $uri -Headers @{ Authorization = 'Bearer ' + (Get-TdToken 'https://vault.azure.net') } -SkipHttpErrorCheck -StatusCodeVariable status -TimeoutSec 15
@@ -734,7 +739,7 @@ function Invoke-TdIngest {
         # Who gets what, then the count, then the messages.
         $plan = @(foreach ($e in $loud) {
             $type = Get-TdMessageType $u.Run $e
-            $to = @(if ($unread) { '' } else { $hooks | Where-Object { Test-TdHookWants $_ $type } | ForEach-Object { $_.name } }); if (-not $to.Count) { continue }
+            $to = @(if ($unread) { [pscustomobject]@{ name = '' } } else { $hooks | Where-Object { Test-TdHookWants $_ $type } }); if (-not $to.Count) { continue }
             $answered = $e.Type -in 'accepted', 'declined'
             if (($quiet -and -not $answered) -or ($u.Run.Quiet -and $type -eq 'started')) { continue }
             [pscustomobject]@{ Event = $e; Type = $type; To = $to; Count = $(if ($answered) { 'DecisionCount' } else { 'MessageCount' }); Send = $false; Sent = $false }
@@ -749,7 +754,7 @@ function Invoke-TdIngest {
             if (-not $p.Send) { Write-Warning "Too many messages from $($who.DeviceId) in 24 hours. Not sent: $($p.Type)."; continue }
             $id = if ($answered) { Get-TdRecordId -DeviceId $who.DeviceId -RunId $report.RunId -Seq $e.Seq -TimeUtc $e.TimeUtc } else { '' }
             $info = New-TdMessageInfo -Run $u.Run -Type $p.Type -Seq $e.Seq -Policy $e.Policy -RecordId $id
-            foreach ($name in $to) { Add-TdQueueMessage -Queue touchdown-notify -Message @{ Webhook = $name; Type = $p.Type; Detail = $e.Detail; TimeUtc = $e.TimeUtc; Run = $small; Info = $info } }
+            foreach ($place in $to) { Add-TdQueueMessage -Queue touchdown-notify -Message (New-TdPlaceMessage $place @{ Type = $p.Type; Detail = $e.Detail; TimeUtc = $e.TimeUtc; Run = $small; Info = $info }) }
             $u.Run.MessageSeq = $e.Seq; $p.Sent = $true
         }
         if ($report.Events.Count) { $u.Run.MessageSeq = [Math]::Max($u.Run.MessageSeq, $report.Events[-1].Seq) }

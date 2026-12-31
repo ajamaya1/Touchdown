@@ -25,7 +25,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\Lib\Touchdown.Lab.ps1"; . "$PSScriptRoot\..\Lib\Touchdown.Screen.ps1"
 if (-not $Look -and (-not $User -or $SubscriptionId -eq [guid]::Empty)) { throw 'Give -User and -SubscriptionId, or use -Look.' }
-$file = "$PSScriptRoot\data\lab.json"; $before = @((Read-TdLab $file).machines.vmId)
+$file = "$PSScriptRoot\data\lab.json"; $before = @((Read-TdLab $file).machines | ForEach-Object vmId)
 $pics = Join-Path ([IO.Path]::GetTempPath()) "td-screens-$PID"; [void](New-Item -ItemType Directory $pics -Force)
 function Say { param($Who, $What) Write-Host ('{0:HH:mm:ss}  {1}: {2}' -f (Get-Date), $Who, $What) }
 

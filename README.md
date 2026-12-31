@@ -39,6 +39,13 @@ pwsh -File .\Dev\Start-DevRelay.ps1
 
 Open http://localhost:8787/board, then look at "Pretend run" at the bottom of this page.
 
+## What you need first
+
+- **PowerShell 7.5 or newer.** Open it with `pwsh`. The PowerShell that comes with Windows is too old for these scripts.
+- **Two modules:** `Install-Module Az.Accounts, Microsoft.Graph.Authentication -Scope CurrentUser`. Email alerts also need Microsoft's Exchange module, and the script offers to install it. The lab needs Hyper-V turned on.
+- **Unblock the ZIP.** If you downloaded this as a ZIP, run `Unblock-File .\<name>.zip` before you unpack it. Otherwise Windows may refuse to run the scripts.
+- **A normal Microsoft cloud.** The government and China clouds do not work.
+
 ## Set up your test tenant
 
 Do these in order.
@@ -48,13 +55,13 @@ Do these in order.
    ```powershell
    .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <test tenant> -SubscriptionId <id> -IntuneCaPath .\intune-ca.pem
    ```
+   **Where the data is kept:** without `-Location` everything goes to `southcentralus`, which is in Texas. For another place add it, like `-Location westeurope`. Choose before the first run, because Azure cannot move it later, and give the same one every time you run this again.
+
    It prints the relay address, the live view address, the Key Vault name and the name of the records account (**Records**). You need that last one to put the checklist online.
 
    You become the first admin. Everyone else has to be added in two places: in Entra (Enterprise applications, **Touchdown live view**, Users and groups) and on the builder page, as admin or viewer.
 
    **Upgrading from a version without the builder?** After this run only you can open the live view. Add the others on the builder page.
-
-   Run `Set-TouchdownChecklist.ps1` once before you use the builder. It also uploads the built-in checklist, which the builder compares with.
 
    You can run it again at any time. The time zone and how long policy records are protected stay as they are, unless you give `-TimeZone` or `-RecordRetentionDays`. The first time they are `America/Chicago` and 365 days. To protect records for a shorter time than now, also add `-ShortenRecordRetention`.
 
@@ -70,14 +77,20 @@ Do these in order.
    - **A daily summary:** pick email, then "A daily summary at 7 AM". See [The daily summary](#the-daily-summary).
 
    For another Teams channel, or for Slack, open the builder page and choose **Alerts**. The page shows how to make the link, what the message looks like, and sends a test. Email is added with the script above.
-4. **Edit the checklist and build.** Make sure the items match what you really install.
+4. **Edit the checklist and build.** This opens the checklist in Notepad. Save it, then press Enter in PowerShell.
+   - Put your own addresses in `ticketUrl` (help desk) and `linkUrl` (policy). Nothing is built while one still says CHANGE-ME. No help desk website? Take the `ticketUrl` line out.
+   - Make sure the items match what you really install.
    ```powershell
    .\Build-TouchdownPackage.ps1 -Edit -RelayUrl https://touchdown-relay-xxxx.azurewebsites.net -Upload -TenantId <test tenant>
    ```
-5. **Assign it** in Intune as Required.
+5. **Put the checklist online,** so you can use the builder page. This also uploads the built-in checklist, which the builder compares with.
+   ```powershell
+   .\Azure\Set-TouchdownChecklist.ps1 -StorageName <records account>
+   ```
+6. **Assign it** in Intune as Required.
    - Classic Autopilot: assign to the device group your group tag feeds.
    - Device preparation: assign to the device group in your policy, and add Touchdown to the policy's app list.
-6. **Let it through Zscaler.** Turn off SSL inspection for the relay address. Inspection breaks the certificate check, so reports would never arrive.
+7. **Let it through Zscaler.** Turn off SSL inspection for the relay address. Inspection breaks the certificate check, so reports would never arrive.
 
 ## Make test machines
 
@@ -85,11 +98,13 @@ Do these in order.
 .\Lab\New-TouchdownLab.ps1 -TenantId <test tenant> -ProductionTenantId <production tenant> -IsoPath C:\path\your.iso -GroupTag <tag> -Count 2 -VMFolder C:\VMs
 ```
 
-Then let this run the test. It answers the installer questions, lowers the memory, types the email at sign-in and prints PASS or FAIL for each part. You enter the pass and PIN when it says YOUR TURN. Add `-New 2` and the options above to make the machines too.
+Then let this run the test. It answers the installer questions, lowers the memory, types the email at sign-in and prints PASS or FAIL for each part. You enter the pass and PIN when it says YOUR TURN.
 
 ```powershell
 .\Lab\Start-TouchdownTest.ps1 -User <test user> -SubscriptionId <id>
 ```
+
+It can make the machines too, instead of the first command. Add `-New 2 -TenantId <test tenant> -IsoPath C:\path\your.iso -GroupTag <tag> -VMFolder C:\VMs`. It has no `-ProductionTenantId`, so check the tenant yourself.
 
 `New-TouchdownLab.ps1` builds the machines, waits for your ISO to upload the hash, sets your group tag, waits for the profile, and restarts each one into setup. You sign in as a test user.
 
@@ -102,6 +117,8 @@ Then let this run the test. It answers the installer questions, lowers the memor
 ```powershell
 .\Lab\Test-TouchdownReadiness.ps1 -List
 ```
+
+**Build the version you want to release first, and sign it** with `-CertificateThumbprint`. Every build raises the version, and a hand test only counts for the version it was done on. To build again without raising it, add `-Bump None`.
 
 Work through that list. Record each one as you go:
 
@@ -121,9 +138,22 @@ It says READY only when every check passed on the exact version you are about to
 
 Production gets its own relay, live view, channels and history. Nothing is shared with test.
 
-1. Run steps 2 to 4 above with the production tenant. Sign the package with `-CertificateThumbprint`. Laptops must already trust that certificate as a Trusted Publisher, or Windows will not run the scripts.
-2. Assign to IT staff first, then a small group, then everyone. Give each a week.
-3. Add the two scripts in `Remediation` to Intune as one remediation (SYSTEM, 64-bit).
+1. Run steps 1 to 3 above with the production tenant.
+2. For each release, make a fresh copy of the tested checklist, so the production address never ends up in your test one:
+   ```powershell
+   Copy-Item .\touchdown.json .\touchdown.production.json
+   ```
+3. Build from the copy. `-Bump None` keeps the version you tested, so your hand tests still count.
+   ```powershell
+   .\Build-TouchdownPackage.ps1 -ConfigPath .\touchdown.production.json -OutputFolder .\Output\Production -Bump None -RelayUrl <production relay> -CertificateThumbprint <thumbprint> -Upload -TenantId <production tenant>
+   ```
+   Laptops must already trust that certificate as a Trusted Publisher, or Windows will not run the scripts.
+4. Put that checklist online:
+   ```powershell
+   .\Azure\Set-TouchdownChecklist.ps1 -StorageName <production records account> -Path .\touchdown.production.json -BuiltInPath .\Output\Production\Touchdown-PlatformScript.ps1
+   ```
+5. Assign to IT staff first, then a small group, then everyone. Give each a week. Turn off Zscaler inspection for the production relay address too.
+6. Add the two scripts in `Remediation` to Intune as one remediation (SYSTEM, 64-bit).
 
 ## Where things are on a laptop
 
@@ -156,6 +186,7 @@ To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To
 | Nothing reaches the relay | Look for `send-delayed` in the audit log. `HTTP 403` means the certificate was refused. No code means the network or Zscaler. |
 | Relay refuses real laptops | In `touchdown-logs`, search `FunctionAppLogs` for "Refused". It says why. If it names an issuer you have not saved, run `Export-IntuneCa.ps1` on that laptop, add the result to `intune-ca.pem` and deploy again. |
 | A message never reached Teams | The finish message waits until the person finishes or closes the window. If the computer is shut down with the window still open, it may not be sent. Messages are tried 8 times, then kept in the `touchdown-notify-poison` queue for 7 days. One computer also sends at most 30 messages in 24 hours, and no start message after 10 new runs. |
+| The deploy script says a place cannot be moved | One of your alerts has a link or setting the new list does not take. Nothing was changed and alerts still work. Repair or remove that place with `Set-TouchdownWebhook.ps1`, then run the deploy script again. |
 | A run from one computer is missing | After 200 new runs in 24 hours the relay drops the rest, except policy answers. Search `FunctionAppLogs` for "DROPPED". |
 | A computer gets `HTTP 503` for hours | It passed 40 policy answers or 5,000 events in 24 hours. Search `FunctionAppLogs` for "HELD BACK". Nothing is lost: it keeps everything and sends it when the 24 hours are over. No normal setup comes near this. |
 | Times say UTC | The time zone in the relay's settings is not known. Run the deploy script again with `-TimeZone`. |

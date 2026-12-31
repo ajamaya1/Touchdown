@@ -4,6 +4,8 @@
   Adds, changes, tests or removes a Teams or Slack channel, or an email. No redeploy needed.
   Add-TouchdownAlerts.ps1 is easier for Teams and email: it only asks questions.
   The address is typed in hidden and stored in Key Vault. The relay picks it up within 5 minutes.
+  You can also do this on the Alerts tab of the builder page. This script changes the same list.
+  You need: Key Vault Secrets Officer on the vault, and Storage Blob Data Contributor on the container touchdown-config.
 
   Add:     Set-TouchdownWebhook.ps1 -VaultName touchdown-ab12 -Name it-team -Kind teams
   Only some messages:  ... -Name service-desk -Kind slack -Types failed, overdue
@@ -21,7 +23,7 @@
 #>
 [CmdletBinding(DefaultParameterSetName = 'Set')]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9-]{3,24}$')][string]$VaultName,
+    [Parameter(Mandatory)][ValidatePattern('^touchdown-[a-z0-9]+$')][string]$VaultName,
     [Parameter(Mandatory, ParameterSetName = 'Set')][Parameter(Mandatory, ParameterSetName = 'Remove')][Parameter(Mandatory, ParameterSetName = 'Test')]
     [ValidatePattern('^[a-z0-9-]{2,40}$')][string]$Name,
     [Parameter(Mandatory, ParameterSetName = 'Set')][ValidateSet('teams', 'slack', 'email')][string]$Kind,
@@ -34,6 +36,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'List')][switch]$List
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\Touchdown.Deploy.ps1"; . "$PSScriptRoot\Touchdown.Alerts.ps1"
 if ($PSCmdlet.ParameterSetName -eq 'Set') {
     if (($Kind -eq 'email') -ne [bool]($From -and $To)) { throw 'Email needs -From and -To. Teams and Slack do not use them.' }
     if ($Types -contains 'daily' -and $Kind -ne 'email') { throw 'The daily summary only goes by email.' }
@@ -41,42 +44,28 @@ if ($PSCmdlet.ParameterSetName -eq 'Set') {
     foreach ($x in @($From) + @($To) + @($Mention) | Where-Object { $_ }) { if ($x -notmatch '\A[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+\z') { throw "That is not an email address: $x" } }
 }
 if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
-$tok = (Get-AzAccessToken -ResourceUrl 'https://vault.azure.net').Token
-if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
-$uri = "https://$VaultName.vault.azure.net/secrets/touchdown-webhooks?api-version=7.4"
-$auth = @{ Authentication = 'Bearer'; Token = $tok }
+$storage = 'touchdownrec' + $VaultName.Substring(10)          # both names end the same way. See azuredeploy.json
 
-$status = 0
-$r = Invoke-RestMethod $uri @auth -SkipHttpErrorCheck -StatusCodeVariable status
-if ($status -notin 200, 404) { throw "Key Vault said no (HTTP $status). New permissions can take a few minutes to start working." }
-$all = @(if ($status -eq 200) { $r.value | ConvertFrom-Json })
-# Entries from before the six choices only have "events". There, completed also means accepted, and failed also means overdue.
-function Get-HookType($h) { if ($h.PSObject.Properties['types']) { $h.types } else { foreach ($e in $h.events) { $e; if ($e -eq 'completed') { 'accepted' } elseif ($e -eq 'failed') { 'overdue' } } } }
-function Save { Invoke-RestMethod $uri -Method Put @auth -ContentType 'application/json' -Body (@{ value = (ConvertTo-Json @($all) -Compress -Depth 4) } | ConvertTo-Json) | Out-Null }
-
-switch ($PSCmdlet.ParameterSetName) {
-    'List'   { $all | Select-Object name, kind, @{ n = 'gets'; e = { (Get-HookType $_) -join ', ' } }, @{ n = 'technical details'; e = { if ($_.details -eq $false) { 'no' } else { 'yes' } } } }
-    'Remove' { $all = @($all | Where-Object name -ne $Name); Save; "Removed $Name." }
-    'Test' {
-        $h = $all | Where-Object name -eq $Name; if (-not $h) { throw "There is no channel called $Name." }
-        if ($h.kind -eq 'email') { throw 'Only the relay can send email. Run Add-TouchdownAlerts.ps1 and pick the test.' }
-        Import-Module "$PSScriptRoot\..\Relay\Modules\Touchdown.Relay" -Force
-        $m = [pscustomobject]@{ Title = 'Touchdown test message'; Tone = 'accent'; Groups = @([pscustomobject]@{ Title = 'Details'; Rows = [ordered]@{ Channel = $Name; Gets = (Get-HookType $h) -join ', ' } }) }
-        $b = if ($h.kind -eq 'slack') { ConvertTo-TdSlackBody $m } else { ConvertTo-TdTeamsBody $m @($h.mention) }
-        Invoke-WebRequest $h.url -Method Post -ContentType 'application/json; charset=utf-8' -Body ($b | ConvertTo-Json -Depth 20) | Out-Null
-        "Sent. Check the channel."
-    }
-    'Set' {
-        if ($Kind -eq 'email') {
-            $all = @($all | Where-Object name -ne $Name) + [pscustomobject]@{ name = $Name; kind = 'email'; from = $From; to = @($To); types = @($Types); details = -not $HideDetails }
-            Save; "Saved $Name. From $From to $($To -join ', '). It gets: $($Types -join ', ')$(if ($HideDetails) { ', without technical details' })."; break
-        }
-        $secret = Read-Host "Paste the $Kind webhook address (it stays hidden)" -AsSecureString
-        $url = ConvertFrom-SecureString $secret -AsPlainText
-        $u = $null
-        if (-not [uri]::TryCreate($url.Trim(), 'Absolute', [ref]$u) -or $u.Scheme -ne 'https') { throw 'That is not an https address.' }
-        $all = @($all | Where-Object name -ne $Name) + [pscustomobject]@{ name = $Name; kind = $Kind; url = $url.Trim(); types = @($Types); details = -not $HideDetails }
-        if ($Mention) { $all[-1] | Add-Member mention @($Mention) }
-        Save; "Saved $Name. It gets: $($Types -join ', ')$(if ($HideDetails) { ', without technical details' })."
-    }
+if ($PSCmdlet.ParameterSetName -eq 'Remove') { Remove-TdAlert $VaultName $storage $Name; "Removed $Name."; return }
+if ($PSCmdlet.ParameterSetName -ne 'Set') {
+    $all = @(Get-TdAlert $VaultName $storage)
+    if ($List) { return $all | Select-Object name, kind, @{ n = 'gets'; e = { (Get-TdOldType $_) -join ', ' } }, @{ n = 'technical details'; e = { if ($_.details -eq $false) { 'no' } else { 'yes' } } } }
+    $h = Find-TdAlert $all $Name; if (-not $h) { throw "There is no channel called $Name." }
+    if ($h.kind -eq 'email') { throw 'Only the relay can send email. Run Add-TouchdownAlerts.ps1 and pick the test.' }
+    Import-Module "$PSScriptRoot\..\Relay\Modules\Touchdown.Relay" -Force
+    $m = [pscustomobject]@{ Title = 'Touchdown test message'; Tone = 'accent'; Groups = @([pscustomobject]@{ Title = 'Details'; Rows = [ordered]@{ Channel = $h.name; Gets = (Get-TdOldType $h) -join ', ' } }) }
+    $b = if ($h.kind -eq 'slack') { ConvertTo-TdSlackBody $m } else { ConvertTo-TdTeamsBody $m @($h.mention) }
+    $link = Get-TdAlertLink $VaultName $h
+    # The real error can hold the link, so it is not shown.
+    try { $code = [int](Invoke-WebRequest $link -Method Post -ContentType 'application/json; charset=utf-8' -Body ($b | ConvertTo-Json -Depth 20) -MaximumRedirection 0).StatusCode } catch { $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { } }
+    if ($code -lt 200 -or $code -ge 300) { throw "The test could not be sent ($(if ($code) { "HTTP $code" } else { 'no answer' }))." }
+    return 'Sent. Check the channel.'
 }
+$entry = [ordered]@{ name = $Name; kind = $Kind; types = @($Types); details = -not $HideDetails }
+if ($Kind -eq 'email') { $entry.from = $From; $entry.to = @($To) }
+else {
+    $entry.url = (ConvertFrom-SecureString (Read-Host "Paste the $Kind webhook address (it stays hidden)" -AsSecureString) -AsPlainText).Trim()
+    if ($Mention) { $entry.mention = @($Mention) }
+}
+[void](Save-TdAlert $VaultName $storage $entry)
+"Saved $Name.$(if ($Kind -eq 'email') { " From $From to $($To -join ', ')." }) It gets: $($Types -join ', ')$(if ($HideDetails) { ', without technical details' })."

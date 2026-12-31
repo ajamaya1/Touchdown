@@ -54,6 +54,14 @@ function Get-TdPolicyFileNote {
     if ($Path -match '\.html?$') { 'This is a web page. Computers never make a fingerprint of a web page, so no policy record will get a copy of it. Only the address is kept. Use a PDF or Word file if you want a copy with each record.' }
 }
 
+function Find-TdPlaceholder {
+    <# The names of the settings that still have CHANGE-ME in them, like brand.ticketUrl. A step is named by its id. #>
+    param($Value, [string]$At = '')
+    if ($Value -is [string]) { if ($Value -match 'CHANGE-ME') { $At } }
+    elseif ($Value -is [array]) { foreach ($x in $Value) { Find-TdPlaceholder $x $(if ($At -eq 'items') { "$At.$($x.id)" } else { $At }) } }
+    elseif ($Value -is [Management.Automation.PSCustomObject]) { foreach ($p in $Value.PSObject.Properties) { Find-TdPlaceholder $p.Value "$At.$($p.Name)".TrimStart('.') } }
+}
+
 function Test-TdConfigText {
     <# Returns a list of problems in plain words. Empty means good. With -BuiltInText it is an online checklist, and computers allow less in those. #>
     param([string]$Text, [string]$SchemaPath, [string]$ChecksFolder, [string]$BuiltInText)
@@ -70,7 +78,10 @@ function Test-TdConfigText {
         try { $built = $BuiltInText | ConvertFrom-Json } catch { return "The built-in checklist is not valid JSON: $($_.Exception.Message)" }
         foreach ($p in (ConvertFrom-TdChecklist -Text $Text -BuiltIn $built -Root "$PSScriptRoot\..\Client").Problems) { 'Every computer would refuse this: ' + $p.Replace('hidden characters are not allowed.', 'line breaks and other hidden characters are not allowed here.') }
     }
-    else { Test-TdChecklistRule $c $ChecksFolder }
+    else {
+        Test-TdChecklistRule $c $ChecksFolder
+        foreach ($at in Find-TdPlaceholder $c) { if ($at -ne 'relayUrl') { "$at is still an example address. Replace the one with CHANGE-ME in it." } }
+    }
     if ((Get-FileHash $SchemaPath).Hash -ne (Get-FileHash "$PSScriptRoot\..\Client\touchdown.schema.json").Hash) { 'Client\touchdown.schema.json is not the same as touchdown.schema.json. Copy it over again.' }
 }
 
@@ -100,18 +111,46 @@ function New-TdAppBody {
     $b
 }
 
+function Set-TdSignature {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Certificate, [string]$TimestampServer)
+    $s = Set-AuthenticodeSignature $Path $Certificate -HashAlgorithm SHA256 -TimestampServer $TimestampServer
+    if ($s.Status -ne 'Valid') { throw "Could not sign $(Split-Path $Path -Leaf): $($s.StatusMessage)" }
+}
+
+function Split-TdSignature {
+    <# Takes the signature blocks off the scripts in a folder and puts them together in signatures.bin, not as text.
+       They are nearly the same, but as text no two look alike, so a zip can't make them smaller. Each entry: file name, length, signature.
+       The platform script puts them back. One that would not come back exactly the same is left in its script. #>
+    param([Parameter(Mandatory)][string]$Folder)
+    $latin = [Text.Encoding]::Latin1; $mem = [IO.MemoryStream]::new(); $out = [IO.BinaryWriter]::new($mem)          # Latin1: every byte is one letter
+    if (Test-Path -LiteralPath "$Folder\signatures.bin") { throw 'A file called signatures.bin cannot be in the Client folder.' }
+    foreach ($f in Get-ChildItem -LiteralPath $Folder -Filter *.ps1 -Recurse -File) {
+        $text = $latin.GetString([IO.File]::ReadAllBytes($f.FullName)); $at = $text.LastIndexOf('# SIG # Begin signature block'); if ($at -lt 0) { continue }
+        $block = $text.Substring($at)
+        try { $sig = [Convert]::FromBase64String(($block -replace '(?m)^# SIG # .*$' -replace '[#\s]')) } catch { continue }
+        if (("# SIG # Begin signature block`r`n" + ([Convert]::ToBase64String($sig) -replace '.{1,64}', "# `$0`r`n") + "# SIG # End signature block`r`n") -cne $block) { continue }
+        $out.Write([IO.Path]::GetRelativePath($Folder, $f.FullName)); $out.Write($sig.Length); $out.Write($sig)
+        [IO.File]::WriteAllBytes($f.FullName, $latin.GetBytes($text.Substring(0, $at)))
+    }
+    if ($mem.Length) { [IO.File]::WriteAllBytes("$Folder\signatures.bin", $mem.ToArray()) }
+}
+
 function New-TdPlatformScript {
-    <# One file with the whole package inside. Intune runs platform scripts before apps, so Touchdown lands early. #>
-    param([Parameter(Mandatory)][string]$SourceFolder, [Parameter(Mandatory)][string]$OutFile, [Parameter(Mandatory)][string]$Version)
+    <# One file with the whole package inside. Intune runs platform scripts before apps, so Touchdown lands early.
+       With -Certificate the script itself is signed too. TooBig says that Intune will not take it. #>
+    param([Parameter(Mandatory)][string]$SourceFolder, [Parameter(Mandatory)][string]$OutFile, [Parameter(Mandatory)][string]$Version, $Certificate, [string]$TimestampServer)
     $SourceFolder = Resolve-TdPath $SourceFolder; $OutFile = Resolve-TdPath $OutFile
-    $zip = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid()).zip"
+    $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"; $zip = "$work.zip"
     try {
-        [IO.Compression.ZipFile]::CreateFromDirectory($SourceFolder, $zip)
+        Copy-Item -LiteralPath $SourceFolder $work -Recurse -Force
+        Split-TdSignature $work
+        [IO.Compression.ZipFile]::CreateFromDirectory($work, $zip, 'SmallestSize', $false)
         $bytes = [IO.File]::ReadAllBytes($zip)
-    } finally { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
+    } finally { Remove-Item $work, $zip -Recurse -Force -ErrorAction SilentlyContinue }
     $text = @'
 # Installs Touchdown __VERSION__. Made by Build-TouchdownPackage.ps1. Do not edit: build it again instead.
 # Intune settings: run as the signed-in user = No, check signature = No, 64-bit PowerShell = Yes.
+# Check signature can be Yes when this file is signed and the computers already trust that publisher.
 param([string]$ExtractTo)      # testing: only unpack the files here
 $ErrorActionPreference = 'Stop'
 $hash = '__HASH__'
@@ -132,6 +171,17 @@ try {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $zip = New-Object IO.Compression.ZipArchive (New-Object IO.MemoryStream (, $bytes))
     [IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $dir); $zip.Dispose()
+    if (Test-Path -LiteralPath "$dir\signatures.bin") {
+        # The scripts are signed. Their signatures travel apart to save room. Put each one back at the end of its script.
+        $in = New-Object IO.BinaryReader ([IO.File]::OpenRead("$dir\signatures.bin")); $mark = '# SIG #'
+        try {
+            while ($in.BaseStream.Position -lt $in.BaseStream.Length) {
+                $file = $in.ReadString(); $lines = [Convert]::ToBase64String($in.ReadBytes($in.ReadInt32())) -replace '.{1,64}', "# `$0`r`n"
+                [IO.File]::AppendAllText("$dir\$file", "$mark Begin signature block`r`n$lines$mark End signature block`r`n", [Text.Encoding]::ASCII)
+            }
+        } finally { $in.Dispose() }
+        Remove-Item -LiteralPath "$dir\signatures.bin" -Force
+    }
     if ($ExtractTo) { exit 0 }
     & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$dir\Install-Touchdown.ps1" -InstalledBy script
     $code = $LASTEXITCODE
@@ -144,10 +194,11 @@ try {
 exit $code
 '@
     $text = $text.Replace('__VERSION__', $Version).Replace('__HASH__', [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))).Replace('__DATA__', [Convert]::ToBase64String($bytes))
-    if ($text.Length -ge 200KB) { throw "The script is $([Math]::Round($text.Length / 1KB)) KB. Intune allows less than 200 KB. A smaller logo.png or icon.png usually fixes this." }
     [void](New-Item -ItemType Directory (Split-Path $OutFile) -Force)
     [IO.File]::WriteAllText($OutFile, $text)
-    Get-Item $OutFile
+    if ($Certificate) { Set-TdSignature $OutFile $Certificate $TimestampServer }
+    $made = Get-Item -LiteralPath $OutFile
+    [pscustomobject]@{ FullName = $made.FullName; Length = $made.Length; Left = 200KB - $made.Length; TooBig = $made.Length -ge 200KB }
 }
 
 function Publish-TdApp {

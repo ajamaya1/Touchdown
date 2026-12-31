@@ -78,5 +78,20 @@ Describe 'Lab' {
         } finally { [Environment]::CurrentDirectory = $was; Pop-Location }
         $t = Get-Content "$root\Build-TouchdownPackage.ps1" -Raw; foreach ($n in 'ConfigPath', 'OutputFolder') { $at = $t.IndexOf("`$$n = Resolve-TdPath `$$n"); Assert-True ($at -gt 0 -and $at -lt $t.IndexOf('if ($Edit)')) "$n is made whole before it is used" }
     }
+    It 'reads an empty lab list under strict mode' {
+        # The readiness script runs strict, because Wingman.Package.ps1 turns that on. There, asking an empty list for .serial stops the script.
+        & {
+            Set-StrictMode -Version Latest
+            $lab = Read-TdLab "$TestDrive\none.json"; $line = [regex]::Match((Get-Content "$root\Lab\Test-TouchdownReadiness.ps1" -Raw), '-LabSerials (@\(.+\))\)').Groups[1].Value; Assert-True $line 'the line was not found'
+            Assert-Equal @(& ([scriptblock]::Create($line))).Count 0
+            $lab.machines = @([pscustomobject]@{ serial = 'A' }, [pscustomobject]@{ serial = 'B' }); Assert-Equal ((& ([scriptblock]::Create($line))) -join ',') 'A,B'
+        }
+        foreach ($f in Get-ChildItem "$root\Lab", "$root\Lib" -Filter *.ps1) { Assert-True ((Get-Content $f.FullName -Raw) -notmatch '\.(machines|results)\.\w') "$($f.Name) asks a list that can be empty for a property" }
+    }
+    It 'waits for Enter after -Edit, not for Notepad to end' {
+        $line = (Get-Content "$root\Build-TouchdownPackage.ps1" | Where-Object { $_ -match '^if \(\$Edit\)' }); $did = [Collections.ArrayList]@(); $Edit = $true; $ConfigPath = 'C:\a b\c.json'
+        function Start-Process { [void]$did.Add("$args") }; function Read-Host { [void]$did.Add('enter') }
+        . ([scriptblock]::Create($line)); Assert-Equal ($did -join '|') 'notepad.exe "C:\a b\c.json"|enter'
+    }
     It 'every scenario explains how to test it' { foreach ($s in Get-Content "$root\Lab\scenarios.json" -Raw | ConvertFrom-Json) { Assert-True ($s.id -and $s.name -and $s.how) } }
 }

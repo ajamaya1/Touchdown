@@ -364,7 +364,7 @@ function Invoke-TdChange {
         Write-Error -ErrorAction Continue "The change '$What' failed: $($_.Exception.GetType().Name), line $($_.InvocationInfo.ScriptLineNumber)."
         $a = New-TdAnswer 503 @{ message = 'Could not save. Load the page again to see what is online now.' }
     }
-    Write-TdAccessLine $me.Id $What $(if ($a.StatusCode -eq 200) { 'done' } elseif ($a.StatusCode -eq 409) { 'refused, somebody else was first' } elseif ($a.StatusCode -eq 503) { 'failed' } else { "refused $($a.StatusCode)" })
+    Write-TdAccessLine $me.Id $What $(if ($a.StatusCode -in 200, 202) { 'done' } elseif ($a.StatusCode -eq 409) { 'refused, somebody else was first' } elseif ($a.StatusCode -eq 503) { 'failed' } else { "refused $($a.StatusCode)" })
     $a
 }
 

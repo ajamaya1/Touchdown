@@ -1,0 +1,308 @@
+# The places alerts go to: the Alerts tab, the relay, and moving the list from before. Run with PowerShell 7.
+# A pretend storage, Key Vault, queue and Teams, never the real ones. Every link here is made up.
+$root = Split-Path $PSScriptRoot
+. "$PSScriptRoot\Assert.ps1"
+Set-StrictMode -Off
+$oldPath = $env:PSModulePath; $env:PSModulePath = "$root\Relay\Modules;$oldPath"
+Import-Module "$root\Relay\Modules\Touchdown.Relay" -Force
+$mod = Get-Module Touchdown.Relay
+$keepEnv = @{}; foreach ($k in 'WEBSITE_AUTH_ENABLED', 'WEBSITE_HOSTNAME', 'TOUCHDOWN_RECORDS', 'TOUCHDOWN_STORAGE', 'TOUCHDOWN_SIGNALR', 'TOUCHDOWN_VAULT') { $keepEnv[$k] = [Environment]::GetEnvironmentVariable($k) }
+$env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12.azurewebsites.net'; $env:TOUCHDOWN_RECORDS = 'touchdownrecab12'; $env:TOUCHDOWN_STORAGE = 'work'; $env:TOUCHDOWN_SIGNALR = ''; $env:TOUCHDOWN_VAULT = 'touchdown-ab12'
+
+& $mod {
+    $script:Blobs = @{}; $script:Vault = @{}; $script:Asked = [Collections.Generic.List[string]]::new(); $script:Posts = [Collections.Generic.List[object]]::new(); $script:Queue = [Collections.Generic.List[object]]::new()
+    $script:Tag = 0; $script:VaultCode = 0; $script:PostCode = 200; $script:BlobCode = 0; $script:Before = $null; $script:Marks = @{}
+    function script:Get-TdStorageHeader { @{} }
+    function script:Get-TdToken { 'token' }
+    function script:Get-TdRun { param($PartitionKey, $RowKey) $script:Marks[$RowKey] }
+    # One pretend web for everything. Errors repeat the address and what was sent on purpose, the way real ones can.
+    function script:Get-Fake {
+        param($Uri, $Method = 'Get', $Headers, $Body, $MaximumRedirection = 5)
+        $Uri = "$Uri"; $text = if ($Body -is [byte[]]) { [Text.Encoding]::UTF8.GetString($Body) } else { "$Body" }; $script:Asked.Add("$Method $Uri")
+        $say = { param($code, $bytes = @(), $h = @{}) [pscustomobject]@{ StatusCode = $code; RawContentStream = [IO.MemoryStream]::new([byte[]]$bytes); Headers = $h } }
+        if ($Uri -match '^https://touchdown-ab12\.vault\.azure\.net/secrets/([a-z0-9-]+)\?api-version=7\.4$') {
+            $name = $Matches[1]; if ($script:VaultCode -lt 0) { throw "No answer from $Uri for $text" }
+            if ($script:VaultCode) { return [pscustomobject]@{ StatusCode = $script:VaultCode; Content = "refused $text"; value = $null } }
+            if ($Method -eq 'Put') { $script:Vault[$name] = ($text | ConvertFrom-Json -DateKind String).value; return [pscustomobject]@{ StatusCode = 200; Content = $text; value = $script:Vault[$name] } }
+            return [pscustomobject]@{ StatusCode = $(if ($script:Vault.ContainsKey($name)) { 200 } else { 404 }); value = $script:Vault[$name] }
+        }
+        if ($Uri -match '^https://work\.queue\.core\.windows\.net/([a-z-]+)/messages') { $script:Queue.Add([pscustomobject]@{ Queue = $Matches[1]; Item = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([regex]::Match($text, '<MessageText>(.+)</MessageText>').Groups[1].Value))) | ConvertFrom-Json -DateKind String) }); return & $say 201 }
+        if ($Uri -like 'https://touchdownrecab12.blob.core.windows.net/*') {
+            if ($script:BlobCode) { return & $say $script:BlobCode }
+            $b = $script:Blobs[$Uri]
+            if ($Method -eq 'Put') {
+                if ($Uri -like '*/alerts.json' -and $script:Before) { $do = $script:Before; $script:Before = $null; & $do; $b = $script:Blobs[$Uri] }
+                if (-not $Headers['If-Match'] -and $Headers['If-None-Match'] -ne '*') { throw 'A file must never be written without a condition.' }
+                if ($Headers['If-None-Match'] -and $b) { return & $say 409 }; if ($Headers['If-Match'] -and (-not $b -or $b.ETag -cne $Headers['If-Match'])) { return & $say 412 }
+                Set-Fake $Uri $Body; return & $say 201 @() @{ ETag = @($script:Blobs[$Uri].ETag) }
+            }
+            if (-not $b) { return & $say 404 }; return & $say 200 $b.Bytes @{ ETag = @($b.ETag) }
+        }
+        if ($Uri -like 'https://graph.microsoft.com/*' -or $Uri -match '^https://(hooks\.slack\.com|contoso\.webhook\.office\.com|[a-z]+\.api\.powerplatform\.com:443|hook\.example)/') {
+            if ($script:PostCode -lt 0) { throw "No answer from $Uri" }
+            if ($script:PostCode -ge 300) { $e = [Exception]::new("$($script:PostCode) from $Uri"); $e | Add-Member Response ([pscustomobject]@{ StatusCode = $script:PostCode }); throw $e }
+            $script:Posts.Add([pscustomobject]@{ Uri = $Uri; Body = $text; Hops = $MaximumRedirection }); return & $say 200
+        }
+        throw 'Nothing may be asked from this address.'
+    }
+    function script:Set-Fake { param($Uri, [byte[]]$Bytes) $script:Tag++; $script:Blobs[$Uri] = @{ Bytes = $Bytes; ETag = "`"0x$($script:Tag)`"" } }
+    function script:Invoke-WebRequest { param($Uri, $Method = 'Get', $Headers, $Body, $ContentType, $TimeoutSec, $MaximumRedirection = 5, [switch]$SkipHttpErrorCheck) Get-Fake $Uri $Method $Headers $Body $MaximumRedirection }
+    function script:Invoke-RestMethod { param($Uri, $Method = 'Get', $Headers, $Body, $ContentType, $TimeoutSec, $StatusCodeVariable, [switch]$SkipHttpErrorCheck) $r = Get-Fake $Uri $Method $Headers $Body; if ($StatusCodeVariable) { Set-Variable $StatusCodeVariable $r.StatusCode -Scope 1 }; $r }
+}
+# The scripts in the Azure folder use the same pretend web.
+. "$root\Azure\Touchdown.Deploy.ps1"; . "$root\Azure\Touchdown.Alerts.ps1"
+function Get-AzAccessToken { param($ResourceUrl) [pscustomobject]@{ Token = 'token' } }
+function Invoke-WebRequest { param($Uri, $Method = 'Get', $Headers, $Body, $ContentType, $Authentication, $Token, [switch]$SkipHttpErrorCheck) & $mod { param($a) Get-Fake @a } @{ Uri = $Uri; Method = $Method; Headers = $Headers; Body = $Body } }
+function Invoke-RestMethod { param($Uri, $Method = 'Get', $Body, $ContentType, $Authentication, $Token, $StatusCodeVariable, [switch]$SkipHttpErrorCheck) $r = & $mod { param($a) Get-Fake @a } @{ Uri = $Uri; Method = $Method; Body = $Body }; if ($StatusCodeVariable) { Set-Variable $StatusCodeVariable $r.StatusCode -Scope 1 }; $r }
+
+$at = 'https://touchdownrecab12.blob.core.windows.net/touchdown-config/'
+$teams = 'https://contoso.api.powerplatform.com:443/powerautomate/automations/direct/workflows/00/triggers/manual/paths/invoke?api-version=1&sig=TOPSECRET1'; $slack = 'https://hooks.slack.com/services/T000/B000/TOPSECRET2'
+$sam = '11111111-1111-1111-1111-111111111111'; $kim = '22222222-2222-2222-2222-222222222222'
+function Get-Var { param($Name) $r = & $mod { param($n) @{ Is = (Get-Variable $n -Scope Script -ValueOnly) } } $Name; , $r.Is }
+function Set-Var { param($Name, $Value) & $mod { param($n, $v) Set-Variable $n $v -Scope Script } $Name $Value }
+function Set-Blob { param($Name, $Text) & $mod { param($u, $t) Set-Fake $u ([Text.Encoding]::UTF8.GetBytes($t)) } "$at$Name" $Text }
+function Get-Blob { param($Name) $b = (Get-Var Blobs)["$at$Name"]; if ($b) { [Text.Encoding]::UTF8.GetString($b.Bytes) } }
+function New-Place { param([hashtable]$With = @{}) $p = @{ id = 'teams-it'; name = 'IT alerts'; kind = 'teams'; types = @('started', 'completed', 'failed'); details = $true; hide = @(); mention = @() }; foreach ($k in $With.Keys) { $p[$k] = $With[$k] }; $p }
+function New-Mail { param([hashtable]$With = @{}) $p = @{ id = 'mail'; name = 'Mail'; kind = 'email'; types = @('completed', 'daily'); from = 'touchdown@contoso.com'; to = @('sam@contoso.com') }; foreach ($k in $With.Keys) { $p[$k] = $With[$k] }; $p }
+function Set-Places { param([object[]]$Place) Set-Blob 'alerts.json' (ConvertTo-Json @{ places = @($Place | Where-Object { $_ }) } -Depth 5); Set-Var HookCache $null }
+function Reset-Azure {
+    foreach ($x in 'Blobs', 'Vault', 'Marks') { (Get-Var $x).Clear() }; foreach ($x in 'Asked', 'Posts', 'Queue') { (Get-Var $x).Clear() }
+    Set-Var VaultCode 0; Set-Var PostCode 200; Set-Var BlobCode 0; Set-Var Before $null; Set-Var HookCache $null; Set-Var AccessCache $null; [AppDomain]::CurrentDomain.SetData('TouchdownTests', $null)
+    Set-Blob 'access.json' (@{ people = @(@{ name = 'sam@contoso.com'; id = $sam; kind = 'user'; role = 'admin' }, @{ name = 'kim@contoso.com'; id = $kim; kind = 'user'; role = 'viewer' }) } | ConvertTo-Json -Depth 5)
+}
+function Set-Start { Reset-Azure; Set-Places (New-Place), (New-Place @{ id = 'slack-desk'; name = 'Service desk'; kind = 'slack' }), (New-Mail); $v = Get-Var Vault; $v['alert-teams-it'] = $teams; $v['alert-slack-desk'] = $slack }
+if (-not ('HttpResponseContext' -as [type])) { Add-Type 'public class HttpResponseContext { public object StatusCode {get;set;} public object Body {get;set;} public string ContentType {get;set;} public System.Collections.IDictionary Headers {get;set;} }' }
+function global:Push-OutputBinding { param($Name, $Value) $global:TdAnswer = $Value }
+# Runs the real run.ps1. Everything the app said goes in $script:Said, to look for links in.
+$script:Said = ''
+function Send-Page {
+    param($Name, $Sent, [string]$Id = $sam)
+    $h = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $claims = @{ auth_typ = 'aad'; claims = @(@{ typ = 'http://schemas.microsoft.com/identity/claims/objectidentifier'; val = $Id }) } | ConvertTo-Json -Depth 5
+    foreach ($x in @('x-ms-client-principal-id', $Id), @('x-ms-client-principal', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($claims))), @('x-touchdown', '1'), @('content-type', 'application/json'), @('origin', 'https://touchdown-live-ab12.azurewebsites.net')) { $h[$x[0]] = $x[1] }
+    $global:TdAnswer = $null
+    $script:Log = (& "$root\LiveView\$Name\run.ps1" -Request ([pscustomobject]@{ Headers = $h; Query = @{}; Params = @{}; RawBody = $(if ($null -ne $Sent) { $Sent | ConvertTo-Json -Depth 10 }) }) *>&1 | ForEach-Object { "$_"; "$($_.Exception)" }) -join "`n"
+    $script:Said += "$script:Log`n$($global:TdAnswer.Body)`n"; $global:TdAnswer | Add-Member -Force -NotePropertyName Json -NotePropertyValue ($global:TdAnswer.Body | ConvertFrom-Json -DateKind String); $global:TdAnswer
+}
+function Get-Tag { (Send-Page BuilderAlerts).Json.etag }
+# Runs something of the relay. What it said is in $script:Log, an error too.
+function Use-Relay { param([scriptblock]$Do) $script:Log = (& { try { & $Do } catch { "THROWN $($_.Exception.Message)" } } *>&1 | ForEach-Object { "$_" }) -join "`n"; $script:Said += "$script:Log`n"; $script:Log }
+$run = & $mod { New-TdSampleRun failed }
+function New-Item1 { param($To = 'teams-it', $Type = 'failed', [switch]$ById) $i = @{ Webhook = $To; Type = $Type; Detail = ''; TimeUtc = '2026-01-15T15:48:00Z'; Run = $run }; if ($ById) { $i.ById = $true }; $i }
+
+try {
+Describe 'The rules for a link' {
+    $why = { param($k, $l, [switch]$New) & $mod { param($k, $l, $n) Get-TdLinkProblem $k $l -New:$n } $k $l $New }
+    It 'takes the links Teams and Slack make' {
+        foreach ($l in $teams, 'https://prod-01.westus.logic.azure.com:443/workflows/a?sig=b', 'https://x.y.api.gov.powerplatform.microsoft.us/a', 'https://x.api.high.powerplatform.microsoft.us/a', 'https://x.api.appsplatform.us/a', 'https://x.logic.azure.us/a') { Assert-Equal (& $why teams $l -New) $null $l }
+        foreach ($l in $slack, 'https://hooks.slack.com/workflows/a/b', 'https://hooks.slack.com/triggers/a/b', 'https://hooks.slack-gov.com/services/a') { Assert-Equal (& $why slack $l -New) $null $l }
+    }
+    It 'refuses everything else, and never repeats it' {
+        $bad = @('teams', 'http://x.api.powerplatform.com/SECRET'), @('teams', 'https://evil.example/SECRET'), @('teams', 'https://api.powerplatform.com.evil.example/SECRET'), @('teams', 'https://evilapi.powerplatform.com/SECRET'), @('teams', 'https://me:SECRET@x.api.powerplatform.com/a'), @('teams', 'https://@x.api.powerplatform.com/SECRET'),
+            @('teams', 'https://x.api.powerplatform.com:8443/SECRET'), @('teams', 'https://x.api.powerplatform.com/SECRET#'), @('teams', "https://x.api.powerplatform.com/SECRET`n"), @('teams', 'https://evil.example\@x.api.powerplatform.com/SECRET'), @('teams', "https://x.api.powerplatform.com/SECRET$('a' * 2000)"), @('teams', $slack), @('teams', 'https://169.254.169.254/SECRET'), @('teams', 'https://touchdown-ab12.vault.azure.net/SECRET'),
+            @('slack', $teams), @('slack', 'https://hooks.slack.com/SECRET'), @('slack', 'https://hooks.slack.com/services/../api/SECRET'), @('slack', 'https://hooks.slack.com/services/'), @('slack', 'https://slack.com/services/SECRET'), @('slack', 'https://a.hooks.slack.com/services/SECRET'), @('email', $teams), @('teams', ''), @('teams', $null), @('teams', 5), @('teams', @{ a = 'SECRET' })
+        foreach ($b in $bad) { $w = & $why $b[0] $b[1]; Assert-True ([bool]$w) "$($b[1])"; Assert-True ($w -notmatch 'SECRET|evil') "$($b[1])" }
+    }
+    It 'says what to do with the address of a channel, and with a retired link' {
+        Assert-True ((& $why teams 'https://teams.microsoft.com/l/channel/19%3aabc/General') -match 'address of the channel')
+        $old = 'https://contoso.webhook.office.com/webhookb2/a'; Assert-True ((& $why teams $old -New) -match 'stopped'); Assert-Equal (& $why teams $old) $null 'one from before is moved as it is'
+    }
+}
+Describe 'The Alerts tab' {
+    It 'gives an admin the places and a preview, and never a link' {
+        Set-Start; $a = Send-Page BuilderAlerts; Assert-Equal $a.StatusCode 200; Assert-Equal ($a.Json.places.id -join ',') 'teams-it,slack-desk,mail'; Assert-Equal $a.Json.ready $true; Assert-Equal $a.Json.old $false; Assert-True ([bool]$a.Json.etag); Assert-True ($a.Body -notmatch 'TOPSECRET')
+        Assert-Equal (($a.Json.samples.PSObject.Properties.Name | Sort-Object) -join ',') 'accepted,completed,declined,failed,overdue,started'
+        $m = $a.Json.samples.failed.full; Assert-True ([bool]($m.Title -and $m.Lines -and $m.Log -and $m.Links.'Open the live page' -and $m.Tone)); Assert-True ('attention' -in $m.Groups.Key) ; Assert-True (@($m.Groups | Where-Object { -not $_.Key }).Count -eq 0)
+        $seen = @($a.Json.samples.PSObject.Properties.Value.full.Groups.Key | Select-Object -Unique); foreach ($k in 'applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer') { Assert-True ($k -in $seen) "a preview without $k cannot show what hiding it does" }
+        Assert-True (($a.Json.samples | ConvertTo-Json -Depth 12) -notmatch '@(?!contoso\.com)')
+    }
+    It 'shows the words the admin chose' { Set-Start; Set-Blob 'touchdown.json' '{"messages":{"failed":{"title":"Help {device}","body":"Call the desk"}}}'; Set-Var Checklist $null; $s = (Send-Page BuilderAlerts).Json.samples; Assert-Equal $s.failed.full.Title 'Help CONTOSO-PC-01'; Assert-True ("$($s.failed.full.Body) $($s.failed.full.Lines)" -match 'Call the desk'); Assert-True ($s.completed.full.Title -notmatch 'Help') }
+    It 'never reads Key Vault, whatever the page asks' {
+        Set-Start; $e = Get-Tag; [void](Send-Page BuilderAlertSave @{ place = (New-Place @{ name = 'New name' }); link = $teams; etag = $e }); [void](Send-Page BuilderAlertTest @{ id = 'teams-it' }); [void](Send-Page BuilderAlertRemove @{ id = 'teams-it'; etag = (Get-Tag) })
+        $v = @((Get-Var Asked) -match 'vault'); Assert-Equal $v.Count 2; Assert-Equal @($v -notmatch '^Put ').Count 0
+    }
+    It 'says so when the list was not moved yet, and changes nothing' {
+        Reset-Azure; $a = Send-Page BuilderAlerts; Assert-Equal $a.Json.old $true; Assert-Equal $a.Json.etag ''; Assert-Equal $a.Json.places.Count 0; Assert-True ($a.Body -match '"places":\[\]')
+        $n = (Send-Page BuilderAlertSave @{ place = (New-Place @{ id = '' }); link = $teams; etag = '' }); Assert-Equal $n.StatusCode 400; Assert-Equal (Get-Blob 'alerts.json') $null 'or the places from before would go silent'; Assert-Equal (Get-Var Vault).Count 0
+    }
+    It 'says so when the vault is not known' { Set-Start; $env:TOUCHDOWN_VAULT = ''; try { Assert-Equal (Send-Page BuilderAlerts).Json.ready $false; Assert-Equal (Send-Page BuilderAlertTest @{ id = 'mail' }).StatusCode 503 } finally { $env:TOUCHDOWN_VAULT = 'touchdown-ab12' } }
+    It 'refuses a viewer everywhere' { Set-Start; foreach ($f in 'BuilderAlerts', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest') { Assert-Equal (Send-Page $f @{} $kim).StatusCode 403 $f }; Assert-Equal @((Get-Var Asked) -match 'vault|queue').Count 0 }
+    It 'does not touch a damaged file' { Set-Start; Set-Blob 'alerts.json' '{"places":[{"id":"x"}]}'; Assert-Equal (Send-Page BuilderAlerts).StatusCode 503; Assert-Equal (Send-Page BuilderAlertSave @{ place = (New-Place); etag = 'x' }).StatusCode 503; Assert-Equal (Get-Blob 'alerts.json') '{"places":[{"id":"x"}]}' }
+}
+Describe 'Saving a place' {
+    It 'adds one: the link in Key Vault, the rest in the file' {
+        Set-Start; $a = Send-Page BuilderAlertSave @{ place = @{ name = 'HR team'; kind = 'teams'; types = @('accepted'); details = $false; hide = @('timing'); mention = @('pat@contoso.com') }; link = " $teams "; etag = (Get-Tag) }
+        Assert-Equal $a.StatusCode 200 $a.Body; Assert-True ($a.Json.id -cmatch '\Ateams-hr-team-[0-9a-f]{6}\z'); Assert-Equal (Get-Var Vault)["alert-$($a.Json.id)"] $teams; Assert-Equal $a.Json.places.Count 4; Assert-True ((Get-Blob 'alerts.json') -notmatch 'TOPSECRET|http'); Assert-Equal $a.Json.etag (Get-Tag); Assert-True ($script:Said -match "AUDIT .*alert")
+    }
+    It 'changes one, and keeps the link when there is no new one' {
+        Set-Start; $a = Send-Page BuilderAlertSave @{ place = (New-Place @{ name = 'Renamed'; hide = @('scripts', 'computer') }); etag = (Get-Tag) }; Assert-Equal $a.StatusCode 200; Assert-Equal $a.Json.id 'teams-it'; Assert-Equal $a.Json.places[0].name 'Renamed'; Assert-Equal ($a.Json.places.id -join ',') 'teams-it,slack-desk,mail'; Assert-Equal @((Get-Var Asked) -match 'vault').Count 0
+    }
+    It 'refuses what is not right, with words that repeat nothing' {
+        Set-Start; $e = Get-Tag
+        $bad = @{ x = (New-Place @{ evil = 'BADWORD' }) }, @{ x = (New-Place @{ types = @() }) }, @{ x = (New-Place @{ types = @('daily') }) }, @{ x = (New-Place @{ types = @('BADWORD') }) }, @{ x = (New-Place @{ types = 'started' }) }, @{ x = (New-Place @{ hide = @('attention') }) }, @{ x = (New-Place @{ name = '' }) }, @{ x = (New-Place @{ name = 'a' * 61 }) }, @{ x = (New-Place @{ name = "BADWORD$([char]0x202E)x" }) },
+            @{ x = (New-Place @{ name = 'service DESK' }) }, @{ x = (New-Place @{ details = 'yes' }) }, @{ x = (New-Place @{ mention = @('BADWORD') }) }, @{ x = (New-Place @{ mention = @(1..11 | ForEach-Object { "a$_@contoso.com" }) }) }, @{ x = (New-Place @{ kind = 'slack' }) }, @{ x = (New-Place @{ to = @('sam@contoso.com') }) }, @{ x = (New-Place @{ id = '../BADWORD' }) },
+            @{ x = (New-Place @{ id = '' ; name = 'No link' }) }, @{ x = (New-Place); link = 'https://evil.example/BADWORD' }, @{ x = (New-Mail @{ id = ''; name = 'Another' }) }, @{ x = (New-Mail @{ from = 'other@contoso.com' }) }, @{ x = (New-Mail @{ to = @() }) }, @{ x = (New-Mail); link = $teams }, @{ x = 'BADWORD' }, @{ x = $null }
+        foreach ($b in $bad) { $a = Send-Page BuilderAlertSave @{ place = $b.x; link = $b.link; etag = $e }; $t = $b | ConvertTo-Json -Depth 5 -Compress; Assert-Equal $a.StatusCode 400 $t; Assert-True ($a.Json.problems.Count -ge 1) $t; Assert-True ("$($a.Body)$script:Log" -notmatch 'BADWORD|TOPSECRET|evil') $t }
+        Assert-Equal (Get-Tag) $e; Assert-Equal @((Get-Var Asked) -match 'vault').Count 0
+    }
+    It 'changes an email place' { Set-Start; $a = Send-Page BuilderAlertSave @{ place = (New-Mail @{ to = @('sam@contoso.com', 'pat@contoso.com') }); etag = (Get-Tag) }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal $a.Json.places[2].to.Count 2 }
+    It 'takes at most 20' { Reset-Azure; Set-Places @(1..20 | ForEach-Object { New-Place @{ id = "p$_"; name = "Place $_" } }); $a = Send-Page BuilderAlertSave @{ place = (New-Place @{ id = ''; name = 'More' }); link = $teams; etag = (Get-Tag) }; Assert-Equal $a.StatusCode 400; Assert-Equal (Get-Var Vault).Count 0 }
+    It 'never writes over what somebody else changed' {
+        Set-Start; $e = Get-Tag; Set-Places (New-Place); Assert-Equal (Send-Page BuilderAlertSave @{ place = (New-Place); link = $teams; etag = $e }).StatusCode 409; Assert-Equal @((Get-Var Asked) -match 'vault').Count 0
+        Set-Start; $e = Get-Tag; Set-Var Before $mod.NewBoundScriptBlock({ Set-Fake 'https://touchdownrecab12.blob.core.windows.net/touchdown-config/alerts.json' ([Text.Encoding]::UTF8.GetBytes('{"places":[]}')) })
+        $a = Send-Page BuilderAlertSave @{ place = (New-Place); link = $teams; etag = $e }; Assert-Equal $a.StatusCode 409; Assert-True ($a.Json.message -match 'link was saved'); Assert-Equal (Get-Blob 'alerts.json') '{"places":[]}'
+    }
+    It 'changes nothing when Key Vault says no or does not answer' {
+        foreach ($code in 403, 429, 500, -1) { Set-Start; $e = Get-Tag; Set-Var VaultCode $code; $a = Send-Page BuilderAlertSave @{ place = (New-Place @{ id = ''; name = 'New' }); link = $teams; etag = $e }; Assert-Equal $a.StatusCode 503 $code; Assert-True ("$($a.Body)$script:Log" -notmatch 'TOPSECRET') $code; Assert-Equal (Get-Tag) $e $code }
+    }
+}
+Describe 'Removing and testing a place' {
+    It 'takes it out of the file, then writes over the link' {
+        Set-Start; $a = Send-Page BuilderAlertRemove @{ id = 'teams-it'; etag = (Get-Tag) }; Assert-Equal $a.StatusCode 200; Assert-Equal ($a.Json.places.id -join ',') 'slack-desk,mail'; Assert-Equal (Get-Var Vault)['alert-teams-it'] 'removed'
+        $w = @((Get-Var Asked) -match '^Put '); Assert-True ($w[0] -match 'alerts\.json' -and $w[1] -match 'alert-teams-it'); Assert-Equal (Send-Page BuilderAlertRemove @{ id = 'teams-it'; etag = $a.Json.etag }).StatusCode 404; Assert-Equal (Send-Page BuilderAlertSave @{ place = (New-Place); etag = $a.Json.etag }).StatusCode 404; Assert-Equal (Send-Page BuilderAlertRemove @{ id = 'mail'; etag = 'old' }).StatusCode 409
+    }
+    It 'says so when the link could not be written over' { Set-Start; $e = Get-Tag; Set-Var VaultCode -1; $a = Send-Page BuilderAlertRemove @{ id = 'teams-it'; etag = $e }; Assert-Equal $a.StatusCode 200; Assert-True ($a.Json.warning -match 'still in Key Vault'); Assert-True ("$($a.Body)$script:Log" -notmatch 'TOPSECRET') }
+    It 'puts only the place and the time in the queue, once a minute' {
+        Set-Start; $a = Send-Page BuilderAlertTest @{ id = 'teams-it'; text = 'my own words' }; Assert-Equal $a.StatusCode 202 $a.Body; Assert-True ($script:Log -match 'alertTest done'); $q = (Get-Var Queue)[0]; Assert-Equal $q.Queue 'touchdown-test'; Assert-Equal ($q.Item.PSObject.Properties.Name -join ',') 'id,whenUtc'
+        Assert-Equal (Send-Page BuilderAlertTest @{ id = 'teams-it' }).StatusCode 429; Assert-Equal (Send-Page BuilderAlertTest @{ id = 'slack-desk' }).StatusCode 202; Assert-Equal (Send-Page BuilderAlertTest @{ id = 'nobody' }).StatusCode 404; Assert-Equal (Get-Var Queue).Count 2
+    }
+    It 'sends at most 10 an hour in all' {
+        Reset-Azure; $ok = & $mod { $t = [DateTime]'2026-01-01'; $r = @(1..12 | ForEach-Object { [bool](Test-TdTestRoom "p$_" $t) }); $r += [bool](Test-TdTestRoom 'p1' $t.AddMinutes(61)); $r }
+        Assert-Equal @($ok[0..9] -eq $true).Count 0; Assert-Equal @($ok[10..11] -eq $false).Count 0; Assert-Equal $ok[12] $false
+    }
+}
+Describe 'The relay sends' {
+    It 'to the link in Key Vault, without following another address' {
+        Set-Start; Assert-Equal (Use-Relay { Send-TdNotification (New-Item1 -ById) }) 'True'; $p = (Get-Var Posts)[0]; Assert-Equal $p.Uri $teams; Assert-Equal $p.Hops 0; Assert-Equal @((Get-Var Asked) -match '^Put').Count 0 'it never writes a link'; Assert-Equal @((Get-Var Asked) -match 'touchdown-webhooks').Count 0 'and never looks at the old list'
+    }
+    It 'uses a new link right away, and never a removed one' {
+        Set-Start; [void](Use-Relay { Send-TdNotification (New-Item1) }); (Get-Var Vault)['alert-teams-it'] = "${teams}NEW"; [void](Use-Relay { Send-TdNotification (New-Item1) }); Assert-Equal (Get-Var Posts)[1].Uri "${teams}NEW"
+        foreach ($gone in 'removed', '', 'https://evil.example/TOPSECRET', $slack) { (Get-Var Vault)['alert-teams-it'] = $gone; $l = Use-Relay { Send-TdNotification (New-Item1) }; Assert-True ($l -match 'Nothing was sent' -and $l -match 'False' -and $l -notmatch 'TOPSECRET') $l }
+        (Get-Var Vault).Remove('alert-teams-it'); Assert-True ((Use-Relay { Send-TdNotification (New-Item1) }) -match 'no link'); Assert-Equal (Get-Var Posts).Count 2
+    }
+    It 'throws when it may work later, so the queue tries again, and never says the link' {
+        Set-Start; foreach ($c in 403, 429, 503, -1) { Set-Var VaultCode $c; Assert-True ((Use-Relay { Send-TdNotification (New-Item1) }) -match 'THROWN') $c }; Set-Var VaultCode 0
+        foreach ($c in 307, 404, 500, -1) { Set-Var PostCode $c; $l = Use-Relay { Send-TdNotification (New-Item1) }; Assert-True ($l -match "THROWN Posting to webhook 'IT alerts' failed" -and $l -notmatch 'TOPSECRET') "$c $l" }; Set-Var PostCode 200
+        Set-Var HookCache $null; Set-Var BlobCode 503; Assert-True ((Use-Relay { Send-TdNotification (New-Item1) }) -match 'THROWN'); Set-Var BlobCode 0; Assert-Equal (Get-Var Posts).Count 0
+    }
+    It 'skips only the place it cannot use, and never goes back to the old list' {
+        Set-Start; (Get-Var Vault)['touchdown-webhooks'] = "[{`"name`":`"it`",`"kind`":`"slack`",`"url`":`"$slack`",`"types`":[`"failed`"]}]"
+        Set-Places (New-Place @{ types = @('nope') }), (New-Place @{ id = 'slack-desk'; name = 'Desk'; kind = 'slack' }); $l = Use-Relay { (& $mod { Get-TdWebhook }).id }; Assert-True ($l -match 'Place 1' -and $l -match 'slack-desk')
+        foreach ($t in 'broken', '{}', '[]') { Set-Blob 'alerts.json' $t; Set-Var HookCache $null; Assert-True ((Use-Relay { Send-TdNotification (New-Item1 'it') }) -match 'THROWN.*damaged') $t }; Assert-Equal (Get-Var Posts).Count 0
+        Set-Places @(); Assert-Equal (Use-Relay { @(& $mod { Get-TdWebhook }).Count }) '0' 'an empty list is a list'
+    }
+    It 'finds the place of a message queued before the switch, once' {
+        Reset-Azure; Set-Places (New-Place @{ id = 'it-team'; name = 'Renamed later' }), (New-Place @{ id = 'teams-hr'; name = 'HR Team' }); $v = Get-Var Vault; $v['alert-it-team'] = $teams; $v['alert-teams-hr'] = "${teams}HR"
+        Assert-Equal (Use-Relay { Send-TdNotification (New-Item1 'it-team') }) 'True'; Assert-Equal (Use-Relay { Send-TdNotification (New-Item1 'HR Team') }) 'True'; Assert-Equal ((Get-Var Posts).Uri -join ',') "$teams,${teams}HR"
+        Assert-True ((Use-Relay { Send-TdNotification (New-Item1 'HR Team' -ById) }) -match 'no longer exists') 'a new message names an id, never a name'
+    }
+    It 'queues one for each place by its id, when the list could not be read before' {
+        Set-Start; Assert-Equal (Use-Relay { Send-TdNotification (New-Item1 '') }) 'False'; $q = @((Get-Var Queue) | ForEach-Object { $_.Item }); Assert-Equal ($q.Webhook -join ',') 'teams-it,slack-desk'; Assert-Equal @($q | Where-Object ById -eq $true).Count 2; Assert-Equal $q[0].Run.DeviceName 'CONTOSO-PC-01'
+    }
+    It 'still works with only the list from before' {
+        Reset-Azure; (Get-Var Vault)['touchdown-webhooks'] = "[{`"name`":`"it`",`"kind`":`"slack`",`"url`":`"https://hook.example/x`",`"events`":[`"failed`"]}]"
+        Assert-Equal (Use-Relay { Send-TdNotification (New-Item1 'it') }) 'True'; Assert-Equal (Get-Var Posts)[0].Uri 'https://hook.example/x' 'the new rules do not count for it'; Assert-Equal (Get-Var Posts)[0].Hops 5
+        [void](Use-Relay { Send-TdNotification (New-Item1 '') }); Assert-Equal (Get-Var Queue)[0].Item.Webhook 'it'; Assert-Equal (Get-Var Queue)[0].Item.ById $null
+        (Get-Var Vault)['touchdown-webhooks'] = "[{`"url`":`"$slack`" oops"; Set-Var HookCache $null; $l = Use-Relay { Send-TdNotification (New-Item1 'it') }; Assert-True ($l -match 'THROWN' -and $l -notmatch 'TOPSECRET') $l
+    }
+}
+Describe 'Hiding parts of a message' {
+    It 'works for Teams, Slack and email, and keeps what needs attention' {
+        $hide = @('applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer'); Reset-Azure; $v = Get-Var Vault; $v['alert-teams-it'] = $teams; $v['alert-s'] = $slack
+        foreach ($h in @(), $hide) { Set-Places (New-Place @{ hide = $h }), (New-Place @{ id = 's'; name = 'S'; kind = 'slack'; hide = $h }), (New-Mail @{ hide = $h }); foreach ($to in 'teams-it', 's', 'mail') { Assert-Equal (Use-Relay { Send-TdNotification (New-Item1 $to) }) 'True' } }
+        $p = Get-Var Posts; Assert-Equal $p.Count 6
+        foreach ($i in 0..2) { foreach ($t in 'Security', 'Timing', 'Computer') { Assert-True ($p[$i].Body -match $t) "$i $t"; Assert-True ($p[$i + 3].Body -cnotmatch ">$t<|`"$t`"|\*$t\*") "$i $t" }; foreach ($t in 'Needs attention', 'CONTOSO-PC-01') { Assert-True ($p[$i + 3].Body -match $t) "$i $t" }; Assert-True ($p[$i + 3].Body.Length -lt $p[$i].Body.Length) }
+    }
+    It 'takes out exactly the groups that were chosen' {
+        $k = & $mod { $m = (Get-TdSample).completed.full; $all = @($m.Groups.Key); $m = Hide-TdGroup $m @('timing', 'security'); ($all -join ','), (@($m.Groups.Key) -join ',') }; Assert-Equal $k[1] (@($k[0] -split ',' | Where-Object { $_ -notin 'timing', 'security' }) -join ',')
+    }
+}
+Describe 'The test from the page' {
+    It 'sends the fixed message to one place' {
+        Set-Start; $l = Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item @{ id = 'slack-desk'; whenUtc = [DateTime]::UtcNow.ToString('o'); Type = 'failed'; text = 'my own words'; Run = $run } }; Assert-Equal (Get-Var Posts).Count 1 $l; $p = (Get-Var Posts)[0]; Assert-Equal $p.Uri $slack; Assert-True ($p.Body -match 'Touchdown alerts are working' -and $p.Body -notmatch 'my own|CONTOSO')
+    }
+    It 'always uses the newest place' { Set-Start; [void](Use-Relay { Send-TdNotification (New-Item1) }); Set-Blob 'alerts.json' (ConvertTo-Json @{ places = @(New-Place @{ id = 'fresh'; name = 'Fresh' }) } -Depth 5); (Get-Var Vault)['alert-fresh'] = "${teams}F"; [void](Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item @{ id = 'fresh'; whenUtc = [DateTime]::UtcNow.ToString('o') } }); Assert-Equal (Get-Var Posts)[1].Uri "${teams}F" }
+    It 'drops an old one and anything strange, and never fails or tries again' {
+        Set-Start; $now = [DateTime]::UtcNow; foreach ($i in @{ id = 'teams-it'; whenUtc = $now.AddMinutes(-11).ToString('o') }, @{ id = 'teams-it'; whenUtc = $now.AddMinutes(11).ToString('o') }, @{ id = 'teams-it' }, @{ whenUtc = $now.ToString('o') }, @{ id = @('teams-it'); whenUtc = $now.ToString('o') }, @{ id = '../x'; whenUtc = $now.ToString('o') }, @{ id = 'nobody'; whenUtc = $now.ToString('o') }, 'words', $null) { Assert-True ((Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item $i }) -notmatch 'THROWN') }
+        Assert-Equal (Get-Var Posts).Count 0; Set-Var PostCode -1; $l = Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item @{ id = 'teams-it'; whenUtc = $now.ToString('o') } }; Assert-True ($l -match 'was not sent' -and $l -notmatch 'THROWN|TOPSECRET') $l
+    }
+    It 'waits on its own queue, the way the other queue functions do' { $b = (Get-Content "$root\Relay\TestAlert\function.json" -Raw | ConvertFrom-Json).bindings; $n = (Get-Content "$root\Relay\Notify\function.json" -Raw | ConvertFrom-Json).bindings[0]; Assert-Equal "$($b.type) $($b.name) $($b.queueName) $($b.connection)" "$($n.type) $($n.name) touchdown-test $($n.connection)" }
+}
+Describe 'The daily summary after the switch' {
+    It 'remembers the last day under the old name, and starts a new row' {
+        Reset-Azure; $key = { param($n) & $mod { param($n) "daily-$((Get-TdSha256 $n).Substring(0, 24))" } $n }; (Get-Var Marks)[(& $key 'Daily IT')] = [pscustomobject]@{ Day = '2026-01-14'; State = 'sent'; ETag = 'x' }
+        $m = & $mod { Get-TdReportMark 'email-daily-it' 'Daily IT' }; Assert-Equal $m.Day '2026-01-14'; Assert-Equal $m.PSObject.Properties['ETag'] $null; Assert-Equal (& $mod { Get-TdReportMark 'email-daily-it' }) $null
+        (Get-Var Marks)[(& $key 'email-daily-it')] = [pscustomobject]@{ Day = '2026-01-15'; ETag = 'y' }; Assert-Equal (& $mod { Get-TdReportMark 'email-daily-it' 'Daily IT' }).Day '2026-01-15'
+    }
+}
+Describe 'Moving the list from before' {
+    $old = @(@{ name = 'it-team'; kind = 'teams'; url = $teams; types = @('failed', 'started'); details = $true; mention = @('sam@contoso.com') }, @{ name = 'Service Desk'; kind = 'slack'; url = $slack; events = @('completed', 'failed') }, @{ name = 'hr'; kind = 'email'; from = 'touchdown@contoso.com'; to = 'pat@contoso.com'; types = @('accepted', 'daily'); details = $false }, @{ name = 'nothing'; kind = 'teams'; url = $teams; types = @() })
+    $say = { param($do) $script:Log = (& { try { & $do } catch { "THROWN $($_.Exception.Message)" } } *>&1 | ForEach-Object { "$_" }) -join "`n"; $script:Said += $script:Log; $script:Log }
+    $move = { & $say { Move-TdAlert touchdown-ab12 touchdownrecab12 -Seconds 0 } }
+    It 'keeps every place, and what it gets' {
+        Reset-Azure; $was = ConvertTo-Json $old -Depth 5 -Compress; (Get-Var Vault)['touchdown-webhooks'] = $was; $l = & $move; Assert-True ($l -match '(?m)^3$' -and $l -match "Not moved.*'nothing'") $l
+        $x = & $mod { Get-TdPlaceList }; Assert-Equal ($x.id -join ',') 'it-team,slack-service-desk,hr'; Assert-Equal ($x[0].types -join ',') 'started,failed'; Assert-Equal ($x[1].types -join ',') 'completed,overdue,failed,accepted'; Assert-Equal $x[1].name 'Service Desk'; Assert-Equal $x[2].details $false; Assert-Equal ($x[2].to -join ',') 'pat@contoso.com'; Assert-Equal ($x[0].mention -join ',') 'sam@contoso.com'
+        $v = Get-Var Vault; Assert-Equal $v['alert-it-team'] $teams; Assert-Equal $v['alert-slack-service-desk'] $slack; Assert-Equal $v['touchdown-webhooks'] $was; Assert-True ((Get-Blob 'alerts.json') -notmatch 'TOPSECRET')
+        Assert-True (@((Get-Var Asked) -match '^Put ')[-1] -match 'alerts\.json') 'the file comes last'; (Get-Var Asked).Clear(); Assert-Equal (& $move) ''; Assert-Equal @((Get-Var Asked) -match '^Put|vault').Count 0 'only once'
+        foreach ($n in 'it-team', 'Service Desk') { Assert-Equal (Use-Relay { Send-TdNotification (New-Item1 $n) }) 'True' }; Assert-Equal ((Get-Var Posts).Uri -join ',') "$teams,$slack"
+    }
+    It 'makes an empty list for a new setup' { Reset-Azure; Assert-Equal (& $move) '0'; Assert-Equal (Send-Page BuilderAlerts).Json.old $false }
+    It 'moves nothing when one place cannot be moved' {
+        foreach ($b in @{ name = 'proxy'; kind = 'teams'; url = 'https://evil.example/TOPSECRET'; types = @('failed') }, @{ name = 'IT-TEAM'; kind = 'teams'; url = $teams; types = @('failed') }) { Reset-Azure; (Get-Var Vault)['touchdown-webhooks'] = ConvertTo-Json @($old + $b) -Depth 5; $l = & $move; Assert-True ($l -match 'THROWN' -and $l -match 'keep working' -and $l -notmatch 'TOPSECRET|evil') $l; Assert-Equal (Get-Blob 'alerts.json') $null; Assert-Equal (Get-Var Vault).Count 1 }
+        foreach ($c in 500, -1) { Reset-Azure; Set-Var VaultCode $c; Assert-True ((& $move) -match 'THROWN'); Assert-Equal (Get-Blob 'alerts.json') $null }
+    }
+    It 'gives a place never the id of another one' { $x = ConvertFrom-TdOldAlert @([pscustomobject]@{ name = 'HR'; kind = 'teams'; url = $teams; types = @('failed') }, [pscustomobject]@{ name = 'teams-hr'; kind = 'teams'; url = $teams; types = @('failed') }); Assert-Equal ($x.Items.Place.id -join ',') 'teams-hr-2,teams-hr' }
+}
+Describe 'The scripts' {
+    $save = { param($e) Save-TdAlert touchdown-ab12 touchdownrecab12 $e }
+    It 'keep the old way until the list is moved' {
+        Reset-Azure; Assert-Equal (& $save ([ordered]@{ name = 'it'; kind = 'teams'; types = @('failed'); details = $true; url = $teams })) 'it'; Assert-Equal (Get-Blob 'alerts.json') $null; Assert-Equal (Get-TdAlert touchdown-ab12 touchdownrecab12).name 'it'; Remove-TdAlert touchdown-ab12 touchdownrecab12 it; Assert-Equal (Get-Var Vault)['touchdown-webhooks'] '[]'
+    }
+    It 'use the new way after that, and keep what was chosen on the page' {
+        Set-Start; Set-Places (New-Place @{ hide = @('timing') }); $id = & $save ([ordered]@{ name = 'IT alerts'; kind = 'teams'; types = @('failed'); details = $true; url = "${teams}N" }); Assert-Equal $id 'teams-it'; Assert-Equal (Get-Var Vault)['alert-teams-it'] "${teams}N"; $p = @(Get-TdAlert touchdown-ab12 touchdownrecab12); Assert-Equal $p.Count 1; Assert-Equal ($p[0].hide -join ',') 'timing'; Assert-Equal ($p[0].types -join ',') 'failed'
+        $id = & $save ([ordered]@{ name = 'mail-it'; kind = 'email'; types = @('daily'); details = $true; from = 'touchdown@contoso.com'; to = @('sam@contoso.com') }); Assert-True ($id -match '^email-mail-it-'); Assert-Equal (Get-Var Vault).ContainsKey('touchdown-webhooks') $false; Assert-Equal (Get-TdAlertKey (Find-TdAlert @(Get-TdAlert touchdown-ab12 touchdownrecab12) 'mail-it')) $id
+        Remove-TdAlert touchdown-ab12 touchdownrecab12 'IT alerts'; Assert-Equal (Get-Var Vault)['alert-teams-it'] 'removed'; Assert-Equal @(Get-TdAlert touchdown-ab12 touchdownrecab12).Count 1
+    }
+    It 'never show a link, and change nothing when something is wrong' {
+        Set-Start; $e = [ordered]@{ name = 'x'; kind = 'teams'; types = @('failed'); details = $true; url = $teams }; $file = Get-Blob 'alerts.json'
+        foreach ($c in 403, -1) { Set-Var VaultCode $c; $l = Use-Relay { & $save $e }; Assert-True ($l -match 'THROWN' -and $l -notmatch 'TOPSECRET') $l }; Set-Var VaultCode 0; $e.url = 'https://evil.example/TOPSECRET'; $l = Use-Relay { & $save $e }; Assert-True ($l -match 'THROWN' -and $l -notmatch 'TOPSECRET|evil') $l
+        Set-Var BlobCode 403; Assert-True ((Use-Relay { & $save $e }) -match 'Storage Blob Data Contributor'); Set-Var BlobCode 0; Assert-Equal (Get-Blob 'alerts.json') $file
+    }
+    It 'Set-TouchdownWebhook.ps1 changes the list that is used, before and after the switch' {
+        # The real script, without the line that asks for the Azure module.
+        $go = [scriptblock]::Create((Get-Content "$root\Azure\Set-TouchdownWebhook.ps1" -Raw).Replace('#Requires -Modules Az.Accounts', '').Replace('$PSScriptRoot', "$root\Azure"))
+        function Get-AzContext { 'signed in' }; function Read-Host { param($Prompt, [switch]$AsSecureString) ConvertTo-SecureString $teams -AsPlainText -Force }; $v = @{ VaultName = 'touchdown-ab12' }
+        foreach ($new in $false, $true) {
+            Reset-Azure; if ($new) { Set-Places @() }
+            $l = Use-Relay { & $go @v -Name it-team -Kind teams -Types failed -Mention sam@contoso.com }; Assert-True ($l -match 'Saved it-team\. It gets: failed') $l; Assert-Equal (Get-Var Vault).ContainsKey('touchdown-webhooks') (-not $new); Assert-Equal ([bool](Get-Blob 'alerts.json')) $new
+            $p = @(& $go @v -List); Assert-Equal "$($p.Count) $($p[0].name) $($p[0].gets)" '1 it-team failed'
+            $l = Use-Relay { & $go @v -Name it-team -Test }; Assert-Equal $l 'Sent. Check the channel.'; Assert-Equal (Get-Var Posts)[0].Uri $teams
+            Set-Var PostCode -1; $l = Use-Relay { & $go @v -Name it-team -Test }; Assert-True ($l -match 'THROWN The test could not be sent') $l; Set-Var PostCode 200
+            Assert-Equal (Use-Relay { & $go @v -Name it-team -Remove }) 'Removed it-team.'; Assert-Equal @(& $go @v -List).Count 0; if ($new) { Assert-Equal (Get-Blob 'alerts.json' | ConvertFrom-Json).places.Count 0 }
+        }
+    }
+    It 'work out the storage name from the vault name the way the template does' { $t = (Get-Content "$root\Azure\azuredeploy.json" -Raw | ConvertFrom-Json).variables; Assert-Equal "$($t.records) $($t.vault)" "[concat('touchdownrec', parameters('suffix'))] [concat('touchdown-', parameters('suffix'))]"; Assert-Equal ('touchdownrec' + 'touchdown-ab12'.Substring(10)) 'touchdownrecab12' }
+}
+Describe 'Links stay secret' {
+    It 'in everything the page and the relay said during all these tests' { Assert-True ($script:Said.Length -gt 5000); Assert-True ($script:Said -match 'AUDIT'); Assert-True ($script:Said -notmatch 'TOPSECRET') }
+    It 'because the app that writes them has no code path that reads one' {
+        # The four functions of the page, and everything in the module they lead to.
+        $seen = [Collections.Generic.HashSet[string]]::new(); $todo = [Collections.Generic.Queue[string]]::new(); 'Invoke-TdAlerts', 'Invoke-TdPlaceSave', 'Invoke-TdPlaceRemove', 'Invoke-TdPlaceTest' | ForEach-Object { $todo.Enqueue($_) }
+        while ($todo.Count) { $n = $todo.Dequeue(); if (-not $seen.Add($n)) { continue }; $f = & $mod { param($n) Get-Command $n -CommandType Function -ErrorAction SilentlyContinue } $n; if ($f) { $f.ScriptBlock.Ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $c = $_.GetCommandName(); if ($c -like '*-Td*') { $todo.Enqueue($c) } } } }
+        Assert-True ($seen.Contains('Save-TdLink')); foreach ($n in 'Get-TdLink', 'Get-TdWebhook', 'Send-TdNotification') { Assert-Equal $seen.Contains($n) $false $n }
+    }
+}
+Describe 'What the live page app may do in Azure' {
+    $plan = Get-Content "$root\Azure\azuredeploy.json" -Raw | ConvertFrom-Json; $live = @($plan.resources | Where-Object { $_.type -like '*roleAssignments' -and "$($_.properties.principalId)" -match "variables\('live'\)" })
+    It 'saves a link and never reads one' {
+        $v = @($live | Where-Object { $_.scope -match 'vaults' }); Assert-Equal $v.Count 1; Assert-True ($v[0].properties.roleDefinitionId -match 'link-writer'); $r = @($plan.resources | Where-Object { $_.type -like '*roleDefinitions' -and $_.name -match 'link-writer' })[0].properties.permissions[0]
+        Assert-Equal @($r.actions).Count 0; Assert-Equal ($r.dataActions -join ',') 'Microsoft.KeyVault/vaults/secrets/setSecret/action'
+    }
+    It 'adds to the test queue only' { $q = @($live | Where-Object scope -eq "[variables('testScope')]"); Assert-Equal $q.Count 1; Assert-True ($q[0].properties.roleDefinitionId -match 'roleQueueSender'); Assert-Equal $plan.variables.roleQueueSender 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a'; Assert-True ($plan.variables.testScope -match '/queueServices/default/queues/touchdown-test'); Assert-Equal @($plan.resources | Where-Object { $_.name -match '/default/touchdown-test' }).Count 1 }
+    It 'knows the name of the vault' { $a = $plan.resources | Where-Object { $_.type -eq 'Microsoft.Web/sites' -and "$($_.name)" -match "'live'" }; Assert-True ("$($a.properties.siteConfig.appSettings)" -match "'TOUCHDOWN_VAULT', 'value', variables\('vault'\)") }
+}
+} finally {
+    foreach ($k in $keepEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $keepEnv[$k]) }
+    [AppDomain]::CurrentDomain.SetData('TouchdownTests', $null); $env:PSModulePath = $oldPath; Remove-Module Touchdown.Relay -Force
+    Remove-Item function:global:Push-OutputBinding -ErrorAction SilentlyContinue; Remove-Variable TdAnswer -Scope Global -ErrorAction SilentlyContinue
+}

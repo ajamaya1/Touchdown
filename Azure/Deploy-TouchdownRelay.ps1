@@ -30,7 +30,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
-. "$here\Touchdown.Deploy.ps1"
+. "$here\Touchdown.Deploy.ps1"; . "$here\Touchdown.Alerts.ps1"
 function Step($t) { Write-Host "`n$t" -ForegroundColor Cyan }
 
 if ($TimeZone) { $TimeZone = Resolve-TdTimeZone $TimeZone }
@@ -136,7 +136,7 @@ try {
 Step 'Uploading the code'
 $tok = (Get-AzAccessToken -ResourceUrl 'https://management.azure.com').Token
 if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
-$work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
+$unlisted = $false; $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
 try {
     foreach ($x in @{ Folder = 'Relay'; Name = $out.relayName.value }, @{ Folder = 'LiveView'; Name = $out.liveName.value }) {
         $stage = Join-Path $work $x.Folder
@@ -152,10 +152,20 @@ try {
         }
         [void](Invoke-Arm POST "$rg/providers/Microsoft.Web/sites/$($x.Name)/syncfunctiontriggers?api-version=2023-12-01" -Allow 400, 409, 502, 503)
         $missing = @(Wait-TdFunctionList -Site "$rg/providers/Microsoft.Web/sites/$($x.Name)" -Folder $stage)
-        if ($missing.Count) { Write-Warning "The code for $($x.Name) is uploaded, but Azure does not list these functions yet: $($missing -join ', '). They will not run until it does. Restart $($x.Name) in the Azure portal, wait a minute, then look under Functions." }
+        if ($missing.Count) { $unlisted = $true; Write-Warning "The code for $($x.Name) is uploaded, but Azure does not list these functions yet: $($missing -join ', '). They will not run until it does. Restart $($x.Name) in the Azure portal, wait a minute, then look under Functions." }
         Write-Host "  $($x.Name)"
     }
 } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+
+# After the code, because only the new code knows this file. Until it is there, the relay uses the list from before.
+Step 'Getting the list of alert places ready'
+if ($unlisted) { Write-Warning 'Not done, because Azure does not list every function yet. Alerts keep working the way they did. Run this script again later to use the Alerts tab.' }
+else {
+    try {
+        $moved = Move-TdAlert -Vault $out.vaultName.value -Storage $out.recordsName.value
+        if ($null -eq $moved) { Write-Host '  There is a list already. It stays as it is.' } elseif ($moved) { Write-Host "  Moved $moved place(s). Alerts go to the same places as before." } else { Write-Host '  There are no places yet.' }
+    } catch { Write-Warning "$($_.Exception.Message) The Alerts tab on the builder page cannot be used until this works." }
+}
 
 Step 'Done'
 [pscustomobject]@{

@@ -107,18 +107,20 @@ Good to know:
 | | Log Analytics: send to one data collection rule | Read the history |
 | | SignalR, if used: send, through a custom role | Manage SignalR |
 | | Exchange, if email is used: `Application Mail.Send`, limited to one mailbox | Send from any other mailbox |
-| Live page (managed identity) | Working storage: Blob Data Owner, Table Data Reader | Change the run status, read queues or Key Vault |
+| Live page (managed identity) | Working storage: Blob Data Owner, Table Data Reader | Change the run status, read queues |
 | | `policy-records`: read | Add, change or delete a record |
 | | `touchdown-config`: read, add and change, through a custom role on that container only | Delete a file there |
+| | Key Vault: save a secret, through a custom role with one right (`secrets/setSecret`) | Read, list or delete a secret |
+| | Queue `touchdown-test`: add a message | Read it, or use another queue |
 | | SignalR, if used: make listening tickets, through a custom role | |
 | Sender on each computer | SYSTEM on that computer | Read anything from Azure except the checklist |
 | Window on each computer | What the person can do, without admin rights | Open the logs, the private folder or the certificate's key |
 
 **Email.** The relay must never get `Mail.Send` in Entra. That permission covers every mailbox, and it adds to the Exchange one instead of being limited by it. `Azure\Set-TouchdownMailbox.ps1` sets up the limited kind with [Exchange role-based access for applications](https://learn.microsoft.com/en-us/Exchange/permissions-exo/application-rbac), and asks Exchange to confirm that this mailbox is allowed and another one is not.
 
-**Daily summary.** Optional, and only for email places that ask for it. It leaves from the same mailbox with the same permission, so it adds no rights. It puts a whole day in one email: sign-in names, computer names, policy answers with record numbers, and, unless the place is set to no technical details, serial numbers, models, Windows versions and app errors. The same rows are attached as a CSV file. A reason for declining is never in it. Recipients come only from the list in Key Vault. Touchdown does not check that they are inside your company, so whoever can change that secret decides who gets it.
+**Daily summary.** Optional, and only for email places that ask for it. It leaves from the same mailbox with the same permission, so it adds no rights. It puts a whole day in one email: sign-in names, computer names, policy answers with record numbers, and, unless the place is set to no technical details, serial numbers, models, Windows versions and app errors. The same rows are attached as a CSV file. A reason for declining is never in it. Recipients come only from `alerts.json`, or from the older list in Key Vault. Touchdown does not check that they are inside your company, so every admin of the builder page, and whoever can change that file, decides who gets it.
 
-**Teams and Slack.** Touchdown has no permission in either. It posts to a webhook link that you make. Anyone who has that link can post to the channel, so it is kept only in Key Vault.
+**Teams and Slack.** Touchdown has no permission in either. It posts to a webhook link that you make. Anyone who has that link can post to the channel, so it is kept only in Key Vault, one secret for each place. An admin can paste a new link on the Alerts tab but never see a saved one: the live page can save a secret, not read it. Links are only accepted when they point to Teams workflows or Slack, and the relay checks that again before it posts. A link is never in an answer, a log line, an error or `alerts.json`. Tests check this, also when Key Vault or Teams fails.
 
 ### Only while an administrator sets it up
 
@@ -168,10 +170,10 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 | Working storage, table `Runs` | Status and recent log lines | 30 days after the last report. Unfinished runs: 365 days |
 | Working storage, queues | Items on their way | Until handled. Items that failed 8 times: up to 7 days |
 | Records storage, `policy-records` | One data file and one printable page for each answer, and policy documents | Protected for 365 days by default. **Nothing deletes them after that** |
-| Records storage, `touchdown-config` | The checklist and older copies (with the object ID of who published), the built-in checklist, the access list with work addresses and object IDs, and uploaded policy documents | Until you delete them |
+| Records storage, `touchdown-config` | The checklist and older copies (with the object ID of who published), the built-in checklist, the access list with work addresses and object IDs, the places alerts go to with email addresses (no links), and uploaded policy documents | Until you delete them |
 | Log Analytics, `TouchdownEvents_CL` | Every event | 365 days by default |
 | Log Analytics, app logs | The apps' own messages, with computer names and device IDs | 30 days |
-| Key Vault | Webhook links and email addresses for alerts | Until changed. Deleted secrets can be restored for 30 days |
+| Key Vault | Webhook links, and in older setups the list with email addresses for alerts | Until changed. Earlier versions of a secret stay readable for people who may read secrets. Deleted secrets can be restored for 30 days |
 | The computer, `C:\ProgramData\Touchdown\Logs` | The local logs | Stay on the computer. Only SYSTEM and administrators can open them |
 | Teams, Slack or email | The alerts | Your own rules there |
 | The alert mailbox and the mailboxes of the recipients | The daily summary with its CSV file. A copy stays in Sent Items | Your own rules there. Touchdown never deletes one |
@@ -230,13 +232,15 @@ Whether this is enough as legal evidence is a question for a lawyer.
 | Someone makes themselves an admin | Only an admin can change the list. The deployment never overwrites one | Anyone who can write in `touchdown-config` can change it, such as an Azure owner. That is also the way back in |
 | An old work address goes to a new person | The object ID is filled in at the first sign-in, and only that ID counts from then on | An address added for someone who never signed in stays open until it is used |
 | Harmful text in the daily CSV file | A cell that starts like a formula gets a `'` in front, so Excel does not run it | |
-| The daily summary goes to the wrong people | Only people with a write role on Key Vault can change the recipients. A place can leave out technical details | An email can be forwarded, and cannot be taken back. See gap 17 |
+| The daily summary goes to the wrong people | Only admins of the builder page and people who can write in `touchdown-config` can change the recipients. Each change leaves a line in the log. A place can leave out technical details | An email can be forwarded, and cannot be taken back. See gaps 17 and 18 |
 | A daily summary is sent twice, or never | The day is claimed before it is sent. Failures are tried again for a little over 2 hours, then logged | When nobody can tell whether it left, it is not sent again |
-| Someone uses the "send now" road | It goes through Azure's own management, and needs Contributor or higher on the relay. It only sends to a place that is already in Key Vault | It leaves a line in the history |
+| Someone uses the "send now" road | It goes through Azure's own management, and needs Contributor or higher on the relay. It only sends to a place that is already set up | It leaves a line in the history |
 | Someone changes a policy record | The relay cannot. A retention rule blocks changes and deletion | The rule is unlocked. See gap 1 |
-| The live page app is broken into | It cannot read Key Vault, change run status or change records | It can read all records, change files in the storage the relay also uses (gap 4), and replace the online checklist, its older copies, `builtin.json` and the access list. Computers still refuse what their own built-in checklist does not allow |
+| The live page app is broken into | It cannot read a webhook link, change run status or change records | It can read all records, change files in the storage the relay also uses (gap 4), and replace the online checklist, its older copies, `builtin.json`, the access list and the places alerts go to. It can write over any secret in the vault (gap 19). So it can stop alerts or send them somewhere else. Computers still refuse what their own built-in checklist does not allow |
+| Someone uses the test button to flood a channel or send their own words | The message is fixed. One a minute for each place, 10 an hour in all | The count is in memory, so it starts again when the app restarts |
+| Someone saves a link that points inside your network or to another site | Only Teams workflow and Slack addresses are accepted, checked twice, and a redirect is not followed | Those services are open to everyone. See gap 18 |
 | The relay is broken into | It cannot change Intune, change records or send from other mailboxes | It can read device details and webhook links, fake status, and add false records |
-| A harmful Touchdown release | Scripts can be signed, and then Windows refuses changed files | Signing is not required. See gap 2 |
+| A harmful Touchdown release | Scripts can be signed, also the platform script, and then Windows refuses changed files | Signing is not required. See gap 2. Intune only checks the platform script's own signature when "Enforce script signature check" is on |
 
 ## 9. Accepted risks and gaps
 
@@ -246,7 +250,7 @@ These are true of the code today.
 |---|---|---|---|
 | 1 | The retention rule on policy records is **unlocked** | Someone with enough rights in Azure can shorten or remove it, then delete records | Decide the number of days, then lock it. **Locking cannot be undone** |
 | 2 | Scripts are only signed when you build with `-CertificateThumbprint` | Windows cannot tell whether the files were changed | Require a code signing certificate for production |
-| 3 | No log of who looked at the live page, who read or changed a Key Vault secret, or who read storage directly. Opened policy records, publishes and access changes on the page do get a line | A person with direct access to storage can read a record without a trace | Send those Azure logs to `touchdown-logs` |
+| 3 | No log of who looked at the live page, who read or changed a Key Vault secret, or who read storage directly. Opened policy records, publishes, access changes and alert changes on the page do get a line | A person with direct access to storage can read a record without a trace | Send those Azure logs to `touchdown-logs` |
 | 4 | The relay and the live page share one working storage account, where both are Blob Data Owner | Breaking into the live page could be used against the relay | Give each app its own storage account |
 | 5 | Closed for viewers: they can no longer open records or see reasons. Every admin can | Someone who may change the checklist can also read why people declined | Accepted: HR asks IT for a record, and each opened record is written down |
 | 6 | The apps, storage and Key Vault can be reached from the internet | Sign-in and certificates are the only barrier | Private endpoints and network limits. This raises the cost |
@@ -261,6 +265,11 @@ These are true of the code today.
 | 15 | The builder compares with `builtin.json`, which is only as new as the last run of `Set-TouchdownChecklist.ps1` | The builder may accept something a computer refuses. The computer then keeps its last good checklist | Run the script after every new package |
 | 16 | Someone who already listens to instant updates keeps listening after they lose their role | They see progress, but no record numbers or reasons, until they reload or the connection drops | Turn instant updates off, or restart SignalR |
 | 17 | The daily summary puts a day of personal data in mailboxes | It stays there under your mail rules, not the 30 days or 365 days used in Azure | Send it to one shared mailbox with a retention rule, or use a place without technical details |
+| 18 | **An admin can send alerts outside your company.** Touchdown cannot tell whose Teams or Slack a link belongs to, and does not check the domain of an email address | One stolen admin session can send names, computer names and policy answers to someone else | Keep the list of admins short. Look at the Alerts tab now and then. Limit outside recipients in Exchange |
+| 19 | The live page can write over any secret in this vault, not only `alert-` ones. Azure cannot limit the right to a part of the name | Alerts can be stopped or sent elsewhere. Nothing can be read, and Key Vault keeps the earlier version | Keep other secrets out of this vault |
+| 20 | The log says that an admin changed a place, not which one or what | You see who and when, but have to compare `alerts.json` yourself. There are no older versions of it | Turn on blob versioning for the records account |
+| 21 | After the move, the old secret `touchdown-webhooks` still has the old links | Someone who may read secrets can still find a link that was removed on the page | When alerts work, delete that secret, and delete old workflows in Teams and webhooks in Slack |
+| 22 | A removed link is written over, not erased. The earlier version stays in Key Vault | The link works until it is deleted in Teams or Slack | Always delete the workflow or webhook too |
 
 ## 10. Monitoring and incidents
 
@@ -271,7 +280,7 @@ These are true of the code today.
 | Alerts or history that could not be delivered | The live page shows a count, checked every 15 minutes |
 | A daily summary that was not sent, or may not have arrived | `FunctionAppLogs`, search "daily summary". Each one that was sent has a `notification` line in `TouchdownEvents_CL` |
 | Everything one computer reported | `TouchdownEvents_CL`, by `DeviceId` or `Serial` |
-| Who changed the checklist or the access list, and who opened a policy record | `FunctionAppLogs`, search "AUDIT". The object ID can be looked up in Entra |
+| Who changed the checklist, the access list or the alerts, and who opened a policy record | `FunctionAppLogs`, search "AUDIT". The object ID can be looked up in Entra |
 
 | If this happens | Do this |
 |---|---|
@@ -280,7 +289,7 @@ These are true of the code today.
 | The mailbox is misused | Remove the role assignment in Exchange. It can take up to 2 hours to stop |
 | The relay is suspect | Stop the relay app. Computers keep their reports. Then remove its roles and Graph permission, and deploy again |
 | The live page is suspect | Stop the live page app. Setups are not affected |
-| An admin account is taken over | Take them off the access list, revoke their sessions in Entra, then open the builder, look at the versions and publish the last good one. If you cannot get in: `Set-TouchdownAdmin.ps1` and `Set-TouchdownChecklist.ps1` |
+| An admin account is taken over | Take them off the access list, revoke their sessions in Entra, then open the builder, look at the versions and publish the last good one. Check every place on the Alerts tab, also who gets the emails, and paste new links. If you cannot get in: `Set-TouchdownAdmin.ps1` and `Set-TouchdownChecklist.ps1` |
 
 ## 11. Outside code and services
 
@@ -300,7 +309,9 @@ These are true of the code today.
 | Storage keys are off | Both storage accounts, Configuration: storage account key access is disabled |
 | The relay cannot change records | Records storage, `policy-records`, Access control: the role is `Touchdown record writer`, with read and add only |
 | Retention rule and its state | `policy-records`, Access policy |
-| The daily summary goes only to the right people | `Azure\Set-TouchdownWebhook.ps1 -VaultName <vault> -List` shows which places get `daily`. The addresses are in the Key Vault secret `touchdown-webhooks` |
+| The daily summary goes only to the right people | The Alerts tab shows which places get it and their addresses. Or `Azure\Set-TouchdownWebhook.ps1 -VaultName <vault> -List`, and the file `alerts.json` in `touchdown-config` |
+| The live page cannot read a webhook link | Key Vault, Access control: `Touchdown alert link writer` has one right, to set a secret. The app has no other role there |
+| The live page can only add to the test queue | Working storage, queue `touchdown-test`, Access control: Storage Queue Data Message Sender |
 | Only assigned people can open the live page | Entra, `Touchdown live view`, Properties: assignment required is "Yes" |
 | The live page can write only next to the checklist | Records storage, `touchdown-config`, Access control: `Touchdown checklist writer` has read, write and add, and no delete. On `policy-records` the app is only a reader |
 | A viewer cannot change anything | Sign in as a viewer and open `/builder` and `/api/builder`. The first goes to `/board`, the second says no |

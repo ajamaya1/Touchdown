@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+#Requires -Version 7.5
 #Requires -Modules Az.Accounts
 <#
   Sends the daily summary of one day to one email place now, without waiting for the morning. The one of the next morning still comes.
@@ -10,7 +10,8 @@
   The place must be an email place that is already set up. Make one with Add-TouchdownAlerts.ps1.
   It also comes when there were no setups on that day. Then it says so.
 
-  You need: Owner or Contributor on the Touchdown resource group, and Key Vault Secrets Officer (whoever installed Touchdown has it)
+  You need: Owner or Contributor on the Touchdown resource group, and what you need to read the alert places: Storage Blob Data Contributor on the container touchdown-config,
+  and Key Vault Secrets Officer when they were never moved to alerts.json (whoever installed Touchdown has both)
 #>
 [CmdletBinding()]
 param(
@@ -25,11 +26,11 @@ if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
 $relays = @(Get-TdRelayApp)
 if (-not $relays.Count) { throw 'There is no Touchdown in the subscriptions you can see. Sign in with another account, using Connect-AzAccount.' }
 $relay = if ($relays.Count -eq 1) { $relays[0] } else { Read-TdChoice 'Which Touchdown?' $relays { "$($_.Name) in $($_.Subscription)" } }
-$places = @(Get-TdAlert (Get-TdRelaySetting $relay).TOUCHDOWN_VAULT | Where-Object kind -eq 'email')
+$set = Get-TdRelaySetting $relay; $places = @(Get-TdAlert $set.TOUCHDOWN_VAULT $set.TOUCHDOWN_RECORDS | Where-Object kind -eq 'email')
 if (-not $places.Count) { throw 'No email place is set up yet. Run Add-TouchdownAlerts.ps1 first.' }
-if ($Name) { $place = $places | Where-Object name -eq $Name | Select-Object -First 1; if (-not $place) { throw "There is no email place called '$Name'. There is: $($places.name -join ', '). Nothing was sent." } }
+if ($Name) { $place = Find-TdAlert $places $Name; if (-not $place) { throw "There is no email place called '$Name'. There is: $($places.name -join ', '). Nothing was sent." } }
 else { $place = if ($places.Count -eq 1) { $places[0] } else { Read-TdChoice 'Send it to which place?' $places { "$($_.name) ($($_.to -join ', '))" } } }
 
-Send-TdReportNow -Relay $relay -Name $place.name -Day $Day
+Send-TdReportNow -Relay $relay -Name (Get-TdAlertKey $place) -Day $Day
 Write-Host "$($relay.Name) has it. The summary of $(if ($Day) { $Day } else { 'yesterday' }) goes to $($place.to -join ', ') and should arrive within a few minutes."
 Write-Host 'If nothing comes: search FunctionAppLogs in touchdown-logs for "daily summary". It says why. A new mailbox permission can take 2 hours to work.'

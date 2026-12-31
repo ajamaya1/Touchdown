@@ -54,7 +54,7 @@ $relayOk = (Get-Code "$($config.relayUrl)/events" Post) -eq 403
 $boardOk = (Get-Code "$($LiveViewUrl.AbsoluteUri.TrimEnd('/'))/live") -in 302, 401
 
 $ctx = Get-AzContext
-if (-not $ctx -or $ctx.Tenant.Id -ne "$TenantId" -or $ctx.Subscription.Id -ne "$SubscriptionId") { Connect-AzAccount -Tenant $TenantId -Subscription $SubscriptionId | Out-Null }
+if (-not $ctx -or $ctx.Tenant?.Id -ne "$TenantId" -or $ctx.Subscription?.Id -ne "$SubscriptionId") { Connect-AzAccount -Tenant $TenantId -Subscription $SubscriptionId | Out-Null }
 $q = Invoke-AzRestMethod -Method POST -Path "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.OperationalInsights/workspaces/touchdown-logs/query?api-version=2017-10-01" `
     -Payload (@{ query = 'TouchdownEvents_CL | where TimeGenerated > ago(30d) and EventType == "completed" | project EventType, AppVersion, Serial' } | ConvertTo-Json)
 if ($q.StatusCode -ne 200) { throw "Could not read the history (HTTP $($q.StatusCode))." }
@@ -63,7 +63,7 @@ $runs = @(foreach ($r in $t.rows) { $o = [ordered]@{}; for ($i = 0; $i -lt $t.co
 
 $problems = @(Test-TdConfigText $text "$root\touchdown.schema.json" "$root\Client\Checks")
 $gates = @(Get-TdGate -Version $config.version -TestsPassed $testsOk -ConfigOk (-not $problems.Count) -Signed $signed -RelayRefuses $relayOk -BoardLocked $boardOk `
-    -Runs $runs -Scenarios $scenarios -Results @($lab.results) -LabSerials @($lab.machines.serial))
+    -Runs $runs -Scenarios $scenarios -Results @($lab.results) -LabSerials @($lab.machines | ForEach-Object serial))
 $gates | Format-Table @{ n = ''; e = { if ($_.Pass) { 'PASS' } else { 'OPEN' } } }, Gate, Detail -Wrap
 $open = @($gates | Where-Object { -not $_.Pass }).Count
 if ($open) { Write-Host "NOT READY. $open of $($gates.Count) still open." -ForegroundColor Red; exit 1 }

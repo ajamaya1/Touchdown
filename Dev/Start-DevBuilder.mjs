@@ -61,7 +61,7 @@ function wrong(c) {
 // The rule for links, the same as in the relay. It never says the link itself.
 function wrongLink(kind, link) {
   let u; try { u = new URL(link); } catch { return 'The link is not a web address.'; }
-  const ends = { slack: ['hooks.slack.com', 'hooks.slack-gov.com'], teams: ['.logic.azure.com', '.api.powerplatform.com', '.webhook.office.com', '.logic.azure.us', '.api.powerplatform.us'] }[kind] || [];
+  const ends = { slack: ['hooks.slack.com', 'hooks.slack-gov.com'], teams: ['.api.powerplatform.com', '.logic.azure.com', '.logic.azure.us', '.api.gov.powerplatform.microsoft.us', '.api.high.powerplatform.microsoft.us', '.api.appsplatform.us'] }[kind] || [];
   return u.protocol !== 'https:' || u.username || u.password || u.port || u.hash || link.length > 2000 || !ends.some(e => e[0] === '.' ? u.hostname.endsWith(e) : u.hostname === e) || (kind === 'slack' && !/^\/(services|workflows|triggers)\//.test(u.pathname)) ? `This is not a link from ${kind === 'slack' ? 'Slack' : 'Teams'} that Touchdown can post to.` : '';
 }
 function wrongPlace(p, was) {
