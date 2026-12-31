@@ -381,6 +381,8 @@ function Get-TdSetupFact {
     foreach ($k in @(Get-Item -Path "$Ime\Policies\*\*" -ErrorAction SilentlyContinue)) {
         if ($k.PSChildName -notmatch "^$id$") { continue }
         $r = [string]$k.GetValue('Result'); if (-not $r) { continue }
+        # Its result is known, so a later exit code in Intune's log belongs to something else, like a health script.
+        foreach ($f in @($Seen.Keys -like 'lastscript:*')) { if ($Seen[$f] -eq $k.PSChildName) { $Seen[$f] = '' } }
         $key = "script:$($k.PSChildName.ToLower())"; $facts[$key] = "Script '$(Get-TdIntuneName $Config $Seen $k.PSChildName 'Script')' finished: $r."
         $t = [DateTime]::MinValue
         if ([DateTime]::TryParse([string]$k.GetValue('LastUpdatedTimeUtc'), [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal, AdjustToUniversal', [ref]$t)) { $script:FactTime[$key] = $t }

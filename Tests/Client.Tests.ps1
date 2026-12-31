@@ -709,6 +709,9 @@ Describe 'The detailed log' {
             $go = { param($s) Get-TdSetupFact $named 'S-1' ([DateTime]::UtcNow) $s "$k\Esp" "$k\Ime" "$k\Screen" "$k\Hive" -NoEvents }; $x = & $go @{}
             Assert-Equal ($x.Values -join '|') "Setup screen, device setup: Apps (1 of 4 installed).|Setup screen, device setup: finished.|Google Chrome is downloading or installing.|App aaaaaaaa FAILED to install (state 5000, error 1603).|Script 'Google Chrome' finished: Success.|Do Not Disturb is off."
             Assert-True (-not (& $go @{ "log:$a1" = 'yes' }).Contains("app:$a1")) 'the log file already covers this app'
+            # Its result is known now. A later exit code in the same file is from something else, like a health script.
+            $seen = @{ 'lastscript:ime.log' = $a1; 'lastscript:other.log' = $a2 }; [void](& $go $seen); Assert-Equal $seen['lastscript:ime.log'] ''; Assert-Equal $seen['lastscript:other.log'] $a2
+            Assert-Equal @(ConvertFrom-TdImeMessage 'Powershell execution is done, exitCode = 1' $named $seen ([DateTime]::UtcNow) 'ime.log').Count 0 'a finished script is not blamed'
         } finally { Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue }
         [void](Get-TdSetupFact $named 'S-1' ([DateTime]::UtcNow.AddHours(-1)))      # the real places on this PC: must not throw
     }

@@ -289,6 +289,8 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 
 **App problems.** When Intune's logs say why an app failed, the sender saves the reason in `HKLM\SOFTWARE\Touchdown\Problems`, one value per app. It removes the value when the app is fixed.
 
+**Script results.** Intune's log gives an exit code without saying which script it belongs to. The sender gives it to the script that started last, but never to one whose result is already in the registry. Health scripts write the same kind of line.
+
 **When it cleans up,** with `runFor` set to `firstUser`:
 
 | How it ended | What happens |
