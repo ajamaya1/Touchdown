@@ -283,7 +283,8 @@ Describe 'Publishing' {
     }
 }
 Describe 'Changing who may do what' {
-    function Send-List { param([object[]]$People, $Headers = (New-SignIn)) Send-Change BuilderAccess @{ access = @{ people = @($People) } } $Headers }
+    function Get-Tag { & $mod { param($u) $script:Blobs[$u].ETag } "${at}access.json" }
+    function Send-List { param([object[]]$People, $Headers = (New-SignIn), $Tag) Send-Change BuilderAccess @{ access = @{ people = @($People) }; etag = $(if ($PSBoundParameters.ContainsKey('Tag')) { $Tag } else { Get-Tag }) } $Headers }
     It 'saves a good list, fills in the ids it knows, and writes one line' {
         Reset-Azure; $a = Send-List (Person 'SAM@contoso.com'), (Person 'kim@contoso.com' '' admin), (Person 'lee@contoso.com' '' viewer), (Person 'IT' $staff admin group)
         Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal ($a.Json.access.people.id -join ',') "$sam,$kim,,$staff"; Assert-True ($script:Log -match "^AUDIT \S+Z $sam access done$") $script:Log; Assert-Equal (Get-Role (New-SignIn $kim 'x@contoso.com')) 'admin'
@@ -300,6 +301,11 @@ Describe 'Changing who may do what' {
         foreach ($k in $cases.Keys) { $a = Send-List $me, $cases[$k]; Assert-Equal $a.StatusCode 400 $k; Assert-True (($a.Json.problems -join '|') -match $k) "$k : $($a.Body)"; Assert-True ("$($a.Body)$script:Log" -notmatch 'SECRET') $k }
         Assert-Equal (Send-Change BuilderAccess @{ access = @{ people = @($me); viewerRecords = $true } }).StatusCode 400
         Assert-Equal (Send-List (@($me) + @(1..200 | ForEach-Object { Person "p$_@contoso.com" '' viewer }))).StatusCode 400; Assert-Equal (Send-List (@($me) + @(1..199 | ForEach-Object { Person "p$_@contoso.com" '' viewer }))).StatusCode 200
+    }
+    It 'does not undo what another admin saved while this page was open' {
+        Reset-Azure; $old = (Invoke-Function BuilderData).Json.accessEtag; Assert-Equal $old (Get-Tag); $me = Person 'sam@contoso.com' $sam
+        $a = Send-List $me, (Person 'lee@contoso.com' $lee viewer) -Tag $old; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal $a.Json.etag (Get-Tag); $now = Get-Blob 'access.json'
+        foreach ($t in $old, '', $null) { Assert-Equal (Send-List $me -Tag $t).StatusCode 409 "[$t]" }; Assert-Equal (Get-Blob 'access.json') $now; Assert-Equal (Send-List $me -Tag $a.Json.etag).StatusCode 200
     }
     It 'does not overwrite a change made at the same moment' {
         Reset-Azure; & $mod { $script:Before = { param($u) Set-Fake $u ([Text.Encoding]::UTF8.GetBytes('{"people":[]}')) } }; Assert-Equal (Send-List (Person 'sam@contoso.com' $sam)).StatusCode 409; Assert-Equal (Get-Blob 'access.json') '{"people":[]}'

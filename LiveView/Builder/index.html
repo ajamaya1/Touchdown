@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Touchdown builder</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3f6f7,#10191e);--panel:light-dark(#fff,#18242b);--ink:light-dark(#17232b,#e8eff2);--soft:light-dark(#52626c,#a3b3bc);--line:light-dark(#d3dde2,#2f3f49);--edge:light-dark(#7b8a94,#74858f);--accent:light-dark(#0b5c6b,#6cc5d4);--on:light-dark(#fff,#0b1a1f);--ok:light-dark(#1b7f4b,#5fc78e);--bad:light-dark(#b3261e,#ff8a80);--warn:light-dark(#8a5a00,#e9b44c);--stage:light-dark(#cfdde1,#0a1114)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1{font-size:24px;line-height:1.1;font-weight:600;margin:0}
+h2{font-size:22px;line-height:1.2;font-weight:600;margin:0 0 4px}
+h2+.note{margin-top:16px}
+h3{font-size:16px;font-weight:600;margin:28px 0 8px}
+p{margin:0 0 12px}
+.soft{color:var(--soft);font-size:14px}
+.top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px max(16px,2.5vw);background:var(--panel);border-bottom:1px solid var(--line)}
+.top>div:first-child{flex:1 1 220px}
+.acts{display:flex;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border:1px solid var(--edge);border-radius:6px;background:var(--panel);cursor:pointer;font-weight:600;text-decoration:none}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.btn.plain{border-color:transparent;background:none;color:var(--accent);padding-inline:8px}
+.btn.plain.fix{text-align:left;justify-content:flex-start}
+.btn.plain.bad{color:var(--bad)}
+nav{display:flex;gap:2px;overflow-x:auto;padding:0 max(10px,2vw);background:var(--panel);border-bottom:1px solid var(--line)}
+nav button{flex:none;min-height:46px;padding:8px 12px;border:0;border-bottom:3px solid transparent;background:none;cursor:pointer;color:var(--soft)}
+nav button:focus-visible{outline-offset:-3px}
+nav button[aria-current=true]{color:var(--ink);font-weight:600;border-color:var(--accent)}
+nav,.seg,.see{scrollbar-width:none}
+main{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);align-items:start}
+#form{padding:26px max(16px,2.5vw) 60px;background:var(--panel);min-height:78vh}
+#show{position:sticky;top:0;padding:22px max(16px,2vw);min-height:100vh;background:var(--stage)}
+.see{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;max-width:980px;margin:0 auto 12px}
+.seg{display:inline-flex;border:1px solid var(--edge);border-radius:6px;overflow:auto;background:var(--panel);max-width:100%}
+.seg button{flex:none;min-height:44px;padding:6px 12px;border:0;border-right:1px solid var(--line);background:none;cursor:pointer;font-size:14px}
+.seg button:last-child{border-right:0}
+.seg button:focus-visible{outline-offset:-4px}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on);font-weight:600}
+.seg button[aria-pressed=true]:focus-visible{outline-color:var(--on)}
+.seg.wrap{flex-wrap:wrap}
+#box{margin-inline:auto;overflow:hidden;border-radius:8px;box-shadow:0 10px 30px #0003}
+#win{transform-origin:0 0}
+label.f,.f{display:block;margin:0 0 16px}
+.f>span:first-child{display:block;font-weight:600;font-size:14px;margin-bottom:4px}
+.f small{display:block;color:var(--soft);font-size:13px;margin-top:4px}
+input:not([type=checkbox]):not([type=color]):not([type=file]),select,textarea{width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--edge);border-radius:6px;background:var(--bg)}
+::placeholder{color:var(--soft);opacity:1}
+textarea{min-height:180px;resize:vertical}
+input[type=color]{width:56px;height:44px;padding:3px;border:1px solid var(--edge);border-radius:6px;background:var(--bg);cursor:pointer}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sw{width:36px;height:36px;border-radius:50%;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--edge);cursor:pointer}
+.sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}
+.tick{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--line);cursor:pointer}
+.tick input{width:22px;height:22px;margin:1px 0 0;flex:none;accent-color:var(--accent)}
+.tick b{display:block;font-weight:600}.tick small{color:var(--soft);font-size:13px;display:block}
+.pic{display:grid;grid-template-columns:120px 1fr;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.pic .hold{height:64px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;background:#fff;padding:8px;color:#52626c;font-size:14px}
+.pic .hold.dk{background:#232b30;color:#b3c0c8}
+.pic canvas{max-width:100%;max-height:44px}
+.pic b{display:block}
+.up{position:relative;display:inline-flex;align-items:center;min-height:44px;color:var(--accent);font-weight:600;cursor:pointer}
+.up input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.up:focus-within{outline:2px solid var(--accent);border-radius:4px}
+.apps{list-style:none;margin:0 0 12px;padding:0}
+.apps li{border:1px solid var(--line);border-radius:6px;background:var(--bg);margin-bottom:8px}
+.apps li.lift{opacity:.7;outline:2px solid var(--accent)}
+.app{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center}
+.app .grip{min-height:52px;border:0;background:none;cursor:grab;touch-action:none;color:var(--soft);font-size:20px}
+.app .grip:focus-visible{outline-offset:-8px}
+.app .open{padding:8px 0}
+.app .open b{display:block;overflow-wrap:anywhere}.app .open small{color:var(--soft);font-size:13px}
+.app .more{border:0;background:none;color:var(--accent);padding:8px 14px;min-height:52px;cursor:pointer;font-weight:600}
+.edit{padding:14px;border-top:1px solid var(--line)}
+.edit input:not([type=checkbox]){background:var(--panel)}
+.add{margin-top:16px;padding:16px 14px;border:1px solid var(--line);border-radius:6px}
+.add h3{margin-top:0}
+.note{padding:11px 14px;border-radius:6px;background:var(--bg);border:1px solid var(--line);font-size:14px;margin:0 0 16px;overflow-wrap:anywhere}
+.note b{display:block}
+.note.bad{color:var(--bad);border-color:currentColor}.note.warn{color:var(--warn);border-color:currentColor}.note.ok{color:var(--ok);border-color:currentColor}
+#stop{margin:0;border-radius:0;border-width:0 0 1px;padding:12px max(16px,2.5vw);background:var(--panel);font-size:15px}
+.sure{padding:16px;border:2px solid var(--accent);border-radius:6px;margin:0 0 16px}
+.list{list-style:none;margin:0 0 14px;padding:0}
+.list li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+.list li>div{flex:1 1 180px}.list.folk li>div:first-child{flex-basis:100%}
+.list b{display:block;overflow-wrap:anywhere}.list span{overflow-wrap:anywhere}
+pre{margin:8px 0 0;padding:12px;max-height:340px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px;font:13px/1.45 Consolas,ui-monospace,monospace}
+summary{cursor:pointer;color:var(--accent);font-weight:600;min-height:44px;display:flex;align-items:center}
+#say{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:calc(100vw - 32px);width:max-content;padding:12px 18px;border-radius:6px;background:var(--ink);color:var(--bg);z-index:9;overflow-wrap:anywhere}
+#say:empty{padding:0}
+.me{display:flex;flex-wrap:wrap;gap:0 8px;align-items:center;font-size:14px}.me b{overflow-wrap:anywhere}
+#door{min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--stage)}
+.card{width:min(460px,100%);padding:32px 28px;border-radius:8px;background:var(--panel);box-shadow:0 10px 30px #0002}.card h1{font-size:28px;margin-bottom:10px}
+
+/* The Touchdown window, drawn the way the real one looks */
+.w{display:grid;grid-template-columns:232px 1fr;background:var(--wbg);color:var(--wink);font:13px/1.35 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;min-height:540px}
+.w [data-go]{cursor:pointer;border-radius:3px}.w [data-go]:hover{outline:2px dashed var(--wacc);outline-offset:3px}.w [data-go]:focus-visible{outline:3px solid var(--wacc);outline-offset:3px}
+.w .side{display:flex;flex-direction:column;background:var(--wside);border-right:1px solid var(--wline);padding:0 16px 14px 20px}
+.w .logo{min-height:40px;padding:4px 0;display:flex;align-items:center;color:var(--wsoft);font-size:12px;align-self:flex-start;overflow-wrap:anywhere}
+.w .logo canvas{max-width:180px;max-height:32px}
+.w .who{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--wfill);color:#fff;font-size:15px;font-weight:600;margin:10px 0 8px}
+.w .side b{font-size:15px;font-weight:600}.w .side hr{width:100%;border:0;border-top:1px solid var(--wline);margin:12px 0 4px}
+.w dl{margin:0;flex:1}.w dt{font-size:12px;color:var(--wsoft);margin-top:6px}.w dd{margin:0}
+.w .lnk{color:var(--wacc);text-decoration:underline;align-self:flex-start;font-size:12px}
+.w .side .lnk{margin-top:14px}
+.w .body{display:flex;flex-direction:column}
+.w .cap{height:36px;display:flex;justify-content:flex-end;gap:32px;align-items:center;padding-right:17px;font-size:12px}
+.w .in{flex:1;padding:2px 24px 14px}
+.w .h{font-size:22px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}.w .s{color:var(--wsoft);margin-top:3px;white-space:pre-line;overflow-wrap:anywhere}
+.w .bar{height:6px;border-radius:3px;background:var(--wtrack);margin:12px 0 5px;overflow:hidden}.w .bar i{display:block;height:100%;background:var(--wacc);border-radius:3px}
+.w .cnt{display:flex;justify-content:space-between;color:var(--wsoft);font-size:12px}
+.w .t{display:inline-block;font-weight:600;margin:12px 0 2px}
+.w .rows{display:grid;column-gap:28px}
+.w .end{display:flex;gap:10px;align-items:center}.w .r{display:grid;grid-template-columns:20px 1fr auto;gap:0 10px;align-items:center;align-content:start;min-height:33px;padding:4px 0;border-bottom:1px solid var(--wtrack)}
+.w .m{position:relative;width:20px;height:20px;border-radius:50%;border:2px solid var(--wedge);align-self:start;margin-top:2px}
+.w .m.ok{border:0;background:var(--wok)}.w .m.ok::after{content:"";position:absolute;left:5px;top:5px;width:9px;height:5px;border:solid var(--wbg);border-width:0 0 2px 2px;transform:rotate(-45deg)}
+.w .m.go{border-color:var(--wtrack);border-top-color:var(--wacc)}.w .m.late{border:0;background:var(--wbad)}.w .m.late::after{content:"!";position:absolute;inset:0;text-align:center;font:700 14px/20px "Segoe UI",sans-serif;color:var(--wbg)}
+.w .n{font-size:14px;overflow-wrap:anywhere}.w .d{font-size:12px;color:var(--wsoft);overflow-wrap:anywhere}
+.w .st{color:var(--wsoft);font-size:12px}.w .st.ok{color:var(--wok)}.w .st.late,.w .d.late{color:var(--wbad)}
+.w .b{display:inline-block;min-width:74px;text-align:center;padding:6px 14px;border-radius:4px;border:1px solid var(--wedge);color:var(--wacc);font-weight:600;overflow-wrap:anywhere}
+.w .b.f1{background:var(--wfill);border-color:var(--wfill);color:#fff}.w .b.off{opacity:.45}
+.w .pol{margin:12px -13px 0;padding:6px 12px;border:1px solid transparent;border-radius:6px}.w .pol.ask{border-color:var(--wline);background:var(--wside)}
+.w .pol .r{border:0;padding:0}.w .pin{padding:4px 0 4px 30px}
+.w .txt{max-height:150px;overflow:auto;padding:8px 10px;border:1px solid var(--wedge);border-radius:4px;background:var(--wbg);white-space:pre-wrap;overflow-wrap:anywhere}
+.w .two{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end;margin-top:4px}
+.w .chk{display:flex;gap:8px;margin:6px 0}.w .chk i{flex:none;width:15px;height:15px;margin-top:1px;border:1px solid var(--wedge);border-radius:2px;opacity:.6}
+.w .rt{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px}
+.w .foot{display:flex;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid var(--wline);padding:9px 21px 9px 24px;min-height:42px;color:var(--wsoft);font-size:12px}
+.w .foot .rt{margin:0;flex:none;font-size:13px}
+.bar2{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:14px}
+.bar2 .tb{display:flex;gap:10px;align-items:center;padding:7px 14px;border-radius:8px;background:var(--panel);font-size:13px}.bar2 canvas{width:26px;height:26px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}#show{order:-1;min-height:0;padding-block:10px;z-index:5}.bar2{display:none}main.alone #show{display:none}#form{min-height:60vh}#form *{scroll-margin-top:calc(42vh + 140px)}main.alone #form *{scroll-margin-top:20px}.see{margin-bottom:8px}}
+@media(max-width:900px) and (max-height:700px){#show{position:static}#form *{scroll-margin-top:20px}}
+@media(max-width:520px){.see{flex-wrap:nowrap;overflow-x:auto}.see .seg{flex:none;max-width:none}.top{padding-block:10px;gap:8px 12px}.acts .btn{padding-inline:12px}.me b{flex-basis:100%}.me .btn{padding-left:0;margin-right:12px}}
+</style>
+</head>
+<body>
+<section id="door"><div class="card"><h1>Touchdown builder</h1><div id="doorText" role="status"><p>Loading</p></div><div class="row" id="doorActs"></div></div></section>
+<div id="app" hidden>
+<header class="top">
+  <div><h1>Touchdown builder</h1><div class="soft" id="state"></div></div>
+  <div class="acts"><button class="btn" id="undo" type="button" disabled>Undo</button><button class="btn main" id="goPublish" type="button">Review and publish</button></div>
+  <div class="me"><b id="me"></b><a class="btn plain" href="board">Live view</a><a class="btn plain" href="/.auth/logout">Sign out</a></div>
+</header>
+<div id="stop" class="note bad" role="alert" hidden></div>
+<nav id="nav" aria-label="Sections"></nav>
+<main>
+  <section id="form" aria-label="Settings"></section>
+  <section id="show" aria-label="What people will see. The person and computer are made up.">
+    <div class="see"><div class="seg" id="stage" role="group" aria-label="Moment"></div><div class="seg" id="view" role="group" aria-label="View"></div></div>
+    <div id="box"><div id="win"></div></div>
+    <div class="bar2" id="taskbar"><span class="tb"><canvas id="tbIcon" aria-hidden="true"></canvas><span>How it looks on the taskbar</span></span></div>
+  </section>
+</main>
+</div>
+<div id="say" role="status"></div>
+<script>
+const $ = id => document.getElementById(id);
+
+// <rules> Everything that touches the checklist, without the page around it. Tests run this part on its own.
+const esc = s => String(s ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
+// Text is shared between copies, so many undo steps with the same pictures take no extra room.
+const copy = o => Array.isArray(o) ? o.map(copy) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, copy(v)])) : o;
+const isBox = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const same = (a, b) => a === b || (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i])) : isBox(a) && isBox(b) && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k])));
+const read = (o, p) => p.split('.').reduce((a, k) => a == null ? undefined : a[k], o);
+
+// The longest each text may be, the same as in touchdown.schema.json. A test compares them.
+const MAX = { 'brand.company': 60, 'brand.title': 60, 'brand.subtitle': 200, 'brand.doneTitle': 60, 'brand.doneText': 200, 'brand.stuckTitle': 80, 'brand.stuckText': 300, 'brand.support': 200, 'brand.ticketUrl': 500, 'accept.title': 80, 'accept.linkLabel': 60, 'accept.linkUrl': 500, 'items.name': 60, 'items.help': 140, 'items.slowNote': 200, 'items.fix.label': 16 };
+const RANGE = { 'timing.checkSeconds': [2, 60], 'timing.openDelaySeconds': [0, 120], 'timing.openAnywayMinutes': [0, 60], 'timing.overdueMinutes': [5, 1440], 'timing.giveUpHours': [1, 336], 'accept.declineReasonMin': [0, 200], 'items.timeoutMinutes': [1, 1440], 'items.slowAfterMinutes': [1, 1440] };
+const MOST = { items: 30, word: 200, sentence: 200, policy: 20000, picture: 40000, people: 200, checklist: 256 * 1024 };
+const PICTURE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
+
+// Every word the window can show. The left side is the name in the checklist, the right side is what it says when nobody changed it.
+const WORDS = [
+  ['Headings', [['youTitle', 'For you to do'], ['youDoneTitle', 'Your part is done'], ['appsTitle', 'Installing on its own'], ['appsDoneTitle', 'Installed for you'], ['backgroundTitle', 'Still finishing in the background'], ['lastStepTitle', 'One last step'], ['lastStepText', 'Your computer is ready. Please answer the policy below to finish.']]],
+  ['Words at the end of a row', [['installed', 'Installed'], ['running', 'Running'], ['done', 'Done'], ['backedUp', 'Backed up'], ['syncing', 'Syncing'], ['inProgress', 'In progress'], ['optional', 'Optional'], ['waiting', 'Waiting'], ['notInstalled', 'Not installed'], ['notDone', 'Not done']]],
+  ['Buttons', [['accept', 'Accept'], ['decline', 'Decline'], ['goBack', 'Go back'], ['declineYes', 'Yes, decline'], ['declineSignOut', 'Decline and sign out'], ['finishLater', 'Finish later'], ['close', 'Close'], ['closeStuck', 'Close for now'], ['ticket', 'Open a ticket'], ['copy', 'Copy details']]],
+  ['Decline question', [['declineTitle', 'Are you sure you want to decline?'], ['declineText', "We'll ask you again the next time you sign in. Your company will see that you declined."], ['reasonAsk', 'Why? Write at least {n} characters.'], ['reasonOptional', 'Why? You can leave this empty.']]],
+];
+const OURS = Object.fromEntries(WORDS.flatMap(g => g[1]));
+
+// ---- changing one setting
+// Settings that are left out of the checklist when they are empty or off. Off is only written down when the published checklist did that too.
+const MAY_GO = /^(words\.\w+|brand\.(stuckTitle|stuckText|ticketUrl|logo|logoDark|icon|theme)|accept\.(title|linkLabel|linkUrl|allowDecline|mustAnswer|signOutOnDecline|declineReasonMin)|items\.\d+\.(help|timeoutMinutes|slowAfterMinutes|slowNote|check\.backup))$/;
+const twin = (o, live, p) => { const m = /^items\.(\d+)\.(.+)$/.exec(p); return m ? read(live.items.find(x => x.id === o.items[m[1]].id), m[2]) : read(live, p); };      // apps are found by id, because their place can change
+function put(o, live, p, v) {
+  const keys = p.split('.'), last = keys.pop();
+  if (MAY_GO.test(p) && (v === '' || v == null || ((v === false || v === 0 || v === 'auto') && twin(o, live, p) !== v))) {
+    const box = keys.reduce((a, k) => a == null ? a : a[k], o); if (box) delete box[last];
+    if (keys[0] === 'words' && box && !Object.keys(box).length && !live.words) delete o.words;
+  } else keys.reduce((a, k) => a[k] ??= {}, o)[last] = v;
+}
+// One line boxes keep no hidden characters, because computers refuse those. The policy text keeps its line breaks.
+const clean = (v, lines) => lines ? v.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '') : v.replace(/[\x00-\x1f\x7f]+/g, ' ');
+
+// ---- apps
+const KINDS = {
+  app: ['Installed app', 'Open Settings, Apps, Installed apps, and copy the name. A star at the end means anything can follow, like Microsoft 365 Apps*', 'Google Chrome'],
+  appx: ['Microsoft Store app', 'The package name without the numbers after it. Get-AppxPackage in PowerShell shows it as Name.', 'MSTeams'],
+  service: ['Windows service', 'Open Services, double-click the service and copy the Service name at the top. The Display name does not work.', 'CSFalconService'],
+  process: ['Open program', 'Open Task Manager, Details, and copy the name without .exe', 'ZSATray'],
+};
+const CHECKS = { onedrive: 'OneDrive is signed in and working', msi: 'Windows Installer code', file: 'File', registry: 'Registry setting', script: 'Check script' };
+const checkText = c => (KINDS[c.type]?.[0] || CHECKS[c.type] || c.type) + ([c.name && c.type !== 'registry' ? c.name : '', c.code, c.path, c.file].filter(Boolean).map(x => ': ' + x)[0] || '');
+// PowerShell uses these names itself, so an app cannot have them as its id.
+const TAKEN = ['equals', 'gethashcode', 'gettype', 'tostring', 'psobject', 'psbase', 'psadapted', 'psextended', 'pstypenames'];
+function newId(items, name) {
+  let id = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 34).replace(/-+$/, '') || 'app', n = 1;
+  if (TAKEN.includes(id)) id += '-app';
+  const first = id; while (items.some(i => i.id === id)) id = first + '-' + ++n;
+  return id;
+}
+function badCheck(type, name) {
+  if (!name) return 'Type the exact name to look for.';
+  if (type === 'app' || type === 'appx') return name.length > 260 ? 'The exact name is too long.' : /^[*?\s]+$/.test(name) ? 'The exact name needs more than a star.' : '';
+  return name.length > 100 ? 'The exact name is too long.' : /^[A-Za-z0-9 ._()+$&-]*$/.test(name) ? '' : 'The exact name has a character that is not allowed. A star does not work here.';
+}
+const exact = (type, name) => type === 'process' ? name.trim().replace(/\.exe$/i, '') : name.trim();
+function addApp(o, name, type, look, required, help) {
+  const i = { id: newId(o.items, name), name, ...(help ? { help } : {}), required, timeoutMinutes: 60, check: { type, name: exact(type, look) } };
+  o.items.push(i); return i;
+}
+// A button that opens one web page can be changed here. One that opens a program cannot, because computers refuse that.
+const webButton = i => !!i.fix && !i.fix.arguments && !i.autoOpen && i.fix.open?.length === 1 && (/^https?:/i.test(i.fix.open[0]) || !/\\|%|\.exe$|^[a-z-]+:/i.test(i.fix.open[0]));
+
+// ---- when someone else published in between: keep what this admin changed, take the rest from the newest one
+const tag = x => x.kind ? x.kind + ' ' + String(x.kind === 'group' && x.id || x.name).toLowerCase() : x.id;
+function merge(base, mine, now) {
+  if (same(mine, base)) return copy(now);
+  if (same(now, base)) return copy(mine);
+  if (isBox(mine) && isBox(now)) {
+    if (mine.mode !== now.mode || mine.type !== now.type) return copy(mine);          // two kinds of policy or check cannot be mixed
+    const b = isBox(base) ? base : {}, out = {};
+    for (const k of new Set([...Object.keys(now), ...Object.keys(mine)])) { const v = merge(b[k], mine[k], now[k]); if (v !== undefined) out[k] = v; }
+    return out;
+  }
+  if (Array.isArray(mine) && Array.isArray(now) && [...mine, ...now].every(x => isBox(x) && tag(x))) {
+    const map = l => new Map((Array.isArray(l) ? l : []).map(x => [tag(x), x])), b = map(base), m = map(mine), n = map(now);
+    const moved = [...m.keys()].filter(k => b.has(k)).join('\n') !== [...b.keys()].filter(k => m.has(k)).join('\n');
+    return [...new Set(moved ? [...m.keys(), ...n.keys()] : [...n.keys(), ...m.keys()])].map(k => merge(b.get(k), m.get(k), n.get(k))).filter(x => x !== undefined);
+  }
+  return copy(mine);
+}
+
+// ---- what is wrong. Each one: the tab it is on, the words, and the box to go to.
+function web(u) {
+  if (!/^https:\/\//.test(u) || /[\s"<>\\]/.test(u)) return false;
+  try { const x = new URL(u); return x.protocol === 'https:' && !!x.hostname && !x.username && !x.password; } catch { return false; }
+}
+const typed = o => o.accept?.mode === 'text';
+const hasLink = o => o.accept?.mode === 'link' || (!typed(o) && !!o.accept?.linkUrl);
+function problems(o) {
+  const out = [], b = o.brand, a = o.accept, no = (tab, text, path) => out.push([tab, text, path]);
+  const link = (tab, u, path, name) => { if (/CHANGE-ME/i.test(u)) no(tab, `${name} is still the example address.`, path); else if (!web(u)) no(tab, `${name} has to be a full web address that starts with https://`, path); };
+  if (!b.company.trim()) no('look', 'The company name is empty.', 'brand.company');
+  if (!/^#[0-9a-f]{6}$/i.test(b.accent)) no('look', 'The color is not written the right way.', 'accent');
+  for (const k of ['logo', 'logoDark', 'icon']) if (b[k] !== undefined && (!PICTURE.test(b[k]) || b[k].length > MOST.picture)) no('look', 'A picture cannot be used. Upload it again.');
+  if (!b.title.trim()) no('words', 'The heading while installing is empty.', 'brand.title');
+  if (!b.doneTitle.trim()) no('words', 'The heading when finished is empty.', 'brand.doneTitle');
+  if (b.ticketUrl) link('words', b.ticketUrl, 'brand.ticketUrl', 'The help desk link');
+  if (!o.items.some(i => i.required)) no('apps', 'At least one app has to be required.');
+  if (o.items.length > MOST.items) no('apps', `There are more than ${MOST.items} apps and steps.`);
+  o.items.forEach((i, n) => {
+    if (!i.name.trim()) no('apps', `App number ${n + 1} has no name.`, `items.${n}.name`);
+    if (KINDS[i.check.type]) { const w = badCheck(i.check.type, i.check.name); if (w) no('apps', `${i.name || 'An app'}: ${w}`, `items.${n}.check.name`); }
+    if (i.fix && !String(i.fix.label).trim()) no('apps', `${i.name || 'An app'}: the button has no words.`, `items.${n}.fix.label`);
+    if (webButton(i)) link('apps', i.fix.open[0], `items.${n}.fix.open.0`, `${i.name || 'An app'}: the link behind the button`);
+  });
+  if (a) {
+    if (!String(a.text ?? '').trim()) no('policy', typed(o) ? 'The policy text is empty.' : 'The sentence beside the box is empty.', 'accept.text');
+    else if (!typed(o) && a.text.length > MOST.sentence) no('policy', `The sentence beside the box is too long. ${MOST.sentence} characters at most.`, 'accept.text');
+    if (a.mode === 'link' && !a.linkUrl) no('policy', 'The policy link is empty.', 'accept.linkUrl'); else if (a.linkUrl && !typed(o)) link('policy', a.linkUrl, 'accept.linkUrl', 'The policy link');
+  }
+  if (new TextEncoder().encode(JSON.stringify(o)).length > MOST.checklist) no('look', 'All of it together is too big. Use simpler pictures or a shorter policy.');
+  return out;
+}
+// For the list of people. A group can be empty, so one admin has to be a person.
+function peopleProblems(x) {
+  const out = [];
+  if (!x.people.some(p => p.kind !== 'group' && p.role === 'admin')) out.push('There has to be at least one person who is an admin. A group is not enough.');
+  if (x.people.some(p => !String(p.name).trim())) out.push('A group has no name.');
+  if (x.people.length > MOST.people) out.push(`${MOST.people} people and groups at most.`);
+  return out;
+}
+
+// ---- what changed, in plain words. Each one: what, and how it was and is.
+const NAMES = {
+  'brand.company': 'Company name', 'brand.title': 'Heading while installing', 'brand.subtitle': 'Text under the heading', 'brand.doneTitle': 'Heading when finished', 'brand.doneText': 'Text when finished', 'brand.stuckTitle': 'Heading when stuck', 'brand.stuckText': 'Text when stuck', 'brand.support': 'Help line', 'brand.ticketUrl': 'Help desk link', 'brand.accent': 'Color', 'brand.logo': 'Logo', 'brand.logoDark': 'Logo for dark mode', 'brand.icon': 'Taskbar icon', 'brand.theme': 'Light or dark',
+  'accept.mode': 'Where the policy is', 'accept.title': 'Name of the policy', 'accept.text': 'Policy wording', 'accept.linkLabel': 'Words on the policy link', 'accept.linkUrl': 'Policy link', 'accept.allowDecline': 'Decline button', 'accept.mustAnswer': 'Policy has to be answered', 'accept.signOutOnDecline': 'Sign out after declining', 'accept.declineReasonMin': 'Shortest reason for declining',
+  'timing.waitForProcess': 'When the window opens', 'timing.checkSeconds': 'Seconds between checks', 'timing.openDelaySeconds': 'Wait before opening', 'timing.openAnywayMinutes': 'Open anyway after', 'timing.overdueMinutes': 'Taking too long after', 'timing.giveUpHours': 'Give up after',
+  runFor: 'Who sees it', newDevicesOnly: 'New computers only', messages: 'Wording of the messages to IT', startTasks: 'Tasks started at sign-in', intuneNames: 'App names for the detailed log',
+  name: 'name', help: 'help text', required: 'required', latch: 'stays green once done', timeoutMinutes: 'turns red after', slowAfterMinutes: 'calm note after', slowNote: 'calm note', check: 'how it is checked', when: 'when it installs', autoOpen: 'opens by itself', fix: 'button',
+};
+const SAID = { 'accept.mode': { link: 'a link', text: 'typed here' }, 'brand.theme': { auto: 'same as the computer', light: 'always light', dark: 'always dark' }, 'timing.waitForProcess': { '': 'right at the desktop', CompanyPortal: 'after Company Portal opens' }, runFor: { firstUser: 'first person only', everyUser: 'every new person' } };
+const UNITS = { 'timing.checkSeconds': 'seconds', 'timing.openDelaySeconds': 'seconds', 'timing.openAnywayMinutes': 'minutes', 'timing.overdueMinutes': 'minutes', 'timing.giveUpHours': 'hours', 'accept.declineReasonMin': 'characters', timeoutMinutes: 'minutes', slowAfterMinutes: 'minutes' };
+function told(path, v) {
+  if (path.startsWith('brand.') && typeof v === 'string' && v.startsWith('data:')) return 'a picture';
+  if (path === 'brand.theme') v ??= 'auto'; if (path === 'accept.declineReasonMin') v ??= 0;
+  if (v === undefined && path.startsWith('words.')) return 'our wording';
+  const known = SAID[path]?.[v]; if (known) return known;
+  if (v === undefined || v === '') return /allowDecline|mustAnswer|signOut/.test(path) ? 'off' : 'nothing';
+  if (v === true) return 'on'; if (v === false) return 'off'; if (typeof v === 'object') return 'changed';
+  const t = String(v) + (UNITS[path] ? ' ' + UNITS[path] : ''); return t.length > 60 ? t.slice(0, 58) + '…' : t;
+}
+const wasIs = (path, a, b) => {
+  if (typeof (a ?? b) === 'object' || typeof (b ?? a) === 'object') return a === undefined ? 'Added' : b === undefined ? 'Removed' : 'Changed';
+  const x = told(path, a), y = told(path, b); return x !== y ? `${x} → ${y}` : x === 'a picture' ? 'New picture' : 'Changed further on in the text';
+};
+function changes(o, live) {
+  const out = [], both = (a, b) => new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
+  for (const g of ['brand', 'words', 'accept', 'timing']) {
+    if (g === 'accept' && !o.accept !== !live.accept) { out.push(['Policy', o.accept ? 'off → on' : 'on → off']); continue; }
+    for (const k of both(o[g], live[g])) { const p = g + '.' + k, a = live[g]?.[k], b = o[g]?.[k]; if (!same(a, b)) out.push([NAMES[p] || (g === 'words' ? `Wording of “${OURS[k] || k}”` : `Another setting (${p})`), wasIs(p, a, b)]); }
+  }
+  const was = new Map(live.items.map(i => [i.id, i])), is = new Map(o.items.map(i => [i.id, i]));
+  for (const i of o.items) {
+    const w = was.get(i.id); if (!w) { out.push([i.name, `Added. ${checkText(i.check)}`]); continue; }
+    for (const k of both(i, w)) if (!same(i[k], w[k])) {
+      if (k === 'check' && i.check.type === 'onedrive' && w.check.type === 'onedrive') out.push([`${i.name}: folder backup`, wasIs('', !!w.check.backup, !!i.check.backup)]);
+      else if (k === 'check') out.push([`${i.name}: how it is checked`, `${checkText(w.check)} → ${checkText(i.check)}`]);
+      else if (k === 'fix' && i.fix && w.fix) { if (i.fix.label !== w.fix.label) out.push([`${i.name}: words on the button`, wasIs('', w.fix.label, i.fix.label)]); if (!same({ ...i.fix, label: 0 }, { ...w.fix, label: 0 })) out.push([`${i.name}: what the button opens`, wasIs('', w.fix.open.join(', '), i.fix.open.join(', '))]); }
+      else out.push([`${i.name}: ${NAMES[k] || 'another setting (' + k + ')'}`, wasIs(k, w[k], i[k])]);
+    }
+  }
+  for (const i of live.items) if (!is.has(i.id)) out.push([i.name, 'Removed']);
+  const order = (l, other) => l.filter(i => other.has(i.id)).map(i => i.id).join();
+  if (order(o.items, was) !== order(live.items, is)) out.push(['Order of the apps', o.items.map(i => i.name).join(', ')]);
+  for (const k of both(o, live)) if (!['brand', 'words', 'accept', 'timing', 'items', 'version', 'relayUrl', '$schema'].includes(k) && !same(o[k], live[k])) out.push([NAMES[k] || `Another setting (${k})`, wasIs(k, live[k], o[k])]);
+  return out;
+}
+// Settings that came later than the others. Computers that do not have it yet refuse a whole checklist with one of these in it. True when this is the first time.
+const NEWER = ['words', 'brand.logo', 'brand.logoDark', 'brand.icon', 'brand.theme'];
+const firstNew = (o, live) => NEWER.some(p => read(o, p) !== undefined) && !NEWER.some(p => read(live, p) !== undefined);
+// The people on a list without the numbers of their accounts. The server fills those in by itself.
+const who = x => x.people.map(p => ({ name: p.name, kind: p.kind, role: p.role, ...(p.kind === 'group' ? { id: p.id } : {}) }));
+// An older checklist, ready to publish. The address of the relay and the version always stay as they are now.
+function older(was, live) {
+  const o = copy(was);
+  for (const k of ['relayUrl', 'version']) if (live[k] === undefined) delete o[k]; else o[k] = live[k];
+  return o;
+}
+// </rules>
+
+// ---- what this page knows
+const TABS = [['look', 'Look'], ['words', 'Wording'], ['apps', 'Apps'], ['policy', 'Policy'], ['timing', 'Timing'], ['people', 'People'], ['publish', 'Publish']];
+const STORE = 'touchdown-builder';
+let S, live, etag, etagA = '', builtIn = false, versions = [], me = {}, A, liveA;          // S and A are being edited, live and liveA are what the server has
+let past = [], tab = 'look', stage = 'work', dark = false, big = false, openApp = '', adding = false, lit = '', sure = false, busy = false, refused = [], refusedPeople = [], noStore = false, ready = false;
+let lastPath = '', lastAt = 0, sayT = 0, keepT = 0;
+
+const say = t => { $('say').textContent = t; clearTimeout(sayT); sayT = setTimeout(() => $('say').textContent = '', 5000); };
+const word = (k, n) => (S.words?.[k] || OURS[k]).replaceAll('{n}', n ?? '');
+const when = s => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); };
+function change(path, f, whole) {
+  const t = Date.now(); if (!path || path !== lastPath || t - lastAt > 1500) { past.push(copy(S)); if (past.length > 60) past.shift(); }
+  lastPath = path; lastAt = t; f(S); refused = []; sure = false; if (whole) form(); paint(); later();
+}
+const set = (p, v, whole) => change(whole ? '' : p, s => put(s, live, p, v), whole);
+
+// ---- changes that are not published wait in this browser. Only the checklist: never the list of people.
+function keep() {
+  clearTimeout(keepT); keepT = 0; if (!ready) return;
+  try { if (same(S, live)) localStorage.removeItem(STORE); else localStorage.setItem(STORE, JSON.stringify({ at: new Date().toISOString(), etag, base: live, mine: S })); noStore = false; } catch { if (!noStore) say("This browser can't keep your changes. Publish before you close the page."); noStore = true; }
+}
+const later = () => { clearTimeout(keepT); keepT = setTimeout(keep, 400); };
+function kept() {
+  try { const d = JSON.parse(localStorage.getItem(STORE)); return d && [d.base, d.mine].every(x => isBox(x) && isBox(x.brand) && isBox(x.timing) && Array.isArray(x.items) && x.items.every(i => isBox(i) && isBox(i.check))) ? d : null; } catch { return null; }
+}
+addEventListener('pagehide', () => { if (keepT) keep(); });
+addEventListener('beforeunload', e => { if (ready && ((noStore && !same(S, live)) || !same(A, liveA))) e.preventDefault(); });
+
+// ---- the server
+async function ask(path, body) {
+  let r, d = null;
+  try { r = await fetch('api/' + path, { cache: 'no-store', redirect: 'manual', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-touchdown': '1' }, body: JSON.stringify(body) } : {}) }); } catch { throw { why: 'offline' }; }
+  if (r.type === 'opaqueredirect' || r.status === 401) throw { why: 'out' };
+  try { d = await r.json(); } catch { }
+  if (r.ok && d) return d;
+  throw { why: r.ok ? 'out' : { 400: 'problems', 403: 'role', 404: 'none', 409: 'newer', 412: 'newer' }[r.status] || 'down', problems: Array.isArray(d?.problems) ? d.problems.map(String) : [], message: typeof d?.message === 'string' ? d.message : '' };
+}
+function halt(text, link) {
+  $('stop').hidden = !text; $('stop').textContent = text || '';
+  if (link) { const a = document.createElement('a'); a.href = 'builder'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = link; $('stop').append(' ', a); }
+  if (text) $('stop').scrollIntoView({ block: 'nearest' });
+}
+// Something did not work while editing. Nothing that was typed is lost.
+async function trouble(e, what) {
+  if (e.why === 'role') { let still = false; try { still = (await ask('me')).role === 'admin'; } catch (x) { if (x.why === 'out') return trouble(x, what); } if (still) return halt(`${what} was refused. ${e.message || 'Try again. If it keeps happening, reload the page.'}`); }
+  const safe = what === 'Saving people' ? ' Your changes are still on this page. Do not close it yet.' : noStore ? ' Your changes are still on this page.' : ' Your changes are kept in this browser.';
+  if (e.why === 'out') return halt(`Your sign-in has ended, so nothing was saved.${safe} Sign in again, come back to this tab and try once more.`, 'Sign in in a new tab');
+  if (e.why === 'role') return halt(`You are not an admin any more, so nothing was saved.${safe} Ask another admin to add you again under People.`);
+  halt(`${what} did not work. ${e.why === 'offline' ? 'There is no connection.' : 'The server has a problem right now.'}${safe} Try again in a minute.`);
+}
+
+function door(text, acts = []) {
+  ready = false; $('door').hidden = false; $('app').hidden = true;
+  $('doorText').replaceChildren(...text.map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
+  $('doorActs').replaceChildren(...acts.map(([name, does, main]) => { const b = document.createElement(typeof does === 'string' ? 'a' : 'button'); b.className = 'btn' + (main ? ' main' : ''); b.textContent = name; if (typeof does === 'string') b.href = does; else { b.type = 'button'; b.onclick = does; } return b; }));
+}
+const people = x => ({ ...(isBox(x) ? x : {}), people: Array.isArray(x?.people) ? x.people : [] });
+function take(d) {
+  live = d.checklist; etag = d.etag; builtIn = !!d.builtIn; versions = Array.isArray(d.versions) ? d.versions : [];
+  liveA = people(d.access); etagA = d.accessEtag; me = isBox(d.me) ? d.me : { name: String(d.me ?? '') };
+}
+async function start() {
+  door(['Loading']);
+  let d; try { d = await ask('builder'); } catch (e) {
+    const again = ['Try again', start, true], board = ['Open the live view', 'board'];
+    if (e.why === 'out') return door(['Your sign-in has ended.'], [['Sign in', () => location.reload(), true]]);
+    if (e.why === 'role') return door(e.message ? [e.message] : ['Only admins can change Touchdown.', 'An admin can add you under People.'], [board, ['Sign out', '/.auth/logout']]);
+    if (e.why === 'none') return door([e.message || 'There is no checklist here yet. Whoever set up Touchdown has to put the first one online.'], [again, board]);
+    return door([e.why === 'offline' ? 'There is no connection.' : e.message || 'Touchdown cannot be reached right now.'], [again]);
+  }
+  take(d); S = copy(live); A = copy(liveA); past = [];
+  const k = kept(), mine = k && merge(k.base, k.mine, live);
+  if (!k || same(mine, live)) return enter();
+  // Asked before anything else, so new changes never overwrite the kept ones by accident.
+  const n = changes(mine, live).length;
+  door([`You have ${n === 1 ? 'a change' : n + ' changes'} from ${when(k.at) || 'last time'} that ${n === 1 ? 'was' : 'were'} not published.`, ...(k.etag !== etag ? ['Someone published in the meantime. If you carry on, your changes go on top of the newest version.'] : [])],
+    [['Carry on', () => { S = mine; enter(); }, true], ['Throw away', enter]]);
+}
+function enter() {
+  ready = true; keep(); $('door').hidden = true; $('app').hidden = false; $('me').textContent = me.name || ''; form(); paint(); scrollTo(0, 0);
+}
+
+async function publish() {
+  if (busy) return; busy = true; form(); const sent = copy(S);
+  try {
+    const d = await ask('builder/publish', { checklist: sent, etag });
+    live = sent; etag = d.etag; builtIn = false; if (Array.isArray(d.versions)) versions = d.versions;
+    halt(''); keep(); say('Published.');
+  } catch (e) {
+    if (e.why === 'problems') { refused = e.problems.length ? e.problems : ['The server did not accept this, and did not say why.']; halt(''); }
+    else if (e.why === 'newer') await catchUp(); else await trouble(e, 'Publishing');
+  } finally { busy = false; sure = false; form(); paint(); const h = $('form').querySelector('h2'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
+}
+// Someone else was first. Get theirs and put this admin's changes on top, so neither is lost.
+async function catchUp() {
+  const base = live, baseA = liveA;
+  try { take(await ask('builder')); } catch (e) { return trouble(e, 'Publishing'); }
+  S = merge(base, S, live); A = merge(baseA, A, liveA); past = []; keep();
+  halt('Someone else published just now, so nothing was sent yet. You now have their version with your changes on top. Check the list below and publish again.');
+}
+async function savePeople() {
+  if (busy) return; busy = true; form();
+  try {
+    // The server says no when someone else changed the list since this page read it.
+    const send = () => ask('builder/access', { access: A, etag: etagA });
+    const d = await send().catch(async e => {
+      const n = e.why === 'newer' ? await ask('builder') : null;
+      if (!n || !same(who(people(n.access)), who(liveA))) throw e;
+      A = merge(liveA, A, people(n.access)); liveA = people(n.access); etagA = n.accessEtag; return send();          // only a first sign-in was written down, nobody changed anything
+    }); etagA = d.etag; liveA = people(d.access); A = copy(liveA); refusedPeople = []; halt(''); say('People saved.');
+    try { if ((await ask('me')).role !== 'admin') { busy = false; keep(); return door(['Saved. You are not an admin any more.'], [['Open the live view', 'board', true]]); } } catch { }
+  } catch (e) {
+    if (e.why === 'problems') { refusedPeople = e.problems.length ? e.problems : ['The server did not accept this list, and did not say why.']; halt(''); }
+    else if (e.why === 'newer') {
+      try { const base = liveA, n = await ask('builder'); liveA = people(n.access); etagA = n.accessEtag; A = merge(base, A, liveA); halt('Someone else changed the people just now, so nothing was saved yet. You now have their list with your changes on top. Check it and save again.'); } catch (x) { await trouble(x, 'Saving people'); }
+    } else await trouble(e, 'Saving people');
+  }
+  busy = false; form(); paint();
+}
+async function useVersion(name) {
+  try { const d = await ask('builder/version?name=' + encodeURIComponent(name)); change('', () => S = older(d.checklist, live), true); say('Loaded. Computers get it when you publish.'); $('form').querySelector('h2').scrollIntoView({ block: 'nearest' }); }
+  catch (e) { if (e.why === 'none' || e.why === 'problems') say('That version could not be opened.'); else trouble(e, 'Opening that version'); }
+}
+
+// ---- pictures. The page may not load pictures from anywhere, so they are read from the checklist and drawn.
+const drawn = new Map();                 // picture text -> the picture, null when it is broken, undefined while it is being read
+function bitmap(url) {
+  if (drawn.has(url)) return drawn.get(url);
+  drawn.set(url, undefined);
+  (async () => {
+    if (!PICTURE.test(url)) throw 0;
+    const b = Uint8Array.from(atob(url.slice(22)), c => c.charCodeAt(0)), size = new DataView(b.buffer);
+    if (size.getUint32(16) > 1000 || size.getUint32(20) > 1000) throw 0;          // the window leaves these out too
+    return createImageBitmap(new Blob([b], { type: 'image/png' }));
+  })().catch(() => null).then(b => { drawn.set(url, b); if (ready) { if (b) pictures($('form')); else form(); paint(); } });
+}
+function pictures(box) {
+  for (const c of box.querySelectorAll('canvas[data-of]')) { const b = bitmap(S.brand[c.dataset.of] || ''); c.hidden = !b; if (b) { c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); } }
+}
+async function shrink(file, icon) {
+  const b = await createImageBitmap(file), c = document.createElement('canvas'), W = icon ? 64 : 360, H = 64;
+  for (let k = icon ? Math.min(W / b.width, H / b.height) : Math.min(1, W / b.width, H / b.height), n = 0; n < 12; n++, k *= .85) {          // still too much detail: a little smaller each time
+    const w = Math.max(1, Math.round(b.width * k)), h = Math.max(1, Math.round(b.height * k));
+    c.width = icon ? Math.max(w, h) : w; c.height = icon ? Math.max(w, h) : h;
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(b, (c.width - w) / 2, (c.height - h) / 2, w, h);
+    const u = c.toDataURL('image/png'); if (u.length <= MOST.picture) return u;
+  }
+  throw 0;
+}
+
+// ---- colors
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const light = h => { const [r, g, b] = rgb(h).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+const contrast = h => 1.05 / (light(h) + .05);
+const mix = h => '#' + rgb(h).map(v => Math.round(v + (255 - v) * .55).toString(16).padStart(2, '0')).join('');
+
+// ---- the window, the way Touchdown.Window.ps1 draws it. The person and the computer are made up.
+const LATE = "Taking longer than expected. Contact IT if it doesn't finish soon.";
+const STUCK = ["Some apps didn't finish", 'You can start using your computer. We\'ll keep trying in the background, and this will change to "You\'re all set" if they finish.'];
+function moments() { const a = S.accept; return [['work', 'Installing'], ['stuck', 'Stuck'], ...(a ? [['policy', 'Policy'], ...(a.allowDecline ? [['decline', 'Decline']] : [])] : []), ['done', 'Done']]; }
+function paint() {
+  if (!moments().some(m => m[0] === stage)) stage = S.accept ? 'policy' : 'done';
+  const b = S.brand, a = S.accept, p = !!a, theme = b.theme || 'auto', dk = theme === 'dark' || (theme === 'auto' && dark), acc = /^#[0-9a-f]{6}$/i.test(b.accent) ? b.accent : '#0b5c6b';
+  const c = dk ? { bg: '#1c2226', side: '#232b30', ink: '#f1f5f7', soft: '#b3c0c8', line: '#36414a', track: '#3a464f', edge: '#8797a2', ok: '#5cc48d', bad: '#ff9c92', acc: mix(acc) } : { bg: '#fff', side: '#f2f6f7', ink: '#17232b', soft: '#52626c', line: '#dde4e8', track: '#e6ecef', edge: '#7b8a94', ok: '#1b7f4b', bad: '#b3261e', acc };
+  const you = S.items.filter(i => i.fix), auto = S.items.filter(i => !i.fix), asks = stage === 'policy' || stage === 'decline', ends = asks || stage === 'done';
+  const stuck = auto.find(i => i.required) || S.items.find(i => i.required), background = lit === 'words.backgroundTitle' && ends ? auto.find(i => !i.required) || auto[0] : null;
+  const state = i => i === background ? 'go' : ends ? 'ok' : stage === 'stuck' ? (i === stuck ? 'late' : 'ok') : i === you[0] || (auto.length > 1 && i === auto[auto.length - 1]) ? 'ok' : 'go';
+  const app = i => ['app', 'appx', 'msi'].includes(i.check.type), okWord = i => app(i) ? 'installed' : i.check.type === 'onedrive' ? (i.check.backup ? 'backedUp' : 'syncing') : ['process', 'service'].includes(i.check.type) && !i.fix ? 'running' : 'done';
+  const go = (t, f, name) => `data-go="${t}" data-f="${esc(f)}" role="button" tabindex="0" aria-label="Change: ${esc(name)}"`, goWord = k => go('words', 'words.' + k, word(k, '20')), goBrand = k => go('words', 'brand.' + k, NAMES['brand.' + k]);
+  let first = true;
+  const row = i => {
+    const s = state(i), n = S.items.indexOf(i), btn = i.fix && s !== 'ok', solid = btn && first; if (btn) first = false;
+    const w = s === 'ok' ? word(okWord(i)) : !i.required ? word('optional') : s === 'late' ? word(app(i) ? 'notInstalled' : 'notDone') : btn ? '' : word('inProgress');
+    const note = s === 'ok' ? '' : s === 'late' ? LATE : i.help || '';
+    return `<div class="r" ${go('apps', `items.${n}.name`, i.name)}><span class="m ${s === 'go' && btn ? '' : s}"></span><div><div class="n">${esc(i.name)}</div>${note ? `<div class="d ${s}">${esc(note)}</div>` : ''}</div><span class="end"><span class="st ${s}">${esc(w)}</span>${btn ? `<span class="b ${solid ? 'f1' : ''}">${esc(i.fix.label)}</span>` : ''}</span></div>`;
+  };
+  const req = S.items.filter(i => i.required), total = req.length + (p ? 1 : 0), done = req.filter(i => state(i) === 'ok').length + (p && stage === 'done' ? 1 : 0), took = ends ? '\nSetup took 31 min.' : '';
+  const head = stage === 'work' ? [goBrand('title'), b.title, goBrand('subtitle'), b.subtitle]
+    : stage === 'stuck' ? [goBrand('stuckTitle'), b.stuckTitle || STUCK[0], goBrand('stuckText'), b.stuckText || STUCK[1]]
+    : asks && a.mustAnswer ? [goWord('lastStepTitle'), word('lastStepTitle'), goWord('lastStepText'), word('lastStepText') + took] : [goBrand('doneTitle'), b.doneTitle, goBrand('doneText'), b.doneText + took];
+  const youLeft = you.some(i => state(i) !== 'ok') || (p && stage !== 'done') ? 'youTitle' : 'youDoneTitle', autoLeft = !auto.some(i => state(i) !== 'ok') ? 'appsDoneTitle' : ends ? 'backgroundTitle' : 'appsTitle';
+  let pol = '';
+  if (p) {
+    const title = a.title || 'Computer use policy', least = a.declineReasonMin || 0, out = a.allowDecline && a.signOutOnDecline;
+    const question = () => `<div class="pin"><div class="n" style="font-size:16px;font-weight:600" ${goWord('declineTitle')}>${esc(word('declineTitle'))}</div><div class="s" style="margin:4px 0 8px" ${goWord('declineText')}>${out ? "You'll be signed out of this computer right away, and anything you haven't saved will be lost. Save your work first. " : S.words?.declineText ? '' : 'You can keep using your computer. '}${esc(word('declineText'))}</div>
+      <div class="cnt" style="margin-bottom:4px"><span style="color:var(--wink)" ${goWord(least ? 'reasonAsk' : 'reasonOptional')}>${esc(word(least ? 'reasonAsk' : 'reasonOptional', least))}</span>${least ? `<span>${least} more to go</span>` : ''}</div><div class="txt" style="height:58px"></div><div class="rt"><span class="b" ${goWord('goBack')}>${esc(word('goBack'))}</span><span class="b f1 ${least ? 'off' : ''}" ${goWord(out ? 'declineSignOut' : 'declineYes')}>${esc(word(out ? 'declineSignOut' : 'declineYes'))}</span></div></div>`;
+    const answer = () => `<div class="pin">${typed(S) ? `<div class="txt" ${go('policy', 'accept.text', 'The policy')}>${esc(a.text)}</div>` : ''}<div class="two"><div><div class="chk" ${go('policy', typed(S) ? 'accept.title' : 'accept.text', 'Sentence beside the box')}><i></i><span>${esc(typed(S) ? `I have read and agree to: ${a.title || 'the policy above'}` : a.text)}</span></div>${typed(S) ? '<div class="d" style="margin-left:23px"><span class="lnk">Go to the end</span> &nbsp; Scroll to the end of the policy first.</div>' : hasLink(S) ? `<div class="d" style="margin-left:23px"><span class="lnk" ${go('policy', 'accept.linkLabel', 'Words on the link')}>${esc(a.linkLabel || 'Read it here')}</span> &nbsp; Open the policy first.</div>` : ''}</div>
+      <div class="rt">${a.allowDecline ? `<span class="b" ${goWord('decline')}>${esc(word('decline'))}</span>` : ''}<span class="b f1 off" ${goWord('accept')}>${esc(word('accept'))}</span></div></div></div>`;
+    const yes = stage === 'done';
+    pol = `<div class="pol ${asks ? 'ask' : ''}"><div class="r" ${go('policy', 'accept.title', 'Name of the policy')}><span class="m ${yes ? 'ok' : ''}"></span><div><div class="n">${esc(title)}</div>${asks || yes ? '' : '<div class="d">You can answer this once setup is done.</div>'}</div><span class="st ${yes ? 'ok' : ''}">${yes ? 'Accepted 9:49 AM' : asks ? '' : esc(word('waiting'))}</span></div>${stage === 'decline' ? question() : asks ? answer() : ''}</div>`;
+  }
+  const must = p && a.mustAnswer, end = stage === 'stuck' ? 'closeStuck' : stage === 'done' ? 'close' : 'finishLater', hide = stage === 'work' ? must : asks;
+  const act = (stage === 'stuck' && b.ticketUrl ? `<span class="b f1" ${goWord('ticket')}>${esc(word('ticket'))}</span>` : '') + (hide ? '' : `<span class="b ${stage === 'done' ? 'f1' : ''}" ${goWord(end)}>${esc(word(end))}</span>`);
+  const pic = dk && b.logoDark && bitmap(b.logoDark) !== null ? 'logoDark' : b.logo && bitmap(b.logo) !== null ? 'logo' : '';
+  const facts = [['Computer name', 'LT-4F7K2M3'], ['Model', 'Contoso Laptop 14'], ['Serial number', '4F7K2M3'], ['Windows', 'Windows 11 Enterprise'], ['Memory', '16 GB'], ['Storage', '402 GB free of 475 GB'], ['Network', 'Connected (Office Wi-Fi)'], ['Setup started', '9:18 AM']];
+  const columns = auto.length > 16 ? 3 : auto.length > 6 ? 2 : 1, width = [800, 980, 1280][columns - 1], had = $('box').scrollTop;
+  $('win').style.width = width + 'px'; $('win').dataset.width = width;
+  $('win').innerHTML = `<div class="w" style="${Object.entries(c).map(([k, v]) => `--w${k}:${v}`).join(';')};--wfill:${acc}">
+    <div class="side"><div class="logo" ${go('look', 'brand.logo', 'Logo')}>${pic ? `<canvas data-of="${pic}"></canvas>` : esc(b.company)}</div><div class="who">JL</div><b>Jordan Lee</b><span class="d">jordan.lee@contoso.example</span><hr><dl>${facts.map(f => `<dt>${f[0]}</dt><dd>${f[1]}</dd>`).join('')}</dl><span class="lnk" ${goWord('copy')}>${esc(word('copy'))}</span></div>
+    <div class="body"><div class="cap" aria-hidden="true">${asks && must ? '' : '<span>─</span>'}${must && stage !== 'stuck' && stage !== 'done' ? '' : '<span>✕</span>'}</div><div class="in"><div class="h" ${head[0]}>${esc(head[1])}</div><div class="s" ${head[2]}>${esc(head[3])}</div>
+      <div class="bar"><i style="width:${total ? done / total * 100 : 0}%"></i></div><div class="cnt"><span>${done} of ${total} ${S.items.length > req.length ? 'required ' : ''}steps done</span><span>${ends ? '' : stage === 'stuck' ? '2 hr 4 min' : '12 min'}</span></div>
+      ${you.length ? `<div class="t" ${goWord(youLeft)}>${esc(word(youLeft))}</div>${you.map(row).join('')}` : ''}
+      ${auto.length ? `<div class="t" ${goWord(autoLeft)}>${esc(word(autoLeft))}</div><div class="rows" style="grid-template-columns:repeat(${columns},minmax(0,1fr))">${auto.map(row).join('')}</div>` : ''}${pol}</div>
+      <div class="foot"><span ${goBrand('support')}>${esc(b.support) || '&nbsp;'}</span><div class="rt">${act}</div></div></div></div>`;
+  pictures($('win')); const icon = b.icon && bitmap(b.icon), t = $('tbIcon'); $('taskbar').hidden = !icon; if (icon) { t.width = icon.width; t.height = icon.height; t.getContext('2d').drawImage(icon, 0, 0); }
+  status(); buttons(); size(); $('box').scrollTop = had;
+}
+function status() {
+  const n = changes(S, live).length, bad = problems(S).length; $('undo').disabled = !past.length;
+  $('state').textContent = (n ? `${n} change${n > 1 ? 's' : ''} not published yet.` : builtIn ? 'This is the checklist that came with Touchdown.' : 'Everything is published.') + (bad ? ` ${bad} thing${bad > 1 ? 's' : ''} to fix before publishing.` : '') + (same(A, liveA) ? '' : ' People are not saved yet.');
+}
+function size() {
+  const box = $('box'), win = $('win'), W = +win.dataset.width || 800, tall = win.offsetHeight, most = innerWidth <= 900 ? innerHeight * .42 : 1e5; box.style.maxWidth = W + 'px';
+  let fit, k; const measure = bar => { box.style.overflowY = bar; fit = Math.min(1, box.clientWidth / W); k = big ? Math.max(fit, .85) : fit; box.style.height = Math.min(tall * k, most) + 'px'; };
+  measure('hidden'); if (tall * k > most + 1) measure('auto');          // the scroll bar takes some of the width
+  box.style.overflowX = k > fit ? 'auto' : 'hidden';
+  win.style.transform = `scale(${k})`; win.style.marginRight = k < 1 ? -W * (1 - k) + 'px' : ''; win.style.marginBottom = k < 1 ? -tall * (1 - k) + 'px' : '';
+}
+// Changed in place, so the button someone just pressed keeps the focus.
+function choices(box, list) {
+  const now = [...box.children]; if (now.length !== list.length || now.some((b, i) => b.dataset.key !== list[i][0])) box.innerHTML = list.map(([k, t, , attr]) => `<button type="button" data-key="${k}" ${attr}>${t}</button>`).join('');
+  list.forEach((x, i) => box.children[i].setAttribute('aria-pressed', x[2])); box.hidden = !list.length;
+}
+function buttons() {
+  choices($('stage'), moments().map(([k, t]) => [k, t, stage === k, `data-stage="${k}"`]));
+  choices($('view'), [...((S.brand.theme || 'auto') === 'auto' ? [['light', 'Light', !dark, 'data-dark="0"'], ['dark', 'Dark', dark, 'data-dark="1"']] : []), ...(innerWidth <= 900 ? [['big', 'Zoom in', big, 'data-big=""']] : [])]);
+}
+
+// ---- pieces of the form
+const fid = p => 'f-' + p.replace(/\W/g, '-'), rule = p => p.replace(/^items\.\d+\./, 'items.');
+const text = (p, name, o = {}) => `<label class="f"><span>${esc(name)}</span>${o.area ? `<textarea id="${fid(p)}" data-p="${p}" maxlength="${o.max}" ${o.note ? `aria-describedby="${fid(p)}-n"` : ''}>\n${esc(read(S, p))}</textarea>` : `<input id="${fid(p)}" data-p="${p}" type="${o.type || 'text'}" autocomplete="off" maxlength="${o.max || MAX[rule(p)] || MOST.word}" value="${esc(read(S, p))}" placeholder="${esc(o.hint)}" ${o.note ? `aria-describedby="${fid(p)}-n"` : ''}>`}${o.note ? `<small id="${fid(p)}-n">${esc(o.note)}</small>` : ''}</label>`;
+const number = (p, name, note, may) => { const [lo, hi] = RANGE[rule(p)]; return `<label class="f"><span>${esc(name)}</span><input id="${fid(p)}" data-p="${p}" data-num ${may ? 'data-may' : ''} type="number" min="${lo}" max="${hi}" step="${p === 'timing.openAnywayMinutes' ? 'any' : 1}" inputmode="numeric" value="${esc(read(S, p))}" aria-describedby="${fid(p)}-n"><small id="${fid(p)}-n">${esc(note ? note + ' ' : '')}${lo} to ${hi}${may ? ', or empty' : ''}.</small></label>`; };
+const tick = (p, name, note) => `<label class="tick"><input type="checkbox" id="${fid(p)}" data-p="${p}" ${read(S, p) ? 'checked' : ''}><span><b>${esc(name)}</b><small>${esc(note)}</small></span></label>`;
+const pick = (p, name, list, now) => `<div class="seg wrap" role="group" aria-label="${esc(name)}" style="margin-bottom:16px">${list.map(([v, t]) => `<button type="button" data-set="${p}" data-v="${esc(v)}" aria-pressed="${now === v}">${esc(t)}</button>`).join('')}</div>`;
+const picture = (k, name, note, dk) => { const u = S.brand[k], broken = u && bitmap(u) === null; return `<div class="pic"><div class="hold ${dk ? 'dk' : ''}">${broken ? 'Broken' : u ? `<canvas data-of="${k}" role="img" aria-label="${esc(name)} now"></canvas>` : 'None'}</div><div><b>${name}</b><span class="soft">${note}</span><div class="row"><label class="up">${u ? 'Change' : 'Upload'}<input type="file" id="pic-${k}" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" data-pic="${k}" aria-label="${u ? 'Change' : 'Upload'} ${name}"></label>${u ? `<button type="button" class="btn plain bad" data-nopic="${k}" aria-label="Remove ${name}">Remove</button>` : ''}</div></div></div>`; };
+const bad = list => list.length ? `<div class="note bad" role="alert" style="margin-top:12px">${list.map(x => `<div>${esc(x)}</div>`).join('')}</div>` : '';
+const COLORS = [['Purple', '#5b3fd6'], ['Teal', '#0b5c6b'], ['Blue', '#0f5bb5'], ['Red', '#a4262c'], ['Green', '#1f6f43'], ['Gray', '#3a3f47']];
+const NOTES = { reasonAsk: '{n} becomes the number of characters.', declineText: 'When declining signs people out, a warning about unsaved work always comes first. That warning cannot be changed.', reasonOptional: 'Used when a reason is optional.', closeStuck: 'Used when something is stuck.' };
+
+function appEdit(i, n) {
+  const p = `items.${n}.`, fresh = !live.items.some(x => x.id === i.id);
+  return `<div class="edit">${text(p + 'name', 'Name people see')}${text(p + 'help', 'Short help text')}
+    ${fresh && KINDS[i.check.type] ? text(p + 'check.name', `Exact name to look for (${KINDS[i.check.type][0]})`, { max: i.check.type === 'app' || i.check.type === 'appx' ? 260 : 100, note: KINDS[i.check.type][1] }) : `<p class="soft" style="overflow-wrap:anywhere">Checked by: ${esc(checkText(i.check))}</p>`}
+    ${number(p + 'timeoutMinutes', 'Turn red after this many minutes', 'It keeps checking and can still turn green.', true)}
+    ${number(p + 'slowAfterMinutes', 'Show a calm note after this many minutes', 'For big installs, so people do not worry.', true)}${i.slowAfterMinutes || i.slowNote ? text(p + 'slowNote', 'The calm note', { hint: 'Still installing. This one is big, so it can take a while.' }) : ''}
+    ${tick(p + 'required', 'Required', 'Setup is not finished until this is done.')}
+    ${i.check.type === 'onedrive' ? tick(p + 'check.backup', 'Folders have to be backed up too', 'Also waits until Desktop, Documents and Pictures are in OneDrive.') : ''}
+    ${i.fix && !webButton(i) ? `<div style="border-top:1px solid var(--line);padding-top:12px">${text(p + 'fix.label', 'Words on the button', { note: 'What the button opens is fixed in the Intune package.' })}</div>` : `<label class="tick"><input type="checkbox" id="link-${n}" data-link="${n}" ${i.fix ? 'checked' : ''}><span><b>A button that opens a web page</b><small>The app moves to the steps people do themselves.</small></span></label>${i.fix ? text(p + 'fix.label', 'Words on the button') + text(p + 'fix.open.0', 'Web page', { type: 'url', max: 260, hint: 'https://' }) : ''}`}
+    <button type="button" class="btn plain bad" data-drop="${n}">Remove from the window</button></div>`;
+}
+const ROLES = [['admin', 'Admin', 'Changes the window, apps, policy and people, and publishes. Sees the live view, policy records and reasons for declining.'], ['viewer', 'Viewer', 'Sees the live view of computers being set up. Changes nothing, and never sees policy records or reasons.']];
+const roles = now => ROLES.map(([v, t]) => `<option value="${v}" ${now === v ? 'selected' : ''}>${t}</option>`).join('');
+const PAGES = {
+  look: () => `<h2>Look</h2><p class="soft">Tap anything in the window to change it.</p>
+    <h3>Pictures</h3>${picture('logo', 'Logo', 'Top left. PNG or JPG. We shrink it.')}${picture('logoDark', 'Logo for dark mode', 'Optional. A white version works best.', 1)}${picture('icon', 'Taskbar icon', 'A square picture.')}
+    <h3>Color</h3><div class="row"><input type="color" id="accent" value="${/^#[0-9a-f]{6}$/i.test(S.brand.accent) ? S.brand.accent.toLowerCase() : '#0b5c6b'}" aria-label="Your own color">${COLORS.map(([n, c]) => `<button type="button" class="sw" style="background:${c}" data-color="${c}" aria-label="${n}" aria-pressed="${S.brand.accent.toLowerCase() === c}"></button>`).join('')}</div><div id="tooLight" role="status" style="margin-top:14px"></div>
+    <h3>Light or dark</h3>${pick('brand.theme', 'Light or dark', [['auto', 'Same as the computer'], ['light', 'Always light'], ['dark', 'Always dark']], S.brand.theme || 'auto')}
+    ${text('brand.company', 'Company name', { note: 'Shown when there is no logo, and read out loud by screen readers.' })}`,
+  words: () => `<h2>Wording</h2><p class="soft">Where you see gray words, those are ours. They are used while the box is empty.</p>
+    <h3>Main text</h3>${text('brand.title', 'Heading while installing')}${text('brand.subtitle', 'Text under it')}${text('brand.doneTitle', 'Heading when finished')}${text('brand.doneText', 'Text under it when finished')}${text('brand.stuckTitle', 'Heading when something is stuck', { hint: STUCK[0] })}${text('brand.stuckText', 'Text under it when stuck', { hint: STUCK[1] })}${text('brand.support', 'Help line at the bottom')}${text('brand.ticketUrl', 'Help desk link', { type: 'url', hint: 'https://', note: 'Shows an Open a ticket button when apps get stuck. Leave empty for no button.' })}
+    ${WORDS.map(([g, l]) => `<h3>${g}</h3>${l.map(([k, t]) => text('words.' + k, t, { hint: t, note: NOTES[k] })).join('')}`).join('')}`,
+  apps: () => `<h2>Apps and steps</h2><p class="soft">Drag the dots to change the order. Steps with a button always come first in the window.</p><ul class="apps" id="apps">${S.items.map((i, n) => `<li data-id="${esc(i.id)}"><div class="app"><button type="button" class="grip" aria-label="Move ${esc(i.name)}. Use the up and down arrow keys.">⠿</button><div class="open"><b>${esc(i.name)}</b><small>${i.required ? 'Required' : 'Optional'}${i.fix ? ', the person does this' : ''}</small></div><button type="button" class="more" data-app="${n}" aria-expanded="${openApp === i.id}" aria-label="${openApp === i.id ? 'Close' : 'Edit'} ${esc(i.name)}">${openApp === i.id ? 'Close' : 'Edit'}</button></div>${openApp === i.id ? appEdit(i, n) : ''}</li>`).join('')}</ul>
+    ${adding ? `<form id="addApp" class="add" novalidate><h3>Add an app</h3><label class="f"><span>Name people see</span><input id="newName" maxlength="60" autocomplete="off"></label><label class="f"><span>What to look for</span><select id="newKind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select></label><label class="f"><span>Its exact name</span><input id="newLook" maxlength="260" autocomplete="off" spellcheck="false" placeholder="${esc(KINDS.app[2])}" aria-describedby="newHint"><small id="newHint">${esc(KINDS.app[1])}</small></label><label class="f"><span>Short help text</span><input id="newHelp" maxlength="140" autocomplete="off"><small>Optional.</small></label><label class="tick" style="margin-bottom:12px"><input type="checkbox" id="newMust" checked><span><b>Required</b><small>Setup is not finished until this is done.</small></span></label><div id="addBad" role="alert"></div><div class="row"><button class="btn main">Add</button><button type="button" class="btn" data-add="">Cancel</button></div></form>` : `<button type="button" class="btn" data-add="1" ${S.items.length >= MOST.items ? 'disabled' : ''}>Add an app</button>${S.items.length >= MOST.items ? `<p class="soft" style="margin-top:8px">${MOST.items} is the most there can be.</p>` : ''}`}
+    <p class="soft" style="margin-top:16px">This changes what the window waits for. Installing the app is still set up in Intune.</p>`,
+  policy: () => {
+    const a = S.accept, on = `<label class="tick"><input type="checkbox" id="polOn" ${a ? 'checked' : ''}><span><b>Ask people to accept a policy</b><small>Every answer is saved as a record you can print.</small></span></label>`; if (!a) return `<h2>Policy</h2>${on}`;
+    return `<h2>Policy</h2>${on}<h3>Where the policy is</h3>${pick('accept.mode', 'Where the policy is', [['link', 'A link'], ['text', 'Type it']], typed(S) ? 'text' : hasLink(S) ? 'link' : '')}${text('accept.title', 'Name of the policy', { hint: 'Computer use policy' })}
+    ${typed(S) ? text('accept.text', 'The policy', { area: 1, max: MOST.policy, note: 'People have to scroll to the end before they can accept.' }) : (hasLink(S) ? text('accept.linkUrl', 'Link', { type: 'url', hint: 'https://', note: 'People have to open it before they can accept.' }) + text('accept.linkLabel', 'Words on the link', { hint: 'Read it here' }) : '') + text('accept.text', 'Sentence beside the box')}
+    <h3>Rules</h3>${tick('accept.mustAnswer', 'They have to answer', 'The window cannot be closed until they accept or decline. When setup is stuck, they can still close it.')}${tick('accept.allowDecline', 'Show a Decline button', 'The policy comes back at the next sign-in.')}${a.allowDecline ? tick('accept.signOutOnDecline', 'Sign them out if they decline', 'Work that is not saved is lost. The window warns them first.') + `<div style="border-top:1px solid var(--line);padding-top:12px">${number('accept.declineReasonMin', 'Shortest reason for declining, in characters', '0 means a reason is optional.')}</div>` : ''}`;
+  },
+  timing: () => {
+    const w = S.timing.waitForProcess, own = [live.timing.waitForProcess, w].find(x => x && x !== 'CompanyPortal');
+    return `<h2>Timing</h2><h3>When the window opens</h3>${pick('timing.waitForProcess', 'When the window opens', [['CompanyPortal', 'After Company Portal opens'], ['', 'Right at the desktop'], ...(own ? [[own, `After ${own} opens`]] : [])], w)}
+    ${w ? number('timing.openAnywayMinutes', 'Open anyway after this many minutes', 'If that program never opens.') : ''}${number('timing.openDelaySeconds', 'Wait this many seconds before opening')}
+    <h3>Who sees it</h3>${pick('runFor', 'Who sees it', [['firstUser', 'First person only'], ['everyUser', 'Every new person']], S.runFor)}
+    <h3>While it runs</h3>${number('timing.checkSeconds', 'Seconds between checks')}${number('timing.overdueMinutes', 'Setup is taking too long after this many minutes', 'The live view then shows it under Needs attention.')}${number('timing.giveUpHours', 'Give up after this many hours', 'Touchdown then stops, and the live view says Not finished.')}
+    <div class="note">${S.newDevicesOnly === false ? 'Touchdown also runs on computers that are already in use.' : 'Only brand-new computers get Touchdown. Computers already in use are left alone.'}</div>`;
+  },
+  people: () => {
+    const wrong = [...new Set([...peopleProblems(A), ...refusedPeople])], dirty = !same(A, liveA), mine = A.people.find(isMe), was = liveA.people.find(isMe);
+    return `<h2>People</h2><p class="soft">Everyone signs in with their own Microsoft work account. Only people and groups on this list get in.</p>
+    <ul class="list folk">${A.people.map((x, n) => `<li><div>${x.kind === 'group' ? `<input id="gname-${n}" data-gname="${n}" maxlength="200" autocomplete="off" value="${esc(x.name)}" aria-label="Name of this group"><span class="soft">Group ${esc(x.id)}</span>` : `<b>${esc(x.name)}</b>${isMe(x) ? '<span class="soft">You</span>' : ''}`}</div><div class="row" style="flex:0 1 auto"><select id="role-${n}" data-role="${n}" aria-label="Role for ${esc(x.name)}" style="width:auto">${roles(x.role)}</select><button type="button" class="btn plain bad" data-out="${n}" aria-label="Remove ${esc(x.name)}">Remove</button></div></li>`).join('')}</ul>
+    <p class="soft">If someone is on the list and also in a group, their own line counts. If they are only in groups, the highest role counts.</p>
+    <div id="whoWrong">${bad(wrong)}</div>${was?.role === 'admin' && mine?.role !== 'admin' ? '<div class="note warn">After saving, you may not be able to change Touchdown any more.</div>' : ''}
+    <div class="row" style="margin-top:12px"><button type="button" class="btn main" id="saveWho" ${!dirty || busy || peopleProblems(A).length ? 'disabled' : ''}>${busy ? 'Saving' : 'Save people'}</button><button type="button" class="btn plain" id="backWho" ${dirty ? '' : 'hidden'}>Put back</button><span class="soft" id="whoState">${dirty ? 'Not saved yet.' : 'Saved.'}</span></div>
+    <form id="addWho" class="add" novalidate style="margin-top:24px"><h3>Add someone</h3><label class="f"><span>Who</span><select id="whoKind"><option value="user">A person</option><option value="group">A group</option></select></label><label class="f"><span id="whoWhat">Work email</span><input id="whoName" maxlength="200" autocomplete="off" spellcheck="false" placeholder="name@contoso.example"></label><label class="f" id="whoIdBox" hidden><span>Object ID of the group</span><input id="whoId" maxlength="36" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000" aria-describedby="whoIdHint"><small id="whoIdHint">In the Microsoft Entra admin center: Groups, open the group, copy Object ID.</small></label><label class="f"><span>Role</span><select id="whoRole">${roles('viewer')}</select></label><div id="whoBad" role="alert"></div><button class="btn main">Add to the list</button></form>
+    <p class="soft" style="margin-top:16px">New people and groups also have to be allowed to sign in: in Entra, Enterprise applications, Touchdown live view, Users and groups.</p>
+    <h3>What each role can do</h3><ul class="list">${ROLES.map(r => `<li><div><b>${r[1]}</b><span class="soft">${r[2]}</span></div></li>`).join('')}</ul>`;
+  },
+  publish: () => {
+    const p = problems(S), c = changes(S, live), n = `${c.length} change${c.length > 1 ? 's' : ''}`;
+    return `<h2>Publish</h2>${p.length ? `<div class="note bad"><b>Fix these first</b>${p.map(([t, x, f]) => `<div><button type="button" class="btn plain bad fix" data-tab="${t}" data-f="${esc(f)}">${esc(x)}</button></div>`).join('')}</div>` : ''}${refused.length ? `<div class="note bad" role="alert"><b>Not published. Touchdown found this:</b>${refused.map(x => `<div>${esc(x)}</div>`).join('')}</div>` : ''}
+    ${c.length ? `<h3>What will change</h3><ul class="list">${c.map(([a, b]) => `<li><div><b>${esc(a)}</b><span class="soft">${esc(b)}</span></div></li>`).join('')}</ul>${firstNew(S, live) ? '<div class="note warn"><b>Update Touchdown on your computers first</b><div>This is the first time you use your own logo, icon, wording, or light or dark. Computers with an older Touchdown cannot read those. They skip everything you publish and keep the last checklist that worked, until they get the newest Touchdown.</div></div>' : ''}${sure ? `<div class="sure" role="group" aria-labelledby="sureHead"><h3 id="sureHead" tabindex="-1" style="margin-top:0">Publish ${n}?</h3><p>We can't tell how many computers this reaches. Every new setup uses it from now on, and computers that are being set up right now get it too. The version before is kept, so you can go back.</p><div class="row"><button type="button" class="btn main" id="doPublish" ${busy ? 'disabled' : ''}>${busy ? 'Publishing' : 'Yes, publish'}</button><button type="button" class="btn" id="notNow" ${busy ? 'disabled' : ''}>Not yet</button></div></div>` : `<div class="row"><button type="button" class="btn main" id="askPublish" ${p.length ? 'disabled' : ''}>Publish to computers</button><button type="button" class="btn plain bad" id="drop">Throw away changes</button></div>`}` : builtIn ? '<div class="note">Computers use the checklist that came with Touchdown. Change something to publish your own.</div>' : '<div class="note ok">Computers have the latest version.</div>'}
+    ${same(A, liveA) ? '' : '<div class="note warn" style="margin-top:16px">Changes to people are not part of this. Save them on the People tab.</div>'}
+    <h3>Earlier versions</h3>${versions.length ? `<ul class="list">${versions.map((v, i) => `<li><div><b>${esc(when(v.whenUtc) || v.name)}${v.current ? ' (in use)' : ''}</b><span class="soft">${esc(whoWas(v.who))}</span></div>${v.current ? '' : `<button type="button" class="btn" data-back="${i}" aria-label="Use this one, from ${esc(when(v.whenUtc) || v.name)}">Use this one</button>`}</li>`).join('')}</ul>` : '<p class="soft">Nothing has been published here yet.</p>'}
+    <details><summary>Show the checklist this page makes</summary><pre id="file" tabindex="0" aria-label="Checklist"></pre></details>`;
+  },
+};
+const isMe = x => x.kind !== 'group' && !!me.name && String(x.name).toLowerCase() === String(me.name).toLowerCase();
+// The server only keeps the number of the account. Show the name when the list of people has it.
+function whoWas(id) { const p = id && liveA.people.find(x => x.id === id); return p ? 'By ' + p.name : id ? 'By someone who is not on the list of people' : ''; }
+function warnColor() { const h = S.brand.accent; if ($('tooLight')) $('tooLight').innerHTML = /^#[0-9a-f]{6}$/i.test(h) && contrast(h) < 4.5 ? '<div class="note warn">White button text is hard to read on this color. Pick a darker one.</div>' : ''; }
+function form() {
+  const f = $('form'), was = document.activeElement, mine = f.contains(was) && was, like = mine && JSON.stringify(mine.dataset), more = f.querySelector('details')?.open;
+  if (!$('nav').firstElementChild) $('nav').innerHTML = TABS.map(([k, t]) => `<button type="button" data-tab="${k}">${t}</button>`).join('');
+  for (const b of $('nav').children) b.setAttribute('aria-current', b.dataset.tab === tab);
+  document.querySelector('main').className = ['timing', 'people', 'publish'].includes(tab) ? 'alone' : '';
+  f.innerHTML = PAGES[tab](); pictures(f); warnColor();
+  if (tab === 'publish') { $('file').textContent = JSON.stringify(S, (k, v) => typeof v === 'string' && v.startsWith('data:image') ? `(picture, ${Math.ceil(v.length / 1024)} KB)` : v, 2); f.querySelector('details').open = !!more; }
+  if (mine) [...f.querySelectorAll(mine.tagName)].find(x => x.id === mine.id && JSON.stringify(x.dataset) === like)?.focus({ preventScroll: true });          // the same box as before
+}
+function goTo(t, f) {
+  tab = t; adding = false; sure = false; if (t === 'policy' && S.accept && !['policy', 'decline'].includes(stage)) stage = 'policy'; if (t === 'apps' && ['policy', 'decline'].includes(stage)) stage = 'work';
+  const m = /^items\.(\d+)\./.exec(f || ''); if (m) openApp = S.items[m[1]].id;
+  form(); paint(); const e = f && ($(f === 'accent' ? f : fid(f)) || $(f.replace('brand.', 'pic-')));
+  $('nav').querySelector('[aria-current=true]').scrollIntoView({ block: 'nearest', inline: 'center' });
+  if (e) { e.focus({ preventScroll: true }); e.scrollIntoView({ block: innerWidth <= 900 ? 'start' : 'center' }); } else scrollTo(0, Math.min(scrollY, $('nav').offsetTop));
+}
+// The moment in which a text is on screen, so it can be seen while it is typed.
+const SEEN = { 'brand.title': 'work', 'brand.subtitle': 'work', 'brand.doneTitle': 'done', 'brand.doneText': 'done', 'brand.stuckTitle': 'stuck', 'brand.stuckText': 'stuck', 'brand.ticketUrl': 'stuck', 'words.youTitle': 'work', 'words.youDoneTitle': 'done', 'words.appsTitle': 'work', 'words.appsDoneTitle': 'done', 'words.backgroundTitle': 'done', 'words.lastStepTitle': 'policy', 'words.lastStepText': 'policy', 'words.inProgress': 'work', 'words.optional': 'work', 'words.waiting': 'work', 'words.notInstalled': 'stuck', 'words.notDone': 'stuck', 'words.accept': 'policy', 'words.decline': 'policy', 'words.goBack': 'decline', 'words.declineYes': 'decline', 'words.declineSignOut': 'decline', 'words.finishLater': 'work', 'words.close': 'done', 'words.closeStuck': 'stuck', 'words.ticket': 'stuck', 'words.declineTitle': 'decline', 'words.declineText': 'decline', 'words.reasonAsk': 'decline', 'words.reasonOptional': 'decline' };
+
+// ---- clicks and typing
+let otherText = {}, lastPolicy = null;          // what was there before the policy was switched off or changed its kind
+document.addEventListener('click', e => {
+  const t = e.target.closest('button,[data-go]'); if (!t || !ready) return; const d = t.dataset;
+  if (d.go) { const s = stage; goTo(d.go, d.f); stage = s; return paint(); }
+  if (d.tab) return goTo(d.tab, d.f);
+  if (d.stage) { stage = d.stage; lit = ''; return paint(); }
+  if (d.dark) { dark = d.dark === '1'; return paint(); }
+  if ('big' in d) { big = !big; return paint(); }
+  if (d.set === 'accept.mode') {
+    if (d.v === (typed(S) ? 'text' : hasLink(S) ? 'link' : '')) return;
+    return change('', s => {
+      const a = s.accept, from = typed(s) ? 'text' : 'link'; otherText[from] = a.text; a.mode = d.v;
+      a.text = otherText[d.v] ?? (live.accept && (live.accept.mode === 'text') === (d.v === 'text') ? live.accept.text : d.v === 'text' ? '' : 'I have read and agree to the policy.');
+      if (d.v === 'text' && a.linkUrl !== undefined && !web(a.linkUrl)) delete a.linkUrl;
+    }, true);
+  }
+  if (d.set) return set(d.set, d.v, true);
+  if (d.color) return change('', s => s.brand.accent = live.brand.accent.toLowerCase() === d.color ? live.brand.accent : d.color, true);
+  if (d.nopic) return set('brand.' + d.nopic, '', true);
+  if (d.app !== undefined) { const id = S.items[d.app].id; openApp = openApp === id ? '' : id; return form(); }
+  if (d.drop !== undefined) { const n = S.items[d.drop].name; change('', s => s.items.splice(d.drop, 1), true); $('form').querySelector('[data-add]')?.focus({ preventScroll: true }); return say(`${n} removed. Undo brings it back.`); }
+  if (d.add !== undefined) { adding = !!d.add; form(); return adding ? $('newName').focus() : $('form').querySelector('[data-add]')?.focus(); }
+  if (d.out !== undefined) { const n = A.people[d.out].name; A.people.splice(d.out, 1); refusedPeople = []; form(); status(); $('whoName').focus({ preventScroll: true }); return say(`${n} removed. Save to make it count.`); }
+  if (d.back) return useVersion(versions[d.back].name);
+  if (t.id === 'undo') { if (past.length) S = past.pop(); lastPath = ''; refused = []; sure = false; form(); paint(); return later(); }
+  if (t.id === 'goPublish') return goTo('publish');
+  if (t.id === 'askPublish') { sure = true; form(); $('sureHead').focus(); return $('sureHead').parentNode.scrollIntoView({ block: 'nearest' }); }
+  if (t.id === 'notNow') { sure = false; form(); return $('askPublish').focus(); }
+  if (t.id === 'doPublish') return publish();
+  if (t.id === 'drop') { change('', () => S = copy(live), true); return say('Changes thrown away. Undo brings them back.'); }
+  if (t.id === 'saveWho') return savePeople();
+  if (t.id === 'backWho') { A = copy(liveA); refusedPeople = []; form(); return status(); }
+});
+const fits = (p, v) => { const [lo, hi] = RANGE[rule(p)]; return v >= lo && v <= hi && (p === 'timing.openAnywayMinutes' || Number.isInteger(v)); };
+document.addEventListener('input', e => {
+  const t = e.target, d = t.dataset;
+  if (t.id === 'accent') { change('accent', s => s.brand.accent = live.brand.accent.toLowerCase() === t.value ? live.brand.accent : t.value); for (const b of document.querySelectorAll('[data-color]')) b.setAttribute('aria-pressed', b.dataset.color === t.value); return warnColor(); }
+  if (d.gname) {          // only the parts around it change, so the box keeps its place
+    A.people[d.gname].name = clean(t.value); refusedPeople = []; const wrong = peopleProblems(A), dirty = !same(A, liveA);
+    $('whoWrong').innerHTML = bad(wrong); $('saveWho').disabled = !dirty || busy || !!wrong.length; $('backWho').hidden = !dirty; $('whoState').textContent = dirty ? 'Not saved yet.' : 'Saved.'; return status();
+  }
+  if (!d.p || t.type === 'checkbox') return;
+  let v = clean(t.value, t.tagName === 'TEXTAREA');
+  if ('num' in d) { if (t.validity.badInput) return; v = t.value === '' ? null : +t.value; if (v === null ? !('may' in d) : !fits(d.p, v)) return; }
+  set(d.p, v); if (/^items\.\d+\.name$/.test(d.p)) t.closest('li').querySelector('.open b').textContent = v;
+});
+document.addEventListener('change', e => {
+  const t = e.target, d = t.dataset;
+  if (d.pic && t.files[0]) { const k = d.pic; return shrink(t.files[0], k === 'icon').then(u => { set('brand.' + k, u, true); say('Picture added.'); }, () => { t.value = ''; say("That picture can't be used. Try a PNG or JPG."); }); }
+  if (d.p && t.type === 'checkbox') return set(d.p, t.checked, true);
+  if (d.p && 'num' in d) {
+    const [lo, hi] = RANGE[rule(d.p)], ok = t.value === '' ? 'may' in d && !t.validity.badInput : fits(d.p, +t.value);
+    if (!ok) { t.value = read(S, d.p) ?? ''; say(`It has to be a whole number from ${lo} to ${hi}. The old one is back.`); } else if (/slowAfter/.test(d.p)) form();
+    return;
+  }
+  if (t.id === 'polOn') return change('', s => { if (t.checked) s.accept = copy(lastPolicy || live.accept || { mode: 'link', title: 'Computer use policy', text: 'I have read and agree to the computer use policy.', linkLabel: 'Read the policy' }); else { lastPolicy = s.accept; delete s.accept; } if (t.checked) stage = 'policy'; }, true);
+  if (d.link !== undefined) return change('', s => { const i = s.items[d.link]; if (t.checked) i.fix = copy(live.items.find(x => x.id === i.id && webButton(x))?.fix || { label: 'Open', open: [''] }); else delete i.fix; }, true);
+  if (d.role) { A.people[d.role].role = t.value; refusedPeople = []; form(); return status(); }
+  if (t.id === 'newKind') { $('newHint').textContent = KINDS[t.value][1]; $('newLook').placeholder = KINDS[t.value][2]; }
+  if (t.id === 'whoKind') { const g = t.value === 'group'; $('whoIdBox').hidden = !g; $('whoWhat').textContent = g ? 'A name you will recognize' : 'Work email'; $('whoName').placeholder = g ? 'Help desk' : 'name@contoso.example'; }
+});
+document.addEventListener('focusin', e => {
+  const p = e.target.dataset?.p; if (!p || p === lit) return; const was = lit; lit = p;
+  const s = moments().some(m => m[0] === SEEN[p]) ? SEEN[p] : '';
+  if ((s && s !== stage) || [was, p].includes('words.backgroundTitle')) { if (s) stage = s; paint(); }
+});
+document.addEventListener('submit', e => {
+  e.preventDefault(); const no = (box, text, field) => { $(box).innerHTML = `<div class="note bad">${esc(text)}</div>`; $(field).focus(); };
+  if (e.target.id === 'addApp') {
+    const name = clean($('newName').value).trim(), type = $('newKind').value, look = exact(type, clean($('newLook').value)), why = badCheck(type, look);
+    if (!name) return no('addBad', 'Type the name people see.', 'newName'); if (why) return no('addBad', why, 'newLook');
+    if (S.items.some(i => i.check.type === type && String(i.check.name).toLowerCase() === look.toLowerCase())) return no('addBad', 'The window already looks for this one.', 'newLook');
+    const help = clean($('newHelp').value).trim(), must = $('newMust').checked; adding = false;
+    change('', s => { openApp = addApp(s, name, type, look, must, help).id; }, true); $('form').querySelector('[data-app][aria-expanded=true]')?.focus({ preventScroll: true }); return say(`${name} added at the end of the list.`);
+  }
+  const kind = $('whoKind').value, name = clean($('whoName').value).trim(), id = $('whoId').value.trim().toLowerCase(), role = $('whoRole').value;
+  if (kind === 'user' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(name)) return no('whoBad', 'Type the full work email address.', 'whoName');
+  if (!name) return no('whoBad', 'Give the group a name.', 'whoName');
+  if (kind === 'group' && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return no('whoBad', 'The object ID has 36 characters, like the gray example.', 'whoId');
+  if (A.people.some(x => String(x.name).toLowerCase() === name.toLowerCase() || (kind === 'group' && String(x.id).toLowerCase() === id))) return no('whoBad', 'Already on the list.', 'whoName');
+  if (A.people.length >= MOST.people) return no('whoBad', `${MOST.people} is the most there can be.`, 'whoName');
+  A.people.push({ name, ...(kind === 'group' ? { id } : {}), kind, role }); refusedPeople = []; form(); status(); $('whoName').focus({ preventScroll: true }); say(`${name} added. Save to make it count.`);
+});
+// Dragging works with a finger, a mouse or the arrow keys. The others move out of the way, so the one being held stays held.
+let held = null;
+function settle() { const ids = [...$('apps').children].map(l => l.dataset.id); if (ids.join() === S.items.map(i => i.id).join()) return false; change('', s => s.items.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)), true); return true; }
+document.addEventListener('pointerdown', e => { const g = e.target.closest('.grip'); if (!g || e.button) return; held = g.closest('li'); held.classList.add('lift'); g.setPointerCapture(e.pointerId); });
+document.addEventListener('pointermove', e => {
+  if (!held) return; const mid = l => { const r = l.getBoundingClientRect(); return r.top + r.height / 2; };
+  for (let l; (l = held.previousElementSibling) && e.clientY < mid(l);) held.after(l);
+  for (let l; (l = held.nextElementSibling) && e.clientY > mid(l);) held.before(l);
+  const top = innerWidth <= 900 ? $('show').getBoundingClientRect().bottom : 0; if (e.clientY > innerHeight - 50) scrollBy(0, 12); else if (e.clientY < top + 40) scrollBy(0, -12);
+});
+for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, () => { if (!held) return; held.classList.remove('lift'); held = null; if ($('apps')) settle(); });
+document.addEventListener('keydown', e => {
+  const part = e.target.closest?.('.w [data-go]'); if (part && ['Enter', ' '].includes(e.key)) { e.preventDefault(); return part.click(); }
+  const g = e.target.closest?.('.grip'); if (!g || !['ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault();
+  const l = g.closest('li'), id = l.dataset.id; if (e.key === 'ArrowUp') l.previousElementSibling?.before(l); else l.nextElementSibling?.after(l);
+  if (settle()) say(`Number ${S.items.findIndex(i => i.id === id) + 1} of ${S.items.length}.`);
+  [...document.querySelectorAll('.apps li')].find(x => x.dataset.id === id)?.querySelector('.grip').focus();
+});
+new ResizeObserver(() => { if (ready) { buttons(); size(); } }).observe($('show'));
+start();
+</script>
+</body>
+</html>

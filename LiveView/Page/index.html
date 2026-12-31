@@ -14,6 +14,8 @@ header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-con
 h1{font-size:28px;font-weight:600;margin:0}
 #fresh{color:var(--soft);font-size:14px}
 #fresh.bad{color:var(--bad);font-weight:600}
+@media(min-width:600px){#fresh{margin-left:auto}}
+#toBuilder{color:var(--accent);font-size:14px}
 .bar{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0 16px;align-items:center}
 input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 12px;width:320px;max-width:100%}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -78,7 +80,7 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 </head>
 <body>
 <div class="wrap">
-  <header><h1>Touchdown live view</h1><div id="fresh" role="status">Loading</div></header>
+  <header><h1>Touchdown live view</h1><div id="fresh" role="status">Loading</div><a id="toBuilder" href="builder" hidden>Change Touchdown</a></header>
   <div class="bar">
     <input id="find" type="search" placeholder="Find a person, device or serial" aria-label="Find a person, device or serial">
   </div>
@@ -94,6 +96,8 @@ let runs = [], skew = 0, allDone = false, lastGood = 0, openRun = '', timer = 0,
 let asked = (new URLSearchParams(location.search).get('run') || '').toLowerCase();
 if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked)) openRun = asked; else asked = '';
 const $ = id => document.getElementById(id);
+// Policy records and reasons for declining are for admins. The server decides that. This only keeps links that would not open off the page. Without an answer, everything looks the way it always did.
+let records = true;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const now = () => Date.now() + skew;
 const span = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : Math.floor(m / 1440) + ' d ' + Math.floor(m % 1440 / 60) + ' h'; };
@@ -123,7 +127,7 @@ function logText(e, r) {
     policy: ['Policy link clicked', ''], ticked: ['Policy box checked', ''], unticked: ['Policy box unchecked', 'warn'], done: ['Done, window closed', 'ok'],
     check: { ok: [item + ' is done', 'ok'], late: [item + ' is late', 'bad'], waiting: [item + ' is waiting again', 'warn'] }[e.status] || [item + ': ' + e.status, '']
   }[e.type] || [e.type, ''];
-  return [text, cls, e.detail || ''];
+  return [text, cls, e.type === 'declined' && !records ? '' : e.detail || ''];
 }
 // What a line is about, from how the sentence starts or ends. The sentences come from Touchdown.SetupLog.ps1.
 const APP = /^(.+?) (is not on the computer yet|is installing|is downloading(?:: (\d+)% of ([\d.,]+ MB)(?: at [\d.,]+ MB\/s)?)?|has downloaded \(([\d.,]+ MB)\)|finished installing|is installed and needs a restart|FAILED to (?:install|download|unpack).*|was found on the computer|version (\S+) is on the computer|does not apply to this computer.*|took too long to install.*|is in line to install|is downloading or installing|failed earlier.*|installer ended with code (-?\d+)(?: \([^)]*\))?)\.$/;
@@ -272,7 +276,7 @@ function row(r) {
   b.append(el('div', 'sub', t), el('div', 'sub', 'Started ' + when(r.startedUtc)));
   if (r.decision) {
     const d = r.decision, no = d.type === 'declined', p = el('div', 'said ' + (no ? 'declined' : 'accepted'), (no ? 'Policy declined ' : 'Policy accepted ') + when(d.timeUtc) + (no && d.timesDeclined > 1 ? ', ' + d.timesDeclined + ' times' : ''));
-    if (/^TD-\d{6}-[0-9A-F]{20}$/.test(d.recordId)) { const link = el('a', '', 'Record'); link.href = 'record/' + d.recordId; link.target = '_blank'; link.rel = 'noopener'; p.append(' ', link); }
+    if (records && /^TD-\d{6}-[0-9A-F]{20}$/.test(d.recordId)) { const link = el('a', '', 'Record'); link.href = 'record/' + d.recordId; link.target = '_blank'; link.rel = 'noopener'; p.append(' ', link); }
     b.append(p);
   }
   const c = el('div'), steps = el('ol', 'steps');
@@ -348,11 +352,14 @@ function joinLog(a, b) {
   const all = [...seen.values()].sort((x, y) => x.seq - y.seq), old = all.length - 300;      // like the relay: older health and progress lines go first
   return all.filter((e, i) => i >= old || !/^Health: |is downloading: \d+%/.test(e.detail)).slice(-LOG_MAX);
 }
+// Instant updates go to everyone, so they come without the number of a record and without what someone wrote. Keep what is known about the same answer.
+const sameAnswer = (a, b) => !!a && !!b && a.type === b.type && Date.parse(a.timeUtc) === Date.parse(b.timeUtc);
+const keepRecord = (r, from) => from && r.decision && !r.decision.recordId && from.recordId && sameAnswer(r.decision, from) ? { ...r, decision: { ...r.decision, recordId: from.recordId } } : r;
 function mergeLoad(have, loaded, since) {
   const old = new Map(have.map(r => [r.runId, r])), out = [];
   for (const n of loaded) {
     const o = old.get(n.runId), fresh = o && o.at > since; old.delete(n.runId);
-    const r = fresh && o.lastSeq > n.lastSeq ? { ...o } : { ...n, at: o ? o.at : 0 };
+    const r = fresh && o.lastSeq > n.lastSeq ? { ...keepRecord(o, n.decision) } : { ...n, at: o ? o.at : 0 };
     if (n.log) r.log = fresh && o.log ? joinLog(n.log, o.log.filter(e => e.seq > n.lastSeq)) : n.log; else delete r.log;
     out.push(r);
   }
@@ -362,7 +369,7 @@ function mergeLoad(have, loaded, since) {
 function mergePush(have, m, at) {
   const o = have.find(r => r.runId === m.run.runId), lines = m.log || [];
   if (!o) return { runs: newestFirst([...have, { ...m.run, at }]), gap: m.previousSeq > 0 };
-  const newer = m.run.lastSeq > o.lastSeq, r = newer ? { ...m.run, at } : { ...o, at };
+  const newer = m.run.lastSeq > o.lastSeq, r = newer ? { ...keepRecord(m.run, o.decision), at } : { ...o, at };
   if (o.log) r.log = joinLog(o.log, lines);
   return { runs: newestFirst(have.map(x => x === o ? r : x)), gap: newer && m.previousSeq > o.newsSeq };
 }
@@ -384,6 +391,7 @@ async function load(first) {
   try {
     const r = await fetch('live' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''), { cache: 'no-store', redirect: 'manual' });
     if (r.status === 401 || r.type === 'opaqueredirect') { unlink(); throw new Error(SIGNED_OUT); }
+    if (r.status === 403) throw new Error('You may not see this page any more. Ask a Touchdown admin.');
     if (!r.ok) throw new Error('Cannot reach the relay. Trying again.');
     const d = await r.json();
     if (mine !== turn) return;          // a newer request is already on its way
@@ -415,7 +423,8 @@ function onPush(m) {
   const o = owed.get(m.run.runId); if (o && m.run.newsSeq >= o.seq) owed.delete(m.run.runId);
   if (!pushWorks) { pushWorks = true; owed.clear(); clearTimeout(timer); timer = setTimeout(() => load(true), 1000); }
   splitSource(m); const r = mergePush(runs, m, ++pushNo); runs = r.runs; lastGood = Date.now();
-  if (r.gap) { clearTimeout(gapTimer); gapTimer = setTimeout(load, 500); }      // something in between was missed, so read it all again
+  const d = runs.find(x => x.runId === m.run.runId).decision, held = records && (!!d && !d.recordId || (m.log || []).some(e => e.type === 'declined'));      // an admin may see more than an instant update says
+  if (r.gap || held) { clearTimeout(gapTimer); gapTimer = setTimeout(load, 500); }      // something in between was missed, so read it all again
   sayLive(); draw();
 }
 
@@ -478,8 +487,15 @@ document.addEventListener('visibilitychange', () => {
   clearTimeout(sleepTimer);
   if (document.hidden) sleepTimer = setTimeout(unlink, 240000); else load();
 });
+async function whoAmI() {
+  try {
+    const r = await fetch('api/me', { cache: 'no-store', redirect: 'manual' }), me = r.ok && await r.json();
+    if (!me || !['admin', 'viewer'].includes(me.role)) return;
+    records = me.role === 'admin'; $('toBuilder').hidden = me.role !== 'admin'; draw();
+  } catch { }
+}
 $('find').oninput = draw;
-draw(); load();
+draw(); load(); whoAmI();
 </script>
 </body>
 </html>

@@ -587,7 +587,8 @@ The deployment makes the person who runs it the first admin, but only when there
 2. The page asks `/live` for data every 3 seconds, or every 30 seconds when its tab is in the background. With [instant updates](Instant-Updates.md) connected, it asks every 10 seconds and changes as soon as news comes in.
 3. `/live` reads the `Runs` table with the app's own identity, which can read tables but not change them. It returns runs **heard from** in the last 7 days.
 4. Log lines are only sent for the run that is open, up to 600. "Download log" gets every line the table still has, in CMTrace format.
-5. For an admin, a run with a policy answer has a link to its record, which opens at `/record/<number>`.
+5. For an admin, a run with a policy answer has a link to its record, which opens at `/record/<number>`. The page asks `/api/me` for the role once. An admin also gets the link "Change Touchdown". If `/api/me` does not answer, the page looks the way it always did, and the server still refuses what is not allowed.
+6. Instant updates come without record numbers and reasons. The page keeps the ones it already has for the same answer, and an admin's page asks `/live` for the rest.
 
 **Publishing from the builder.**
 
@@ -623,6 +624,30 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Taking too long | Past `overdueMinutes`, 120 by default |
 | Finished | Every required item is done, and the policy is accepted. Without a policy: the window was closed at the end. |
 | Not finished | Gave up after `giveUpHours`, 48 by default |
+
+### The builder page
+
+`/builder` is one file, `LiveView\Builder\index.html`. It loads nothing from other sites.
+
+| Tab | What an admin can change |
+|---|---|
+| Look | Logo, logo for dark mode, taskbar icon, company name, color, light or dark |
+| Wording | The headings, the help line, the help desk link, and every small word in the window |
+| Apps | The order, names, help texts, required or optional, time limits, and the OneDrive backup check. Add an app by typing its exact name, or remove one |
+| Policy | On or off, a link or typed in, and the rules for accepting and declining |
+| Timing | When the window opens, how long it waits, and who sees it |
+| People | Who is an admin and who is a viewer |
+| Publish | The list of changes, problems to fix first, and earlier versions |
+
+- **The drawing** next to the settings shows the window with made-up details. Tap a part to go to its setting. It is a drawing, not the real window, so small things can look different.
+- **What the page does not show stays as it was.** It changes the checklist it was given. The wording of messages, start tasks, Intune names, what a button opens and settings it does not know are sent back untouched. The one exception: the link behind a button that opens a single web page can be changed.
+- **Pictures** are made smaller in the browser and saved as PNG inside the checklist: a logo at most 360 by 64, the icon 64 by 64, each at most 40,000 characters. SVG files are not taken.
+- **Changes that are not published** are kept in that browser, and offered the next time. This is only the checklist, never the list of people.
+- **Two admins at once.** If someone else published first, nothing is sent. The page gets their version, puts this admin's changes on top, and asks to check and publish again. If both changed the same setting, this admin's one is used.
+- **Going back.** "Use this one" loads an earlier version. Computers get it after it is published.
+- **New settings and older computers.** A Touchdown without support for a logo, icon, theme or own wording refuses the whole checklist and keeps its last good one. The page warns the first time one of these is used.
+
+The page cannot change the alert places, the policy document or anything in Intune.
 
 ---
 
@@ -701,6 +726,8 @@ Start with `C:\ProgramData\Touchdown\Logs\Touchdown.log`. CMTrace shows problems
 | Someone cannot open the live page | Enterprise application `Touchdown live view`, then the access list on the builder page | They need to be in both. After an upgrade only the person who deployed is on the access list |
 | Everybody is locked out | `Azure\Set-TouchdownAdmin.ps1 -StorageName <records account>` | Makes you an admin. If the list is damaged it says so, and `-StartOver` starts a new one |
 | Someone in the right group is refused | `FunctionAppLogs`, search "too many groups" | Add the person by name. Otherwise check that the group is assigned to the app and that the person is a direct member |
+| The builder says a web address is still the example one | The help desk link on Wording, and the policy link on Policy | Replace the address with CHANGE-ME in it, or empty the help desk link |
+| Published, but computers keep the old look | The Touchdown version on the computer | An older Touchdown refuses a checklist with a logo, icon, theme or own wording. Give it the newest package |
 | The builder refuses every button that opens a program | Is `builtin.json` in `touchdown-config`? | Run `Set-TouchdownChecklist.ps1` once |
 | One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Waiting reports are kept and sent first. |
 | Do Not Disturb stays on | `%LOCALAPPDATA%\AutopilotDND\Disable-DND-Once.log` | The log has each try. It stops after 3 sign-ins. |
@@ -745,6 +772,8 @@ Touchdown works without these. Each is added to Intune on its own.
 | `Azure\Set-TouchdownWebhook.ps1` | Adds, lists, tests or removes a Slack or Teams address |
 | `Azure\Set-TouchdownChecklist.ps1` | Checks the online checklist and uploads it, and keeps the old copy. `-CheckOnly` only checks. `-PolicyFile` uploads a policy document. Also uploads the built-in checklist as `builtin.json`, for the builder to compare with. |
 | `Azure\Set-TouchdownAdmin.ps1` | Makes someone an admin of the builder page. For the first one, or when everybody is locked out |
+| `Dev\Start-DevBuilder.mjs` | A pretend live app for trying the builder and the live page on your own computer. Run `node Dev\Start-DevBuilder.mjs` and open `http://127.0.0.1:8797/builder`. Everything is made up and kept in memory. The top of the file lists how to be a viewer and how to see errors |
+| `Tests\Builder.Tests.ps1` | Tests the builder page's rules, and checks what it makes with the code computers use. Needs PowerShell 7 and Node |
 | `Dev\Show-Window.ps1` | Shows the window with pretend progress |
 | `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder |
 | `Dev\Start-DevSignalR.ps1` | A pretend SignalR for the one above, started with `-LiveUpdates` |

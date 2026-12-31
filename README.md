@@ -9,7 +9,7 @@ How it works in detail is in [Docs\ARCHITECTURE.md](Docs/ARCHITECTURE.md). For a
 1. **The window** runs as the person. It checks the items in `touchdown.json` every 5 seconds.
 2. **The sender** runs in the background as SYSTEM. It writes the audit log and sends news to the relay within about 3 seconds. If the laptop is offline it saves everything and tries again.
 3. **The relay** runs in your Azure. It only accepts laptops with a certificate from Intune that are also in *your* Intune. It updates the live view, the history and the channels, and saves a record of each policy answer.
-4. **The live view** is a web page that refreshes every 3 seconds. Only people you add can open it. It can also change instantly, which is off by default: see `Docs\Instant-Updates.md`. Admins also get **the builder**, a page to change the window without touching Azure.
+4. **The live view** is a web page that refreshes every 3 seconds. Only people you add can open it. A viewer sees how setups are going. An admin can also open policy records and change Touchdown there. It can also change instantly, which is off by default: see `Docs\Instant-Updates.md`.
 
 No webhook address or password is ever on a laptop.
 
@@ -164,7 +164,13 @@ To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To
 
 ## Change the checklist without a rebuild
 
-Open `https://touchdown-live-xxxx.azurewebsites.net/builder` as an admin. Or use the script, for things the page does not have:
+The easy way: open the live view as an admin and choose **Change Touchdown**. Change the logo, wording, apps, policy or timing, look at the drawing, and publish. Computers ask for it every 15 minutes. Earlier versions are kept, so you can go back.
+
+On the People tab, choose who is an admin and who is a viewer. New people and groups also have to be added in Entra: Enterprise applications, `Touchdown live view`, Users and groups.
+
+To try the page without Azure, run `node Dev\Start-DevBuilder.mjs` and open `http://127.0.0.1:8797/builder`.
+
+Or do it with a script:
 
 ```powershell
 .\Azure\Set-TouchdownChecklist.ps1 -StorageName <records account>

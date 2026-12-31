@@ -292,7 +292,7 @@ function Invoke-TdBuilder {
         $now = Read-TdConfigBlob $script:ConfigBlob; $list = if ($now) { $now.Json }; $built = $false
         if (-not $list) { $b = Read-TdConfigBlob $script:BuiltInBlob; $list = if ($b) { $b.Json }; $built = $true }
         if (-not $list) { return New-TdAnswer 404 @{ message = 'There is no checklist online yet. Run Set-TouchdownChecklist.ps1 once to add the first one.' } }
-        New-TdAnswer 200 ([ordered]@{ checklist = $list; etag = $(if ($now) { $now.ETag } else { '' }); builtIn = $built; versions = @(Get-TdVersionList $now); access = $me.Access; me = [ordered]@{ name = $me.Name; role = $me.Role } })
+        New-TdAnswer 200 ([ordered]@{ checklist = $list; etag = $(if ($now) { $now.ETag } else { '' }); builtIn = $built; versions = @(Get-TdVersionList $now); access = $me.Access; accessEtag = $me.ETag; me = [ordered]@{ name = $me.Name; role = $me.Role } })
     } catch {
         Write-Error -ErrorAction Continue "The builder could not read storage: $($_.Exception.Message)"
         New-TdAnswer 503 @{ message = 'Could not read the checklist. Try again later.' }
@@ -426,10 +426,12 @@ function Invoke-TdAccessChange {
         $x = ConvertFrom-TdAccess $sent['access']
         $bad = @($x.Problems); if (-not $bad.Count) { $bad = @(Test-TdAccessChange $me.Who $x.Access $me.Access) }
         if ($bad.Count) { return New-TdAnswer 400 @{ problems = @($bad | Select-Object -First 50) } }
+        # The page says which list it started from. If that is not the one online, another admin changed it since, and this one would undo that.
+        if ($sent['etag'] -cne $me.ETag) { return New-TdAnswer 409 @{ message = 'Someone else changed the list while you were working. Load the page again to see it.' } }
         $etag = Save-TdConfigBlob $script:AccessBlob ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $x.Access -Depth 5))) $me.ETag $me.Id
         $script:AccessCache = $null
         if (-not $etag) { return New-TdAnswer 409 @{ message = 'Someone else changed the list just now. Load the page again to see it.' } }
-        New-TdAnswer 200 @{ access = $x.Access }
+        New-TdAnswer 200 @{ access = $x.Access; etag = $etag }
     }
 }
 

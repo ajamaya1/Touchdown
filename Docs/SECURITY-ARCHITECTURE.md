@@ -140,6 +140,9 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 - The app registration has `groupMembershipClaims` set to `ApplicationGroup`. A sign-in then only names groups assigned directly to this app, and only for direct members. *Not proven here.*
 - A change needs a JSON request, a header only our own page adds, and this site as its origin. Another website cannot make an admin's browser send all three.
 - Each publish, access change and opened policy record writes a line with the time, the object ID, what it was and the result. No names of people and no contents.
+- The builder page puts everything from the server in as text, never as HTML. Its content security policy lets it connect only to its own site, and show only pictures that are inside the page itself.
+- The page hides what a viewer may not open. That is only to keep the page tidy. The server checks the role for every request.
+- Changes that are not published are kept in the admin's browser (local storage): the checklist with its links, wording and pictures. No list of people and no sign-in details. On a shared computer, publish or throw away the changes before signing out.
 - Multifactor sign-in is not enforced by Touchdown. Use Conditional Access.
 
 ## 5. Data
@@ -218,6 +221,7 @@ Whether this is enough as legal evidence is a question for a lawyer.
 | Harmful text in a name or log line | Cleaned by the relay, encoded in pages and messages | |
 | Someone changes the checklist | Only admins on the access list, and people with a write role on `touchdown-config`. Computers refuse new programs, tasks and scripts. The one before is kept | An admin account that is taken over can change wording, button texts, pictures, links and the policy on every new computer. For example, it could swap the words on Accept and Decline. The record keeps what was really chosen, not the button text. See gap 11 |
 | Another website makes an admin's browser publish something | Origin, a special header and the content type are all checked | Harmful code inside our own page would get past this |
+| Someone puts code in a name, a text or a problem message | It is always shown as text. Tests check this | A mistake in the page itself |
 | Someone makes themselves an admin | Only an admin can change the list. The deployment never overwrites one | Anyone who can write in `touchdown-config` can change it, such as an Azure owner. That is also the way back in |
 | An old work address goes to a new person | The object ID is filled in at the first sign-in, and only that ID counts from then on | An address added for someone who never signed in stays open until it is used |
 | Someone changes a policy record | The relay cannot. A retention rule blocks changes and deletion | The rule is unlocked. See gap 1 |
