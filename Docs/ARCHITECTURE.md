@@ -123,6 +123,9 @@ The history and notify functions are part of the relay app. They are drawn on th
 | Relay | `Report` | Every 15 minutes: checks whether a daily summary is due, and puts it in the notify queue |
 | Live page | `Page` | The web page, at `/board` |
 | Live page | `Live` | The data for the page, at `/live` |
+| Live page | `LiveOlder` | The runs last heard from 7 to 30 days ago, at `/live/older`. No logs |
+| Live page | `Metrics` | The Metrics page, at `/metrics` |
+| Live page | `MetricsData` | The numbers for that page, at `/metrics/data?days=1`, `7` or `30`. No names of people or computers |
 | Live page | `Negotiate` | A ticket for instant updates, at `/negotiate` |
 | Live page | `Record` | One policy record to read or print, at `/record/<number>`. Admins only |
 | Live page | `Me` | Who is signed in and their role, at `/api/me` |
@@ -604,7 +607,7 @@ If that becomes too slow, the fix is an index: a small table with one row per re
 |---|---|---|
 | Resource group | `rg-touchdown` by default | Holds everything below |
 | Storage account | `touchdown<suffix>` | Live status and queues. Also used by the two apps to run. Storage keys and public blobs are off. |
-| Table | `Runs` | One row per run: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished runs stay 365 days. That includes runs where everything is done but the policy is still open or declined, or the window was never closed. A few small rows for the daily limits and the daily summary are never removed. |
+| Table | `Runs` | One row per run: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished runs stay 365 days. That includes runs where everything is done but the policy is still open or declined, or the window was never closed. A few small rows for the daily limits and the daily summary are never removed. Two small columns are for the Metrics page and the live page: `Account` (empty, `running` or `done`: the account part of Windows' setup screen) and `StatsJson` (when each part began and ended, which items were ever late, whether the setup was ever overdue or failed, and for up to 40 apps the install time and whether it failed). They go when the run goes. |
 | Queue | `touchdown-history` | Events waiting for Log Analytics |
 | Queue | `touchdown-notify` | Messages waiting for Teams, Slack or email |
 | Queue | `touchdown-test` | Test messages asked for on the Alerts tab |
@@ -678,6 +681,8 @@ The deployment makes the person who runs it the first admin, but only when there
 4. Log lines are only sent for the run that is open, up to 600. They are read for each request and not shared. "Download log" gets every line the table still has, in CMTrace format.
 5. For an admin, a run with a policy answer has a link to its record, which opens at `/record/<number>`. The page asks `/api/me` for the role once. An admin also gets the link "Change Touchdown". If `/api/me` does not answer, the page looks the way it always did, and the server still refuses what is not allowed.
 6. Instant updates come without record numbers and reasons. The page keeps the ones it already has for the same answer, and an admin's page asks `/live` for the rest.
+7. `/live/older` gives the runs last heard from 7 to 30 days ago, without logs. It has the same shape and the same rules for each role as `/live`. The page asks for it only when someone picks 30 days. The answer is shared for 60 seconds, one for each role.
+8. `/live?log=<run>` also works for a run in that older list. It is then added to the answer, with its log. A number that is not in either list adds nothing.
 
 **Publishing from the builder.**
 
@@ -699,7 +704,7 @@ The progress bar goes through stages: Started, ESP, Apps, Account setup, Desktop
 
 The page has three tabs, each with a count: In progress, Needs attention and Finished. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. A link from a message opens the tab that computer is in, with its details open.
 
-The counter at the top is for the last 1, 7 or 30 days. A computer that is still being set up is always shown, whatever period is picked. The first 7 days come with every answer. Older computers are asked for at `/live/older`, only when someone picks 30 days, and again every 5 minutes. The typical time is the middle one of all finished setups, so one very slow computer does not change it much.
+The counter at the top is for the last 1, 7 or 30 days. A computer that is still being set up is always shown, whatever period is picked. The first 7 days come with every answer. Older computers are asked for at `/live/older`, only when someone picks 30 days, and again every 5 minutes. The typical time is the middle one of all finished setups, so one very slow computer does not change it much. The Metrics page shows the average instead, so the two numbers differ.
 
 The page can also show and filter by site. It does so only when the relay sends a site for a computer. The relay does not do that yet.
 
@@ -725,6 +730,39 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Taking too long | Past `overdueMinutes`, 120 by default |
 | Finished | Every required item is done, and the policy is accepted. Without a policy: the window was closed at the end. |
 | Not finished | Gave up after `giveUpHours`, 48 by default |
+
+### The Metrics page
+
+`/metrics` shows numbers over the last 1, 7 or 30 days: computers set up, average time, how many finished without help, sites, issues, policy answers, computers per day, time per model and per stage, weekdays and apps. Admins and viewers see the same.
+
+The page asks `/metrics/data` once for each period. The answer is one short line for each setup, without a person, a computer, a serial number or an ID. The page adds the lines up, so it can pick a site without asking again. The answer is shared for 60 seconds. 90 days is not offered, because finished runs are only kept 30 days.
+
+**What counts**
+
+- **Set up** means that every required app and sign-in is done. The day is the day that happened, in the time zone from `TOUCHDOWN_TIMEZONE`.
+- **Needed help** means one of these: an app did not install, an item was late at any time, the setup was overdue or failed, the computer went quiet, the policy was declined or never answered, or account setup was still running at the end.
+- A setup that is still going well is not counted yet. One that has all its apps and waits for its person is not counted either, because it may still be in its box.
+- When a computer was set up again, only the newest setup counts. The rule is the same as on the live page.
+- **Average time** goes from the start of the run to the moment every required item was done.
+
+**The stages**
+
+| Stage | From | To |
+|---|---|---|
+| ESP | Touchdown lands on the computer | The first app starts |
+| Apps | The first app starts to download or install | Windows says device setup is finished |
+| Account setup | Windows starts the account part | Windows says it is finished. Missing when a company skips that part |
+| Desktop | The setup screens are finished | The checklist opens for the person |
+| Verification | The checklist opens | Every required item is done |
+| Policy | Every required item is done | The first answer to the policy |
+
+An app's install time includes its download and every try.
+
+**Clocks.** A new computer's clock can be hours off. Each report says what time the computer thought it was, so the relay takes the difference off before it keeps a time. A time is left out when it is negative, longer than 12 hours, or longer than the relay has known the computer plus one hour. Every average says how many computers it rests on.
+
+Runs from before this was kept still count. They have a total time, and sometimes the last two stages, but no other stages and no app times.
+
+The page can show sites when a run has a `Site`. Nothing fills that yet, so everything about sites is hidden.
 
 ### The builder page
 
@@ -802,6 +840,7 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | A channel was removed | Its waiting messages are dropped, with a warning in the app log | Those messages |
 | SignalR is down | The page still asks for data itself | Nothing |
 | The live page is down | Nothing else is affected | Nothing |
+| The numbers cannot be read | The Metrics page says so and shows nothing, never the numbers of another period. The live page goes on |
 
 ### Known weak points
 

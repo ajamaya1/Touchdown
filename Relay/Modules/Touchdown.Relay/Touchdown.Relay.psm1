@@ -12,7 +12,8 @@
 
   Touchdown.Records.ps1 has the checklist and the policy records, Touchdown.Messages.ps1 the messages,
   Touchdown.Places.ps1 the places alerts go to and Touchdown.PlaceRules.ps1 the rules for them,
-  Touchdown.Builder.ps1 who may do what on the live page, and the page that changes the checklist.
+  Touchdown.Builder.ps1 who may do what on the live page, and the page that changes the checklist,
+  Touchdown.Metrics.ps1 the numbers for the Metrics page.
 
   The relay signs in to everything with its managed identity. No keys in code or settings.
 #>
@@ -53,6 +54,7 @@ $script:TrustedCa     = $null
 . (Join-Path $PSScriptRoot 'Touchdown.Builder.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Places.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Report.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.Metrics.ps1')
 
 # ---------------------------------------------------------------- plumbing
 function Get-TdSetting {
@@ -323,6 +325,9 @@ function Update-TdRun {
     $setupUtc = [string](Get-TdProp $Previous 'SetupUtc'); $signedIn = [string](Get-TdProp $Previous 'SignedInUtc'); $declined = [string](Get-TdProp $Previous 'DeclinedUtc'); $decision = [string](Get-TdProp $Previous 'Decision')
     $record = [string](Get-TdProp $Previous 'RecordId'); $declines = [int](Get-TdProp $Previous 'DeclineCount'); $policyName = [string](Get-TdProp $Previous 'PolicyName'); $about = [ordered]@{}
     $security = Read-TdSecurity $Previous      # kept apart from the log, because old log lines go when there are too many
+    # For the Metrics page, and the account part of Windows' setup screen. A row from before these has no Account, and then stays without one until the computer says something about it.
+    $stats = Read-TdStats $Previous; $shift = Get-TdClockShift ([string](Get-TdProp $Report 'SentUtc')) $NowUtc; $account = if ($Previous) { Get-TdProp $Previous 'Account' } else { '' }
+    if (-not $Previous) { $stats.times['start'] = ConvertTo-TdRelayTime $Report.StartedUtc $shift $NowUtc }
     $was = Get-TdProp $Previous 'AboutJson'; if ($was) { foreach ($p in ($was | ConvertFrom-Json -DateKind String).PSObject.Properties) { $about[$p.Name] = $p.Value } }
     if ($Previous) {
         $lastSeq = [int]$Previous.LastSeq; $state = $Previous.State; $finished = $Previous.FinishedUtc; $accepted = [string](Get-TdProp $Previous 'AcceptedUtc')
@@ -352,6 +357,7 @@ function Update-TdRun {
         if ($desk) { $log += $line } else { $setupLog += $line }
         if ($e.About) { foreach ($k in $e.About.Keys) { $about[$k] = $e.About[$k] } }
         if ($e.Type -eq 'info') { $s = Get-TdSecurityFact (Remove-TdLogSource $e.Detail); if ($s) { $security[$s.Name] = $s.Value } }
+        Update-TdStats -Stats $stats -Event $e -At (ConvertTo-TdRelayTime $e.TimeUtc $shift $NowUtc) -Desk $desk
         if ($e.Type -in 'accepted', 'declined') { $decision = $e.Type; $policyName = Limit-TdText (Get-TdProp $e.Policy 'name') 120; $record = Get-TdRecordId -DeviceId $DeviceId -RunId $Report.RunId -Seq $e.Seq -TimeUtc $e.TimeUtc }
         if ($e.Type -in 'setup', 'started' -and -not $startSeq -and -not $signedIn) { $startSeq = $e.Seq }
         if ($e.Type -eq 'done' -and $state -eq 'completed' -and -not $doneSeq) { $doneSeq = $e.Seq }
@@ -371,6 +377,7 @@ function Update-TdRun {
             'declined'  { $declined = $e.TimeUtc; $declines++ }
         }
     }
+    if ($stats.times['accountEnd']) { $account = 'done' } elseif ($stats.times['account']) { $account = 'running' }
     # Intune's own name and serial win over what the device says about itself.
     $name   = if ($Device.deviceName)   { $Device.deviceName }   else { $Report.DeviceName }
     $serial = if ($Device.serialNumber) { $Device.serialNumber } else { $Report.Serial }
@@ -380,6 +387,7 @@ function Update-TdRun {
         OsBuild = $Report.OsBuild; AppVersion = $Report.AppVersion
         State = $state; StartedUtc = $Report.StartedUtc; FinishedUtc = $finished; AcceptedUtc = $accepted; LastSeenUtc = $NowUtc
         SetupUtc = $setupUtc; SignedInUtc = $signedIn; DeclinedUtc = $declined; DeclineCount = $declines; Decision = $decision; RecordId = $record; PolicyName = $policyName; AboutJson = (ConvertTo-Json $about -Compress); SecurityJson = (ConvertTo-Json $security -Compress)
+        Account = $account; StatsJson = (ConvertTo-TdStats $stats)
         LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; StartSeq = $startSeq; DoneSeq = $doneSeq; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
     }
     # For the daily summary, by the relay's own clock: when it first heard of this run, and when the state or the policy answer last changed. Empty for runs from before this.
@@ -746,7 +754,7 @@ function Invoke-TdIngest {
         $rows = @(if ($full) { $due | Where-Object Type -in 'accepted', 'declined' } else { $due })
         if ($rows.Count) { Add-TdHistoryMessage -Row @(ConvertTo-TdHistoryRow -Run $u.Run -Events $rows -NowUtc $now) }
         if ($due.Count) { $u.Run.HistorySeq = $due[-1].Seq }
-        $small = $u.Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Quiet, ClaimedUtc, ChangeTimes      # the log does not fit in a queue message
+        $small = $u.Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Quiet, ClaimedUtc, ChangeTimes      # the log does not fit in a queue message
         # Who gets what, then the count, then the messages.
         $plan = @(foreach ($e in $loud) {
             $type = Get-TdMessageType $u.Run $e
@@ -796,10 +804,11 @@ function Invoke-TdConfig {
 }
 
 function Get-TdLiveRow {
-    <# Everything the live view shows: runs heard from in the last N days, without their logs. The relay's own clock decides, because a new computer's clock can be far off. #>
-    param([ValidateRange(1, 30)][int]$Days = 7)
-    $since = [DateTime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$since'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc'
+    <# Everything the live view shows: runs heard from in the last N days, without their logs. The relay's own clock decides, because a new computer's clock can be far off.
+       NotIn: leaves out the ones heard from in the last so many days. #>
+    param([ValidateRange(1, 30)][int]$Days = 7, [int]$NotIn, [string]$Select = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account')
+    $at = { param($Ago) [DateTime]::UtcNow.AddDays(-$Ago).ToString('yyyy-MM-ddTHH:mm:ssZ') }; $filter = "LastSeenUtc ge '$(& $at $Days)'"; if ($NotIn) { $filter += " and LastSeenUtc lt '$(& $at $NotIn)'" }
+    $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString($filter) + '&' + $Select
     $next = ''
     do {
         $h = @{}
@@ -813,38 +822,58 @@ function Get-TdLiveRow {
     } while ($next)
 }
 
-function Get-TdLiveStore {
-    <# Where the prepared data of one role is kept. Azure runs requests side by side, each with its own copy of this module, so it hangs on the process and not on the module. #>
-    param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role)
+function Get-TdStore {
+    <# Where something prepared is kept. Azure runs requests side by side, each with its own copy of this module, so it hangs on the process and not on the module. #>
+    param([Parameter(Mandatory)][string]$Name)
     $process = [AppDomain]::CurrentDomain; [Threading.Monitor]::Enter($process)
     try {
-        $s = $process.GetData("Touchdown.Live.$Role")
-        if (-not $s) { $s = [hashtable]::Synchronized(@{ Gate = [Threading.SemaphoreSlim]::new(1, 1); Data = $null }); $process.SetData("Touchdown.Live.$Role", $s) }
+        $s = $process.GetData("Touchdown.$Name")
+        if (-not $s) { $s = [hashtable]::Synchronized(@{ Gate = [Threading.SemaphoreSlim]::new(1, 1); Data = $null }); $process.SetData("Touchdown.$Name", $s) }
         $s
     } finally { [Threading.Monitor]::Exit($process) }
 }
 
-function Get-TdLiveData {
-    <# Every run as text, ready to send. All pages with the same role share it, and only one request at a time prepares it.
-       FromUtc is when the reading began. The page gets its age, because an instant update can be newer. #>
+function Get-TdLiveStore {
+    <# Each role has its own. #>
     param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role)
-    $from = [DateTime]::UtcNow.AddSeconds(-$script:LiveSeconds); $store = Get-TdLiveStore $Role
+    Get-TdStore "Live.$Role"
+}
+
+function Get-TdShared {
+    <# What Make gives, shared for so many seconds once it is ready. Only one request at a time makes it. An error is not kept. #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][double]$Seconds, [Parameter(Mandatory)][scriptblock]$Make)
+    $from = [DateTime]::UtcNow.AddSeconds(-$Seconds); $store = Get-TdStore $Name
     $data = $store.Data; if ($data -and $data.ReadyUtc -ge $from) { return $data }
     $mine = $store.Gate.Wait(10000)          # after 10 seconds it reads for itself
     try {
         $data = $store.Data; if ($data -and $data.ReadyUtc -ge $from) { return $data }
-        $start = [DateTime]::UtcNow
-        $runs = @(foreach ($r in ConvertTo-TdLiveRun @(Get-TdLiveRow -Days 7)) { if ($Role -cne 'admin') { $r = Hide-TdPrivate $r }; @{ Id = $r.runId; Device = $r.deviceId; Json = (ConvertTo-Json $r -Depth 30 -Compress) } })
-        $more = [ordered]@{ trouble = Get-TdTrouble }; if (-not (Test-TdHasPolicy)) { $more.noPolicy = $true }
-        $data = @{ FromUtc = $start; ReadyUtc = [DateTime]::UtcNow; Runs = $runs; More = (ConvertTo-Json $more -Depth 5 -Compress) }; $store.Data = $data; $data
+        $start = [DateTime]::UtcNow; $data = & $Make
+        $data.FromUtc = $start; $data.ReadyUtc = [DateTime]::UtcNow; $store.Data = $data; $data
     } finally { if ($mine) { [void]$store.Gate.Release() } }
+}
+
+function Get-TdLiveData {
+    <# Every run as text, ready to send. All pages with the same role share it. FromUtc is when the reading began. The page gets its age, because an instant update can be newer.
+       Older: the runs last heard from 7 to 30 days ago instead. #>
+    param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role, [switch]$Older)
+    $name = if ($Older) { "Older.$Role" } else { "Live.$Role" }; $range = if ($Older) { @{ Days = 30; NotIn = 7 } } else { @{ Days = 7 } }
+    Get-TdShared $name $(if ($Older) { $script:SharedSeconds } else { $script:LiveSeconds }) {
+        $runs = @(foreach ($r in ConvertTo-TdLiveRun @(Get-TdLiveRow @range)) { if ($Role -cne 'admin') { $r = Hide-TdPrivate $r }; @{ Id = $r.runId; Device = $r.deviceId; Json = (ConvertTo-Json $r -Depth 30 -Compress) } })
+        $more = [ordered]@{ trouble = Get-TdTrouble }; if (-not (Test-TdHasPolicy)) { $more.noPolicy = $true }
+        @{ Runs = $runs; More = (ConvertTo-Json $more -Depth 5 -Compress) }
+    }
 }
 
 function Get-TdLiveText {
     <# What /live answers. Logs are big, so only the open one is in it. That one is read for each request and never shared. #>
-    param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role, [string]$LogRunId, [switch]$All)
-    $data = Get-TdLiveData $Role
-    $runs = foreach ($r in $data.Runs) {
+    param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role, [string]$LogRunId, [switch]$All, [switch]$Older)
+    $data = Get-TdLiveData $Role -Older:$Older; $list = $data.Runs
+    # An open run from before the last 7 days is added on its own. Only one that is in the older list, so a made-up number asks the table for nothing.
+    if ($LogRunId -and -not $Older -and -not @($list | Where-Object { $_.Id -eq $LogRunId }).Count) {
+        try { $list = @($list) + @((Get-TdLiveData $Role -Older).Runs | Where-Object { $_.Id -eq $LogRunId } | Select-Object -First 1) }
+        catch { Write-Warning "The older setups could not be read: $($_.Exception.Message)" }          # the live page itself goes on
+    }
+    $runs = foreach ($r in $list) {
         if (-not $LogRunId -or $r.Id -ne $LogRunId) { $r.Json; continue }
         $one = ConvertTo-TdLiveRun @(Get-TdRun $r.Device $r.Id) $LogRunId -All:$All | Select-Object -First 1
         if ($one) { if ($Role -cne 'admin') { $one = Hide-TdPrivate $one }; ConvertTo-Json $one -Depth 30 -Compress }
@@ -868,6 +897,7 @@ function ConvertTo-TdLiveRun {
         $seq = Get-TdProp $r 'DoneSeq'; $out.closed = $_.State -eq 'completed' -and ($null -eq $seq -or [int]$seq -gt 0)      # the person closed the window at the end. Runs from before this mark count as closed
         # A computer that was set up again has a new run. The page finds the older ones with these.
         $out.firstSeenUtc = [string](ConvertTo-TdUtc (Get-TdProp $r 'FirstSeenUtc')); $out.fromSetup = [bool](Get-TdProp $r 'SetupUtc')
+        $part = Get-TdProp $r 'Account'; if ($null -ne $part) { $out.account = [string]$part }      # running, done, or empty: nothing heard of it. Left out for a row from before this was kept
         $about = Get-TdProp $r 'AboutJson'; $out.about = if ($about) { $about | ConvertFrom-Json -DateKind String }
         if ($LogRunId -and $_.RowKey -eq $LogRunId) {
             $seen = $false

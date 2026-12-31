@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Touchdown metrics</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--panel:#fff;--ink:#16181a;--soft:#687076;--line:#e6e8ea;--accent:#1f6feb;--bad:#c42b1c}
+@media (prefers-color-scheme:dark){:root{--bg:#121314;--panel:#121314;--ink:#eceeef;--soft:#949ba1;--line:#2a2d2f;--accent:#6ea8ff;--bad:#ff7b6e}}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1320px;margin:0 auto;padding:36px 20px 64px}
+nav{border-bottom:1px solid var(--line)}nav div{display:flex;gap:28px;max-width:1320px;margin:0 auto;padding:0 20px;font-size:15px}
+nav a{color:var(--soft);text-decoration:none;padding:13px 0;border-bottom:2px solid transparent;margin-bottom:-1px}nav a:hover{color:var(--ink)}
+nav a[aria-current]{color:var(--ink);font-weight:600;border-color:var(--ink)}#toBuilder{margin-left:auto}
+header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
+h1{font-size:24px;font-weight:600;letter-spacing:-.01em;margin:0}h2{font-size:16px;font-weight:600;margin:0 0 12px}
+.soft{color:var(--soft)}.bad{color:var(--bad)}#fresh.bad{font-weight:600}
+.sum{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;margin:18px 0 0;font-size:15px;color:var(--soft)}
+select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 10px;max-width:100%}
+.sum select{margin-left:6px;font-size:15px;font-weight:600;padding:5px 8px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.big{display:grid;grid-template-columns:repeat(4,1fr);gap:16px 32px;margin:32px 0 12px}.big b{display:block;font-size:32px;font-weight:600;line-height:1.15;letter-spacing:-.02em;overflow-wrap:anywhere}
+#left{margin:0 0 40px;font-size:13px;color:var(--soft)}
+section{margin-bottom:44px}section p{margin:0}
+.head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin-bottom:12px}.head h2{margin:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 56px}
+table{width:100%;border-collapse:collapse}th{font-size:12px;font-weight:400;color:var(--soft);text-align:left;vertical-align:bottom;padding:0 16px 8px 0;border-bottom:1px solid var(--line)}
+td{padding:11px 16px 11px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}td:first-child,td.wide{white-space:normal;overflow-wrap:anywhere}td:first-child{min-width:76px}
+.w{width:46%}.n{text-align:right;padding-right:0}.n+.n{padding-left:16px}
+.b{display:grid;grid-template-columns:1fr 76px;gap:12px;align-items:center}.b i{height:8px;border-radius:0 4px 4px 0;background:var(--accent)}.b span{text-align:right}
+.days{display:flex;align-items:flex-end;gap:2px;height:150px;border-bottom:1px solid var(--line)}.days div{flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center}.days i{width:100%;max-width:24px;background:var(--accent);border-radius:4px 4px 0 0}.days div:hover i{opacity:.75}
+.axis{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--soft);margin-top:6px}
+#tip{position:fixed;z-index:2;background:var(--ink);color:var(--bg);padding:5px 9px;border-radius:5px;font-size:13px;pointer-events:none;transform:translate(-50%,-130%)}
+details{margin-top:10px;font-size:13px;color:var(--soft)}summary{cursor:pointer}details table{color:var(--ink);max-width:320px;margin-top:8px}details td{padding:5px 16px 5px 0}
+@media (max-width:760px){.big{grid-template-columns:1fr 1fr}.big b{font-size:26px}.two{grid-template-columns:1fr}.w{width:40%}.b{grid-template-columns:1fr 58px;gap:8px}td,th{padding-right:10px}.n+.n{padding-left:8px}td{white-space:normal}.b span{white-space:nowrap}}
+</style>
+</head>
+<body>
+<nav aria-label="Pages"><div><a href="board">Live</a><a href="metrics" aria-current="page">Metrics</a><a id="toBuilder" href="builder" hidden>Change Touchdown</a></div></nav>
+<div class="wrap">
+  <header><h1>Touchdown metrics</h1><div id="fresh" class="soft" role="status">Loading</div></header>
+  <div class="sum"><label>Last <select id="days"><option value="1">1 day</option><option value="7">7 days</option><option value="30" selected>30 days</option></select></label><select id="site" aria-label="Site" hidden></select></div>
+  <div id="all" hidden>
+    <div class="big" id="big"></div><p id="left"></p>
+    <section id="sites"></section>
+    <section id="issues"></section>
+    <section><div class="head"><h2>Policy answers</h2><select id="by" aria-label="Policy answers by"></select></div><div id="policy"></div></section>
+    <section><h2>Computers set up per day</h2><div id="perDay"><div class="days" id="chart" aria-hidden="true"></div><div class="axis" id="axis"></div><details><summary>Show as a table</summary><div id="dayTable"></div></details></div><p id="noDays" class="soft">No computers were set up in this period.</p></section>
+    <div class="two"><section id="models"></section><section id="stages"></section><section id="week"></section><section id="apps"></section></div>
+  </div>
+</div>
+<div id="tip" hidden></div>
+<script>
+// Names of apps, models, sites and issues come from computers. They only go on the page as text, never as HTML.
+const $ = id => document.getElementById(id);
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.map(k => k instanceof Node ? k : String(k))); return e; };
+const NONE = 'No computers were set up in this period.', WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+let data = null, turn = 0;
+
+// <sums> Plain functions. Tests run this part on its own.
+const known = list => list.filter(v => v != null), avg = list => list.length ? list.reduce((a, b) => a + b, 0) / list.length : null;
+const mins = m => m == null ? 'No data' : m < 1 ? 'under 1 min' : Math.round(m) < 60 ? Math.round(m) + ' min' : Math.floor(Math.round(m) / 60) + ' h ' + Math.round(m) % 60 + ' min';
+const pc = n => n + (n === 1 ? ' computer' : ' computers');
+function group(list, key) { const m = new Map(); for (const r of list) { const k = key(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return [...m]; }
+// The day this many days ago. The server says what day it is, in the time zone of the relay.
+const dayOf = (today, ago) => { const d = new Date(today + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - ago); return d; };
+// site: '' for all, -1 for setups without one, or the number of a site.
+function sums(d, site) {
+  const here = d.setups.filter(r => site === '' || r.site === site), done = here.filter(r => r.done), time = known(done.map(r => r.min));
+  const stages = d.stages.map((name, i) => { const t = known(here.map(r => r.stages[i])); return { name, t: avg(t), n: t.length }; }).filter(s => s.n);
+  const apps = group(here.flatMap(r => r.apps), a => a[0]).map(([i, all]) => { const t = known(all.map(a => a[1])); return { name: d.apps[i], t: avg(t), n: t.length, bad: all.filter(a => a[2]).length }; });
+  const span = Math.max(d.days, 0, ...done.map(r => r.day)), days = Array.from({ length: span + 1 }, (_, i) => ({ ago: span - i, n: done.filter(r => r.day === span - i).length }));
+  return {
+    here, done, time: avg(time), timed: time.length, stuck: here.length - done.length, fine: here.filter(r => r.done && !r.issues.length).length, stages, days,
+    longest: [...stages].sort((a, b) => b.t - a.t)[0],
+    issues: group(here.flatMap(r => r.issues.map(i => ({ i, site: r.site }))), x => x.i).map(([i, all]) => ({ name: d.issues[i], n: all.length, where: group(all, x => x.site).sort((a, b) => b[1].length - a[1].length).map(([s, x]) => [s, x.length]) })).sort((a, b) => b.n - a.n).slice(0, 8),
+    models: group(done.filter(r => r.min != null), r => r.model).map(([i, all]) => ({ name: d.models[i] || 'Unknown', t: avg(all.map(r => r.min)), n: all.length })).sort((a, b) => b.n - a.n).slice(0, 10),
+    week: [1, 2, 3, 4, 5, 6, 0].map(w => ({ w, n: done.filter(r => dayOf(d.today, r.day).getUTCDay() === w).length })),
+    apps: apps.sort((a, b) => b.bad - a.bad || (b.t || 0) - (a.t || 0)).slice(0, 10)
+  };
+}
+// </sums>
+
+const siteName = i => data.sites[i] || 'No site';
+function bar(v, max, text) { const i = el('i'); i.style.width = v > 0 && max ? Math.max(1, 100 * v / max) + '%' : 0; return el('div', 'b', i, el('span', '', text)); }
+const red = (n, text = n) => n ? el('span', 'bad', text) : String(text);
+function table(heads, rows) {
+  const top = el('tr', '', ...heads.map(([t, c]) => { const h = el('th', c, t); h.scope = 'col'; return h; }));
+  return el('table', '', el('thead', '', top), el('tbody', '', ...rows.map(r => el('tr', '', ...r.map((c, i) => el('td', heads[i][1], c))))));
+}
+const fill = (id, title, heads, rows, none) => $(id).replaceChildren(...(title ? [el('h2', '', title)] : []), rows.length ? table(heads, rows) : el('p', 'soft', none));
+function choose(box, list) { const was = box.value; box.replaceChildren(...list.map(([v, t]) => { const o = el('option', '', t); o.value = v; return o; })); box.value = list.some(x => x[0] === was) ? was : list[0][0]; }
+
+function draw() {
+  if (!data) return;
+  const d = data, sites = d.sites.length > 0, pick = sites ? $('site').value : '', s = sums(d, pick === '' ? '' : pick === '-' ? -1 : d.sites.indexOf(pick.slice(1))), max = (list, f) => Math.max(0, ...list.map(f));
+  $('all').hidden = false;
+  const big = [[s.done.length, s.done.length === 1 ? 'computer set up' : 'computers set up'], [mins(s.time), s.timed ? 'average time, from ' + pc(s.timed) : 'for the average time'],
+    [s.here.length ? Math.round(100 * s.fine / s.here.length) + '%' : 'No data', s.here.length ? 'finished without help, ' + s.fine + ' of ' + s.here.length : 'about help needed'],
+    s.longest ? [s.longest.name, 'is the longest stage, ' + mins(s.longest.t) + ' on average from ' + pc(s.longest.n)] : ['No data', 'about the longest stage']];
+  $('big').replaceChildren(...big.map(([v, t]) => el('div', '', el('b', '', v), el('span', 'soft', t))));
+  $('left').textContent = [s.stuck && pc(s.stuck) + ' needed help and ' + (s.stuck === 1 ? 'is' : 'are') + ' not finished.', d.replaced && d.replaced + (d.replaced === 1 ? ' older setup is' : ' older setups are') + ' left out, because the computer was set up again.', 'Setups that are still going well are not counted yet.'].filter(Boolean).join(' ');
+
+  $('sites').hidden = !sites;
+  const per = sites ? group(s.here, r => r.site).sort((a, b) => b[1].length - a[1].length) : [], most = max(per, x => x[1].filter(r => r.done).length);
+  fill('sites', 'Sites', [['Site'], ['Computers set up', 'w'], ['Average time', 'n'], ['Needed help', 'n']], per.map(([i, all]) => {
+    const n = all.filter(r => r.done).length, t = known(all.filter(r => r.done).map(r => r.min)), help = all.filter(r => r.issues.length).length;
+    return [siteName(i), bar(n, most, n), t.length ? mins(avg(t)) + ' from ' + t.length : 'No data', red(help / all.length > .15, help + ' of ' + all.length)];
+  }), NONE);
+  const top = max(s.issues, x => x.n);
+  fill('issues', 'Top issues', [['Issue'], ['Computers', 'w'], ...(sites ? [['Where', 'n wide']] : [])], s.issues.map(x => [x.name, bar(x.n, top, x.n), ...(sites ? [x.where.map(([i, n]) => siteName(i) + ' ' + n).join(', ')] : [])]), s.here.length ? 'No issues in this period.' : NONE);
+
+  const by = $('by').value, asked = s.here.filter(r => r.answer), count = (list, a) => list.filter(r => r.answer === a).length;
+  const name = { maker: r => d.makers[r.maker] || 'Unknown', model: r => d.models[r.model] || 'Unknown', site: r => siteName(r.site) }[by], sets = group(asked, name).sort((a, b) => b[1].length - a[1].length);
+  $('by').hidden = !asked.length;
+  fill('policy', '', [[{ maker: 'Manufacturer', model: 'Model', site: 'Site' }[by]], ['Accepted', 'w'], ['Declined', 'n'], ['No answer yet', 'n']], [...sets, ...(sets.length > 1 ? [['All', asked]] : [])].map(([g, all]) => [g, bar(count(all, 'a'), all.length, count(all, 'a') + ' of ' + all.length), red(count(all, 'd')), count(all, 'n')]),
+    d.policy ? 'No answers in this period.' : 'The checklist has no policy.');
+
+  const label = ago => ago === 0 ? 'Today' : dayOf(d.today, ago).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }), high = max(s.days, x => x.n);
+  $('perDay').hidden = !s.done.length; $('noDays').hidden = !!s.done.length;
+  $('chart').replaceChildren(...s.days.map(x => { const i = el('i'), c = el('div', '', i); i.style.height = high ? 100 * x.n / high + '%' : 0; c.dataset.tip = label(x.ago) + ': ' + x.n; return c; }));
+  $('axis').replaceChildren(el('span', '', label(s.days[0].ago)), el('span', '', 'Most in one day: ' + high), el('span', '', 'Today'));
+  fill('dayTable', '', [['Day'], ['Computers', 'n']], s.days.filter(x => x.n).reverse().map(x => [label(x.ago), x.n]), NONE);
+
+  const slow = max(s.models, x => x.t), long = max(s.stages, x => x.t), busy = max(s.week, x => x.n), app = max(s.apps, x => x.t || 0);
+  fill('models', 'Average time per model', [['Model'], ['Time', 'w'], ['Computers', 'n']], s.models.map(x => [x.name, bar(x.t, slow, mins(x.t)), x.n]), s.done.length ? 'No times in this period.' : NONE);
+  fill('stages', 'Where the time goes', [['Stage'], ['Average', 'w'], ['Computers', 'n']], s.stages.map(x => [x.name, bar(x.t, long, mins(x.t)), x.n]), 'No times per stage in this period.');
+  fill('week', 'Busiest days of the week', [['Day'], ['Computers', 'w']], s.done.length ? s.week.map(x => [WEEK[x.w], bar(x.n, busy, x.n)]) : [], NONE);
+  fill('apps', 'Apps that slow setups down', [['App'], ['Average install time', 'w'], ['Computers', 'n'], ['Failed', 'n']], s.apps.map(x => [x.name, bar(x.t || 0, app, mins(x.t)), x.n, red(x.bad)]), 'No apps were measured in this period.');
+}
+
+function say(text, bad) { $('fresh').className = bad ? 'bad' : 'soft'; $('fresh').textContent = text; }
+async function load() {
+  const mine = ++turn; say('Loading');
+  try {
+    const r = await fetch('metrics/data?days=' + $('days').value, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(60000) });
+    if (r.status === 401 || r.type === 'opaqueredirect') throw new Error('Your sign-in has expired. Refresh the page.');
+    if (r.status === 403) throw new Error('You may not see this page any more. Ask a Touchdown admin.');
+    if (!r.ok) throw new Error('Could not get the numbers. Refresh the page to try again.');
+    const d = await r.json(); if (mine !== turn) return;          // somebody picked another period meanwhile
+    data = d; const sites = d.sites.length > 0; $('site').hidden = !sites;
+    choose($('site'), [['', 'All sites'], ...[...d.sites].sort((a, b) => a.localeCompare(b)).map(s => ['=' + s, s]), ...(d.setups.some(x => x.site < 0) ? [['-', 'No site']] : [])]);
+    choose($('by'), [['maker', 'By manufacturer'], ['model', 'By model'], ...(sites ? [['site', 'By site']] : [])]);
+    draw(); say('Updated ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  } catch (e) {
+    if (mine !== turn) return;
+    // The numbers of another period must not stay under the one that was picked.
+    data = null; $('all').hidden = true; say(e instanceof TypeError || e.name === 'TimeoutError' ? 'No connection. Refresh the page to try again.' : e.message, true);
+  }
+}
+async function whoAmI() {
+  try { const r = await fetch('api/me', { cache: 'no-store', redirect: 'manual' }), me = r.ok && await r.json(); $('toBuilder').hidden = !me || me.role !== 'admin'; } catch { }
+}
+const tip = $('tip');
+$('chart').onpointermove = e => { const c = e.target.closest('[data-tip]'); tip.hidden = !c; if (c) { const b = c.getBoundingClientRect(); tip.textContent = c.dataset.tip; tip.style.left = Math.max(80, Math.min(innerWidth - 80, b.x + b.width / 2)) + 'px'; tip.style.top = e.clientY + 'px'; } };
+$('chart').onpointerleave = () => { tip.hidden = true; };
+$('site').onchange = $('by').onchange = draw; $('days').onchange = load;
+choose($('by'), [['maker', 'By manufacturer']]); load(); whoAmI();
+</script>
+</body>
+</html>

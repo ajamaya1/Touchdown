@@ -141,6 +141,10 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 - Who someone is comes only from the headers Azure adds after sign-in. The object ID in two of them must agree. If Azure sign-in is switched off, the headers are not believed and nobody gets in.
 - What they may do comes only from `access.json`. Viewers see runs. Only admins can open policy records, see reasons for declining, change the checklist or change the access list.
 - The live data is prepared once and shared for 2.5 seconds, in memory only. Admins and viewers each have their own copy, and the role is checked before either is used. Logs and policy records are never shared this way.
+- The runs from 7 to 30 days ago are shared for 60 seconds, in memory only. Admins and viewers each have their own copy here too. Logs are not in it.
+- The Metrics page has the same sign-in and access list as the live page. Both roles see the same numbers. Its data has no names of people or computers, no serial numbers and no device or run IDs. It has the day, the site, the make and model, times in minutes, the policy answer, and the names of apps and issues, one line for each setup.
+- That is not the same as anonymous. In a small company, a rare model on a quiet day can point to one person. Everyone who can open the page can already see that person on the live page.
+- Names of apps, models and sites come from computers. The Metrics page puts them in as text, never as HTML, and its content security policy is the same as that of the live page.
 - The live data has the Intune device ID of each computer, so the page can tell that a computer was set up again. Viewers and instant updates get it too.
 - A person's own line wins over their groups. Otherwise the highest role of their groups counts.
 - If the access list cannot be read, nobody gets in.
@@ -161,7 +165,7 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 |---|---|
 | About the person | Sign-in name, email address, policy answer, reason for declining (optional, unless the checklist sets a minimum length) |
 | About the computer | Name, serial number, make, model, Windows version, group tag, security state such as BitLocker and Secure Boot |
-| About the setup | Installed programs, app and script results, errors, whether OneDrive is signed in, backing up and syncing, health readings, times |
+| About the setup | Installed programs, app and script results, errors, whether OneDrive is signed in, backing up and syncing, health readings, times, when each part of the setup began and ended, install time for each app |
 
 **Left out on purpose:** what scripts print, values in install commands, location, internet address, Wi-Fi and VPN names, and names of local accounts. Values in install commands become `***`. Other log lines go through a filter for passwords, keys and tokens (`Hide-TdSecret`). A filter like this lowers the risk, but cannot promise to catch every secret.
 
@@ -169,7 +173,7 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 
 | Place | Holds | Kept |
 |---|---|---|
-| Working storage, table `Runs` | Status and recent log lines | 30 days after the last report. Unfinished runs: 365 days, also when only the policy is still open or declined |
+| Working storage, table `Runs` | Status, recent log lines, and a few times and app results for the Metrics page | 30 days after the last report. Unfinished runs: 365 days, also when only the policy is still open or declined |
 | Working storage, queues | Items on their way | Until handled. Items that failed 8 times: up to 7 days |
 | Records storage, `policy-records` | One data file and one printable page for each answer, and policy documents | Protected for 365 days by default. **Nothing deletes them after that** |
 | Records storage, `touchdown-config` | The checklist and older copies (with the object ID of who published), the built-in checklist, the access list with work addresses and object IDs, the places alerts go to with email addresses (no links), and uploaded policy documents | Until you delete them |
@@ -317,6 +321,7 @@ These are true of the code today.
 | Only assigned people can open the live page | Entra, `Touchdown live view`, Properties: assignment required is "Yes" |
 | The live page can write only next to the checklist | Records storage, `touchdown-config`, Access control: `Touchdown checklist writer` has read, write and add, and no delete. On `policy-records` the app is only a reader |
 | A viewer cannot change anything | Sign in as a viewer and open `/builder` and `/api/builder`. The first goes to `/board`, the second says no |
+| The numbers hold no names | Sign in, open `/metrics/data?days=30`, and search it for a person, a computer name or a serial number from the live page |
 | The tests pass | `pwsh -File .\Tests\Run-Tests.ps1` |
 
 Everything the template builds is in `Azure\azuredeploy.json`.
