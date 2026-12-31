@@ -1,0 +1,448 @@
+<#
+  Touchdown.Builder.ps1
+  Who may do what on the live page app, and the builder: the page where an admin changes the checklist.
+  Loaded by Touchdown.Relay.psm1. Only the live page app uses it.
+
+  Who someone is comes only from the headers Azure adds after sign-in. What they may do comes only from
+  access.json, in the same container as the checklist. Both are checked here for every request.
+  The page hiding a button is never the check.
+
+  admin   everything, also policy records and reasons for declining
+  viewer  the live page, without records and reasons
+#>
+$script:AccessBlob   = 'access.json'
+$script:BuiltInBlob  = 'builtin.json'
+$script:AccessCache  = $null
+$script:AccessSeconds = 30                    # the live page asks every 3 seconds. The builder, records and /api/me always read the list again
+$script:PinAfter     = [DateTime]::MinValue
+$script:ClientRule   = $null
+$script:MaxPostBytes = 300KB
+$script:MaxSignInChars = 64KB
+$script:MaxPeople    = 200
+$script:MaxVersions  = 50
+$script:VersionName  = '\Atouchdown-([0-9]{8}-[0-9]{6})-[0-9a-f]{8}\.json\z'      # what Azure\Set-TouchdownChecklist.ps1 calls a kept copy
+$script:MailName     = '\A[^@\s,;<>"\p{C}]{1,100}@[^@\s,;<>"\p{C}]{1,99}\z'
+
+# ---------------------------------------------------------------- answers
+function New-TdAnswer {
+    <# What a function sends back. Never kept by a browser or anything in between. #>
+    param([int]$Code, $Body, [string]$Type = 'application/json; charset=utf-8')
+    if ($Body -isnot [string]) { $Body = ConvertTo-Json $Body -Depth 30 -Compress }
+    @{ StatusCode = $Code; Body = $Body; ContentType = $Type; Headers = @{ 'Cache-Control' = 'no-store'; 'X-Content-Type-Options' = 'nosniff' } }
+}
+
+function Write-TdAccessLine {
+    <# One line in the function log for every change and every opened record: time, object id, what, result. No names of people and no contents. #>
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$What, [Parameter(Mandatory)][string]$Result)
+    Write-Host "AUDIT $([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')) $Id $What $Result"
+}
+
+# ---------------------------------------------------------------- who is signed in
+function ConvertTo-TdObjectId {
+    <# An Entra object id in one way of writing, or '' when it is not one. #>
+    param($Value)
+    $g = [guid]::Empty
+    if ($Value -is [string] -and [guid]::TryParseExact($Value.Trim(), 'D', [ref]$g) -and $g -ne [guid]::Empty) { $g.ToString() } else { '' }
+}
+
+function Get-TdSignedIn {
+    <# The person Azure signed in, or $null when the headers are missing, broken or do not agree. #>
+    param($Headers)
+    $id = ConvertTo-TdObjectId ([string]$Headers['x-ms-client-principal-id']); $raw = [string]$Headers['x-ms-client-principal']
+    if (-not $id -or -not $raw -or $raw.Length -gt $script:MaxSignInChars) { return $null }
+    try {
+        $j = [Text.UTF8Encoding]::new($false, $true).GetString([Convert]::FromBase64String($raw)) | ConvertFrom-Json -AsHashtable -Depth 6 -DateKind String
+        if ($j -isnot [Collections.IDictionary] -or $j['auth_typ'] -cne 'aad' -or $j['claims'] -isnot [array]) { return $null }
+        $claims = @($j['claims'] | Where-Object { $_ -is [Collections.IDictionary] -and $_['typ'] -is [string] -and $_['val'] -is [string] })
+    } catch { return $null }
+    $get = { param([string[]]$Type) foreach ($c in $claims) { if ($c['typ'] -cin $Type) { $c['val'] } } }
+    $ids = @(& $get 'http://schemas.microsoft.com/identity/claims/objectidentifier', 'oid' | ForEach-Object { ConvertTo-TdObjectId $_ } | Select-Object -Unique)
+    if ($ids.Count -ne 1 -or $ids[0] -cne $id) { return $null }
+    # The sign-in name, which Entra only gives out for addresses it checked. Not the "email" claim: that one can hold an address nobody checked.
+    $name = [string](& $get 'preferred_username', 'upn', 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn' | Select-Object -First 1)
+    if ($name -notmatch $script:MailName) { $name = '' }
+    $groups = @(& $get 'groups', 'http://schemas.microsoft.com/ws/2008/06/identity/claims/groups' | ForEach-Object { ConvertTo-TdObjectId $_ } | Where-Object { $_ })
+    # With too many groups Entra leaves the list out, and says so in one of these ways.
+    $many = -not $groups.Count -and [bool]@($claims | Where-Object { ($_['typ'] -ceq 'hasgroups' -and $_['val'] -eq 'true') -or ($_['typ'] -ceq '_claim_names' -and $_['val'] -match '"groups"') -or $_['typ'] -ceq 'http://schemas.microsoft.com/claims/groups.link' }).Count
+    [pscustomobject]@{ Id = $id; Name = $name; Groups = $groups; TooManyGroups = $many }
+}
+
+# ---------------------------------------------------------------- files next to the checklist
+function Invoke-TdConfigBlob {
+    <# One request to the container with the checklist. The live page app may read, add and change files there, but not delete one. #>
+    param([Parameter(Mandatory)][string]$Name, [hashtable]$Header = @{}, [byte[]]$Body)
+    $a = @{ Uri = (Get-TdBlobUri $script:ConfigContainer $Name); Headers = (Get-TdStorageHeader) + $Header; SkipHttpErrorCheck = $true; TimeoutSec = 15 }
+    if ($PSBoundParameters.ContainsKey('Body')) { $a.Method = 'Put'; $a.Body = $Body; $a.ContentType = 'application/json; charset=utf-8'; $a.Headers['x-ms-blob-type'] = 'BlockBlob' }
+    $r = Invoke-WebRequest @a
+    $one = { param($n) [string]@($r.Headers[$n])[0] }
+    [pscustomobject]@{ Code = [int]$r.StatusCode; Bytes = $r.RawContentStream.ToArray(); ETag = (& $one 'ETag'); Changed = (& $one 'Last-Modified'); Who = (ConvertTo-TdObjectId (& $one 'x-ms-meta-who')) }
+}
+
+function Read-TdConfigBlob {
+    <# One file with what is needed to replace it safely, or $null when it is not there. Json is $null when the file is damaged. #>
+    param([Parameter(Mandatory)][string]$Name)
+    $r = Invoke-TdConfigBlob $Name
+    if ($r.Code -eq 404) { return $null }
+    if ($r.Code -ne 200) { throw "Reading $script:ConfigContainer failed with HTTP $($r.Code)." }
+    $json = $null
+    try { $json = [Text.Encoding]::UTF8.GetString($r.Bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json -AsHashtable -Depth 30 -DateKind String } catch { }
+    if ($json -isnot [Collections.IDictionary]) { $json = $null }
+    $r | Add-Member -NotePropertyName Json -NotePropertyValue $json -PassThru
+}
+
+function Save-TdConfigBlob {
+    <# Replaces a file only when it is still the one that was read, or makes it when there was none. The new ETag, or $null when somebody else was first. #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][byte[]]$Bytes, [string]$ETag, [string]$Who)
+    $h = if ($ETag) { @{ 'If-Match' = $ETag } } else { @{ 'If-None-Match' = '*' } }
+    if ($Who) { $h['x-ms-meta-who'] = $Who }
+    $r = Invoke-TdConfigBlob $Name $h $Bytes
+    if ($r.Code -in 409, 412) { return $null }
+    if ($r.Code -ne 201) { throw "Saving to $script:ConfigContainer failed with HTTP $($r.Code)." }
+    $r.ETag
+}
+
+# ---------------------------------------------------------------- the list of who may do what
+function ConvertFrom-TdAccess {
+    <# Turns the list into a clean one, and says what is wrong with it. The words never repeat what was sent. #>
+    param($Json)
+    $bad = [Collections.Generic.List[string]]::new(); $people = [Collections.Generic.List[object]]::new(); $list = @()
+    $other = { param($Group, [string[]]$Known) @($Group.GetEnumerator() | Where-Object { $_.Key -cnotin $Known }).Count }
+    if ($Json -isnot [Collections.IDictionary] -or $Json['people'] -isnot [array]) { $bad.Add('The list of people is missing.') }
+    else {
+        $list = $Json['people']
+        if (& $other $Json 'people') { $bad.Add('The list has a setting Touchdown does not know.') }
+        if ($list.Count -gt $script:MaxPeople) { $bad.Add("At most $script:MaxPeople people and groups fit on the list."); $list = @() }
+    }
+    $n = 0
+    foreach ($p in $list) {
+        $n++
+        if ($p -isnot [Collections.IDictionary]) { $bad.Add("Line ${n}: not written the right way."); continue }
+        $kind = [string]$p['kind']; $role = [string]$p['role']; $id = ConvertTo-TdObjectId $p['id']; $name = if ($p['name'] -is [string]) { $p['name'].Trim() } else { '' }
+        if (& $other $p 'name', 'id', 'kind', 'role') { $bad.Add("Line ${n}: there is a setting here Touchdown does not know.") }
+        if ($kind -cnotin 'user', 'group') { $bad.Add("Line ${n}: choose a person or a group."); continue }
+        if ($role -cnotin 'admin', 'viewer') { $bad.Add("Line ${n}: choose admin or viewer.") }
+        if ($p['id'] -and -not $id) { $bad.Add("Line ${n}: the object ID is not written the right way.") }
+        if ($kind -ceq 'user' -and $name -notmatch $script:MailName) { $bad.Add("Line ${n}: this needs a work email address.") }
+        if ($kind -ceq 'group') {
+            if ($name -notmatch '\A[^\p{C}]{1,200}\z') { $bad.Add("Line ${n}: this group needs a name.") }
+            if (-not $id) { $bad.Add("Line ${n}: this group needs its object ID from Entra.") }      # a sign-in only says the ids of groups, never their names
+        }
+        $people.Add([ordered]@{ name = $name; id = $id; kind = $kind; role = $role })
+    }
+    [pscustomobject]@{ Access = [ordered]@{ people = $people.ToArray() }; Problems = $bad.ToArray() }
+}
+
+function Test-TdSameName { param([string]$One, [string]$Two) [bool]$One -and [string]::Equals($One, $Two, [StringComparison]::OrdinalIgnoreCase) }      # -eq would skip hidden characters
+
+function Get-TdRole {
+    <# admin, viewer, or '' when the person is not on the list. Their own line wins over their groups, so one member of an admin group can be made a viewer.
+       Without a line of their own they get the most any of their groups gives. A line with another id is somebody else, even with the same address. #>
+    param([Parameter(Mandatory)]$Who, [Parameter(Mandatory)]$Access)
+    $own = @(); $group = @()
+    foreach ($p in $Access.people) {
+        if ($p.kind -ceq 'group') { if ($p.id -and $p.id -cin $Who.Groups) { $group += $p.role } }
+        elseif ($(if ($p.id) { $p.id -ceq $Who.Id } else { Test-TdSameName $p.name $Who.Name })) { $own += $p.role }
+    }
+    $use = if ($own.Count) { $own } else { $group }
+    if ('admin' -cin $use) { 'admin' } elseif ('viewer' -cin $use) { 'viewer' } else { '' }
+}
+
+function Get-TdAccess {
+    <# The list as it is online. Access is $null when there is no list yet. Throws when it cannot be read or is damaged, because then nobody gets in. #>
+    param([switch]$Fresh)
+    if (-not $Fresh -and $script:AccessCache -and $script:AccessCache.Expires -gt [DateTime]::UtcNow) { return $script:AccessCache.Value }
+    $script:AccessCache = $null
+    $b = Read-TdConfigBlob $script:AccessBlob
+    $value = [pscustomobject]@{ Access = $null; ETag = '' }
+    if ($b) {
+        $x = ConvertFrom-TdAccess $b.Json
+        if ($x.Problems.Count) { throw "$script:AccessBlob is damaged. Repair it with Set-TouchdownAdmin.ps1." }
+        $value.Access = $x.Access; $value.ETag = $b.ETag
+    }
+    $script:AccessCache = @{ Value = $value; Expires = [DateTime]::UtcNow.AddSeconds($script:AccessSeconds) }
+    $value
+}
+
+function Set-TdPersonId {
+    <# Someone was let in by address alone. Write their id next to it, so whoever gets that address later does not get the role too. Best effort. #>
+    param([Parameter(Mandatory)]$Who, [Parameter(Mandatory)]$Stored)
+    $people = $Stored.Access.people; $open = @($people | Where-Object { $_.kind -ceq 'user' -and -not $_.id -and (Test-TdSameName $_.name $Who.Name) })
+    if (-not $open.Count -or @($people | Where-Object { $_.id -ceq $Who.Id }).Count -or $script:PinAfter -gt [DateTime]::UtcNow) { return }
+    try {
+        $new = [ordered]@{ people = @(foreach ($p in $people) { [ordered]@{ name = $p.name; id = $(if ([object]::ReferenceEquals($p, $open[0])) { $Who.Id } else { $p.id }); kind = $p.kind; role = $p.role } }) }
+        $tag = Save-TdConfigBlob $script:AccessBlob ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $new -Depth 5))) $Stored.ETag $Who.Id
+        $script:AccessCache = $null
+        if ($tag) { Write-TdAccessLine $Who.Id 'access-id' 'filled in' }
+    } catch { $script:PinAfter = [DateTime]::UtcNow.AddMinutes(5); Write-Warning "An object id could not be filled in. Trying again later. $($_.Exception.Message)" }
+}
+
+function Get-TdCaller {
+    <# Who is asking and what they may do. Code is 200, or what to answer instead. #>
+    param([Parameter(Mandatory)]$Request, [switch]$Fresh)
+    $out = [pscustomobject]@{ Code = 200; Message = ''; Id = ''; Name = ''; Role = ''; Who = $null; Access = $null; ETag = '' }
+    $no = { param($code, $text) $out.Code = $code; $out.Message = $text; $out }
+    # If sign-in is ever switched off by mistake, anyone could write these headers. Then nobody gets in.
+    if ((Get-TdSetting WEBSITE_AUTH_ENABLED 'False') -ne 'True' -or -not $Request.Headers['x-ms-client-principal-id']) { return & $no 401 'Sign in first.' }
+    $who = Get-TdSignedIn $Request.Headers
+    if (-not $who) { Write-Warning 'Refused: the sign-in details from Azure are missing, broken or do not agree.'; return & $no 403 'Your sign-in could not be read. Sign out and in again.' }
+    try { $stored = Get-TdAccess -Fresh:$Fresh }
+    catch { Write-Error -ErrorAction Continue "The access list could not be read: $($_.Exception.Message)"; return & $no 503 'Could not check what you may open. Try again later.' }
+    $out.Id = $who.Id; $out.Name = $who.Name; $out.Who = $who; $out.Access = $stored.Access; $out.ETag = $stored.ETag
+    if (-not $stored.Access) { $out.Role = 'viewer'; return $out }            # nobody made a list yet: look, but no records and no changes
+    $out.Role = Get-TdRole $who $stored.Access
+    if ($who.TooManyGroups) { Write-Warning "$($who.Id) is in too many groups, so Entra left them out of the sign-in. Groups on the access list do not count for this person. Add them by name." }
+    if (-not $out.Role) { return & $no 403 'You are not on the list of people who can open this. Ask a Touchdown admin to add you.' }
+    Set-TdPersonId $who $stored
+    $out
+}
+
+function Get-TdAdmin {
+    <# The same, but anyone who is not an admin is refused. Always reads the list again. #>
+    param([Parameter(Mandatory)]$Request)
+    $me = Get-TdCaller $Request -Fresh
+    if ($me.Code -eq 200 -and $me.Role -cne 'admin') { $me.Code = 403; $me.Message = 'Only an admin can do this.' }
+    $me
+}
+
+function Hide-TdPrivate {
+    <# Takes the record number, and what the computer wrote about declining, out of a run. #>
+    param([Parameter(Mandatory, ValueFromPipeline)]$Run)
+    process {
+        if ($Run['decision']) { $Run['decision'].recordId = '' }
+        if ($Run['log']) { foreach ($l in $Run['log']) { if ($l.type -eq 'declined') { $l.detail = '' } } }
+        $Run
+    }
+}
+
+# ---------------------------------------------------------------- the rules for a checklist
+function Get-TdClientRule {
+    <# The very code computers use to check an online checklist. In a module of its own, because some of its helpers have the same names as ours. #>
+    if ($script:ClientRule) { return $script:ClientRule }
+    $from = @("$PSScriptRoot/Client", "$PSScriptRoot/../../../Client" | Where-Object { Test-Path -LiteralPath "$_/Touchdown.Config.ps1" })      # in Azure, and in this folder on your computer
+    if (-not $from.Count) { throw 'The rules for a checklist are not in this app. Run Deploy-TouchdownRelay.ps1 again.' }
+    $script:ClientRule = New-Module -Name Touchdown.ClientRule -ArgumentList $from[0] -ScriptBlock {
+        param($From)
+        Set-StrictMode -Off
+        . "$From/Touchdown.Checks.ps1"; . "$From/Touchdown.Config.ps1"
+        $script:Folder = $From
+        Export-ModuleMember
+    }
+    $script:ClientRule
+}
+
+function Test-TdChecklist {
+    <# What computers would say about this checklist, in plain words. Nothing means good. BuiltIn is the built-in one, or $null when it is not online. #>
+    param([Parameter(Mandatory)][string]$Text, $BuiltIn)
+    $rule = Get-TdClientRule
+    if ([Text.Encoding]::UTF8.GetByteCount($Text) -gt (& $rule { $script:MaxChecklistBytes })) { return 'The checklist is too big. Use smaller pictures.' }
+    # Without the built-in one, everything it would allow counts as new.
+    $base = if ($BuiltIn) { ConvertTo-Json $BuiltIn -Depth 30 } else { '{"version":"0.0.0","relayUrl":"https://built.in","items":[]}' }
+    $bad = @((& $rule { param($t, $b) ConvertFrom-TdChecklist -Text $t -BuiltIn (ConvertFrom-Json -InputObject $b) -Root $script:Folder } $Text $base).Problems)
+    $bad
+    if ($bad.Count -and -not $BuiltIn) { 'The built-in checklist is not online yet, so nothing that opens a program is allowed. Run Set-TouchdownChecklist.ps1 once to add it.' }
+}
+
+# ---------------------------------------------------------------- versions
+function Get-TdCopyName {
+    <# The name a checklist gets in history: when it was put online, and a piece of its fingerprint. The same as in Set-TouchdownChecklist.ps1. #>
+    param([Parameter(Mandatory)]$Blob)
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $when = [DateTimeOffset]::Parse($Blob.Changed, $culture).UtcDateTime.ToString('yyyyMMdd-HHmmss', $culture)
+    'touchdown-{0}-{1}.json' -f $when, [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Blob.Bytes)).Substring(0, 8).ToLowerInvariant()
+}
+
+function Get-TdVersionList {
+    <# The checklist online now and the ones before it, newest first. The one online has the name it will get when it is replaced. #>
+    param($Current)
+    $row = {
+        param($name, $who, $now)
+        $t = [DateTime]::MinValue; $culture = [Globalization.CultureInfo]::InvariantCulture
+        if ($name -cmatch $script:VersionName -and [DateTime]::TryParseExact($Matches[1], 'yyyyMMdd-HHmmss', $culture, 'None', [ref]$t)) { [pscustomobject][ordered]@{ name = $name; whenUtc = $t.ToString('yyyy-MM-ddTHH:mm:ssZ', $culture); who = $who; current = $now } }
+    }
+    $all = [Collections.Generic.List[object]]::new(); $mine = if ($Current) { Get-TdCopyName $Current } else { '' }; $next = ''
+    for ($n = 0; $n -lt 20; $n++) {              # 5000 names in each answer, oldest first
+        $r = Invoke-TdConfigBlob "?restype=container&comp=list&include=metadata&prefix=history%2Ftouchdown-$next"
+        if ($r.Code -ne 200) { throw "Listing older checklists failed with HTTP $($r.Code)." }
+        $x = [xml][Text.Encoding]::UTF8.GetString($r.Bytes).TrimStart([char]0xFEFF)
+        foreach ($b in $x.SelectNodes('/EnumerationResults/Blobs/Blob')) {
+            $name = $b.SelectSingleNode('Name').InnerText -creplace '\Ahistory/'; $who = $b.SelectSingleNode('Metadata/who')
+            if ($name -cne $mine) { $v = & $row $name $(if ($who) { ConvertTo-TdObjectId $who.InnerText } else { '' }) $false; if ($v) { $all.Add($v) } }
+        }
+        $more = $x.SelectSingleNode('/EnumerationResults/NextMarker'); if (-not $more -or -not $more.InnerText) { break }
+        $next = '&marker=' + [uri]::EscapeDataString($more.InnerText)
+    }
+    if ($mine) { & $row $mine $Current.Who $true }
+    $all | Sort-Object name -Descending | Select-Object -First ($script:MaxVersions - [int][bool]$mine)
+}
+
+# ---------------------------------------------------------------- what the page asks for
+function Invoke-TdMe {
+    param([Parameter(Mandatory)]$Request)
+    $me = Get-TdCaller $Request -Fresh
+    if ($me.Code -ne 200) { return New-TdAnswer $me.Code @{ message = $me.Message } }
+    New-TdAnswer 200 ([ordered]@{ name = $me.Name; role = $me.Role })
+}
+
+function Invoke-TdBuilder {
+    <# Everything the builder page needs to start. #>
+    param([Parameter(Mandatory)]$Request)
+    $me = Get-TdAdmin $Request
+    if ($me.Code -ne 200) { return New-TdAnswer $me.Code @{ message = $me.Message } }
+    try {
+        $now = Read-TdConfigBlob $script:ConfigBlob; $list = if ($now) { $now.Json }; $built = $false
+        if (-not $list) { $b = Read-TdConfigBlob $script:BuiltInBlob; $list = if ($b) { $b.Json }; $built = $true }
+        if (-not $list) { return New-TdAnswer 404 @{ message = 'There is no checklist online yet. Run Set-TouchdownChecklist.ps1 once to add the first one.' } }
+        New-TdAnswer 200 ([ordered]@{ checklist = $list; etag = $(if ($now) { $now.ETag } else { '' }); builtIn = $built; versions = @(Get-TdVersionList $now); access = $me.Access; me = [ordered]@{ name = $me.Name; role = $me.Role } })
+    } catch {
+        Write-Error -ErrorAction Continue "The builder could not read storage: $($_.Exception.Message)"
+        New-TdAnswer 503 @{ message = 'Could not read the checklist. Try again later.' }
+    }
+}
+
+function Invoke-TdBuilderVersion {
+    <# One older checklist. Only a name the list could give, so nothing else in the container can be read this way. #>
+    param([Parameter(Mandatory)]$Request)
+    $me = Get-TdAdmin $Request
+    if ($me.Code -ne 200) { return New-TdAnswer $me.Code @{ message = $me.Message } }
+    $name = [string]$Request.Query['name']
+    if ($name -cnotmatch $script:VersionName) { return New-TdAnswer 400 @{ message = 'That is not the name of a version.' } }
+    try {
+        $b = Read-TdConfigBlob "history/$name"
+        if (-not $b) { $now = Read-TdConfigBlob $script:ConfigBlob; if ($now -and (Get-TdCopyName $now) -ceq $name) { $b = $now } }
+        if (-not $b -or -not $b.Json) { return New-TdAnswer 404 @{ message = 'That version is not there, or it is damaged.' } }
+        New-TdAnswer 200 @{ checklist = $b.Json }
+    } catch {
+        Write-Error -ErrorAction Continue "An older checklist could not be read: $($_.Exception.Message)"
+        New-TdAnswer 503 @{ message = 'Could not read that version. Try again later.' }
+    }
+}
+
+function Invoke-TdRecord {
+    <# One printable policy record. Admins only, and every time one is opened it is written down. #>
+    param([Parameter(Mandatory)]$Request)
+    $text = 'text/plain; charset=utf-8'; $me = Get-TdCaller $Request -Fresh
+    $a = if ($me.Code -ne 200) { New-TdAnswer $me.Code $me.Message $text }
+    elseif ($me.Role -cne 'admin') { New-TdAnswer 403 'Only an admin can open policy records.' $text }
+    else {
+        try {
+            $id = [string]$Request.Params['id']; $page = Get-TdRecordPage $id
+            if ($page) { Write-TdAccessLine $me.Id 'record' $id; New-TdAnswer 200 $page 'text/html; charset=utf-8' } else { New-TdAnswer 404 'There is no record with this number.' $text }
+        } catch {
+            Write-Error -ErrorAction Continue "Record failed: $($_.Exception.Message)"
+            New-TdAnswer 503 'Could not read the record. Try again later.' $text
+        }
+    }
+    $a.Headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+    $a
+}
+
+# ---------------------------------------------------------------- changes
+function Test-TdPost {
+    <# True when a change really came from our own page. Another website can make a browser send a request, but not with these three together. #>
+    param([Parameter(Mandatory)]$Request)
+    $h = $Request.Headers; $name = Get-TdSetting WEBSITE_HOSTNAME ''
+    if (-not $name) { return $false }
+    $site = if ($name -match '\Alocalhost(:[0-9]{1,5})?\z') { "http://$name" } else { "https://$name" }      # http only for trying it on this computer
+    [string]$h['x-touchdown'] -ceq '1' -and [string]$h['content-type'] -match '\Aapplication/json\s*(;|\z)' -and [string]::Equals([string]$h['origin'], $site, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Invoke-TdChange {
+    <# The same steps around every change: is it an admin, is it our page, is it small enough, and one line in the log. Do gets the person and what was sent. #>
+    param([Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$What, [Parameter(Mandatory)][scriptblock]$Do)
+    $me = Get-TdAdmin $Request
+    if ($me.Code -ne 200) { if ($me.Id) { Write-TdAccessLine $me.Id $What "refused $($me.Code)" }; return New-TdAnswer $me.Code @{ message = $me.Message } }
+    try {
+        $raw = [string]$Request.RawBody
+        $a = if (-not (Test-TdPost $Request)) { New-TdAnswer 403 @{ message = 'This did not come from the Touchdown page.' } }
+        elseif ($raw.Length -gt $script:MaxPostBytes -or [Text.Encoding]::UTF8.GetByteCount($raw) -gt $script:MaxPostBytes) { New-TdAnswer 403 @{ message = 'This is too big. Use smaller pictures.' } }
+        else {
+            $sent = $null; try { $sent = $raw | ConvertFrom-Json -AsHashtable -Depth 30 -DateKind String } catch { }
+            if ($sent -isnot [Collections.IDictionary]) { New-TdAnswer 400 @{ problems = @('What the page sent could not be read.') } } else { & $Do $me $sent }
+        }
+    } catch {
+        # The kind of error and the place, never its words: those can repeat what was sent.
+        Write-Error -ErrorAction Continue "The change '$What' failed: $($_.Exception.GetType().Name), line $($_.InvocationInfo.ScriptLineNumber)."
+        $a = New-TdAnswer 503 @{ message = 'Could not save. Load the page again to see what is online now.' }
+    }
+    Write-TdAccessLine $me.Id $What $(if ($a.StatusCode -eq 200) { 'done' } elseif ($a.StatusCode -eq 409) { 'refused, somebody else was first' } elseif ($a.StatusCode -eq 503) { 'failed' } else { "refused $($a.StatusCode)" })
+    $a
+}
+
+function Invoke-TdPublish {
+    <# Puts a checklist online. The one it replaces is kept first. #>
+    param([Parameter(Mandatory)]$Request)
+    Invoke-TdChange $Request 'publish' {
+        param($me, $sent)
+        $new = $sent['checklist']; $tag = $sent['etag'] ?? ''
+        if ($new -isnot [Collections.IDictionary] -or $tag -isnot [string]) { return New-TdAnswer 400 @{ problems = @('What the page sent could not be read.') } }
+        $late = { New-TdAnswer 409 @{ message = 'Someone else changed the checklist while you were working. Load the page again to see it.' } }
+        $now = Read-TdConfigBlob $script:ConfigBlob; $b = Read-TdConfigBlob $script:BuiltInBlob
+        $built = if ($b) { $b.Json }; $was = if ($now -and $now.Json) { $now.Json } else { $built }
+        if ($tag -cne $(if ($now) { $now.ETag } else { '' })) { return & $late }
+        if (-not $was) { return New-TdAnswer 400 @{ problems = @('There is no checklist to start from. Run Set-TouchdownChecklist.ps1 once to add the first one.') } }
+
+        # The version and the relay address stay as they were, whatever the page says.
+        $out = [ordered]@{ version = $was['version'] }
+        foreach ($p in $new.GetEnumerator()) { if ($p.Key -notin 'version', 'relayUrl') { $out[$p.Key] = $p.Value } }
+        $asks = ConvertTo-Json $out -Depth 30
+        $out['relayUrl'] = $was['relayUrl']; $text = ConvertTo-Json $out -Depth 30
+        $bad = @(Test-TdChecklist $text $built)
+        if ($asks -match 'CHANGE-ME') { $bad += 'A web address still says CHANGE-ME.' }
+        if ($bad.Count) { return New-TdAnswer 400 @{ problems = @($bad | Select-Object -First 50) } }
+
+        if ($now) {
+            $h = @{ 'If-None-Match' = '*' }; if ($now.Who) { $h['x-ms-meta-who'] = $now.Who }
+            $r = Invoke-TdConfigBlob "history/$(Get-TdCopyName $now)" $h $now.Bytes
+            if ($r.Code -notin 201, 409, 412) { throw "Keeping the checklist before this one failed with HTTP $($r.Code)." }
+        }
+        $etag = Save-TdConfigBlob $script:ConfigBlob ([Text.Encoding]::UTF8.GetBytes($text)) $tag $me.Id
+        if (-not $etag) { return & $late }
+        # It is online now, so a problem with the list must not look like a failure.
+        $list = @(); try { $list = @(Get-TdVersionList (Read-TdConfigBlob $script:ConfigBlob)) } catch { Write-Warning "Published, but the older versions could not be listed: $($_.Exception.Message)" }
+        New-TdAnswer 200 ([ordered]@{ etag = $etag; versions = $list })
+    }
+}
+
+function Test-TdAccessChange {
+    <# Fills in the ids we know, and says why a new list is not allowed. Nothing means fine. #>
+    param([Parameter(Mandatory)]$Who, [Parameter(Mandatory)]$New, $Now)
+    # An address without an id: the person saving, or someone who had an id on the list before.
+    $known = @([pscustomobject]@{ name = $Who.Name; id = $Who.Id }) + @(if ($Now) { $Now.people | Where-Object { $_.kind -ceq 'user' -and $_.id } })
+    foreach ($p in @($New.people | Where-Object { $_.kind -ceq 'user' -and -not $_.id })) {
+        foreach ($k in $known) { if ((Test-TdSameName $p.name $k.name) -and $k.id -cnotin @($New.people | ForEach-Object { $_.id })) { $p.id = $k.id; break } }
+    }
+    $twice = @($New.people | Where-Object { $_.id } | Group-Object { $_.id } | Where-Object Count -gt 1).Count + @($New.people | Where-Object { $_.kind -ceq 'user' } | Group-Object { $_.name.ToLowerInvariant() } | Where-Object Count -gt 1).Count
+    if ($twice) { 'Someone is on the list twice.' }
+    $admins = @($New.people | Where-Object { $_.kind -ceq 'user' -and $_.role -ceq 'admin' })
+    if (-not $admins.Count) { 'At least one person must be an admin. A group alone is not enough.' }
+    elseif ((Get-TdRole $Who $New) -cne 'admin' -and -not @($admins | Where-Object { $_.id -cne $Who.Id -and -not (Test-TdSameName $_.name $Who.Name) }).Count) { 'You would stop being an admin, and nobody else is one. Make someone else an admin first.' }
+}
+
+function Invoke-TdAccessChange {
+    <# Saves who may do what. #>
+    param([Parameter(Mandatory)]$Request)
+    Invoke-TdChange $Request 'access' {
+        param($me, $sent)
+        $x = ConvertFrom-TdAccess $sent['access']
+        $bad = @($x.Problems); if (-not $bad.Count) { $bad = @(Test-TdAccessChange $me.Who $x.Access $me.Access) }
+        if ($bad.Count) { return New-TdAnswer 400 @{ problems = @($bad | Select-Object -First 50) } }
+        $etag = Save-TdConfigBlob $script:AccessBlob ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $x.Access -Depth 5))) $me.ETag $me.Id
+        $script:AccessCache = $null
+        if (-not $etag) { return New-TdAnswer 409 @{ message = 'Someone else changed the list just now. Load the page again to see it.' } }
+        New-TdAnswer 200 @{ access = $x.Access }
+    }
+}
+
+# ---------------------------------------------------------------- the pages
+function New-TdPageAnswer {
+    <# A page for people who may see it. -Admin: a viewer goes to the live page instead. #>
+    param([Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$Path, [switch]$Admin)
+    $me = Get-TdCaller $Request -Fresh:$Admin
+    if ($me.Code -ne 200) { return New-TdAnswer $me.Code $me.Message 'text/plain; charset=utf-8' }
+    if ($Admin -and $me.Role -cne 'admin') { $a = New-TdAnswer 302 '' 'text/plain; charset=utf-8'; $a.Headers['Location'] = '/board'; return $a }
+    $a = New-TdAnswer 200 ([IO.File]::ReadAllText($Path)) 'text/html; charset=utf-8'
+    $safe = Get-TdPageHeader; foreach ($k in $safe.Keys) { $a.Headers[$k] = $safe[$k] }
+    # The builder shows pictures the admin picks, before they are saved. They never come from another site.
+    if ($Admin) { $a.Headers['Content-Security-Policy'] += '; img-src data: blob:' }
+    $a
+}

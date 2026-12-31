@@ -21,13 +21,14 @@ Touchdown shows a checklist to a person on a new Windows computer, and reports t
 - The Azure parts sign in to each other with managed identities. Storage keys and SignalR keys are switched off.
 - The only application permission in Microsoft Graph is read-only: `DeviceManagementManagedDevices.Read.All`.
 - The relay can add policy records, but has no right to change or delete one.
-- Only people you add can open the live page.
+- Only people you add can open the live page. There are two roles, admin and viewer. The app checks the role itself for every request.
 
 **What to look at first**
 
 1. [Accepted risks and gaps](#9-accepted-risks-and-gaps), mainly the unlocked retention rule, unsigned scripts and missing access logs.
 2. [What a policy record proves](#6-what-a-policy-record-proves), and what it does not.
 3. [Permissions](#4-identities-and-permissions).
+4. A web page can now change what every new computer shows. See gap 11.
 
 **Touchdown is a setup record, not a security control.** Do not use a green tick to decide whether a computer is safe or may connect. Use Intune compliance for that.
 
@@ -108,6 +109,7 @@ Good to know:
 | | Exchange, if email is used: `Application Mail.Send`, limited to one mailbox | Send from any other mailbox |
 | Live page (managed identity) | Working storage: Blob Data Owner, Table Data Reader | Change the run status, read queues or Key Vault |
 | | `policy-records`: read | Add, change or delete a record |
+| | `touchdown-config`: read, add and change, through a custom role on that container only | Delete a file there |
 | | SignalR, if used: make listening tickets, through a custom role | |
 | Sender on each computer | SYSTEM on that computer | Read anything from Azure except the checklist |
 | Window on each computer | What the person can do, without admin rights | Open the logs, the private folder or the certificate's key |
@@ -131,7 +133,13 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 - The app registration `Touchdown live view` accepts your tenant only and has no secret.
 - "Assignment required" is switched on, and the deployment turns it back on if it finds it off.
 - The code also checks that Azure sign-in is on and that a signed-in person is present. If not, it returns no data.
-- Everyone who can open the page sees every computer from the last 7 days, and can open a policy record by its number, including a reason for declining. There are no levels.
+- Who someone is comes only from the headers Azure adds after sign-in. The object ID in two of them must agree. If Azure sign-in is switched off, the headers are not believed and nobody gets in.
+- What they may do comes only from `access.json`. Viewers see runs. Only admins can open policy records, see reasons for declining, change the checklist or change the access list.
+- A person's own line wins over their groups. Otherwise the highest role of their groups counts.
+- If the access list cannot be read, nobody gets in.
+- The app registration has `groupMembershipClaims` set to `ApplicationGroup`. A sign-in then only names groups assigned directly to this app, and only for direct members. *Not proven here.*
+- A change needs a JSON request, a header only our own page adds, and this site as its origin. Another website cannot make an admin's browser send all three.
+- Each publish, access change and opened policy record writes a line with the time, the object ID, what it was and the result. No names of people and no contents.
 - Multifactor sign-in is not enforced by Touchdown. Use Conditional Access.
 
 ## 5. Data
@@ -153,7 +161,7 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 | Working storage, table `Runs` | Status and recent log lines | 30 days after the last report. Unfinished runs: 365 days |
 | Working storage, queues | Items on their way | Until handled. Items that failed 8 times: up to 7 days |
 | Records storage, `policy-records` | One data file and one printable page for each answer, and policy documents | Protected for 365 days by default. **Nothing deletes them after that** |
-| Records storage, `touchdown-config` | The checklist, older copies, and uploaded policy documents | Until you delete them |
+| Records storage, `touchdown-config` | The checklist and older copies (with the object ID of who published), the built-in checklist, the access list with work addresses and object IDs, and uploaded policy documents | Until you delete them |
 | Log Analytics, `TouchdownEvents_CL` | Every event | 365 days by default |
 | Log Analytics, app logs | The apps' own messages, with computer names and device IDs | 30 days |
 | Key Vault | Webhook links and email addresses for alerts | Until changed. Deleted secrets can be restored for 30 days |
@@ -208,9 +216,12 @@ Whether this is enough as legal evidence is a question for a lawyer.
 | A stolen device certificate | Only SYSTEM and administrators can use the key. Removing the device from Intune stops it within about 10 minutes | Until it is removed, it can report as that computer |
 | A flood from one computer | Each day: 5,000 events, 200 saved runs, 30 messages, 40 policy records | Many computers at once could still fill the small server. There is no firewall or flood protection in front of it |
 | Harmful text in a name or log line | Cleaned by the relay, encoded in pages and messages | |
-| Someone changes the checklist | Only people with a write role on `touchdown-config`. Computers refuse risky changes | They could still change wording, button texts, the logo, links and the policy. For example, they could swap the words on Accept and Decline. The record keeps what was really chosen, not the button text |
+| Someone changes the checklist | Only admins on the access list, and people with a write role on `touchdown-config`. Computers refuse new programs, tasks and scripts. The one before is kept | An admin account that is taken over can change wording, button texts, pictures, links and the policy on every new computer. For example, it could swap the words on Accept and Decline. The record keeps what was really chosen, not the button text. See gap 11 |
+| Another website makes an admin's browser publish something | Origin, a special header and the content type are all checked | Harmful code inside our own page would get past this |
+| Someone makes themselves an admin | Only an admin can change the list. The deployment never overwrites one | Anyone who can write in `touchdown-config` can change it, such as an Azure owner. That is also the way back in |
+| An old work address goes to a new person | The object ID is filled in at the first sign-in, and only that ID counts from then on | An address added for someone who never signed in stays open until it is used |
 | Someone changes a policy record | The relay cannot. A retention rule blocks changes and deletion | The rule is unlocked. See gap 1 |
-| The live page app is broken into | It cannot read Key Vault or change run status | It can read all records, and change files in the storage the relay also uses. See gap 4 |
+| The live page app is broken into | It cannot read Key Vault, change run status or change records | It can read all records, change files in the storage the relay also uses (gap 4), and replace the online checklist, its older copies, `builtin.json` and the access list. Computers still refuse what their own built-in checklist does not allow |
 | The relay is broken into | It cannot change Intune, change records or send from other mailboxes | It can read device details and webhook links, fake status, and add false records |
 | A harmful Touchdown release | Scripts can be signed, and then Windows refuses changed files | Signing is not required. See gap 2 |
 
@@ -222,14 +233,20 @@ These are true of the code today.
 |---|---|---|---|
 | 1 | The retention rule on policy records is **unlocked** | Someone with enough rights in Azure can shorten or remove it, then delete records | Decide the number of days, then lock it. **Locking cannot be undone** |
 | 2 | Scripts are only signed when you build with `-CertificateThumbprint` | Windows cannot tell whether the files were changed | Require a code signing certificate for production |
-| 3 | No log of who opened the live page or a record, who read or changed a Key Vault secret, or who read storage | You could not answer "who looked at this?" from Touchdown. Entra still logs sign-ins | Send those Azure logs to `touchdown-logs` |
+| 3 | No log of who looked at the live page, who read or changed a Key Vault secret, or who read storage directly. Opened policy records, publishes and access changes on the page do get a line | A person with direct access to storage can read a record without a trace | Send those Azure logs to `touchdown-logs` |
 | 4 | The relay and the live page share one working storage account, where both are Blob Data Owner | Breaking into the live page could be used against the relay | Give each app its own storage account |
-| 5 | Everyone on the live page can open policy records | More people than HR may see a reason for declining | Add roles, such as viewer and record reader |
+| 5 | Closed for viewers: they can no longer open records or see reasons. Every admin can | Someone who may change the checklist can also read why people declined | Accepted: HR asks IT for a record, and each opened record is written down |
 | 6 | The apps, storage and Key Vault can be reached from the internet | Sign-in and certificates are the only barrier | Private endpoints and network limits. This raises the cost |
 | 7 | No outside security test on record | Unknown problems may remain | Test before production |
 | 8 | Key Vault purge protection is not set by the template | Someone with enough rights could erase a deleted secret early | Turn it on. This cannot be undone |
 | 9 | Each part has one copy in one region | An outage delays news. Computers keep their reports and send them later | Accept, or pay for a second copy |
 | 10 | Local logs stay on the computer after Touchdown is finished | Names and policy answers remain, readable by administrators | Uninstall Touchdown, or agree on a clean-up |
+| 11 | **A web page can change what every new computer shows.** One admin is enough, and nobody else has to approve | A stolen admin session can put a false link, false wording or another policy in front of new people | Keep the list of admins short. Require multifactor sign-in and a managed computer for this app with Conditional Access |
+| 12 | The lines about changes are in the ordinary app log, kept 30 days. The live page app writes them itself | Older changes are only visible as versions, with an object ID. An app that is broken into could write false lines | Keep `FunctionAppLogs` longer, or turn on storage logs |
+| 13 | Older checklists can be overwritten by the live page app | History helps you go back. It is not proof | Turn on blob versioning, or a retention rule on a separate container |
+| 14 | Removing someone from a group or in Entra does not end a sign-in that is already open | They keep their role until that sign-in ends. Taking them off the access list works within 30 seconds, also for a line of their own. A new viewer line for the person works too | Change the access list, and revoke their sessions in Entra |
+| 15 | The builder compares with `builtin.json`, which is only as new as the last run of `Set-TouchdownChecklist.ps1` | The builder may accept something a computer refuses. The computer then keeps its last good checklist | Run the script after every new package |
+| 16 | Someone who already listens to instant updates keeps listening after they lose their role | They see progress, but no record numbers or reasons, until they reload or the connection drops | Turn instant updates off, or restart SignalR |
 
 ## 10. Monitoring and incidents
 
@@ -239,6 +256,7 @@ These are true of the code today.
 | A computer over its limits | `FunctionAppLogs`, search "DROPPED" or "HELD BACK" |
 | Alerts or history that could not be delivered | The live page shows a count, checked every 15 minutes |
 | Everything one computer reported | `TouchdownEvents_CL`, by `DeviceId` or `Serial` |
+| Who changed the checklist or the access list, and who opened a policy record | `FunctionAppLogs`, search "AUDIT". The object ID can be looked up in Entra |
 
 | If this happens | Do this |
 |---|---|
@@ -247,6 +265,7 @@ These are true of the code today.
 | The mailbox is misused | Remove the role assignment in Exchange. It can take up to 2 hours to stop |
 | The relay is suspect | Stop the relay app. Computers keep their reports. Then remove its roles and Graph permission, and deploy again |
 | The live page is suspect | Stop the live page app. Setups are not affected |
+| An admin account is taken over | Take them off the access list, revoke their sessions in Entra, then open the builder, look at the versions and publish the last good one. If you cannot get in: `Set-TouchdownAdmin.ps1` and `Set-TouchdownChecklist.ps1` |
 
 ## 11. Outside code and services
 
@@ -267,6 +286,8 @@ These are true of the code today.
 | The relay cannot change records | Records storage, `policy-records`, Access control: the role is `Touchdown record writer`, with read and add only |
 | Retention rule and its state | `policy-records`, Access policy |
 | Only assigned people can open the live page | Entra, `Touchdown live view`, Properties: assignment required is "Yes" |
+| The live page can write only next to the checklist | Records storage, `touchdown-config`, Access control: `Touchdown checklist writer` has read, write and add, and no delete. On `policy-records` the app is only a reader |
+| A viewer cannot change anything | Sign in as a viewer and open `/builder` and `/api/builder`. The first goes to `/board`, the second says no |
 | The tests pass | `pwsh -File .\Tests\Run-Tests.ps1` |
 
 Everything the template builds is in `Azure\azuredeploy.json`.
@@ -274,7 +295,7 @@ Everything the template builds is in `Azure\azuredeploy.json`.
 ## 13. Questions for the review
 
 1. How many days must policy records be protected, and may the rule be locked?
-2. Who may read policy records, and who only the setup status?
+2. Who should be an admin? They can read policy records and change what every new computer shows.
 3. Is a year the right time for history, and what is the rule for people who leave?
 4. Must the Azure parts be closed off from the internet?
 5. Which code signing certificate will be used?

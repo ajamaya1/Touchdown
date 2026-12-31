@@ -207,6 +207,27 @@
       }
     },
     {
+      "type": "Microsoft.Authorization/roleDefinitions", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, 'config-writer')]",
+      "properties": {
+        "roleName": "[concat('Touchdown checklist writer ', parameters('suffix'))]", "type": "CustomRole",
+        "description": "Read, add and change the online checklist and the list of admins. Cannot delete.",
+        "permissions": [ { "actions": [], "notActions": [], "notDataActions": [], "dataActions": [
+          "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+          "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write",
+          "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action"
+        ] } ],
+        "assignableScopes": [ "[resourceGroup().id]" ]
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, 'live-config')]", "scope": "[variables('configScope')]",
+      "dependsOn": [ "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('records'), 'default', 'touchdown-config')]", "[resourceId('Microsoft.Web/sites', variables('live'))]", "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'config-writer'))]" ],
+      "properties": {
+        "roleDefinitionId": "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'config-writer'))]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('live')), '2023-12-01', 'Full').identity.principalId]", "principalType": "ServicePrincipal"
+      }
+    },
+    {
       "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, 'relay-config')]", "scope": "[variables('configScope')]",
       "dependsOn": [ "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('records'), 'default', 'touchdown-config')]", "[resourceId('Microsoft.Web/sites', variables('relay'))]" ],
       "properties": {

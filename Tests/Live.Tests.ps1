@@ -15,6 +15,7 @@ $pki = New-TestIntunePki; $mod = Get-Module Touchdown.Relay
     function script:Save-TdUsage { param($Usage) }
     function script:Add-TdQueueMessage { param($Queue, $Message) }
     function script:Get-TdLiveRun { param($Days, $LogRunId) ConvertTo-TdLiveRun @($script:Db.Values) $LogRunId }
+    function script:Read-TdConfigBlob { param($Name) }              # no access list yet, so everyone signed in is a viewer. See Access.Tests.ps1
 }
 function Reset-Push { & $mod { $script:PushPausedUntil = [DateTime]::MinValue } }
 function Test-Paused { & $mod { $script:PushPausedUntil -gt [DateTime]::UtcNow } }
@@ -28,7 +29,9 @@ function Send-Report {
 # A stand-in for what Azure Functions gives a function, so the real run.ps1 files can be tested.
 if (-not ('HttpResponseContext' -as [type])) { Add-Type 'public class HttpResponseContext { public object StatusCode {get;set;} public object Body {get;set;} public string ContentType {get;set;} public System.Collections.IDictionary Headers {get;set;} }' }
 function global:Push-OutputBinding { param($Name, $Value) $global:TdAnswer = $Value }
-function Invoke-Function { param($Name, $Headers = @{ 'x-ms-client-principal-id' = 'me' }) $global:TdAnswer = $null; & "$root\LiveView\$Name\run.ps1" -Request ([pscustomobject]@{ Headers = $Headers; Query = @{} }) 2>$null; $global:TdAnswer }
+$me = '11111111-1111-1111-1111-111111111111'
+$signedIn = @{ 'x-ms-client-principal-id' = $me; 'x-ms-client-principal' = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ auth_typ = 'aad'; claims = @(@{ typ = 'http://schemas.microsoft.com/identity/claims/objectidentifier'; val = $me }) } | ConvertTo-Json -Depth 4))) }
+function Invoke-Function { param($Name, $Headers = $signedIn) $global:TdAnswer = $null; & "$root\LiveView\$Name\run.ps1" -Request ([pscustomobject]@{ Headers = $Headers; Query = @{} }) 2>$null; $global:TdAnswer }
 
 $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
 $at = "http://localhost:$port"

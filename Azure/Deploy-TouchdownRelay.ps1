@@ -120,6 +120,16 @@ $relaySp = $out.relayPrincipalId.value
 $have = (Invoke-MgGraphRequest GET "$g/servicePrincipals/$relaySp/appRoleAssignments" -OutputType PSObject).value | Where-Object appRoleId -eq $role.id
 if (-not $have) { Invoke-MgGraphRequest POST "$g/servicePrincipals/$relaySp/appRoleAssignments" -Body (@{ principalId = $relaySp; resourceId = $graphSp.id; appRoleId = $role.id } | ConvertTo-Json) -ContentType 'application/json' | Out-Null }
 
+# Before the code, so that the new page never runs without a list.
+Step 'Choosing who is an admin'
+$tok = (Get-AzAccessToken -ResourceUrl 'https://storage.azure.com/').Token
+if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
+$first = $false
+try {
+    $first = Add-TdFirstAdmin -StorageName $out.recordsName.value -Token $tok -Name $me.userPrincipalName -Id $me.id
+    if ($first) { Write-Host '  You are the first admin. Nobody else is on the list yet.' } else { Write-Host '  There is a list already. It stays as it is.' }
+} catch { Write-Warning "$($_.Exception.Message) Until there is an admin, nobody can change the checklist on the page. Run Set-TouchdownAdmin.ps1 -StorageName $($out.recordsName.value) in a few minutes." }
+
 Step 'Uploading the code'
 $tok = (Get-AzAccessToken -ResourceUrl 'https://management.azure.com').Token
 if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
@@ -130,6 +140,7 @@ try {
         [void](New-Item -ItemType Directory $stage -Force)
         Copy-Item "$here\..\$($x.Folder)\*" $stage -Recurse
         if (-not (Test-Path "$stage\Modules")) { Copy-Item "$here\..\Relay\Modules" $stage -Recurse }
+        if ($x.Folder -eq 'LiveView') { Copy-TdClientRule -Client "$here\..\Client" -Module "$stage\Modules\Touchdown.Relay" }
         $zip = "$stage.zip"; Compress-Archive "$stage\*" $zip
         $uri = "https://$($x.Name).scm.azurewebsites.net/api/zipdeploy?isAsync=false"
         for ($try = 1; ; $try++) {
@@ -147,8 +158,10 @@ Step 'Done'
 [pscustomobject]@{
     RelayUrl = "https://$($out.relayName.value).azurewebsites.net"
     LiveView = "https://$($out.liveName.value).azurewebsites.net/board"
+    Builder  = "https://$($out.liveName.value).azurewebsites.net/builder"
     KeyVault = $out.vaultName.value
     Records  = $out.recordsName.value
 } | Format-List
+if ($first) { Write-Warning 'Only you can open the live view and the builder now. Add the others on the builder page, also people who could open the live view before. They need to be in Entra too, under Enterprise applications, Touchdown live view, Users and groups.' }
 Write-Host 'Next: set up alerts in Teams or by email with Add-TouchdownAlerts.ps1'
 Write-Host "Then: put your checklist online with Set-TouchdownChecklist.ps1 -StorageName $($out.recordsName.value)"

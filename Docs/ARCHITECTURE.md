@@ -122,7 +122,13 @@ The history and notify functions are part of the relay app. They are drawn on th
 | Live page | `Page` | The web page, at `/board` |
 | Live page | `Live` | The data for the page, at `/live` |
 | Live page | `Negotiate` | A ticket for instant updates, at `/negotiate` |
-| Live page | `Record` | One policy record to read or print, at `/record/<number>` |
+| Live page | `Record` | One policy record to read or print, at `/record/<number>`. Admins only |
+| Live page | `Me` | Who is signed in and their role, at `/api/me` |
+| Live page | `Builder` | The page where an admin changes the checklist, at `/builder`. A viewer is sent to `/board` |
+| Live page | `BuilderData` | The checklist online now, the versions before it and the access list, at `/api/builder` |
+| Live page | `BuilderVersion` | One older checklist, at `/api/builder/version?name=<name>` |
+| Live page | `BuilderPublish` | Puts a changed checklist online, at `/api/builder/publish` |
+| Live page | `BuilderAccess` | Saves who is an admin and who is a viewer, at `/api/builder/access` |
 
 ---
 
@@ -266,7 +272,7 @@ Good to know:
 
 ### 4.5 The online checklist
 
-You can change the checklist in Azure without a new package (`Azure\Set-TouchdownChecklist.ps1`). The copy in the package is the built-in one. The code is in `Client\Touchdown.Config.ps1`.
+You can change the checklist in Azure without a new package, on the builder page (`/builder`) or with `Azure\Set-TouchdownChecklist.ps1`. The copy in the package is the built-in one. The code is in `Client\Touchdown.Config.ps1`. The builder uses that same file, so it refuses exactly what a computer would refuse.
 
 1. The sender asks the relay for it every 15 minutes, and sooner after a failure. It never holds up the window.
 2. It checks the whole checklist before using it: at most 256 KB, and the same rules as the built-in one. One bad line and all of it is refused.
@@ -516,7 +522,7 @@ A record proves which computer sent the answer. It does not prove who was sittin
 | Queue | `touchdown-notify` | Messages waiting for Teams, Slack or email |
 | Queues | `touchdown-history-poison`, `touchdown-notify-poison` | Made by Azure when something fails 8 times |
 | Storage account | `touchdownrec<suffix>` | The records account, kept apart from the one the apps run from |
-| Container | `touchdown-config` | The online checklist (`touchdown.json`), older copies in `history/`, uploaded policy documents in `policies/` |
+| Container | `touchdown-config` | The online checklist (`touchdown.json`), older copies in `history/`, the built-in checklist to compare with (`builtin.json`), who may do what (`access.json`), and uploaded policy documents in `policies/` |
 | Container | `policy-records` | The policy records, by year and month |
 | Log Analytics workspace | `touchdown-logs` | History and app logs. App logs are kept 30 days. |
 | Log Analytics table | `TouchdownEvents_CL` | Every event. Kept 365 days by default. |
@@ -530,8 +536,8 @@ A record proves which computer sent the answer. It does not prove who was sittin
 | Sign-in settings | On the live page app | Sends people to Microsoft sign-in |
 | Publishing policies | On both apps | Turn off user name and password uploads |
 | Diagnostic settings | `to-logs`, on both apps | Send app logs to `touchdown-logs` |
-| Role assignments | 12, or 14 with SignalR | The access listed in [section 8](#8-who-can-access-what) |
-| Custom roles | 1, or 3 with SignalR | Rights smaller than Azure's own roles offer, such as "add a record, but not change it" |
+| Role assignments | 13, or 15 with SignalR | The access listed in [section 8](#8-who-can-access-what) |
+| Custom roles | 2, or 4 with SignalR | Rights smaller than Azure's own roles offer, such as "add a record, but not change it" |
 
 In Microsoft Entra, not in the resource group:
 
@@ -556,7 +562,24 @@ User sign-in name, email address, computer name, serial number, make and model, 
 
 ## 7. The live page
 
-**Signing in.** Azure handles Microsoft sign-in before any Touchdown code runs. Only people assigned to the `Touchdown live view` enterprise application get in. The person who ran the setup is added first. As a second check, `Live`, `Negotiate` and `Record` return nothing if sign-in is switched off or the sign-in header is missing. Everyone who can open the page sees every computer and every policy record; there are no levels.
+**Signing in.** Azure handles Microsoft sign-in before any Touchdown code runs. Two lists decide who gets in, and a person needs both:
+
+1. **Entra.** Only people and groups assigned to the `Touchdown live view` enterprise application can sign in.
+2. **The access list**, `access.json`, which admins change on the builder page. It gives each person or group a role.
+
+| Role | Can |
+|---|---|
+| `admin` | Everything: the live page, policy records, reasons for declining, the checklist, the access list |
+| `viewer` | The live page. No policy records, record numbers or reasons, also not in the log or in instant updates |
+
+- A line for the person themselves wins over their groups. So you can make one member of an admin group a viewer. Without a line of their own, someone in several groups gets the highest role any of them gives.
+- A person is matched by object ID. A line with only an address matches the sign-in name once. Then the ID is filled in, so someone who gets that address later does not get the role.
+- Groups are matched by object ID. Entra only tells Touchdown about groups that are assigned directly to the app, and only for their direct members. People in a group inside that group do not count. *Not proven here: this is how Microsoft describes it, and it was not tried in a real tenant.* Assigning groups to an app also needs Entra ID P1.
+- If someone is in too many groups, Entra leaves the groups out. That person is then not matched through a group, and the log says so. Add them by name.
+- No access list yet: everyone who gets past Entra is a viewer and nobody is an admin. On the list: their role. Not on it: refused. If the list cannot be read or is damaged, nobody gets in.
+- The live data remembers the list for up to 30 seconds. The builder, policy records and `/api/me` read it every time.
+
+The deployment makes the person who runs it the first admin, but only when there is no list. `Azure\Set-TouchdownAdmin.ps1` makes someone an admin when everybody is locked out.
 
 **Getting data.**
 
@@ -564,7 +587,21 @@ User sign-in name, email address, computer name, serial number, make and model, 
 2. The page asks `/live` for data every 3 seconds, or every 30 seconds when its tab is in the background. With [instant updates](Instant-Updates.md) connected, it asks every 10 seconds and changes as soon as news comes in.
 3. `/live` reads the `Runs` table with the app's own identity, which can read tables but not change them. It returns runs **heard from** in the last 7 days.
 4. Log lines are only sent for the run that is open, up to 600. "Download log" gets every line the table still has, in CMTrace format.
-5. A run with a policy answer has a link to its record, which opens at `/record/<number>`.
+5. For an admin, a run with a policy answer has a link to its record, which opens at `/record/<number>`.
+
+**Publishing from the builder.**
+
+1. The page sends the whole checklist, and the ETag of the one it started from.
+2. The app checks the role, that the request came from its own page, and the size (300 KB at most).
+3. The relay address and the version are taken from the checklist that is online, never from the page.
+4. The checklist is checked with the code computers use, and compared with `builtin.json`. Any problem comes back in plain words, and nothing is saved.
+5. The checklist online now is copied to `history/`. If that fails, it stops.
+6. The new one replaces it, but only if nobody else changed it in between. Its metadata holds the object ID of the person.
+7. One line goes to the function log: `AUDIT <time> <object id> publish done`.
+
+Computers get it the next time they ask, within about 15 minutes.
+
+Instant updates go to every open page. So they never contain a record number, or what a computer wrote about declining. An admin's page gets those from `/live`, a few seconds later.
 
 Each computer has one bar with a percentage for the whole way, and four steps under it: Device setup, Desktop, Apps and sign-ins, and Policy. The percentage counts the prepared computer, every item on the checklist, the desktop and the policy. It never goes back while the page is open, and only a finished computer reaches 100%.
 
@@ -597,8 +634,9 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Administrator on the computer | Everything on that computer, including faking reports from it | Report as another device |
 | The sender (SYSTEM) | Everything on that computer. Get the online checklist from the relay. | Read anything else from Azure |
 | Relay identity | Blobs, queues and tables in the main storage account; read the online checklist; add and read policy records; read secrets; send to Log Analytics; read Intune devices; send email from the one alert mailbox, if you set that up | Change or delete policy records, change anything in Intune, send from any other mailbox |
-| Live page identity | Read tables; read policy records; all blobs in the main storage account, which the app needs to run | Queues, Key Vault, Intune, changing tables or records |
-| People assigned to the live page | See all runs heard from in the last 7 days, download logs, open policy records | Change anything. The page has no actions. |
+| Live page identity | Read tables; read policy records; read, add and change files in `touchdown-config`; all blobs in the main storage account, which the app needs to run | Delete in `touchdown-config`, queues, Key Vault, Intune, changing tables or records |
+| Viewers on the live page | See all runs heard from in the last 7 days, download logs | Open policy records, see reasons, change anything |
+| Admins on the live page | The same, open policy records, change the online checklist and the access list | Change the relay address, add a program or task the built-in checklist does not have, change records |
 | The person who ran the setup | Read and change secrets in Key Vault, upload the online checklist, open the live page | |
 | Others with rights in the subscription | Whatever their Azure role allows, including the history | |
 | Members of the Teams or Slack channel, or people who get the emails | See the messages | |
@@ -660,7 +698,10 @@ Start with `C:\ProgramData\Touchdown\Logs\Touchdown.log`. CMTrace shows problems
 | No alerts | `Add-TouchdownAlerts.ps1`, and pick the test | If the test works, check which types the channel gets, then look in `touchdown-notify-poison`. A new mailbox permission can take 2 hours to work. |
 | A change to the online checklist does not show | `Set-TouchdownChecklist.ps1 -CheckOnly` | Computers ask every 15 minutes, and an open window keeps its old checklist. If one line is not allowed, the whole checklist is refused. |
 | Events missing from the history | `touchdown-history-poison` | Log Analytics refused them or was unavailable. New events can also take a few minutes to show. |
-| Someone cannot open the live page | Enterprise application `Touchdown live view`, Users and groups | Add them there |
+| Someone cannot open the live page | Enterprise application `Touchdown live view`, then the access list on the builder page | They need to be in both. After an upgrade only the person who deployed is on the access list |
+| Everybody is locked out | `Azure\Set-TouchdownAdmin.ps1 -StorageName <records account>` | Makes you an admin. If the list is damaged it says so, and `-StartOver` starts a new one |
+| Someone in the right group is refused | `FunctionAppLogs`, search "too many groups" | Add the person by name. Otherwise check that the group is assigned to the app and that the person is a direct member |
+| The builder refuses every button that opens a program | Is `builtin.json` in `touchdown-config`? | Run `Set-TouchdownChecklist.ps1` once |
 | One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Waiting reports are kept and sent first. |
 | Do Not Disturb stays on | `%LOCALAPPDATA%\AutopilotDND\Disable-DND-Once.log` | The log has each try. It stops after 3 sign-ins. |
 
@@ -702,7 +743,8 @@ Touchdown works without these. Each is added to Intune on its own.
 | `Azure\Add-TouchdownAlerts.ps1` | Sets up alerts in Teams or by email. It asks questions and sends a test. |
 | `Azure\Set-TouchdownMailbox.ps1` | Lets the relay send from one mailbox only. The script above runs it. |
 | `Azure\Set-TouchdownWebhook.ps1` | Adds, lists, tests or removes a Slack or Teams address |
-| `Azure\Set-TouchdownChecklist.ps1` | Checks the online checklist and uploads it, and keeps the old copy. `-CheckOnly` only checks. `-PolicyFile` uploads a policy document. |
+| `Azure\Set-TouchdownChecklist.ps1` | Checks the online checklist and uploads it, and keeps the old copy. `-CheckOnly` only checks. `-PolicyFile` uploads a policy document. Also uploads the built-in checklist as `builtin.json`, for the builder to compare with. |
+| `Azure\Set-TouchdownAdmin.ps1` | Makes someone an admin of the builder page. For the first one, or when everybody is locked out |
 | `Dev\Show-Window.ps1` | Shows the window with pretend progress |
 | `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder |
 | `Dev\Start-DevSignalR.ps1` | A pretend SignalR for the one above, started with `-LiveUpdates` |

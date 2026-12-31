@@ -9,6 +9,7 @@
   Computers refuse an online checklist that opens programs or runs tasks the built-in one does not have. So this compares the two.
   The built-in one is the last package you built here (Output\Touchdown-PlatformScript.ps1). Is something else on your computers? Say so with
   -BuiltInPath, and give the touchdown.json or the Touchdown-PlatformScript.ps1 that is on them.
+  The built-in one is uploaded too, as builtin.json, because the builder page compares with it. Run this again after you build a new package.
   Use this script instead of editing the file in the Azure portal: only this keeps the copy that lets a policy record show the exact text later.
 
   Policy is a document behind a link? Upload the same file here too, so each record can keep a copy of it:
@@ -60,6 +61,10 @@ if ($PolicyFile) {
     "The document is online as $name."; return
 }
 
+# The builder page compares with this one. A checklist that was only compared with itself never replaces one that is there.
+$r = Invoke-Blob Put 'builtin.json' $(if ($built.Same) { @{ 'If-None-Match' = '*' } } else { @{} }) ([Text.Encoding]::UTF8.GetBytes((Get-TdBuiltInText $built.Path)))
+if ($r.StatusCode -notin 201, 409, 412) { throw "The built-in checklist could not be uploaded (HTTP $($r.StatusCode)). Nothing else was changed. New permissions can take a few minutes to start working." }
+
 $bytes = [Text.Encoding]::UTF8.GetBytes($text)
 $now = Invoke-Blob Get 'touchdown.json'
 if ($now.StatusCode -eq 200) {
@@ -67,7 +72,8 @@ if ($now.StatusCode -eq 200) {
     if ([Convert]::ToBase64String($old) -ceq [Convert]::ToBase64String($bytes)) { 'This checklist is already online. Nothing to do.'; return }
     # Named by when it was uploaded and its contents, so running this twice keeps one copy.
     $copy = 'history/touchdown-{0}-{1}.json' -f ([DateTimeOffset]::Parse([string]@($now.Headers['Last-Modified'])[0], [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime.ToString('yyyyMMdd-HHmmss'), [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($old)).Substring(0, 8).ToLowerInvariant()
-    $r = Invoke-Blob Put $copy @{ 'If-None-Match' = '*' } $old
+    $keep = @{ 'If-None-Match' = '*' }; $who = [string]@($now.Headers['x-ms-meta-who'])[0]; if ($who) { $keep['x-ms-meta-who'] = $who }      # who put that one online on the builder page
+    $r = Invoke-Blob Put $copy $keep $old
     if ($r.StatusCode -notin 201, 409) { throw "Could not keep a copy of the current checklist (HTTP $($r.StatusCode)). Nothing was changed." }
     $only = @{ 'If-Match' = [string]@($now.Headers['ETag'])[0] }          # stops if someone else changed it in between
 }

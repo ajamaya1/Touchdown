@@ -9,7 +9,7 @@ How it works in detail is in [Docs\ARCHITECTURE.md](Docs/ARCHITECTURE.md). For a
 1. **The window** runs as the person. It checks the items in `touchdown.json` every 5 seconds.
 2. **The sender** runs in the background as SYSTEM. It writes the audit log and sends news to the relay within about 3 seconds. If the laptop is offline it saves everything and tries again.
 3. **The relay** runs in your Azure. It only accepts laptops with a certificate from Intune that are also in *your* Intune. It updates the live view, the history and the channels, and saves a record of each policy answer.
-4. **The live view** is a web page that refreshes every 3 seconds. Only people you add can open it. It can also change instantly, which is off by default: see `Docs\Instant-Updates.md`.
+4. **The live view** is a web page that refreshes every 3 seconds. Only people you add can open it. It can also change instantly, which is off by default: see `Docs\Instant-Updates.md`. Admins also get **the builder**, a page to change the window without touching Azure.
 
 No webhook address or password is ever on a laptop.
 
@@ -49,6 +49,12 @@ Do these in order.
    .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <test tenant> -SubscriptionId <id> -IntuneCaPath .\intune-ca.pem
    ```
    It prints the relay address, the live view address, the Key Vault name and the name of the records account (**Records**). You need that last one to put the checklist online.
+
+   You become the first admin. Everyone else has to be added in two places: in Entra (Enterprise applications, **Touchdown live view**, Users and groups) and on the builder page, as admin or viewer.
+
+   **Upgrading from a version without the builder?** After this run only you can open the live view. Add the others on the builder page.
+
+   Run `Set-TouchdownChecklist.ps1` once before you use the builder. It also uploads the built-in checklist, which the builder compares with.
 
    You can run it again at any time. The time zone and how long policy records are protected stay as they are, unless you give `-TimeZone` or `-RecordRetentionDays`. The first time they are `America/Chicago` and 365 days. To protect records for a shorter time than now, also add `-ShortenRecordRetention`.
 
@@ -152,10 +158,13 @@ To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To
 | A run from one computer is missing | After 200 new runs in 24 hours the relay drops the rest, except policy answers. Search `FunctionAppLogs` for "DROPPED". |
 | A computer gets `HTTP 503` for hours | It passed 40 policy answers or 5,000 events in 24 hours. Search `FunctionAppLogs` for "HELD BACK". Nothing is lost: it keeps everything and sends it when the 24 hours are over. No normal setup comes near this. |
 | Times say UTC | The time zone in the relay's settings is not known. Run the deploy script again with `-TimeZone`. |
+| Nobody can open the live view or the builder | `.\Azure\Set-TouchdownAdmin.ps1 -StorageName <records account>` makes you an admin. Add `-User sam@contoso.com` for someone else. |
 
 **Never turn off "client certificate required" on the relay app.** Without it, a caller could fake the certificate.
 
 ## Change the checklist without a rebuild
+
+Open `https://touchdown-live-xxxx.azurewebsites.net/builder` as an admin. Or use the script, for things the page does not have:
 
 ```powershell
 .\Azure\Set-TouchdownChecklist.ps1 -StorageName <records account>
@@ -164,6 +173,8 @@ To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To
 Add `-CheckOnly` instead of `-StorageName` to only check it. Computers refuse an online checklist that opens a program, opens something by itself or starts a task that the built-in one does not have. The script compares the two and says what would be refused. It takes the built-in one from the last package you built here. If your computers have another one, point to it with `-BuiltInPath`.
 
 If the policy is a document behind a link, upload it with `-PolicyFile` so each record can keep a copy. Use PDF or Word: a web page (.html) never gets a fingerprint, so no copy is kept.
+
+Run the script again after you build and roll out a new package, so the builder knows what the new built-in checklist allows.
 
 ## Set up the policy
 

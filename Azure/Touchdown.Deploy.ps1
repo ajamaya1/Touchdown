@@ -88,12 +88,54 @@ function Wait-TdFunctionList {
     }
 }
 
+# ---------------------------------------------------------------- the rules for a checklist
+function Copy-TdClientRule {
+    <# Puts the code computers use to check a checklist next to the live page's own code, so the builder refuses exactly what a computer would. #>
+    param([Parameter(Mandatory)][string]$Client, [Parameter(Mandatory)][string]$Module)
+    $to = Join-Path $Module 'Client'; [void](New-Item -ItemType Directory $to -Force)
+    foreach ($f in 'Touchdown.Checks.ps1', 'Touchdown.Config.ps1', 'touchdown.schema.json') { Copy-Item -LiteralPath (Join-Path $Client $f) $to }
+    $own = Join-Path $Client 'Checks'; if (Test-Path -LiteralPath $own) { Copy-Item -LiteralPath $own $to -Recurse }      # your own check scripts. They never run there, but a checklist may only name one that exists
+}
+
+# ---------------------------------------------------------------- who is an admin
+function Invoke-TdConfigFile {
+    <# One request to the container with the checklist, as the person running the script. #>
+    param([Parameter(Mandatory)][string]$StorageName, [Parameter(Mandatory)][securestring]$Token, [Parameter(Mandatory)][string]$Name, [hashtable]$Header = @{}, $Body)
+    $a = @{ Method = 'Get'; Uri = "https://$StorageName.blob.core.windows.net/touchdown-config/$Name"; Authentication = 'Bearer'; Token = $Token; SkipHttpErrorCheck = $true; Headers = @{ 'x-ms-version' = '2020-12-06' } + $Header }
+    if ($null -ne $Body) { $a.Method = 'Put'; $a.Body = [byte[]]$Body; $a.ContentType = 'application/json; charset=utf-8'; $a.Headers['x-ms-blob-type'] = 'BlockBlob' }
+    Invoke-WebRequest @a
+}
+
+function Add-TdAdminEntry {
+    <# The list with this person as an admin. Lines about somebody else stay as they are. Changed is false when there was nothing to do. #>
+    param($Access, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][guid]$Id)
+    $all = @(if ($Access) { $Access.people }); $mine = @($all | Where-Object { $_.kind -eq 'user' -and ($_.id -eq "$Id" -or $_.name -eq $Name) })
+    $done = $mine.Count -eq 1 -and $mine[0].id -eq "$Id" -and $mine[0].name -eq $Name -and $mine[0].role -eq 'admin'
+    $new = [pscustomobject][ordered]@{ name = $Name; id = "$Id"; kind = 'user'; role = 'admin' }
+    [pscustomobject]@{ Changed = -not $done; Access = [pscustomobject]@{ people = @($all | Where-Object { $_ -notin $mine }) + $new } }
+}
+
+function Add-TdFirstAdmin {
+    <# Makes the list of admins with one person on it, only when there is no list yet. $true when it was made, $false when there was one. Azure decides that, so an existing list is never replaced. #>
+    param([Parameter(Mandatory)][string]$StorageName, [Parameter(Mandatory)][securestring]$Token, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][guid]$Id, [int]$Tries = 10, [int]$Seconds = 20)
+    $bytes = [Text.Encoding]::UTF8.GetBytes(((Add-TdAdminEntry $null $Name $Id).Access | ConvertTo-Json -Depth 5))
+    for ($n = 1; ; $n++) {
+        $code = (Invoke-TdConfigFile $StorageName $Token 'access.json' @{ 'If-None-Match' = '*'; 'x-ms-meta-who' = "$Id" } $bytes).StatusCode
+        if ($code -eq 201) { return $true }
+        if ($code -in 409, 412) { return $false }
+        if ($code -ne 403 -or $n -ge $Tries) { throw "The list of admins could not be made (HTTP $code)." }
+        if ($n -eq 1) { Write-Host '  Waiting for the new permissions to start working' }
+        Start-Sleep $Seconds
+    }
+}
+
 # ---------------------------------------------------------------- sign-in for the live view
 function New-TdSignInBody {
-    <# What the sign-in app should look like. Addresses it already has stay, because another relay in this company can use the same app. #>
+    <# What the sign-in app should look like. Addresses it already has stay, because another relay in this company can use the same app.
+       ApplicationGroup: a sign-in says which groups the person is in, but only groups you added to this app. #>
     param($App, [Parameter(Mandatory)][string]$Address)
     $all = @(@($App.web.redirectUris) + $Address | Where-Object { $_ } | Select-Object -Unique)
-    @{ displayName = 'Touchdown live view'; signInAudience = 'AzureADMyOrg'; web = @{ redirectUris = $all; implicitGrantSettings = @{ enableIdTokenIssuance = $true } } }
+    @{ displayName = 'Touchdown live view'; signInAudience = 'AzureADMyOrg'; groupMembershipClaims = 'ApplicationGroup'; web = @{ redirectUris = $all; implicitGrantSettings = @{ enableIdTokenIssuance = $true } } }
 }
 
 function Add-TdLiveViewer {

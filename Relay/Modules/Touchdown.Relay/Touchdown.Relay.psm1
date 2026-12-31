@@ -10,7 +10,8 @@
     4. Save a record of a policy decision, update the live status, then queue the history and the messages.
     5. If instant updates are on, tell the open live view pages. Nothing depends on this step.
 
-  Touchdown.Records.ps1 has the checklist and the policy records, Touchdown.Messages.ps1 the messages.
+  Touchdown.Records.ps1 has the checklist and the policy records, Touchdown.Messages.ps1 the messages,
+  Touchdown.Builder.ps1 who may do what on the live page, and the page that changes the checklist.
 
   The relay signs in to everything with its managed identity. No keys in code or settings.
 #>
@@ -46,6 +47,7 @@ $script:TrustedCa     = $null
 
 . (Join-Path $PSScriptRoot 'Touchdown.Records.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Messages.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.Builder.ps1')
 
 # ---------------------------------------------------------------- plumbing
 function Get-TdSetting {
@@ -601,11 +603,13 @@ function Get-TdNewsSeq {
 }
 
 function ConvertTo-TdLivePush {
-    <# One change: the run without its log, plus only the new log lines. previousSeq is the news number before this one, so the page can notice a gap. #>
+    <# One change: the run without its log, plus only the new log lines. previousSeq is the news number before this one, so the page can notice a gap.
+       Every open page gets the same message, also those of viewers. So no record number and nothing about a reason goes in it. An admin's page gets those from /live. #>
     param([Parameter(Mandatory)]$Run, [int]$PreviousSeq)
     $all = @(Read-TdLogColumn $Run 'SetupLogJson') + @(Read-TdLogColumn $Run 'LogJson')      # device setup and desktop
     $live = @(ConvertTo-TdLiveRun @($Run))[0]; $live.logTotal = $all.Count
-    [ordered]@{ target = 'run'; arguments = @([ordered]@{ version = 1; previousSeq = $PreviousSeq; run = $live; log = @($all | Where-Object { $_.seq -gt $PreviousSeq -and -not (Test-TdHealthLine $_) } | Sort-Object { [int]$_.seq }) }) }
+    $new = @($all | Where-Object { $_.seq -gt $PreviousSeq -and -not (Test-TdHealthLine $_) } | Sort-Object { [int]$_.seq }); $live = Hide-TdPrivate $live; [void](Hide-TdPrivate @{ log = $new })
+    [ordered]@{ target = 'run'; arguments = @([ordered]@{ version = 1; previousSeq = $PreviousSeq; run = $live; log = $new }) }
 }
 
 function Send-TdLivePush {
