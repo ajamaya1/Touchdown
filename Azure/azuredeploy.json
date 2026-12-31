@@ -12,6 +12,8 @@
     "totalRetentionDays": { "type": "int", "defaultValue": "[parameters('retentionDays')]", "minValue": 4, "maxValue": 4383 },
     "recordRetentionDays": { "type": "int", "defaultValue": 365, "minValue": 1, "maxValue": 146000, "metadata": { "description": "Policy records cannot be changed or deleted for this many days. The rule is made UNLOCKED, for testing. Locking it cannot be undone, so that is never done here." } },
     "runDays": { "type": "int", "defaultValue": 30, "minValue": 7, "maxValue": 3650, "metadata": { "description": "A run is removed from the live page's table when it was not heard from for this many days. Policy records and the log are not touched." } },
+    "reportHour": { "type": "int", "defaultValue": 7, "minValue": 0, "maxValue": 23, "metadata": { "description": "The hour of the daily summary, in the time zone above. Only email places that ask for it get one." } },
+    "reportWhenQuiet": { "type": "bool", "defaultValue": false, "metadata": { "description": "Also send the daily summary when there were no setups" } },
     "planSku": { "type": "string", "defaultValue": "B1" },
     "liveUpdates": { "type": "bool", "defaultValue": false, "metadata": { "description": "Adds Azure SignalR, so the live view changes instantly" } },
     "liveUpdatesSku": { "type": "string", "defaultValue": "Free_F1", "allowedValues": [ "Free_F1", "Standard_S1" ] },
@@ -59,6 +61,10 @@
       { "app": "[variables('live')]", "key": "signalr-ticket", "name": "Touchdown listen tickets", "description": "Can make a ticket that lets a browser listen, and get the short-lived key SignalR signs it with.", "actions": [ "Microsoft.SignalRService/SignalR/auth/clientToken/action", "Microsoft.SignalRService/SignalR/clientConnection/generateToken/action", "Microsoft.SignalRService/SignalR/auth/accessKey/action" ] }
     ],
     "signalrSettings": "[if(parameters('liveUpdates'), createArray(createObject('name', 'TOUCHDOWN_SIGNALR', 'value', concat('https://', variables('signalr'), '.service.signalr.net'))), createArray())]",
+    "reportSettings": [
+      { "name": "TOUCHDOWN_REPORT_HOUR", "value": "[string(parameters('reportHour'))]" },
+      { "name": "TOUCHDOWN_REPORT_QUIET", "value": "[if(parameters('reportWhenQuiet'), 'true', 'false')]" }
+    ],
     "commonSettings": [
       { "name": "AzureWebJobsStorage__accountName", "value": "[variables('storage')]" },
       { "name": "FUNCTIONS_EXTENSION_VERSION", "value": "~4" },
@@ -142,7 +148,7 @@
         "httpsOnly": true, "clientCertEnabled": true, "clientCertMode": "Required",
         "siteConfig": {
           "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "http20Enabled": false, "minTlsVersion": "1.2", "ftpsState": "Disabled",
-          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId)), variables('signalrSettings'))]"
+          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId)), variables('reportSettings'), variables('signalrSettings'))]"
         }
       }
     },

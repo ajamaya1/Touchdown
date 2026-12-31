@@ -48,6 +48,7 @@ $script:TrustedCa     = $null
 . (Join-Path $PSScriptRoot 'Touchdown.Records.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Messages.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Builder.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.Report.ps1')
 
 # ---------------------------------------------------------------- plumbing
 function Get-TdSetting {
@@ -377,6 +378,10 @@ function Update-TdRun {
         SetupUtc = $setupUtc; SignedInUtc = $signedIn; DeclinedUtc = $declined; DeclineCount = $declines; Decision = $decision; RecordId = $record; PolicyName = $policyName; AboutJson = (ConvertTo-Json $about -Compress); SecurityJson = (ConvertTo-Json $security -Compress)
         LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; StartSeq = $startSeq; DoneSeq = $doneSeq; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
     }
+    # For the daily summary, by the relay's own clock: when it first heard of this run, and when the state or the policy answer last changed. Empty for runs from before this.
+    $old = { param($n) [string](Get-TdProp $Previous $n) }; $calm = { param($s) if ($s -eq 'paused') { 'active' } else { $s } }      # closing the window is no news
+    $run['FirstSeenUtc'] = if ($Previous) { [string](ConvertTo-TdUtc (& $old 'FirstSeenUtc')) } else { $NowUtc }
+    $run['ChangedUtc'] = if (-not $Previous -or (& $calm $state) -ne (& $calm (& $old 'State')) -or $decision -ne (& $old 'Decision') -or $declines -ne [int](Get-TdProp $Previous 'DeclineCount')) { $NowUtc } else { [string](ConvertTo-TdUtc (& $old 'ChangedUtc')) }
     foreach ($c in (ConvertTo-TdLogColumn 'LogJson' $log), (ConvertTo-TdLogColumn 'SetupLogJson' $setupLog)) { foreach ($k in $c.Keys) { $run[$k] = $c[$k] } }
     [pscustomobject]@{ New = $new; Run = [pscustomobject]$run }
 }

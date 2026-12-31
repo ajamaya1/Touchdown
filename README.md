@@ -67,6 +67,7 @@ Do these in order.
    ```
    - **Teams:** you paste a link you make in the channel (Workflows, **Send webhook alerts to a channel**). Touchdown gets no permissions in Teams. Add your email address when it asks, and Teams mentions you in each message.
    - **Email:** messages come from one mailbox you pick, and Touchdown cannot send from any other. You need to be an Exchange Administrator.
+   - **A daily summary:** pick email, then "A daily summary at 7 AM". See [The daily summary](#the-daily-summary).
 
    For Slack, or a Teams Workflows address you already have, use `.\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind slack`. It asks for the address and hides it as you paste.
 4. **Edit the checklist and build.** Make sure the items match what you really install.
@@ -161,6 +162,32 @@ To test on a computer already in use, run `Install-Touchdown.ps1 -AnyDevice`. To
 | Nobody can open the live view or the builder | `.\Azure\Set-TouchdownAdmin.ps1 -StorageName <records account>` makes you an admin. Add `-User sam@contoso.com` for someone else. |
 
 **Never turn off "client certificate required" on the relay app.** Without it, a caller could fake the certificate.
+
+## The daily summary
+
+An email every morning at 7:00 AM with every setup of the day before: who, which computer, how long it took, what failed, and the policy answer with its record. The same rows are attached as a file for Excel. When there were no setups, no email comes.
+
+1. If your relay is from before this, run the deploy script again.
+2. Run `.\Azure\Add-TouchdownAlerts.ps1`, pick **Send alerts by email**, then **A daily summary at 7 AM**.
+3. Do not want to wait for the morning? This sends yesterday's now:
+   ```powershell
+   .\Azure\Send-TouchdownReport.ps1
+   ```
+   Add `-Day 2026-12-27` for another day, and `-Name <place>` when there is more than one place. You can go back as far as runs are kept, 30 days by default.
+
+The deploy script changes the hour with `-ReportHour 6`, and `-ReportWhenQuiet` also sends an email when there were no setups. The time zone is the one for all messages (`-TimeZone`).
+
+It has names and computer details in it, so think about who gets it.
+
+## Find a policy record
+
+```powershell
+.\Azure\Get-TouchdownRecord.ps1 -StorageName <records account> -Person sam@contoso.com -Save C:\Records
+```
+
+Search with `-RecordId`, `-Person`, `-ComputerName`, `-Serial`, or `-From` and `-To`. Without `-Save` it only shows a list. It cannot change anything.
+
+You need the role **Storage Blob Data Reader** on the container `policy-records` in the records account. Being Owner is not enough. In the Azure portal, open the container, then Access Control (IAM), Add role assignment.
 
 ## Change the checklist without a rebuild
 

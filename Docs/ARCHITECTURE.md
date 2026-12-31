@@ -119,6 +119,7 @@ The history and notify functions are part of the relay app. They are drawn on th
 | Relay | `History` | Moves events from the history queue to Log Analytics |
 | Relay | `Notify` | Sends the messages in the notify queue. It looks for new ones at least every 2 seconds (`maxPollingInterval` in `host.json`), so an alert leaves right after the report that caused it |
 | Relay | `Watch` | Every 15 minutes: counts what could not be delivered, and removes old runs |
+| Relay | `Report` | Every 15 minutes: checks whether a daily summary is due, and puts it in the notify queue |
 | Live page | `Page` | The web page, at `/board` |
 | Live page | `Live` | The data for the page, at `/live` |
 | Live page | `Negotiate` | A ticket for instant updates, at `/negotiate` |
@@ -485,6 +486,7 @@ If it stops halfway, the computer sends the report again and the relay carries o
 - **History function** (`Relay\History`) writes the events to Log Analytics.
 - **Notify function** (`Relay\Notify`) reads the channel address from Key Vault, posts the message, and records in the history that it was sent.
 - **Watch function** (`Relay\Watch`) counts what is in the two `-poison` queues, so the live page can show a note. Then it removes up to 100 old runs.
+- **Report function** (`Relay\Report`) queues the daily summary when it is due. See [the daily summary](#the-daily-summary).
 
 ### 6.2 Messages
 
@@ -522,6 +524,28 @@ All six messages are built the same way:
 
 You can change the title and wording with `messages` in the online checklist. Email goes out through Microsoft Graph from one mailbox. `Azure\Set-TouchdownMailbox.ps1` gives the relay that right in Exchange, for that mailbox only.
 
+#### The daily summary
+
+One email every morning about the setups of the day before. Only email places with `daily` in their types get it. Nobody gets it without asking. The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Report.ps1`.
+
+- **When:** at 7:00 AM in the relay's time zone (`TOUCHDOWN_TIMEZONE`, the same as for every other message). Set another hour with `-ReportHour` in the deploy script (`TOUCHDOWN_REPORT_HOUR`). A new place gets its first one at the next 7:00 AM.
+- **What:** the totals, then each setup: person, computer, serial, model, Windows version, start, finish, how long, result, apps that failed and why, and the policy answer with its time, record number and file name. Setups that need somebody come first. The same rows are attached as a CSV file. A place without technical details gets no serial, model, Windows version, app errors or link to the live page. The reason for declining is never in it.
+- **Which setups:** the ones where something happened that day: heard from for the first time, a new state, finished, or a policy answer. This goes by the relay's clock (`FirstSeenUtc` and `ChangedUtc` in the `Runs` table), so a wrong clock or a report that came a day late does not hide a setup. A setup that takes two days can be in two emails. The result is the one at the moment the email is made.
+- **No setups:** no email. `-ReportWhenQuiet` sends one that says so.
+- **Large days:** the email shows about 90 KB of rows, and the file has up to 2 MB. The email says when something was left out. Looking in the logs for failed apps stops after 3 minutes.
+
+**Once only.** A small row for each place in the `Runs` table (`relay`, `daily-...`) says which day was last and how it went. The relay claims the day there just before it sends, and only one copy of the relay can. After the claim:
+
+| What Exchange or the network says | What happens |
+|---|---|
+| Accepted | Done |
+| Refused, too busy (503), or no connection was made | The email did not leave. The queue tries 8 times, and the timer brings it back up to two more times. That is a little over 2 hours. |
+| A timeout, another server error, or the relay stopped while sending | Nobody can tell whether it left. It is not sent again, and the app log says so. |
+
+If the relay was down at 7:00 AM, the email goes out within 15 minutes after it is back. Up to 7 missed days are sent, the oldest first, one every 15 minutes. After a longer stop it starts again with the newest day.
+
+**By hand.** `Azure\Send-TouchdownReport.ps1` sends any day to one email place now. It asks the relay through Azure, the same way as the test alert, so a computer cannot do this. It always sends something, and the next morning's email still comes.
+
 ### 6.3 Policy records
 
 Each accept or decline becomes two files in the `policy-records` container: a page to print (`.html`) and the same facts as data (`.json`). The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Records.ps1`.
@@ -533,13 +557,17 @@ Each accept or decline becomes two files in the `policy-records` container: a pa
 
 A record proves which computer sent the answer. It does not prove who was sitting at it.
 
+**Finding records.** `Azure\Get-TouchdownRecord.ps1` finds records by number, person, computer, serial number or date, and can download both files. It only reads, and needs the role `Storage Blob Data Reader` on the container. By number it opens one file. For anything else it lists the names, which takes one request for each 5,000 files, and then opens every record from the days asked for, one at a time. Expect about a minute for a thousand records, and 10 minutes or more for ten thousand. That is an estimate, not a measurement.
+
+If that becomes too slow, the fix is an index: a small table with one row per record (number, person, computer, serial, time), written by the relay next to each record. It is not built. Until then the history can help: `TouchdownEvents_CL` has the record number, person, computer and serial of each `accepted` and `declined` event for as long as the history is kept.
+
 ### 6.4 Every Azure resource
 
 | Resource | Name | Purpose |
 |---|---|---|
 | Resource group | `rg-touchdown` by default | Holds everything below |
 | Storage account | `touchdown<suffix>` | Live status and queues. Also used by the two apps to run. Storage keys and public blobs are off. |
-| Table | `Runs` | One row per run: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished runs stay 365 days. A few small rows for the daily limits are never removed. |
+| Table | `Runs` | One row per run: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished runs stay 365 days. A few small rows for the daily limits and the daily summary are never removed. |
 | Queue | `touchdown-history` | Events waiting for Log Analytics |
 | Queue | `touchdown-notify` | Messages waiting for Teams, Slack or email |
 | Queues | `touchdown-history-poison`, `touchdown-notify-poison` | Made by Azure when something fails 8 times |
@@ -713,6 +741,7 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | Key Vault is down | Reports are still accepted. The messages wait in the queue and are tried 8 times. | Messages that fail 8 times move to `touchdown-notify-poison` |
 | Log Analytics is down | Tried 8 times, then moved to `touchdown-history-poison` | Not in the history until someone puts it back. Azure keeps it there for 7 days. |
 | Teams, Slack or email is down | Tried 8 times, then moved to `touchdown-notify-poison` | That message |
+| The daily summary cannot be sent | See [the daily summary](#the-daily-summary). Reports and other messages are not affected. | That email, after a little over 2 hours. `Send-TouchdownReport.ps1` can send it later. |
 | A channel was removed | Its waiting messages are dropped, with a warning in the app log | Those messages |
 | SignalR is down | The page still asks for data itself | Nothing |
 | The live page is down | Nothing else is affected | Nothing |
@@ -743,6 +772,7 @@ Start with `C:\ProgramData\Touchdown\Logs\Touchdown.log`. CMTrace shows problems
 | `send-delayed` with `HTTP 503` | `FunctionAppLogs`, search "Report failed" and "HELD BACK" | "Report failed": the relay could not reach Intune or storage. "HELD BACK": the computer reached a [daily limit](#53-how-the-relay-checks-the-computer), and sends the rest later. |
 | The page says "Gone quiet" | Is the computer on and online? | It is off, asleep, offline or was reset |
 | No alerts | `Add-TouchdownAlerts.ps1`, and pick the test | If the test works, check which types the channel gets, then look in `touchdown-notify-poison`. A new mailbox permission can take 2 hours to work. |
+| No daily summary | `FunctionAppLogs`, search "daily summary" | "No setups on": there was nothing to say. "failed": it gives the HTTP code. "may or may not have arrived": send it with `Send-TouchdownReport.ps1`. Nothing at all: check that the place has `daily` in its types, with `Set-TouchdownWebhook.ps1 -List`. |
 | A change to the online checklist does not show | `Set-TouchdownChecklist.ps1 -CheckOnly` | Computers ask every 15 minutes, and an open window keeps its old checklist. If one line is not allowed, the whole checklist is refused. |
 | Events missing from the history | `touchdown-history-poison` | Log Analytics refused them or was unavailable. New events can also take a few minutes to show. |
 | Someone cannot open the live page | Enterprise application `Touchdown live view`, then the access list on the builder page | They need to be in both. After an upgrade only the person who deployed is on the access list |
@@ -796,6 +826,8 @@ Touchdown works without these. Each is added to Intune on its own.
 | `Azure\Set-TouchdownAdmin.ps1` | Makes someone an admin of the builder page. For the first one, or when everybody is locked out |
 | `Dev\Start-DevBuilder.mjs` | A pretend live app for trying the builder and the live page on your own computer. Run `node Dev\Start-DevBuilder.mjs` and open `http://127.0.0.1:8797/builder`. Everything is made up and kept in memory. The top of the file lists how to be a viewer and how to see errors |
 | `Tests\Builder.Tests.ps1` | Tests the builder page's rules, and checks what it makes with the code computers use. Needs PowerShell 7 and Node |
+| `Azure\Send-TouchdownReport.ps1` | Sends the daily summary of one day to one email place now |
+| `Azure\Get-TouchdownRecord.ps1` | Finds policy records and downloads them. Only reads. |
 | `Dev\Show-Window.ps1` | Shows the window with pretend progress |
 | `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder |
 | `Dev\Start-DevSignalR.ps1` | A pretend SignalR for the one above, started with `-LiveUpdates` |
