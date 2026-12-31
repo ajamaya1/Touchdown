@@ -14,7 +14,7 @@ User experience (mostly done) -> testing in Hyper-V -> security -> Azure (notifi
 Production uses classic Autopilot with group tags. Testing happens in the test tenant only.
 
 ## Where things stand
-- Version 1.2.0 is built and tested with made-up data. Version 1.1.9 is the one in the test tenant's Intune.
+- Version 1.2.0 is built, tested with made-up data, and in the test tenant since 31 December 2026: the script in Intune and the relay. The pages online are an earlier build of 1.2.0, without the tab "Pre-provisioned".
 - **Not proven yet:** a real Azure run of the new deployment and Setup, the see-through window on a real laptop, and OneDrive with a real work account. The full list is in TASKS.md.
 - Setup: `Setup.cmd` (or `Start-TouchdownSetup.ps1`) builds, updates, checks and removes everything with one sign-in. It never puts the script in Intune and never assigns it.
 - Window: one page with every step in view (the person's steps, then apps, then the policy). On Windows 11 the wallpaper shows through softly (`brand.glass`). A red row says why an app failed when Intune's logs say so.
@@ -31,4 +31,4 @@ Production uses classic Autopilot with group tags. Testing happens in the test t
 - This repository is public: no tenant names or IDs, no real names, addresses or computer names. Use contoso.example.
 
 ## Next step
-A first real run of 1.2.0 in the test tenant: update the Azure side with Setup, replace the script in Intune, and set up a test computer in Hyper-V. Ask the owner before anything changes in Azure, Intune or Teams, and stay in the test tenant. The owner's account needs to be in the Hyper-V Administrators group (they run that as admin themselves). Watch test machines by taking screenshots of the VM screen from the host and reading `C:\ProgramData\Touchdown\Logs\touchdown-audit.jsonl` inside the VM with PowerShell Direct. The owner may sign in to Lokka so you can reach their test tenant.
+Test 1.2.0 in full rounds on the real test laptop (pre-provisioning, Reseal, then the person signs in). The owner asked for the laptop only: the test VMs are off, not deleted. Ask the owner before anything changes in Azure, Intune or Teams, and stay in the test tenant. The owner's account needs to be in the Hyper-V Administrators group (they run that as admin themselves). Watch test machines by taking screenshots of the VM screen from the host and reading `C:\ProgramData\Touchdown\Logs\touchdown-audit.jsonl` inside the VM with PowerShell Direct. The owner may sign in to Lokka so you can reach their test tenant.
