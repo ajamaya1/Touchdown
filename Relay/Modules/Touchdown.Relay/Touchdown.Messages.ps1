@@ -42,14 +42,15 @@ function Get-TdMessageType {
 }
 
 function Step-TdProvisioned {
-    <# How far pre-provisioning is, after one more line from the computer. Two lines say that it is done, and they come in any order: all the apps are there, and Intune is finished with the setup screens.
+    <# How far pre-provisioning is, after one more line from the computer. Two lines say that it is done, and they come in any order: all the apps are there, and the setup screen is finished with them.
+       The setup screen says that itself. Intune says it too, up to a minute later. So the first of the two counts.
        '' nothing yet, 'apps' or 'screens' one of the two, 'done' both, 'person' somebody is setting this computer up, so it is not pre-provisioning. The last two never change any more.
        The lines come from Touchdown.SetupLog.ps1 on the computer. #>
     param([string]$Step, [string]$Text)
     if ($Step -in 'done', 'person') { return $Step }
     switch -CaseSensitive -Regex (Remove-TdLogSource $Text) {
         '^All \d+ of \d+ apps are installed\. Device setup is done\.\z' { return $(if ($Step -eq 'screens') { 'done' } else { 'apps' }) }
-        '^Intune says the setup screens are finished\.\z'               { return $(if ($Step -eq 'apps') { 'done' } else { 'screens' }) }
+        '^(?:Intune says the setup screens are finished|Setup screen, device setup: (?:finished|Apps \(([1-9]\d*) of \1 installed\)))\.\z' { return $(if ($Step -eq 'apps') { 'done' } else { 'screens' }) }
         '^Intune is installing the apps for the computer\.\z'           { return $(if ($Step -eq 'screens') { '' } else { $Step }) }          # the screens are back
         '^Intune is installing the apps for the person\.\z'             { return 'person' }
     }

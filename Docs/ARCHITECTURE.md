@@ -620,16 +620,16 @@ Each alert place picks its types. `provisioned`, `continued`, `declined` and `qu
 
 The list of places is in `alerts.json`, in the container `touchdown-access`, and is remembered for 5 minutes. A link is read from Key Vault for every alert, so a new one works right away. If the list or a link cannot be read, the report is still accepted and the alerts wait in the queue.
 
-**Pre-provisioning done.** This is for the technician part of Autopilot, which ends with the green screen and the button Reseal. The computer already sends the two lines the relay needs, so version 1.1.9 on the computer is enough:
+**Pre-provisioning done.** This is for the technician part of Autopilot, which ends with the green screen and the button Reseal. The computer already sends the lines the relay needs, so version 1.1.9 on the computer is enough:
 
 - `All 4 of 4 apps are installed. Device setup is done.`
-- `Intune says the setup screens are finished.`
+- `Setup screen, device setup: Apps (4 of 4 installed).` or `Intune says the setup screens are finished.`, whichever comes first. The line of Intune can come up to a minute later
 
 The alert goes out with the last of the two, once for each setup. They can come in any order and in different reports. None goes out when:
 
 - the setup has a person. In a normal Autopilot the computer knows who signed in from the start, and sends the name with every report,
 - someone has signed in at the desktop, or Intune says that it installs the apps for the person,
-- only one of the two lines came, for example because an app is missing,
+- only one of the two came, for example because an app is missing,
 - the first of the two came before the relay was updated.
 
 A computer cannot ask for this alert by name. The row of the setup keeps `apps`, `screens`, `done` or `person` in `Provisioned`, and the number of the line that sent the alert in `ProvisionedSeq`. Self-deploying mode has no person either, so there the alert goes out too, although there is nothing to reseal.

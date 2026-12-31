@@ -685,6 +685,13 @@ Describe 'Pre-provisioning' {
             Reset-Fake; Assert-Equal (& $send @($first, (& $say 2 $two[0]), @(), (& $say 3 $two[1]))) '1 started,4 provisioned' 'also with a report without news in between'
         }
     }
+    It 'does not wait for Intune when the setup screen itself says that all apps are there' {
+        $own = { param($Text) "Setup screen, device setup: $Text. (Log: Registry HKLM\SOFTWARE\Microsoft\Provisioning\AutopilotSettings)" }
+        Reset-Fake; Assert-Equal (& $send @($first, (& $say 2 (& $own 'Apps (3 of 4 installed)')), (& $say 3 $apps), (& $say 4 (& $own 'Apps (4 of 4 installed)')), (& $say 5 $screens))) '1 started,4 provisioned' 'once, before the line of Intune'
+        Assert-Equal (& $send @($first, (& $say 2 (& $own 'Apps (4 of 4 installed)')), (& $say 3 $apps))) '1 started,3 provisioned'; Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 (& $own 'finished')))) '1 started,3 provisioned'
+        foreach ($no in 'Apps (1 of 11 installed)', 'Apps (11 of 1 installed)', 'Apps (0 of 0 installed)', 'Apps (Identifying)', 'FAILED', 'Security policies (1 of 1 applied)') { Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 (& $own $no)))) '1 started' $no }
+        Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 'Setup screen, account setup: Apps (4 of 4 installed).'))) '1 started' 'the part of the person'
+    }
     It 'sends it once, also when the same report or the same line comes again' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); $all = @($first, (& $say 2 $apps), (& $say 3 $screens))
         Assert-Equal (& $send @($all, $all, (& $say 4 $screens), (& $say 5 $apps)) '' $id) '1 started,1 provisioned'; $r = Get-Row $id; Assert-Equal "$($r.Provisioned) $($r.ProvisionedSeq)" 'done 3'
