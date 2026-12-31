@@ -5,37 +5,9 @@
       "Device": "LT-4F7K2M3",
       "Body": "",
       "Lines": [
-        "jordan.lee@contoso.example",
-        "Nothing to do. 2 to install now, 3 steps after sign-in."
+        "jordan.lee@contoso.example"
       ],
       "Groups": [
-        {
-          "Title": "Applications",
-          "Rows": {
-            "Microsoft 365 apps": "⏳ not installed yet",
-            "Contoso VPN": "⏳ not installed yet"
-          },
-          "More": 0,
-          "Key": "applications"
-        },
-        {
-          "Title": "After sign-in",
-          "Rows": {
-            "Company Portal": "⏳ not done yet",
-            "Microsoft Teams": "⏳ not done yet",
-            "OneDrive": "⏳ not done yet"
-          },
-          "More": 0,
-          "Key": "afterSignIn"
-        },
-        {
-          "Title": "Timing",
-          "Rows": {
-            "Started": "Dec 18, 9:18 AM"
-          },
-          "More": 0,
-          "Key": "timing"
-        },
         {
           "Title": "Computer",
           "Rows": {
@@ -61,38 +33,9 @@
       "Device": "LT-4F7K2M3",
       "Body": "",
       "Lines": [
-        "jordan.lee@contoso.example",
-        "Nothing to do. 2 to install now, 3 steps after sign-in."
+        "jordan.lee@contoso.example"
       ],
-      "Groups": [
-        {
-          "Title": "Applications",
-          "Rows": {
-            "Microsoft 365 apps": "⏳ not installed yet",
-            "Contoso VPN": "⏳ not installed yet"
-          },
-          "More": 0,
-          "Key": "applications"
-        },
-        {
-          "Title": "After sign-in",
-          "Rows": {
-            "Company Portal": "⏳ not done yet",
-            "Microsoft Teams": "⏳ not done yet",
-            "OneDrive": "⏳ not done yet"
-          },
-          "More": 0,
-          "Key": "afterSignIn"
-        },
-        {
-          "Title": "Timing",
-          "Rows": {
-            "Started": "Dec 18, 9:18 AM"
-          },
-          "More": 0,
-          "Key": "timing"
-        }
-      ],
+      "Groups": [],
       "Log": [],
       "Note": "",
       "Links": {

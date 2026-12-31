@@ -341,17 +341,12 @@ function Get-TdMessage {
     $wrong = @($wrong | Sort-Object Rank -Stable); $main = $wrong | Select-Object -First 1
 
     # The one sentence: is there anything to do?
-    $big = { param($t) if ($t) { $t.Substring(0, 1).ToUpperInvariant() + $t.Substring(1) } }; $many = { param($n) if ($n -eq 1) { '1 step' } else { "$n steps" } }
+    $big = { param($t) if ($t) { $t.Substring(0, 1).ToUpperInvariant() + $t.Substring(1) } }
     $count = if ($checks.Count) { if ($done.Count -eq $checks.Count -and $done.Count -gt 1) { "all $($done.Count) steps done" } else { '{0} of {1} steps done' -f $done.Count, $checks.Count } }
     $answer = [string](Get-TdProp $Run 'Decision'); if (-not $answer -and (Get-TdProp $Run 'AcceptedUtc')) { $answer = 'accepted' }      # runs from before declining
     $fix = if ($main -and $main.Problem) { $h = $script:ErrorHelp[[string]$main.Problem.code]; if ($h) { $h[1] } else { 'Restart the computer, then check the app in Intune.' } }
     $sum = switch ($Type) {
-        'started' {
-            $now = @($checks | Where-Object { $_.status -ne 'ok' -and $_.setup }).Count; $then = $checks.Count - $done.Count - $now
-            $plan = if ($signed) { if ($done.Count) { $count } elseif ($checks.Count) { "$(& $many $checks.Count) to go" } }
-                else { @($(if ($now) { "$now to install now" }), $(if ($then) { "$(& $many $then) after sign-in" }) | Where-Object { $_ }) -join ', ' }
-            "Nothing to do. $(if ($plan) { "$(& $big $plan)." })"
-        }
+        'started' { '' }          # only who and which computer. What is still to come is the same every time
         'completed' {
             $ready = "$(@($(if ($took) { "Ready in $took" } else { 'Ready' }), $count | Where-Object { $_ }) -join ', ')."; $look = @(@($wrong | ForEach-Object { $_.Name }) + $loose)
             if ($look.Count) { "$ready $(if ($Details) { 'Please check' } else { 'Still open' }): $(Join-TdName $look)." } elseif ($answer -eq 'declined') { "$ready The policy is not accepted yet." } else { "Nothing to do. $ready" }
@@ -376,7 +371,7 @@ function Get-TdMessage {
     $lines = @(
         if (-not (Test-TdNamesDevice $title $Run.DeviceName)) { $Run.DeviceName }      # the owner's own title can leave the computer out
         if ($email -and $email -ne $user) { "$user, $email" } else { $user }
-        ([string]$sum).Trim()
+        if ($sum) { $sum.Trim() }
     )
 
     # What needs attention, with the reason and where to read more
@@ -411,7 +406,7 @@ function Get-TdMessage {
 
     # How long each part took. A run without device setup has only one part.
     $timing = [ordered]@{}; $parts = $signed -and (Get-TdProp $Run 'SetupUtc')
-    if (-not $decision) {
+    if (-not $decision -and $Type -ne 'started') {
         Add-TdRow $timing 'Started' (& $short $Run.StartedUtc)
         if ($parts) { Add-TdRow $timing 'Device setup' (Get-TdSpan $Run.StartedUtc $signed); if ($full) { Add-TdRow $timing 'At the desktop' (Get-TdSpan $signed $when) } }
         switch ($Type) {
@@ -432,9 +427,8 @@ function Get-TdMessage {
     }
 
     $all = @{ 'Needs attention' = $trouble; Applications = [ordered]@{}; 'After sign-in' = [ordered]@{}; Scripts = $scripts; Security = [ordered]@{}; Policy = $policy; Timing = $timing; Computer = $computer }; $over = @{}
-    if (-not $decision) {
-        $max = if ($Type -eq 'started') { 6 } else { 10 }
-        $over['Applications'] = Add-TdList $all['Applications'] $apps -Max $max -More $more; $over['After sign-in'] = Add-TdList $all['After sign-in'] $steps -Max $max
+    if (-not $decision -and $Type -ne 'started') {
+        $over['Applications'] = Add-TdList $all['Applications'] $apps -Max 10 -More $more; $over['After sign-in'] = Add-TdList $all['After sign-in'] $steps -Max 10
         $over['Security'] = Add-TdList $all['Security'] $tools -Max 8; foreach ($k in $safe.Keys) { Add-TdRow $all['Security'] $k $safe[$k] }
     }
     $keys = [ordered]@{ 'Needs attention' = 'attention'; Applications = 'applications'; 'After sign-in' = 'afterSignIn'; Scripts = 'scripts'; Security = 'security'; Policy = 'policy'; Timing = 'timing'; Computer = 'computer' }
