@@ -144,7 +144,7 @@ try {
 exit $code
 '@
     $text = $text.Replace('__VERSION__', $Version).Replace('__HASH__', [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))).Replace('__DATA__', [Convert]::ToBase64String($bytes))
-    if ($text.Length -ge 200KB) { throw "The script is $([Math]::Round($text.Length / 1KB)) KB. Intune allows less than 200 KB. A smaller logo usually fixes this." }
+    if ($text.Length -ge 200KB) { throw "The script is $([Math]::Round($text.Length / 1KB)) KB. Intune allows less than 200 KB. A smaller logo.png or icon.png usually fixes this." }
     [void](New-Item -ItemType Directory (Split-Path $OutFile) -Force)
     [IO.File]::WriteAllText($OutFile, $text)
     Get-Item $OutFile

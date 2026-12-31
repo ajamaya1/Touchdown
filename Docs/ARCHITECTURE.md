@@ -312,7 +312,7 @@ With `everyUser` it stays installed.
 
 | Location | What it is | Users can | After cleanup |
 |---|---|---|---|
-| `C:\ProgramData\Touchdown` | Program files, `touchdown.json`, `touchdown.schema.json`, and optional `logo.png` and `Checks` | Read | Removed |
+| `C:\ProgramData\Touchdown` | Program files, `touchdown.json`, `touchdown.schema.json`, and optional `logo.png`, `icon.png` and `Checks` | Read | Removed |
 | `C:\ProgramData\Touchdown\touchdown.online.json` | The last good online checklist, without the relay address and message wording | Read | Removed |
 | `C:\ProgramData\Touchdown\Drop` | Notes from the window | Add files, not list them | Removed |
 | `C:\ProgramData\Touchdown\Private\Queue\<run>` | Reports not sent yet, one file each. `Held` inside it has policy answers the relay refused. | Nothing | Removed |

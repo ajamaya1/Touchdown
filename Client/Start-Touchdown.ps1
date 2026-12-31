@@ -82,6 +82,7 @@ Save-Progress
 Send-Note ([pscustomobject]@{ type = $(if ($isNew) { 'started' } else { 'resumed' }) })
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+Set-TdAppName
 $view = New-TdWindow -Config $config -State $state -Folder $Root
 $w = $view.Window
 $view.Report = { param($Note) Save-Progress; Send-Note $Note }

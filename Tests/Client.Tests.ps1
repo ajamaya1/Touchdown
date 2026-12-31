@@ -996,6 +996,17 @@ Describe 'Accept and decline' {
         } finally { $v.Answered = $true; $v.Window.Close() }
         $a.Remove('mustAnswer'); $v = Open-Policy $a; Assert-Equal $v.Ui.Heading.Text $cfg.brand.doneTitle; Assert-Equal "$($v.Ui.BarClose.Visibility)" 'Visible'; $v.Window.Close(); Assert-Equal $v.Window.IsVisible $false 'without the setting it closes as before'
     }
+    It 'the taskbar shows Touchdown and not PowerShell, with your own icon if there is one' {
+        Set-TdAppName; $id = ''; [void][Touchdown.App]::GetCurrentProcessExplicitAppUserModelID([ref]$id); Assert-Equal $id 'Touchdown.Checklist'
+        $dir = Join-Path ([IO.Path]::GetTempPath()) "td-icon-$([guid]::NewGuid())"; Copy-Item "$PSScriptRoot\..\Client" $dir -Recurse; Remove-Item "$dir\icon.png" -ErrorAction SilentlyContinue
+        try {
+            $icon = { $v = New-TdWindow -Config $cfg -State (New-TdState -Config $cfg) -Folder $dir -Theme Light; $v.Window.Icon; $v.Window.Close() }
+            $drawn = & $icon; Assert-True ($drawn -and $drawn.PixelWidth -ne 7) 'the check mark'
+            $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create([Windows.Media.Imaging.BitmapSource]::Create(7, 7, 96, 96, [Windows.Media.PixelFormats]::Gray8, $null, (New-Object byte[] 49), 7)))
+            $f = [IO.File]::Create("$dir\icon.png"); $enc.Save($f); $f.Dispose(); Assert-Equal (& $icon).PixelWidth 7 'your own'
+            [IO.File]::WriteAllText("$dir\icon.png", 'not a picture'); Assert-Equal (& $icon).PixelWidth $drawn.PixelWidth 'a broken one is left out'
+        } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+    }
     It 'a reason for declining can need a minimum length' {
         $a = @{ mode = 'text'; title = 'House rules'; text = 'Be kind.'; allowDecline = $true; mustAnswer = $true; declineReasonMin = 20 }; $v = Open-Policy $a; $ui = $v.Ui
         try {

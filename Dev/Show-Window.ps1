@@ -52,6 +52,7 @@ if ($Stage -eq 'done' -and (Get-TdProp $config 'accept')) { $state | Add-Member 
 $a = @{ Config = $config; State = $state; Folder = $client }
 if ($Theme) { $a.Theme = $Theme }
 if ($Screen) { $s = $Screen.Split('x'); $a.Screen = New-Object Windows.Size $s[0], $s[1] }
+Set-TdAppName
 $view = New-TdWindow @a; $w = $view.Window
 Set-TdAbout $(if ($ThisComputer) { Get-TdAbout } else {
     [pscustomobject]@{ Person = 'Jordan Lee'; Mail = 'jordan.lee@contoso.com'; Rows = [ordered]@{

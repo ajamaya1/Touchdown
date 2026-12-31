@@ -295,6 +295,21 @@ function Update-TdReason {
     $ui.DeclineYes.ToolTip = $(if ($left) { 'Write a reason first.' })
 }
 
+function Set-TdAppName {
+    <# Tells Windows this is Touchdown and not PowerShell. Without it the taskbar shows the PowerShell icon. Has to run before the first window. #>
+    try {
+        if (-not ('Touchdown.App' -as [type])) { Add-Type -Namespace Touchdown -Name App -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id); [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int GetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] out string id);' }
+        [void][Touchdown.App]::SetCurrentProcessExplicitAppUserModelID('Touchdown.Checklist')
+    } catch { }       # only the icon is wrong then
+}
+
+function Read-TdPicture {
+    <# A picture from a file. It is read at once, so the file is not kept open. Nothing if it is missing or broken. #>
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    try { $img = New-Object Windows.Media.Imaging.BitmapImage; $img.BeginInit(); $img.CacheOption = 'OnLoad'; $img.CreateOptions = 'IgnoreImageCache'; $img.UriSource = [Uri](Resolve-Path -LiteralPath $Path).ProviderPath; $img.EndInit(); $img } catch { }
+}
+
 function New-TdWindow {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$State, [string]$Folder = $PSScriptRoot, [string]$Theme, [Windows.Size]$Screen)
     # Theme and Screen are for trying things out. Left out, the window follows Windows.
@@ -310,22 +325,19 @@ function New-TdWindow {
     $ui.Support.Text = $Config.brand.support; $ui.Computer.Text = "This computer: $env:COMPUTERNAME"
 
     # Put a logo.png in the Client folder and it replaces the company name.
-    $logo = Join-Path $Folder 'logo.png'
-    if (Test-Path -LiteralPath $logo) {
-        try {
-            $img = New-Object Windows.Media.Imaging.BitmapImage; $img.BeginInit(); $img.CacheOption = 'OnLoad'; $img.UriSource = [Uri](Resolve-Path -LiteralPath $logo).ProviderPath; $img.EndInit()
-            $ui.Logo.Source = $img; $ui.Logo.Visibility = 'Visible'; $ui.Company.Visibility = 'Collapsed'
-            [Windows.Automation.AutomationProperties]::SetName($ui.Logo, $Config.brand.company)
-        } catch { }       # a bad picture must not stop the window
+    $logo = Read-TdPicture (Join-Path $Folder 'logo.png')
+    if ($logo) {
+        $ui.Logo.Source = $logo; $ui.Logo.Visibility = 'Visible'; $ui.Company.Visibility = 'Collapsed'
+        [Windows.Automation.AutomationProperties]::SetName($ui.Logo, $Config.brand.company)
     }
 
-    # A small check mark in the brand color for the taskbar.
+    # The taskbar icon: icon.png from the Client folder, or a small check mark in the brand color.
     $dv = New-Object Windows.Media.DrawingVisual; $dc = $dv.RenderOpen()
     $dc.DrawEllipse($w.Resources['Fill'], $null, '16,16', 16, 16)
     $pen = New-Object Windows.Media.Pen ([Windows.Media.Brushes]::White), 3.5
     $dc.DrawLine($pen, '9,16.5', '14,21.5'); $dc.DrawLine($pen, '13,21.5', '23,11.5'); $dc.Close()
     $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap 32, 32, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
-    $bmp.Render($dv); $w.Icon = $bmp
+    $bmp.Render($dv); $own = Read-TdPicture (Join-Path $Folder 'icon.png'); $w.Icon = $(if ($own) { $own } else { $bmp })
 
     # Items with a button are the person's job. The rest install by themselves.
     $rows = [ordered]@{}

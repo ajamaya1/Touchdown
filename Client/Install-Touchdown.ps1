@@ -164,7 +164,7 @@ try {
     foreach ($f in $files) {
         Copy-Item -LiteralPath "$PSScriptRoot\$f" -Destination $root -Force
     }
-    if (Test-Path -LiteralPath "$PSScriptRoot\logo.png") { Copy-Item -LiteralPath "$PSScriptRoot\logo.png" -Destination $root -Force }
+    foreach ($p in 'logo.png', 'icon.png') { if (Test-Path -LiteralPath "$PSScriptRoot\$p") { Copy-Item -LiteralPath "$PSScriptRoot\$p" -Destination $root -Force } }
     if (Test-Path -LiteralPath "$PSScriptRoot\Checks") { Copy-Item -LiteralPath "$PSScriptRoot\Checks" -Destination $root -Recurse -Force }
 
     if (-not [Diagnostics.EventLog]::SourceExists('Touchdown')) { New-EventLog -LogName Application -Source Touchdown }
