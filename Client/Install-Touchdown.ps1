@@ -58,7 +58,7 @@ function Move-TdForeign {
     <# Takes away what is not ours. A link goes, not what it points to. Anything else is moved next to the Touchdown folder, so nothing is lost. #>
     param([string]$Path, [string]$Trust, [string]$Aside)
     if ($Trust -eq 'link') { if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($Path) } else { [IO.File]::Delete($Path) } }
-    else { Move-Item -LiteralPath $Path -Destination "$Aside.untrusted-$(Get-Date -Format yyyyMMddHHmmss)-$([guid]::NewGuid().ToString('N').Substring(0, 6))" -Force }
+    else { Move-Item -LiteralPath $Path -Destination "$Aside.untrusted-$(Format-TdTime (Get-Date) 'yyyyMMddHHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 6))" -Force }
 }
 function Protect-TdFolder {
     <# Makes a folder and its permissions in one step, so there is no moment when someone else can get in. One that is there already has to be ours. #>

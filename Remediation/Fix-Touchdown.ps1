@@ -46,7 +46,8 @@ try {
     $runs = @($runs | Where-Object { $_.sid -and $_.sid -ne 'S-1-5-18' })          # that one is the computer itself, before anyone signs in
     foreach ($r in @($runs | Where-Object { $_.result -ne 'completed' -and -not $_.acceptedUtc })) {
         $last = try { ([DateTimeOffset]$(if ($r.activeUtc) { $r.activeUtc } else { $r.firstSeenUtc })).UtcDateTime } catch { [DateTime]::MinValue }
-        if (($now - $last).TotalMinutes -lt $QuietMinutes) { 'Someone is being set up right now. Nothing was changed.'; exit 0 }
+        $back = try { if ($r.backUtc -and -not $r.result) { ([DateTimeOffset]$r.backUtc).UtcDateTime } else { [DateTime]::MinValue } } catch { [DateTime]::MinValue }          # the computer was off or asleep until then
+        if (($now - $last).TotalMinutes -lt $QuietMinutes -or ($now - $back).TotalMinutes -lt $QuietMinutes) { 'Someone is being set up right now. Nothing was changed.'; exit 0 }
     }
     if (-not $runs.Count -and $tasks.Count -ge 2 -and $mark.Status -ne 'failed') {
         if ($PersonHours -lt 0) {
@@ -63,7 +64,7 @@ try {
         Where-Object { $_.CommandLine -match [regex]::Escape("$Root\") + '(Start|Send)-Touchdown\.ps1' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     # Forget the old progress. Private\Queue stays: what is waiting there is sent first.
-    Remove-Item "$Root\Private\Runs\*.json" -Force -ErrorAction SilentlyContinue
+    Remove-Item "$Root\Private\Runs\*.json", "$Root\Private\Runs\*.json.*" -Force -ErrorAction SilentlyContinue
     Set-ItemProperty $Key -Name ResetToken -Value ([guid]::NewGuid().ToString()) -ErrorAction Stop
     if ($tasks.Count -lt 2) {
         # Only the scheduled tasks are missing. Install again from the files that are here. Only administrators can change those.

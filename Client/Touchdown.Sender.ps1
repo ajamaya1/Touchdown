@@ -17,6 +17,7 @@ $script:MaxNoteTries = 20             # about a minute. After that the notes beh
 $script:AuditLeft = @{}               # log lines that could not be written yet
 $script:Told = @{}                    # things already written in the log since this program started
 $script:MaxEventsPerRun = 2000
+$script:LastDay = 14                  # days after which an unfinished run ends anyway, however little the computer was on
 $script:MaxLogBytes = 5MB
 $script:LastSendError = ''
 $script:Clock = [Diagnostics.Stopwatch]::StartNew()      # for waiting. Windows can set the real clock back during setup
@@ -284,7 +285,7 @@ function Get-TdDeviceCertificate {
 function ConvertTo-TdPolicy {
     <# The details of an accept or decline, cleaned. Everything here is what the window says it showed. #>
     param($Policy)
-    $time = { param($t) $x = ConvertTo-TdTime $t; if ($x) { $x.ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '' } }
+    $time = { param($t) $x = ConvertTo-TdTime $t; if ($x) { Format-TdTime $x } else { '' } }
     $n = 0; [void][int]::TryParse([string](Get-TdProp $Policy 'timesDeclined' 0), [ref]$n)
     $link = [string](Get-TdProp $Policy 'address' ''); $mode = [string](Get-TdProp $Policy 'mode' ''); $sha = [string](Get-TdProp $Policy 'sha256' '')
     [pscustomobject][ordered]@{
@@ -339,7 +340,7 @@ function Get-TdAnswerNote {
     param($Event, $Config, [int]$Times)
     $p = $Event.policy; $opened = ConvertTo-TdTime $p.openedUtc
     $say = if ($Event.type -eq 'declined') { "Declined: $(if ($p.name) { $p.name } else { 'the policy' })$(if ($Times -gt 1) { ", $Times times now" }). $(if (Test-TdSignOutOnDecline $Config) { 'They are being signed out. ' })It comes back at the next sign-in." }
-        else { "$(if ($opened) { "Opened the policy at $($opened.ToString('yyyy-MM-dd HH:mm')) UTC. " } elseif ($p.mode -eq 'link') { 'Did not open the policy. ' })Agreed: $($p.wording)" }
+        else { "$(if ($opened) { "Opened the policy at $(Format-TdTime $opened 'yyyy-MM-dd HH:mm') UTC. " } elseif ($p.mode -eq 'link') { 'Did not open the policy. ' })Agreed: $($p.wording)" }
     Limit-TdText "$(Get-TdProp $Event 'policyNote' '') $say" 300
 }
 
@@ -359,7 +360,7 @@ function ConvertFrom-TdDrop {
     $when = ConvertTo-TdTime $j.timeUtc; if (-not $when) { $when = [DateTime]::UtcNow }
     $from = ConvertTo-TdTime $j.startedUtc; if (-not $from) { $from = $when }
     $out = [pscustomobject]@{
-        runId = $id.ToString(); type = [string]$j.type; timeUtc = $when.ToString('yyyy-MM-ddTHH:mm:ssZ'); startedUtc = $from.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        runId = $id.ToString(); type = [string]$j.type; timeUtc = (Format-TdTime $when); startedUtc = (Format-TdTime $from)
         itemId = (Limit-TdText $j.itemId 40); status = (Limit-TdText $j.status 20); detail = (Limit-TdText $j.detail 300)
     }
     if ($j.type -in 'accepted', 'declined' -and (Get-TdProp $j 'policy') -is [Management.Automation.PSCustomObject]) { $out | Add-Member -NotePropertyName policy -NotePropertyValue (ConvertTo-TdPolicy $j.policy) }
@@ -427,7 +428,7 @@ function Test-TdNewNote {
 function Receive-TdDrop {
     <# Handles every waiting note, and removes each one only after that. Returns how many went well.
        A note that fails is tried again. For the first tries the later notes of that run wait, so the order stays right.
-       After that they go on without it, and after a day it is thrown away. #>
+       After that they go on without it, and after a day it is thrown away. An answer to the policy is never thrown away. #>
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config)
     $good = 0; $hold = @{}
     foreach ($e in @(Read-TdDrop $Paths $Config -Keep)) {
@@ -443,7 +444,7 @@ function Receive-TdDrop {
             if ($n -eq 1) { Write-TdAudit $Paths 'note-problem' @{ reason = "A '$type' note could not be handled. Trying again. $why"; runId = $run } }
             if ($n -lt $script:MaxNoteTries) { $hold[$run] = $true; continue }
             $age = try { [Math]::Abs(([DateTime]::UtcNow - (Get-Item -LiteralPath $f -Force -ErrorAction Stop).LastWriteTimeUtc).TotalDays) } catch { 0 }
-            if ($age -ge 1) { Complete-TdDrop $e; $script:NoteTries.Remove($f); Write-TdAudit $Paths 'ignored' @{ reason = "A '$type' note could not be handled for a day and was thrown away. $why"; runId = $run; owner = $e.sid } }
+            if ($age -ge 1 -and $type -notin 'accepted', 'declined') { Complete-TdDrop $e; $script:NoteTries.Remove($f); Write-TdAudit $Paths 'ignored' @{ reason = "A '$type' note could not be handled for a day and was thrown away. $why"; runId = $run; owner = $e.sid } }
         }
     }
     $good
@@ -455,21 +456,103 @@ function Get-TdRunFile { param($Paths, [string]$RunId) Join-Path $Paths.Runs "$R
 function Read-TdRun {
     param($Paths)
     foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Runs -Filter *.json -File -ErrorAction SilentlyContinue)) {
-        try { Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+        try { Read-TdRunFile $Paths $f.FullName } catch { }
     }
+    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Runs -Filter *.json.tmp -File -ErrorAction SilentlyContinue)) {
+        $file = $f.FullName -replace '\.tmp$', ''; if (-not [IO.File]::Exists($file)) { try { Read-TdRunFile $Paths $file } catch { } }          # stopped in the middle of a save
+    }
+}
+
+function Read-TdRunFile {
+    <# One run. When the file is damaged its copy is used. When both are, the run is set aside and Restore-TdRun puts it together again.
+       A file that is only locked throws, so that nothing takes it for damaged. #>
+    param($Paths, [Parameter(Mandatory)][string]$File)
+    $id = [IO.Path]::GetFileNameWithoutExtension($File); $run = $null; $gone = -not [IO.File]::Exists($File)
+    foreach ($f in $(if ($gone) { "$File.tmp" } else { $File, "$File.bak" })) {
+        if (-not [IO.File]::Exists($f)) { continue }
+        $text = [IO.File]::ReadAllText($f); try { $r = ConvertFrom-Json -InputObject $text } catch { continue }
+        if ((Get-TdProp $r 'runId') -eq $id -and (Get-TdProp $r 'sid') -and (Get-TdProp $r 'checks')) { $run = $r; break }
+    }
+    if ($run -and $f -eq $File) { return $run }
+    if ($gone -and (-not $run -or (Get-TdProp $run 'resetToken' '') -ne (Get-TdResetToken))) { return }          # removed on purpose
+    if (-not $run) {
+        # The mark holds the reset token, so a run from before a reset by IT is not brought back.
+        [IO.File]::WriteAllText("$File.damaged", (Get-TdResetToken)); Remove-Item -LiteralPath $File, "$File.bak" -Force -ErrorAction SilentlyContinue
+        Write-TdAudit $Paths 'damaged' @{ runId = $id; reason = 'The progress file of this run could not be read, and neither could its copy.' }
+        return
+    }
+    $run.seq = [Math]::Max([int]$run.seq, (Get-TdLastQueued $Paths $id)) + 10          # the copy can be a step behind. A number must not be used twice, a gap is fine
+    Save-TdRunFile $Paths $run
+    Write-TdAudit $Paths 'repaired' @{ runId = $id; reason = 'The progress file of this run was damaged or missing. The copy was used.' }
+    $run
+}
+
+function Get-TdLastQueued {
+    <# The highest number we know was given out: of what still waits, and the one noted beside it. #>
+    param($Paths, [string]$RunId)
+    $q = Join-Path $Paths.Queue $RunId; $n = 0
+    try { $n = [int](Get-TdProp (Get-Content -LiteralPath "$q.info" -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json) 'seq' 0) } catch { }
+    foreach ($f in @(Get-ChildItem -LiteralPath $q -Filter *.json -File -Recurse -ErrorAction SilentlyContinue)) { if ($f.BaseName -match '^\d{1,9}$') { $n = [Math]::Max($n, [int]$f.BaseName) } }
+    $n
+}
+
+function Restore-TdRun {
+    <# Both files of a run were damaged. Puts it together again from our own audit log, so a finished setup stays finished and gets tidied up.
+       The log says whose run it is. An older Touchdown did not write that down: then it waits for an event of the person whose name is in it. True when a run is back. #>
+    param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, $Event)
+    $back = $false
+    foreach ($mark in @(Get-ChildItem -LiteralPath $Paths.Runs -Filter *.damaged -File -ErrorAction SilentlyContinue)) {
+        $id = $mark.Name -replace '\.json\.damaged$', ''
+        if ([IO.File]::ReadAllText($mark.FullName) -ne (Get-TdResetToken)) { Remove-Item -LiteralPath $mark.FullName -Force -ErrorAction SilentlyContinue; continue }          # IT started it over since
+        if (-not $Event -and $script:Told["lost:$id"]) { continue }          # looked before, and the log did not say whose it is
+        $lines = @(@(foreach ($log in ($Paths.Audit -replace '\.jsonl$', '.old.jsonl'), $Paths.Audit) {
+            if (Test-Path -LiteralPath $log) { foreach ($l in [IO.File]::ReadLines($log)) { if ($l.Contains($id)) { try { $l | ConvertFrom-Json } catch { } } } }
+        }) | Where-Object { (Get-TdProp $_ 'runId') -eq $id -and $_.PSObject.Properties['itemId'] })          # only events have an itemId
+        $known = @($lines | Where-Object { Get-TdProp $_ 'sid' })[-1]; $sid = Get-TdProp $known 'sid'
+        if (-not $sid -and $Event -and $Event.sid -ne $script:AdminGroup -and $lines.Count -and $lines[-1].user -eq (Get-TdUserName $Event.sid)) { $sid = $Event.sid }
+        if (-not $sid) { $script:Told["lost:$id"] = $true; continue }
+        $checks = [ordered]@{}; foreach ($i in $Config.items) { $checks[$i.id] = 'waiting' }
+        $run = [pscustomobject]@{ runId = $id; sid = $sid; user = $lines[-1].user; startedUtc = (Get-TdProp $known 'startedUtc' (Get-TdProp $Event 'startedUtc' $lines[0].timeUtc)); firstSeenUtc = $lines[0].timeUtc; finishedUtc = ''; result = ''; seq = 0; resetToken = (Get-TdResetToken); checks = $null; activeUtc = $lines[-1].timeUtc }
+        $set = @{}; $no = @()
+        foreach ($l in $lines) {
+            $run.seq = [Math]::Max($run.seq + 1, [int](Get-TdProp $l 'seq' 0)); $at = Format-TdTime ([DateTimeOffset]$l.timeUtc).UtcDateTime
+            switch ($l.action) {
+                'check'    { $checks[$l.itemId] = $l.status }
+                'started'  { $set.startedSeen = $true }
+                'overdue'  { $set.overdueUtc = $at }
+                'accepted' { $set.acceptedUtc = $at }
+                'declined' { $no += Get-TdProp $l 'decidedUtc' $at }
+                'done'     { if ($run.result) { $set.closedUtc = $at } }
+                { $_ -in 'completed', 'failed' } { $run.result = $l.action; $run.finishedUtc = $at }
+                { $_ -in 'completed', 'accepted', 'declined' } { $set.Remove('closedUtc') }          # the same rules as Add-TdEvent
+            }
+        }
+        $run.seq = [Math]::Max($run.seq, (Get-TdLastQueued $Paths $id)) + 10; $run.checks = [pscustomobject]$checks; if ($no.Count) { $set.declines = $no }
+        $window = if ($known) { Get-TdProp $known 'windowRunId' } else { $Event.runId }; if ($window) { $set.windowRunId = $window }
+        foreach ($k in $set.Keys) { $run | Add-Member -NotePropertyName $k -NotePropertyValue $set[$k] }
+        Save-TdRunFile $Paths $run; Remove-Item -LiteralPath $mark.FullName -Force -ErrorAction SilentlyContinue; $back = $true
+        Write-TdAudit $Paths 'repaired' @{ runId = $id; reason = 'This run was put together again from this log.' }
+    }
+    $back
 }
 
 function Save-TdRunFile {
     param($Paths, $Run)
-    $f = Get-TdRunFile $Paths $Run.runId
-    [IO.File]::WriteAllText("$f.tmp", ($Run | ConvertTo-Json -Depth 5))
-    Move-Item -LiteralPath "$f.tmp" -Destination $f -Force
+    Save-TdWithCopy (Get-TdRunFile $Paths $Run.runId) ($Run | ConvertTo-Json -Depth 5)
+}
+
+function Get-TdMainRun {
+    <# The run that says how this computer did. Someone who signs in later and never finishes does not undo a finished setup. #>
+    param([object[]]$Finished)
+    $all = @($Finished | Where-Object { $_ } | Sort-Object finishedUtc); $good = @($all | Where-Object { $_.result -eq 'completed' })
+    if ($good.Count) { $good[-1] } elseif ($all.Count) { $all[-1] }
 }
 
 function ConvertTo-TdHtml { param($Text) [Net.WebUtility]::HtmlEncode([string]$Text) }
 
 function Write-TdCertificate {
     param($Paths, $Run, $Config)
+    if ($Run.result -ne 'completed' -and @(Read-TdRun $Paths | Where-Object { $_.result -eq 'completed' }).Count) { return 'the page of the finished setup was kept' }
     $d = Get-TdDeviceInfo
     $rows = foreach ($i in $Config.items) {
         $ok = $Run.checks.($i.id) -eq 'ok'
@@ -501,7 +584,7 @@ function Start-TdSetupRun {
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config)
     $flag = Join-Path (Split-Path $Paths.Runs) 'setup-reported'
     if ((Test-Path -LiteralPath $flag) -or @(Read-TdRun $Paths).Count) { return }
-    $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $now = Format-TdTime ([DateTime]::UtcNow)
     Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = [guid]::NewGuid().ToString(); sid = $script:SetupSid; startedUtc = $now; type = 'setup'; timeUtc = $now; itemId = ''; status = ''; detail = "Touchdown $($Config.version) is installed and reporting. Windows build $((Get-TdDeviceInfo).OsBuild)." })
     [IO.File]::WriteAllText($flag, $now)
 }
@@ -514,7 +597,7 @@ function Update-TdSetupRun {
             if ($i.check.type -notin $script:SetupChecks -or $r.checks.($i.id) -eq 'ok') { continue }
             $t = Test-TdItem -Item $i
             if (-not $t.Ok) { continue }
-            Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $r.runId; sid = $r.sid; startedUtc = $r.startedUtc; type = 'check'; timeUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); itemId = $i.id; status = 'ok'; detail = $t.Detail })
+            Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $r.runId; sid = $r.sid; startedUtc = $r.startedUtc; type = 'check'; timeUtc = (Format-TdTime ([DateTime]::UtcNow)); itemId = $i.id; status = 'ok'; detail = $t.Detail })
         }
     }
 }
@@ -539,18 +622,38 @@ function Get-TdDeclineTime {
     }
 }
 
+function Test-TdLogRoom {
+    <# Health and download progress come all day and would fill the log. All of it at first, then less and less, so there is always room for what matters. #>
+    param($Run, [string]$Detail, [DateTime]$NowUtc = [DateTime]::UtcNow)
+    if ($Detail -match '^Health: ') {
+        $n = [int](Get-TdProp $Run 'healthLines' 0); $was = Get-TdProp $Run 'healthUtc'
+        $every = if ($n -lt 240) { 0 } elseif ($n -lt 400) { 5 } elseif ($n -lt 500) { 30 } else { return $false }          # minutes. The first 240 are about 2 hours
+        if ($every -and $was) { $gap = ($NowUtc - ([DateTimeOffset]$was).UtcDateTime).TotalMinutes; if ($gap -ge 0 -and $gap -lt $every) { return $false } }
+        $Run | Add-Member -NotePropertyName healthLines -NotePropertyValue ($n + 1) -Force; $Run | Add-Member -NotePropertyName healthUtc -NotePropertyValue $NowUtc.ToString('o') -Force
+    } elseif ($Detail -match ' is downloading: \d+% of ') {
+        $n = [int](Get-TdProp $Run 'progressLines' 0); if ($n -ge 400) { return $false }
+        $Run | Add-Member -NotePropertyName progressLines -NotePropertyValue ($n + 1) -Force
+    }
+    $true
+}
+
 function Add-TdEvent {
     <# Numbers the event, logs it, and queues it for sending. #>
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Event)
     # The window picks its own run number. If this computer was already reporting, that person's events join the same run.
-    if ($Event.sid -ne $script:SetupSid -and -not (Test-Path -LiteralPath (Get-TdRunFile $Paths $Event.runId))) {
+    $file = Get-TdRunFile $Paths $Event.runId; $run = if (Test-Path -LiteralPath $file) { Read-TdRunFile $Paths $file }
+    if (-not $run) {
         $all = @(Read-TdRun $Paths)
+        if (Restore-TdRun $Paths $Config $Event) { $all = @(Read-TdRun $Paths); $run = $all | Where-Object { $_.runId -eq $Event.runId } | Select-Object -First 1 }
+    }
+    if ($Event.sid -ne $script:SetupSid -and -not $run) {
         $join = $all | Where-Object { (Get-TdProp $_ 'windowRunId') -eq $Event.runId -and $_.sid -eq $Event.sid } | Select-Object -First 1
         if (-not $join -and $Event.sid -ne $script:AdminGroup) {          # when it is not certain who this is, the computer's own run waits for a person
             $join = $all | Where-Object { $_.sid -eq $script:SetupSid -and -not $_.result } | Select-Object -First 1
             if ($join) {
                 $join.sid = $Event.sid; $join.user = Get-TdUserName $Event.sid; $join.firstSeenUtc = [DateTime]::UtcNow.ToString('o')
                 $join | Add-Member -NotePropertyName windowRunId -NotePropertyValue $Event.runId -Force
+                foreach ($n in $script:TimeFields) { $join.PSObject.Properties.Remove($n) }          # their time starts now, not when the computer was prepared
                 Save-TdRunFile $Paths $join
             }
         }
@@ -566,8 +669,8 @@ function Add-TdEvent {
             return
         }
     }
-    if (Test-Path -LiteralPath $file) { $run = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json }
-    else {
+    $run = if (Test-Path -LiteralPath $file) { Read-TdRunFile $Paths $file }
+    if (-not $run) {
         $checks = [ordered]@{}; foreach ($i in $Config.items) { $checks[$i.id] = 'waiting' }
         $run = [pscustomobject]@{ runId = $Event.runId; sid = $Event.sid; user = $(if ($Event.sid -eq $script:SetupSid) { Get-TdEnrolledUser } else { Get-TdUserName $Event.sid }); startedUtc = $Event.startedUtc; firstSeenUtc = [DateTime]::UtcNow.ToString('o'); finishedUtc = ''; result = ''; seq = 0; resetToken = $reset; checks = [pscustomobject]$checks }
     }
@@ -585,12 +688,12 @@ function Add-TdEvent {
     if ($Event.type -eq 'overdue' -and (Get-TdProp $run 'overdueUtc')) { return }                         # said once
     if ($Event.type -eq 'started') { if (Get-TdProp $run 'startedSeen') { $Event.type = 'resumed' } }     # and started once
     if ($Event.type -eq 'check' -and $run.checks.($Event.itemId) -eq $Event.status) { return }      # already reported
-    if ($run.seq -ge $script:MaxEventsPerRun - 100 -and $Event.type -eq 'info') { return }                 # a wordy log must not crowd out the checklist
+    if ($Event.type -eq 'info' -and ($run.seq -ge $script:MaxEventsPerRun - 100 -or -not (Test-TdLogRoom $run $Event.detail))) { return }      # a wordy log must not crowd out the checklist
     if ($run.seq -ge $script:MaxEventsPerRun -and $Event.type -notin 'completed', 'failed', 'accepted', 'declined', 'done') { return }
 
     $run.seq = [int]$run.seq + 1
     if ($Event.type -eq 'check') { $run.checks | Add-Member -NotePropertyName $Event.itemId -NotePropertyValue $Event.status -Force }
-    if ($Event.type -in 'completed', 'failed') { $run.result = $Event.type; $run.finishedUtc = $Event.timeUtc }
+    if ($Event.type -in 'completed', 'failed') { $run.result = $Event.type; $run.finishedUtc = $Event.timeUtc; foreach ($n in $script:TimeFields) { $run.PSObject.Properties.Remove($n) } }      # from here on it counts how long the result has been waiting
     if ($Event.type -in 'completed', 'accepted', 'declined') { $run.PSObject.Properties.Remove('closedUtc') }      # the window was open again, so it closes again
     if ($Event.type -eq 'accepted') { $run | Add-Member -NotePropertyName acceptedUtc -NotePropertyValue $Event.timeUtc -Force }
     if ($declines.Count) { $run | Add-Member -NotePropertyName declines -NotePropertyValue $declines -Force }
@@ -608,9 +711,13 @@ function Add-TdEvent {
     if ($policy) { $out.policy = $policy }
     # Who and when travels with the queue, so a run that is reset or removed can still be sent.
     [IO.File]::WriteAllText("$q.info", ([pscustomobject]@{ runId = $run.runId; startedUtc = $run.startedUtc; user = $run.user; seq = $run.seq } | ConvertTo-Json -Compress))
-    [IO.File]::WriteAllText((Join-Path $q ('{0:D8}.json' -f $run.seq)), ($out | ConvertTo-Json -Compress -Depth 4))
-    Save-TdRunFile $Paths $run
-    Write-TdAudit $Paths $Event.type @{ runId = $run.runId; user = $run.user; serial = (Get-TdDeviceInfo).Serial; itemId = $Event.itemId; status = $Event.status; detail = $Event.detail } ([DateTimeOffset]$Event.timeUtc).UtcDateTime
+    $wait = Join-Path $q ('{0:D8}.json' -f $run.seq)
+    Save-TdSafely $wait ($out | ConvertTo-Json -Compress -Depth 4) -Quick:($Event.type -eq 'info')
+    # Without the run saved, this number would be given out again. The note is still there, so it all happens again on the next try.
+    try { Save-TdRunFile $Paths $run } catch { Remove-Item -LiteralPath $wait -Force -ErrorAction SilentlyContinue; throw }
+    $line = @{ runId = $run.runId; seq = $run.seq; user = $run.user; serial = (Get-TdDeviceInfo).Serial; itemId = $Event.itemId; status = $Event.status; detail = $Event.detail }
+    if ($Event.type -ne 'info') { $line.sid = $run.sid; $line.startedUtc = $run.startedUtc; $line.windowRunId = Get-TdProp $run 'windowRunId' ''; if ($policy) { $line.decidedUtc = $policy.decidedUtc } }      # enough for Restore-TdRun
+    Write-TdAudit $Paths $Event.type $line ([DateTimeOffset]$Event.timeUtc).UtcDateTime
     switch ($Event.type) {
         'started'   { Write-TdEventLog 1000 "Touchdown started for $($run.user)." }
         'completed' { Write-TdEventLog 1001 "Touchdown complete for $($run.user). Certificate: $(Write-TdCertificate $Paths $run $Config)" }
@@ -641,15 +748,17 @@ function Get-TdNextStep {
        rest    the policy still needs an answer: stay installed for the next sign-in, but stop when nothing is going on
        wait    everything is done but not sent yet
        tidy    done and sent
-       giveup  done, and the relay could not be reached for 7 days
+       giveup  done, and the relay could not be reached for 7 days, with the computer on for giveUpHours of them
        Active is the runs that are not finished. Windows is who has the window open. #>
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, [object[]]$Finished, [bool]$Sent, [DateTime]$NowUtc = [DateTime]::UtcNow, [object[]]$Active = @(), [string[]]$Windows = @())
     # Someone else is still being set up. This ends by itself: Stop-TdOldRun gives up on them after giveUpHours.
     if (@($Active | Where-Object { $_ -and $_.sid -match '^S-1-(5-21|12-1)-' -and $_.sid -notin @($Finished | ForEach-Object { $_.sid }) }).Count) { return 'stay' }
-    $open = $false; $stay = $false; $last = [DateTime]::MinValue
+    # A week in a drawer is not a week of trying, so the computer also has to be on for giveUpHours since the result.
+    $long = { param($Run, $When) $on = Get-TdProp $Run 'usedSeconds'; ($NowUtc - $When).TotalDays -ge 7 -and ($null -eq $on -or $on / 3600 -ge $Config.timing.giveUpHours) }
+    $open = $false; $stay = $false; $last = [DateTime]::MinValue; $newest = $null
     foreach ($g in @($Finished | Group-Object sid)) {
-        $r = @($g.Group | Sort-Object finishedUtc)[-1]; $when = ([DateTimeOffset]$r.finishedUtc).UtcDateTime; if ($when -gt $last) { $last = $when }
-        $old = ($NowUtc - $when).TotalDays -ge 7
+        $r = @($g.Group | Sort-Object finishedUtc)[-1]; $when = ([DateTimeOffset]$r.finishedUtc).UtcDateTime; if ($when -gt $last) { $last = $when; $newest = $r }
+        $old = & $long $r $when
         # We gave up on this one, but their window is still open and can still finish. Wait for it to close, 7 days at most.
         if ($r.result -ne 'completed' -and $r.sid -in $Windows -and -not $old) { $stay = $true; continue }
         if (Test-TdRunClosed $Config $r) { continue }
@@ -660,18 +769,35 @@ function Get-TdNextStep {
     if ($open) { return 'rest' }
     if (Test-TdUnsentDecision $Paths) { return 'wait' }
     if ($Sent) { return 'tidy' }
-    if (($NowUtc - $last).TotalDays -ge 7) { 'giveup' } else { 'wait' }
+    if (& $long $newest $last) { 'giveup' } else { 'wait' }
+}
+
+$script:TimeFields = 'usedSeconds', 'lookedUtc', 'backUtc'
+function Add-TdRunTime {
+    <# Counts how long the computer was on and awake: during a setup, and after it until giveUpHours. The sender looks every few seconds, so a longer gap means it was off or asleep.
+       backUtc is when the computer last came back. The Intune scripts use these too. #>
+    param($Paths, $Run, [DateTime]$NowUtc = [DateTime]::UtcNow)
+    $was = Get-TdProp $Run 'lookedUtc'; $gap = if ($was) { ($NowUtc - ([DateTimeOffset]$was).UtcDateTime).TotalSeconds } else { 0 }
+    if ($was -and $gap -ge 0 -and $gap -lt 60) { return }          # once a minute is enough
+    $set = @{ lookedUtc = $NowUtc.ToString('o'); usedSeconds = [double](Get-TdProp $Run 'usedSeconds' 0) + [Math]::Max(0, [Math]::Min($gap, $script:MaxLookGap)) }
+    if (-not $was -or $gap -gt $script:MaxLookGap) { $set.backUtc = $set.lookedUtc }
+    foreach ($k in $set.Keys) { $Run | Add-Member -NotePropertyName $k -NotePropertyValue $set[$k] -Force }
+    try { Save-TdRunFile $Paths $Run } catch { }          # a full disk must not stop the sender
 }
 
 function Stop-TdOldRun {
-    <# Gives up on runs that never finished. #>
+    <# Gives up on runs that never finished: after giveUpHours with the computer on, or after 14 days whatever happened.
+       A computer that was away longer than that still gets an hour when it is back, so nothing fails while it starts. #>
     param($Paths, $Config, [DateTime]$NowUtc = [DateTime]::UtcNow)
-    foreach ($r in @(Read-TdRun $Paths | Where-Object { -not $_.result })) {
+    foreach ($r in @(Read-TdRun $Paths)) {
+        if (-not $r.result -or [double](Get-TdProp $r 'usedSeconds' 0) / 3600 -lt $Config.timing.giveUpHours) { Add-TdRunTime $Paths $r $NowUtc }
+        if ($r.result) { continue }
         # firstSeenUtc is ours. startedUtc came from the window, so it is not used here.
-        if (($NowUtc - ([DateTimeOffset]$r.firstSeenUtc).UtcDateTime).TotalHours -lt $Config.timing.giveUpHours) { continue }
+        $worn = $r.usedSeconds / 3600 -ge $Config.timing.giveUpHours
+        if (-not $worn -and (($NowUtc - ([DateTimeOffset]$r.firstSeenUtc).UtcDateTime).TotalDays -lt $script:LastDay -or ($NowUtc - ([DateTimeOffset]$r.backUtc).UtcDateTime).TotalHours -lt 1)) { continue }
         # Nobody signed in yet, like a laptop waiting on a shelf. Stop reporting, but stay ready for them.
-        if ($r.sid -eq $script:SetupSid) { Remove-Item -LiteralPath (Get-TdRunFile $Paths $r.runId) -Force; Write-TdAudit $Paths 'waiting' @{ runId = $r.runId; reason = 'Nobody has signed in yet.' }; continue }
-        Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $r.runId; sid = $r.sid; startedUtc = $r.startedUtc; type = 'failed'; timeUtc = $NowUtc.ToString('yyyy-MM-ddTHH:mm:ssZ'); itemId = ''; status = ''; detail = "Not finished after $($Config.timing.giveUpHours) hours." })
+        if ($r.sid -eq $script:SetupSid) { $f = Get-TdRunFile $Paths $r.runId; Remove-Item -LiteralPath $f -Force; Remove-Item -LiteralPath "$f.bak" -Force -ErrorAction SilentlyContinue; Write-TdAudit $Paths 'waiting' @{ runId = $r.runId; reason = 'Nobody has signed in yet.' }; continue }
+        Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $r.runId; sid = $r.sid; startedUtc = $r.startedUtc; type = 'failed'; timeUtc = (Format-TdTime $NowUtc); itemId = ''; status = ''; detail = $(if ($worn) { "Not finished after the computer was on for $($Config.timing.giveUpHours) hours." } else { "Not finished after $($script:LastDay) days." }) })
     }
 }
 
@@ -680,7 +806,7 @@ function New-TdReportBody {
     param($Config, $Run, [object[]]$Events = @())
     $d = Get-TdDeviceInfo
     [ordered]@{
-        schema = 1; sentUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); runId = $Run.runId; startedUtc = $Run.startedUtc; user = $Run.user
+        schema = 1; sentUtc = (Format-TdTime ([DateTime]::UtcNow) 'yyyy-MM-ddTHH:mm:ss.fffZ'); runId = $Run.runId; startedUtc = $Run.startedUtc; user = $Run.user
         deviceName = $d.Name; serial = $d.Serial; osBuild = $d.OsBuild; appVersion = $Config.version
         items = @($Config.items | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; required = [bool]$_.required; setup = (Test-TdSetupItem $_) } }); events = @($Events)
     } | ConvertTo-Json -Depth 6 -Compress

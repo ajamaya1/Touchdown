@@ -221,6 +221,8 @@ Each answer makes a data file and a page for printing. The page sorts every fact
 - A record is made once. A repeated delivery finds the first one, and nothing is overwritten.
 - **A local administrator could fake an answer from their own computer.** So could someone using an unlocked computer that is signed in as another person.
 - Records are not digitally signed. Their protection is the storage rule and the relay's limited rights.
+- **An answer is kept in three steps, and a step only lets go when the next one has it.** The window keeps it in the person's own progress file. The sender's note is written to the disk before the window lets go. The sender saves it in its queue before it removes the note. The same answer can come more than once after a crash. The sender knows it by the time of the decision, so it is recorded once. If the window can neither hand over nor save an answer, it writes event 1004, and the person is asked again at the next sign-in.
+- A person can change their own progress file, so an answer proves what was sent from their account, not more than that.
 
 Whether this is enough as legal evidence is a question for a lawyer.
 
@@ -228,6 +230,7 @@ Whether this is enough as legal evidence is a question for a lawyer.
 
 - The installer makes its folders together with their permissions. A folder that someone planted is moved aside, and a link is removed.
 - The private folder, logs and program files cannot be changed by people without admin rights.
+- Progress is kept twice, in the same folder with the same permissions. If both copies are damaged, the run is put together again from the audit log, which only SYSTEM and administrators can open. The log says whose run it was, by account ID (SID). A run from before a reset by IT is not brought back.
 - An online checklist has less power than the built-in one. It cannot add a program to open, a scheduled task or a check script, and it cannot change the relay address. SYSTEM checks it before use, and the window checks it again. One bad line refuses the whole checklist.
 - An online checklist can carry three pictures (two logos and an icon). Only PNG written as text is taken, never a web address or a file path, so showing one makes no connection. The window checks the length (40,000 characters), the kind and the size (1000 pixels a side) before it unpacks a picture. It does this as the signed-in person, not as SYSTEM. A picture that fails is left out.
 - An online checklist can change the wording of buttons and headings, but not the warning that declining signs the person out and loses unsaved work. The log and the policy record do not use the changed button words.

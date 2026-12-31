@@ -182,7 +182,7 @@ sequenceDiagram
 
 A setup is called a **run** and has its own ID. The run begins when Touchdown is installed. The first person to sign in takes over that same run, so the total time on the page includes device setup.
 
-If nobody signs in for 48 hours (`giveUpHours`), the sender stops reporting the waiting computer but stays ready. If somebody did sign in and it still is not finished 48 hours later, the run is marked failed.
+Only time that the computer is on and awake counts. If nobody signs in for 48 of those hours (`giveUpHours`), the sender stops reporting the waiting computer but stays ready. If somebody did sign in and it still is not finished after 48 of those hours, the run is marked failed. Their time starts when they sign in, not when the computer was prepared. There is also a final limit: 14 days on the calendar, however little the computer was on. A computer that comes back after that still gets one hour first, so a run never fails while the computer starts.
 
 If the person declines the policy, a `declined` report goes out instead, and the window asks again at the next sign-in. See [the policy step](#46-the-policy-step).
 
@@ -247,6 +247,9 @@ The separate scripts in [section 11](#11-the-separate-intune-scripts) add two mo
 - Checks run every `checkSeconds` (5 by default) on their own thread, so the window does not freeze.
 - An item can check for a running program, a service, a Store app, an installed app, an MSI, a file, a registry value, OneDrive (see below), or the result of a script.
 - An item past its `timeoutMinutes` turns red, but can still go green. If the sender found out from Intune's logs why an app failed, the red row says so. If everything left is red, the window says some apps did not finish and offers a ticket button.
+- `timeoutMinutes`, `overdueMinutes`, `slowAfterMinutes` and the time shown in the window count only while the computer is on and awake (`Add-TdUsedTime`). Nights, weekends and sleep do not make a row late. A restart loses a minute at most. "Setup started" is still the real clock time.
+- A yes or no to the policy is kept in `state.json` until its note for the sender is really on the disk (`Send-Answer`). If that fails, it is tried again every 5 seconds while the window is open, and then at the next sign-in. The sender counts the same answer once.
+- If someone signs out or shuts down while the finished window is still open, the next sign-in reports that setup is complete and that the window was closed (`Send-Leftover`). The window does not open for that.
 - Closing early is fine, unless the policy must be answered. It comes back at the next sign-in.
 - **It comes back in front when something covers it by itself** (`Update-TdFront`, twice a second). When another program opens over a fifth of the window or more, and the person has not pressed one of Touchdown's buttons in the last minute or used anything else in the last 30 seconds, Touchdown goes back in front without taking the keyboard. Everything else counts as the person's own choice and stays in front.
   - Clicking or typing in a window makes it theirs. Touchdown then stays behind it for as long as that window exists.
@@ -323,7 +326,7 @@ Agreeing counts when the person ticks the box and clicks Accept. After a decline
 3. Looks at Windows and Intune for news (`Touchdown.SetupLog.ps1`), in two ways:
    - **A quick look**, as soon as one of Intune's log files gets longer or an event we care about is written. It reads only what is new. Its lines go out before the full look starts.
    - **A full look** at everything: also the registry, running and installed programs, and health. It pauses at least twice as long as the look took: 2 to 5 seconds, and 5 seconds when nothing happened for 2 minutes.
-4. Gives up on runs that are too old.
+4. Gives up on runs that are too old: `giveUpHours` with the computer on, or 14 days (`Stop-TdOldRun`).
 5. Sends what is waiting, at most one round of reports every 2 seconds (`$breathe`), so a busy setup does not flood the relay. While a run is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
 6. When the first person is done, writes the result to the registry and cleans up.
 
@@ -333,7 +336,7 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 
 **Kept cheap.** An event log is searched only when it has a new event with a number we use (`$script:EventIds`), and every 5 minutes to be safe. What was already said (`said.json`) stays in memory and is saved before new lines are queued, otherwise about every 30 seconds. After a restart the sender reads from the saved place again and repeats nothing. Waiting goes by a stopwatch, so a clock that is set back during setup does not stop it.
 
-**What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health every 30 seconds until setup is finished. The processor number is the average since the last health line, and only the first one is a snapshot. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
+**What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health until setup is finished: every 30 seconds for about the first 2 hours, then every 5 minutes, later every 30 minutes, and 500 lines at most. The processor number is the average since the last health line, and only the first one is a snapshot. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
 
 **App problems.** When Intune's logs say why an app failed, the sender saves the reason in `HKLM\SOFTWARE\Touchdown\Problems`, one value per app. It removes the value when the app is fixed.
 
@@ -345,9 +348,13 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 |---|---|
 | Finished, and the policy accepted if there is one | Cleans up once the window was closed on the finish screen and everything is sent |
 | Finished, but the policy is declined or not answered | Stays installed and keeps asking. **There is no time limit.** |
-| Finished, no policy, but the window was never closed | Cleans up after 7 days |
-| Failed | Cleans up once everything is sent. It waits up to 7 days for a window that is still open. |
-| The relay cannot be reached | Cleans up 7 days after the result, but never while a policy answer is unsent |
+| Finished, no policy, but the window was never closed | The next sign-in reports it as closed. If nobody signs in again: cleans up after 7 days, see below |
+| Failed | Cleans up once everything is sent. It waits up to 7 days for a window that is still open, see below. |
+| The relay cannot be reached | Cleans up 7 days after the result, see below, but never while a policy answer is unsent |
+
+"7 days" here is two limits, and both have to be over: 7 days on the calendar, and `giveUpHours` (48) with the computer on since the result. So a computer that was switched off for a week does not clean up as soon as it starts.
+
+**Which result ends up in the registry.** A finished setup wins (`Get-TdMainRun`). If a second person signs in later and never finishes, their own run is marked failed, but `Status` stays `completed` and the result page stays.
 
 With `everyUser` it stays installed.
 
@@ -365,6 +372,8 @@ With `everyUser` it stays installed.
 | `C:\ProgramData\Touchdown\Private\Queue\<run>` | Reports not sent yet, one file each. `Held` inside it has policy answers the relay refused. | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\Queue\<run>.info` | What is needed to send those reports if the run itself is gone | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\Runs\<run>.json` | Progress of each run | Nothing | Removed |
+| `C:\ProgramData\Touchdown\Private\Runs\<run>.json.bak` | Second copy of the progress, used when the first is damaged | Nothing | Removed |
+| `C:\ProgramData\Touchdown\Private\Runs\<run>.json.damaged` | Mark that both copies were damaged. Goes away when the run is put together again from the audit log | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\online.json` | Notes about the online checklist | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\setup-reported` | Remembers that this computer was already reported | Nothing | Removed |
 | `C:\ProgramData\Touchdown\Private\policies.json` | The last 20 policies this computer's checklists had, to check what an answer says it was about | Nothing | Removed |
@@ -375,11 +384,12 @@ With `everyUser` it stays installed.
 | `C:\ProgramData\Touchdown\Logs\sender-error.txt` | The last crash of the sender, if any | Nothing | Kept |
 | `C:\ProgramData\Touchdown.untrusted-<time>` | A folder that was there before Touchdown and was not trusted | Unchanged | Kept |
 | `%LOCALAPPDATA%\Touchdown\state.json` | This person's progress | Change their own | Kept |
+| `%LOCALAPPDATA%\Touchdown\state.json.bak` | Second copy of it | Change their own | Kept |
 | `%LOCALAPPDATA%\Touchdown\error.txt` | The last crash of the window, if any | Change their own | Kept |
 | `C:\Windows\Temp\Touchdown-<id>` | Unpacked files while the platform script runs | Nothing | Removed right after install |
 | `HKLM\SOFTWARE\Touchdown` | `Version`, `Status`, `NewDevice`, `InstalledBy`, `InstalledUtc`, `FinishedUtc`, `User`, `ResetToken` | Read | Kept |
 | `HKLM\SOFTWARE\Touchdown\Problems` | Why an app failed, one value per app | Read | Removed |
-| Event Viewer, Application log, source `Touchdown` | 1000 started, 1001 complete, 1002 taking too long, 1003 incomplete | Windows' normal rules | Kept |
+| Event Viewer, Application log, source `Touchdown` | 1000 started, 1001 complete, 1002 taking too long, 1003 incomplete, 1004 a policy answer could not be handed over or saved (without the reason the person gave) | Windows' normal rules | Kept |
 | `Cert:\LocalMachine\My` | The device certificate. Intune puts it there; Touchdown only uses it | Cannot use its key | Untouched |
 
 `Status` is `Installed`, `completed`, `failed` or `skipped`. `InstalledBy` is `app` or `script`. The two logs start a new file at 5 MB and keep one older one. Touchdown does not encrypt its own files; that is left to disk encryption such as BitLocker.
@@ -413,7 +423,9 @@ With `everyUser` it stays installed.
 6. For a policy answer, the name, mode and wording must fit a checklist this computer has used (`Confirm-TdPolicy`). If they do not, the name starts with "Not confirmed:" and what the window said is kept.
 7. The event gets a number and is saved in `Private\Queue` and in the logs (`Add-TdEvent`).
 
-**Limits.** A run holds up to 2,000 events. Detailed log lines stop at 1,900, so they cannot push out the checklist. One person can start 3 new runs in 24 hours and decline 20 times a day.
+A note with a policy answer that cannot be handled is tried again and never thrown away. Other notes are, after a day.
+
+**Limits.** A run holds up to 2,000 events. Detailed log lines stop at 1,900, so they cannot push out the checklist. Health lines stop at 500 and download progress lines at 400 (`Test-TdLogRoom`), so at least 1,000 lines are left for what matters. Lines that are left out are not in the local logs either. One person can start 3 new runs in 24 hours and decline 20 times a day.
 
 ### 5.2 From the sender to the relay
 
@@ -748,7 +760,7 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Window closed | The person closed it before the end |
 | Taking too long | Past `overdueMinutes`, 120 by default |
 | Finished | Every required item is done, and the policy is accepted. Without a policy: the window was closed at the end. |
-| Not finished | Gave up after `giveUpHours`, 48 by default |
+| Not finished | Gave up after `giveUpHours` with the computer on, 48 by default, or after 14 days |
 
 ### The Metrics page
 
@@ -762,7 +774,7 @@ The page asks `/metrics/data` once for each period. The answer is one short line
 - **Needed help** means one of these: an app did not install, an item was late at any time, the setup was overdue or failed, the computer went quiet, the policy was declined or never answered, or account setup was still running at the end.
 - A setup that is still going well is not counted yet. One that has all its apps and waits for its person is not counted either, because it may still be in its box.
 - When a computer was set up again, only the newest setup counts. The rule is the same as on the live page.
-- **Network speed** comes from the health line that a computer writes every 30 seconds during setup. It is the traffic at that moment. The relay keeps the highest download and upload of each run, and the page shows the average of those for each site, and the slowest computer. It is what setup used and not a speed test, so the connection itself can be faster. Setups from before this was kept have none.
+- **Network speed** comes from the health line that a computer writes during setup, every 30 seconds at first and less often after about 2 hours. It is the traffic at that moment. The relay keeps the highest download and upload of each run, and the page shows the average of those for each site, and the slowest computer. It is what setup used and not a speed test, so the connection itself can be faster. Setups from before this was kept have none.
 - **Average time** goes from the start of the run to the moment every required item was done.
 
 **The stages**
@@ -843,10 +855,14 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | The window crashes | `error.txt` is written. It returns at the next sign-in with progress kept. | Nothing |
 | The sender crashes | `sender-error.txt` is written. The task starts it again within 15 minutes. | Usually nothing |
 | The computer restarts | Both tasks start again and the same run carries on | Nothing |
-| An app never installs | The item turns red, then an "overdue" message, then "failed" after 48 hours | Nothing |
+| An app never installs | The item turns red, then an "overdue" message, then "failed" after 48 hours with the computer on | Nothing |
+| The computer is off for a night, a weekend or a holiday | The time does not count. The run goes on, for 14 days at most. | Nothing |
+| A progress file is damaged, or the power fails during a save | The second copy is used. The audit log says `repaired`. | Nothing |
+| Both copies are damaged | The audit log says `damaged`. The sender puts the run together again from the audit log, so a finished setup stays finished and is tidied up. | Exact times, and how long the computer was on. A run logged by an older Touchdown only comes back at that person's next event. |
+| The drop folder cannot be written | A policy answer waits in `state.json` and is tried again | Other notes from that moment |
 | **On the way** | | |
-| No network, or a proxy that inspects traffic | Reports wait on the computer. The audit log says `send-delayed`. | Nothing for 7 days after the result. Then it cleans up, and the local log is the only record. It never cleans up while a policy answer is unsent. |
-| Offline for 48 hours with nobody signed in | The waiting run is closed. Its reports stay and are sent later. | Nothing |
+| No network, or a proxy that inspects traffic | Reports wait on the computer. The audit log says `send-delayed`. | Nothing for 7 days after the result, with the computer on for 48 hours of them. Then it cleans up, and the local log is the only record. It never cleans up while a policy answer is unsent. |
+| On for 48 hours without a connection, with nobody signed in | The waiting run is closed. Its reports stay and are sent later. | Nothing |
 | The certificate is missing or refused | `403`. It keeps trying. | Same as no network |
 | The online checklist is missing, broken or refused | The computer keeps the checklist it has | Nothing |
 | **In Azure** | | |
@@ -868,6 +884,9 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 
 These are in the current code:
 
+- **Modern Standby.** While the window or the sender runs, a gap of more than 5 minutes counts as 5 minutes. If the window was closed, Windows' own count is used, and it was not tested whether that leaves out Modern Standby on every laptop.
+- **A clock that was wrong by more than 14 days and is then corrected** leaves an unfinished run one hour.
+- **Some times still use the calendar.** `Detect-Touchdown.ps1` does when someone signed in and the checklist never started, because then nothing has counted yet.
 - **The rule that protects policy records is not locked.** Someone with enough rights in Azure can shorten or remove it. See `Azure\azuredeploy.json`.
 - **An unanswered policy keeps Touchdown installed.** If the person never accepts, it stays on the computer without a time limit. See `Get-TdNextStep` in `Client\Touchdown.Sender.ps1`.
 - **Taking the online checklist away does not bring back the built-in one.** Computers keep the last good copy. To go back, upload the built-in checklist.
@@ -911,7 +930,7 @@ Ready-made history searches are in `Azure\queries.kql`.
 
 **Never turn off "client certificate required" on the relay.** Without it, a caller could fake the certificate.
 
-**How the remediation decides.** `Remediation\Detect-Touchdown.ps1` calls a computer stuck if the run failed, a task is missing, it is not finished 4 hours after that person was first seen, or someone signed in over 4 hours ago and the checklist never started. A computer waiting for its first sign-in is not stuck, and nothing happens while something moved in a person's setup in the last hour. The fix script checks the same again. It also uses nothing from the Touchdown folder unless SYSTEM or an administrator made it.
+**How the remediation decides.** `Remediation\Detect-Touchdown.ps1` calls a computer stuck if the run failed, a task is missing, it is not finished after that person had 4 hours with the computer on and awake, or someone signed in over 4 hours ago and the checklist never started. A computer waiting for its first sign-in is not stuck, and nothing happens while something moved in a person's setup in the last hour, or when the computer was off or asleep and came back less than an hour ago. The sender counts the hours. When the sender is not running, the script adds the time since it last looked, back to the last start of Windows at most, so a computer where the sender itself is stuck is still found. The fix script checks the same again. It also uses nothing from the Touchdown folder unless SYSTEM or an administrator made it.
 
 ---
 

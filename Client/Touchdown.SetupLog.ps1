@@ -275,7 +275,7 @@ function ConvertFrom-TdImeMessage {
         try { $j = $Matches[1] | ConvertFrom-Json } catch { return }
         $size = [double](Get-TdProp $j 'FileSize' 0); $peer = [double](Get-TdProp $j 'BytesFromPeers' 0); $key = [string](Get-TdProp $j 'FileId' ''); if ($size -le 0) { return }
         $x = if ($key -match "($g)") { Get-TdIntuneName $Config $Seen $Matches[1] } else { 'A download' }
-        return [pscustomobject]@{ Key = "dl:$key"; Text = ('{0} download: {1:N1} MB, {2:N0}% from nearby computers.' -f $x, ($size / 1MB), [Math]::Min(100, $peer / $size * 100)) }
+        return [pscustomobject]@{ Key = "dl:$key"; Text = (Format-TdText '{0} download: {1:N1} MB, {2:N0}% from nearby computers.' $x, ($size / 1MB), ([Math]::Min(100, $peer / $size * 100))) }
     }
     if ($Message -match "Detection state for app with id: ($g).*?DetectedIdentityVersion`"+:\{.*?NewValue`"+:`"+([^`"]+)`"") { return & $say $Matches[1] "version $($Matches[2]) is on the computer." 'version' }
     if ($Message -match 'EspPhase: (\w+)') {
@@ -288,9 +288,9 @@ function ConvertFrom-TdImeMessage {
         $step = [Math]::Floor($have / $all * 10) * 10; $x = $id.ToLower()
         if ("$($Seen["step:$x"])" -eq "$step") { return }          # every 10%, once
         $Seen["step:$x"] = "$step"; $was = $script:Pace[$x]; $speed = ''
-        if ($was -and $have -gt $was.Bytes) { $took = ($TimeUtc - $was.Time).TotalSeconds; if ($took -ge 2) { $speed = ' at {0:N1} MB/s' -f (($have - $was.Bytes) / 1MB / $took) } }
+        if ($was -and $have -gt $was.Bytes) { $took = ($TimeUtc - $was.Time).TotalSeconds; if ($took -ge 2) { $speed = Format-TdText ' at {0:N1} MB/s' (($have - $was.Bytes) / 1MB / $took) } }
         $script:Pace[$x] = @{ Bytes = $have; Time = $TimeUtc }
-        return & $say $id $(if ($step -ge 100) { 'has downloaded ({0:N1} MB).' -f ($all / 1MB) } else { 'is downloading: {0}% of {1:N1} MB{2}.' -f $step, ($all / 1MB), $speed })
+        return & $say $id $(if ($step -ge 100) { Format-TdText 'has downloaded ({0:N1} MB).' ($all / 1MB) } else { Format-TdText 'is downloading: {0}% of {1:N1} MB{2}.' $step, ($all / 1MB), $speed })
     }
     if ($Message -match "execution type: (\w+) for policy with id: ($g)") { $kind = $Matches[1]; $Seen['current'] = $Matches[2].ToLower(); if ($kind -eq 'Install') { return & $start $Matches[2] }; return }
     if ($Message -match "SetCurrentDirectory:.*\\($g)_\d+") { $Seen['current'] = $Matches[1].ToLower(); return }
@@ -478,7 +478,7 @@ function Get-TdHelloFact {
         $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime()
         if (Test-TdRestart $Seen $boot) {
             foreach ($k in @($Seen.Keys | Where-Object { $_ -eq 'boot' -or $_ -like 'desk:*' })) { $Seen.Remove($k) }      # new sign-ins from here on
-            [TimeZoneInfo]::ClearCachedData(); $facts['boot'] = "The computer restarted at $($boot.ToLocalTime().ToString('HH:mm')) (computer time)."
+            [TimeZoneInfo]::ClearCachedData(); $facts['boot'] = "The computer restarted at $(Format-TdTime $boot.ToLocalTime() 'HH:mm') (computer time)."
         }
     } catch { } }
     $facts
@@ -495,7 +495,7 @@ function Get-TdComputerFact {
     }
     if (-not $Again) { . $try {
         $c = Get-CimInstance Win32_ComputerSystem; $p = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0'
-        $facts['hardware'] = 'Computer: {0} {1}, {2:N0} GB memory, {3}.' -f $c.Manufacturer, $c.Model, ($c.TotalPhysicalMemory / 1GB), ($p.ProcessorNameString -replace '\s+', ' ').Trim()
+        $facts['hardware'] = Format-TdText 'Computer: {0} {1}, {2:N0} GB memory, {3}.' $c.Manufacturer, $c.Model, ($c.TotalPhysicalMemory / 1GB), (($p.ProcessorNameString -replace '\s+', ' ').Trim())
     } }
     if ($admin -and -not $Again) { . $try { $t = Get-CimInstance -Namespace root\cimv2\Security\MicrosoftTpm -ClassName Win32_Tpm -ErrorAction Stop; if ($t) { $facts['tpm'] = "Security chip (TPM): version $(($t.SpecVersion -split ',')[0]), $(if ($t.IsEnabled_InitialValue -and $t.IsActivated_InitialValue) { 'on' } else { 'NOT ready' })." } else { $facts['tpm'] = 'Security chip (TPM): NOT found.' } } }
     . $try { $s = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -ErrorAction Stop; $facts['secureboot'] = "Secure Boot is $(if ($s.UEFISecureBootEnabled) { 'on' } else { 'OFF' })." }
@@ -525,7 +525,7 @@ function Get-TdComputerFact {
 function Get-TdHealthFact {
     <# Processor, memory, disk, network speed and the busiest program, every 30 seconds. #>
     param([DateTime]$NowUtc = [DateTime]::UtcNow)
-    $slot = "$($NowUtc.ToString('yyyyMMddHHmm'))$([Math]::Floor($NowUtc.Second / 30))"; if ($slot -eq $script:HealthSlot) { return }
+    $slot = "$(Format-TdTime $NowUtc 'yyyyMMddHHmm')$([Math]::Floor($NowUtc.Second / 30))"; if ($slot -eq $script:HealthSlot) { return }
     $script:HealthSlot = $slot; $facts = [ordered]@{}
     try {
         $now = @{ Time = [DateTime]::UtcNow; Idle = [double](Get-CimInstance Win32_Process -Filter 'ProcessId=0' -Property KernelModeTime -ErrorAction SilentlyContinue).KernelModeTime / 1e7; Down = [long]0; Up = [long]0; Cpu = @{} }
@@ -538,12 +538,12 @@ function Get-TdHealthFact {
         if ($was) {
             $sec = [Math]::Max(1, ($now.Time - $was.Time).TotalSeconds)
             if ($now.Idle -gt $was.Idle -and $was.Idle) { $cpu = [int][Math]::Max(0, [Math]::Min(100, 100 - ($now.Idle - $was.Idle) / $sec / [Environment]::ProcessorCount * 100)) }
-            if ($now.Down -ge $was.Down -and $now.Up -ge $was.Up) { $more += ', network {0:N1} Mbps down and {1:N1} Mbps up' -f (($now.Down - $was.Down) * 8 / 1e6 / $sec), (($now.Up - $was.Up) * 8 / 1e6 / $sec) }
+            if ($now.Down -ge $was.Down -and $now.Up -ge $was.Up) { $more += Format-TdText ', network {0:N1} Mbps down and {1:N1} Mbps up' (($now.Down - $was.Down) * 8 / 1e6 / $sec), (($now.Up - $was.Up) * 8 / 1e6 / $sec) }
             $top = $now.Cpu.Keys | ForEach-Object { [pscustomobject]@{ Name = ($_ -split ' ', 2)[1]; Used = ($now.Cpu[$_] - [double]$was.Cpu[$_]) / $sec / [Environment]::ProcessorCount * 100 } } | Sort-Object Used -Descending | Select-Object -First 1
-            if ($top -and $top.Used -ge 5) { $more += ', busiest program {0} ({1:N0}%)' -f $top.Name, [Math]::Min(100, $top.Used) }
+            if ($top -and $top.Used -ge 5) { $more += Format-TdText ', busiest program {0} ({1:N0}%)' $top.Name, ([Math]::Min(100, $top.Used)) }
         }
         $o = Get-CimInstance Win32_OperatingSystem; if ($cpu -lt 0) { $cpu = [int](Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average }      # this question takes a second, so only the first time
-        $facts["health:$slot"] = 'Health: processor {0}%, memory {1:N0}% used, {2:N0} GB disk free{3}.' -f $cpu, (100 - $o.FreePhysicalMemory / $o.TotalVisibleMemorySize * 100), ((New-Object IO.DriveInfo $env:SystemDrive).AvailableFreeSpace / 1GB), $more
+        $facts["health:$slot"] = Format-TdText 'Health: processor {0}%, memory {1:N0}% used, {2:N0} GB disk free{3}.' $cpu, (100 - $o.FreePhysicalMemory / $o.TotalVisibleMemorySize * 100), ((New-Object IO.DriveInfo $env:SystemDrive).AvailableFreeSpace / 1GB), $more
     } catch { }
     $facts
 }
@@ -666,7 +666,9 @@ function Update-TdSetupLog {
         $can = @($Config.items | Where-Object { Test-TdSetupItem $_ }); $ok = @($can | Where-Object { $run.checks.($_.id) -eq 'ok' })
         if ($can.Count -and $ok.Count -eq $can.Count) { $said['all'] = 'yes'; $news += [pscustomobject]@{ Text = "All $($can.Count) of $($can.Count) apps are installed. Device setup is done."; TimeUtc = $now } }
     }
-    # Say so, once, when setup goes quiet for 15 minutes with apps still missing.
+    # Say so, once, when setup goes quiet for 15 minutes with apps still missing. Time that the computer was off or asleep does not count.
+    if ($said['heard'] -and $said['looked'] -and ($now - ([DateTimeOffset]$said['looked']).UtcDateTime).TotalSeconds -gt $script:MaxLookGap) { $said['heard'] = $now.ToString('o') }
+    $said['looked'] = $now.ToString('o')
     if (@($news | Where-Object { $_.Text -notmatch '^Health:' }).Count -or -not $said['heard']) { $said['heard'] = $now.ToString('o'); $said['quiet'] = ''; $script:LastNews = $script:Clock.Elapsed.TotalSeconds }
     elseif (-not $run.result -and -not $said['quiet'] -and ($now - ([DateTimeOffset]$said['heard']).UtcDateTime).TotalMinutes -ge 15) {
         $wait = @($Config.items | Where-Object { $_.required -and $run.checks.($_.id) -ne 'ok' } | ForEach-Object name)
@@ -679,6 +681,6 @@ function Update-TdSetupLog {
     foreach ($x in $news) { if ($x.TimeUtc -gt $now -or ($now - $x.TimeUtc).TotalHours -gt 4) { $x.TimeUtc = $now } }
     $n = 0; foreach ($x in @($news | ForEach-Object { $_ | Add-Member -NotePropertyName Order -NotePropertyValue ($n++) -PassThru } | Sort-Object TimeUtc, Order)) {
         $t = $x.TimeUtc
-        Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $run.runId; sid = $run.sid; startedUtc = $run.startedUtc; type = 'info'; timeUtc = $t.ToString('yyyy-MM-ddTHH:mm:ssZ'); itemId = ''; status = ''; detail = (Join-TdSource (Hide-TdSecret $x.Text) (Get-TdProp $x 'Source')) })
+        Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $run.runId; sid = $run.sid; startedUtc = $run.startedUtc; type = 'info'; timeUtc = (Format-TdTime $t); itemId = ''; status = ''; detail = (Join-TdSource (Hide-TdSecret $x.Text) (Get-TdProp $x 'Source')) })
     }
 }

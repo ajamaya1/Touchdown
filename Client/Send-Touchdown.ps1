@@ -45,10 +45,12 @@ $desktop    = $false
 $nextGuard  = [DateTime]::UtcNow.AddMinutes(1)
 
 Save-TdKnownPolicy $paths $built, $config
-Start-TdSetupRun $paths $config
+$repair = { try { [void](Restore-TdRun $paths $config) } catch { } }      # a run whose files were both damaged. When the log is locked, the next round tries again
+Start-TdSetupRun $paths $config; & $repair
 $done = @(Read-TdRun $paths | Where-Object { $_.result })
 if ($config.runFor -eq 'firstUser' -and $done.Count) { $step = Get-TdNextStep $paths $config $done $false -Active @(Read-TdRun $paths | Where-Object { -not $_.result }) }
 while ($true) {
+    & $repair
     # Someone just signed in or reached the desktop: start the window now. It waits for the desktop, and closes itself if it is already open.
     if (-not $Once -and ($desktop -or (Test-TdNewDesktop))) {
         $desktop = $false
@@ -73,7 +75,7 @@ while ($true) {
             }
             if ($new.Say) {
                 $run = @(Read-TdRun $paths | Where-Object { -not (Test-TdRunClosed $config $_) } | Sort-Object firstSeenUtc)[-1]
-                if ($run) { Add-TdEvent $paths $config ([pscustomobject]@{ runId = $run.runId; sid = $run.sid; startedUtc = $run.startedUtc; type = 'info'; timeUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); itemId = ''; status = ''; detail = (Limit-TdText $new.Say 300) }) }
+                if ($run) { Add-TdEvent $paths $config ([pscustomobject]@{ runId = $run.runId; sid = $run.sid; startedUtc = $run.startedUtc; type = 'info'; timeUtc = (Format-TdTime ([DateTime]::UtcNow)); itemId = ''; status = ''; detail = (Limit-TdText $new.Say 300) }) }
                 else { Write-TdAudit $paths 'checklist' @{ reason = $new.Say } }
             }
         } catch { $new = [pscustomobject]@{ Ok = $false }; Write-TdAudit $paths 'checklist' @{ reason = $_.Exception.Message } }
@@ -118,12 +120,12 @@ while ($true) {
     $runs     = @(Read-TdRun $paths)
     $active   = @($runs | Where-Object { -not $_.result })
     $finished = @($runs | Where-Object { $_.result } | Sort-Object finishedUtc)
+    $last     = Get-TdMainRun $finished
     $watch    = [bool]@($runs | Where-Object { $_.result -ne 'failed' -and -not (Test-TdRunClosed $config $_) }).Count
 
     if ($sent -and @($runs | Where-Object { -not (Test-TdRunClosed $config $_) }).Count -and [DateTime]::UtcNow -ge $nextBeat) { Send-TdHeartbeat $paths $config $cert; $nextBeat = [DateTime]::UtcNow.AddMinutes(2) }
 
     if ($finished.Count -and -not $NoCleanup -and (Test-Path $marker)) {
-        $last = $finished[-1]
         Set-ItemProperty $marker -Name Status -Value $last.result
         Set-ItemProperty $marker -Name FinishedUtc -Value $last.finishedUtc
         Set-ItemProperty $marker -Name User -Value $last.user
@@ -141,7 +143,7 @@ while ($true) {
         if ($step -eq 'stay') { $idleSince = [DateTime]::UtcNow }
         elseif ($step -in 'tidy', 'giveup') {
             if ($step -eq 'giveup') { Write-TdAudit $paths 'unsent' @{ reason = 'Could not reach the relay for 7 days. This log is the only record.' } }
-            Write-TdAudit $paths 'cleanup' @{ result = $finished[-1].result }
+            Write-TdAudit $paths 'cleanup' @{ result = $last.result }
             & "$PSScriptRoot\Install-Touchdown.ps1" -Cleanup
             return
         }

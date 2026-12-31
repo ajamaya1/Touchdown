@@ -150,7 +150,7 @@ function Get-TdAcceptNote {
     <# What goes in the log and the message when someone agrees. #>
     param($Config, $State)
     $opened = Get-TdProp $State 'policyOpenedUtc'
-    $first = if ($opened) { "Opened the policy at $(([DateTimeOffset]$opened).UtcDateTime.ToString('yyyy-MM-dd HH:mm')) UTC." } elseif ((Get-TdPolicyMode $Config.accept) -eq 'link') { 'Did not open the policy.' } else { '' }
+    $first = if ($opened) { "Opened the policy at $(Format-TdTime ([DateTimeOffset]$opened).UtcDateTime 'yyyy-MM-dd HH:mm') UTC." } elseif ((Get-TdPolicyMode $Config.accept) -eq 'link') { 'Did not open the policy.' } else { '' }
     ("$first Agreed: $(Get-TdPolicyWording $Config.accept)").Trim()
 }
 
@@ -689,7 +689,7 @@ function Update-TdWindow {
 
     # Every step keeps its place, done or not.
     $required = @($v.Config.items | Where-Object { $_.required }); $done = 0; $next = $true; $youOpen = 0; $autoOpen = 0
-    $minutes = ([DateTime]::UtcNow - ([DateTimeOffset]$state.startedUtc).UtcDateTime).TotalMinutes
+    $minutes = Get-TdUsedMinutes $state
     foreach ($r in $v.Rows.Values) {
         $s = $state.items.($r.Item.id)
         if ($r.Item.required -and $s.status -eq 'ok') { $done++ }

@@ -7,6 +7,11 @@ function New-Box {
     foreach ($d in $p.Drop, $p.Queue, $p.Runs, $p.Logs) { [void](New-Item -ItemType Directory $d -Force) }
     $p
 }
+function Set-Used {
+    # As if the computer has been on for this long during every run in the box, up to now.
+    param($Box, [double]$Hours)
+    foreach ($f in Get-ChildItem $Box.Runs -Filter *.json) { $r = Get-Content $f.FullName -Raw | ConvertFrom-Json; $r | Add-Member usedSeconds ($Hours * 3600) -Force; $r | Add-Member lookedUtc ([DateTime]::UtcNow.ToString('o')) -Force; $r | ConvertTo-Json -Depth 5 | Set-Content $f.FullName }
+}
 $json = '{"version":"1.0.0","relayUrl":"http://localhost:1","brand":{"company":"A & <B>"},"timing":{"overdueMinutes":120,"giveUpHours":48},"items":[
  {"id":"a","name":"Item A","required":true,"latch":true,"check":{"type":"process","name":"nope-nope"}},
  {"id":"b","name":"Item <B>","required":true,"timeoutMinutes":30,"check":{"type":"file","path":"%WINDIR%\\notepad.exe"}},
@@ -216,7 +221,7 @@ Describe 'Sender' {
         Add-TdEvent $p $config ([pscustomobject]@{ runId = $id; sid = $me; startedUtc = $t; timeUtc = $t; type = 'started'; itemId = ''; status = ''; detail = '' })
         Assert-Equal (Send-TdQueue $p $config) $false; Assert-Equal @(Get-ChildItem "$($p.Queue)\$id").Count 1
         Stop-TdOldRun $p $config; Assert-Equal (Read-TdRun $p).result ''
-        Stop-TdOldRun $p $config ([DateTime]::UtcNow.AddHours(49)); Assert-Equal (Read-TdRun $p).result 'failed'
+        Set-Used $p 49; Stop-TdOldRun $p $config; Assert-Equal (Read-TdRun $p).result 'failed'
         $html = Get-Content (Get-ChildItem $p.Logs -Filter *.html).FullName -Raw
         Assert-True ($html -match 'Setup incomplete' -and $html -match 'Item &lt;B&gt;' -and $html -notmatch 'Item <B>')
         Assert-True (@(Get-Content $p.Audit | ForEach-Object { $_ | ConvertFrom-Json }).Count -ge 2)
@@ -663,7 +668,7 @@ Describe 'Before anyone signs in' {
     }
     It 'gives a second person their own run' { Add-TdEvent $box $config ([pscustomobject]@{ runId = [guid]::NewGuid().ToString(); sid = 'S-1-5-21-1-2-3-1002'; startedUtc = $t; type = 'started'; timeUtc = $t; itemId = ''; status = ''; detail = '' }); Assert-Equal @(Read-TdRun $box).Count 2 }
     It 'a computer left on a shelf is not marked failed, and stays ready' {
-        $b2 = New-Box; Start-TdSetupRun $b2 $config; Stop-TdOldRun $b2 $config ([DateTime]::UtcNow.AddHours(100)); Assert-Equal @(Read-TdRun $b2).Count 0
+        $b2 = New-Box; Start-TdSetupRun $b2 $config; Set-Used $b2 100; Stop-TdOldRun $b2 $config; Assert-Equal @(Read-TdRun $b2).Count 0; Assert-Equal @(Get-ChildItem $b2.Runs).Count 0 'the copy is gone too'
         Start-TdSetupRun $b2 $config; Assert-Equal @(Read-TdRun $b2).Count 0; Remove-Item $b2.Root -Recurse -Force
     }
     Remove-Item $box.Root -Recurse -Force -ErrorAction SilentlyContinue
@@ -1545,7 +1550,7 @@ Describe 'Late, second and stuck people' {
         Assert-Equal (Said2 $b) 'started,completed,done,declined,accepted,done'; Assert-Equal (Test-TdRunClosed $ask (Read-TdRun $b)) $true; Remove-Item $b.Root -Recurse -Force
     }
     It 'a run we gave up on can still be finished and answered' {
-        $b = New-Box; $r = [guid]::NewGuid().ToString(); Go2 $b $r started; Stop-TdOldRun $b $ask ([DateTime]::UtcNow.AddHours(49)); Assert-Equal (Read-TdRun $b).result 'failed'
+        $b = New-Box; $r = [guid]::NewGuid().ToString(); Go2 $b $r started; Set-Used $b 49; Stop-TdOldRun $b $ask; Assert-Equal (Read-TdRun $b).result 'failed'
         foreach ($x in 'started', 'overdue', 'info') { Go2 $b $r $x }; Assert-Equal (Said2 $b) 'started,failed' 'nothing else is added'
         Go2 $b $r check a; Go2 $b $r check b; Go2 $b $r completed; Go2 $b $r completed; Go2 $b $r accepted '' $t; Go2 $b $r done
         Assert-Equal (Said2 $b) 'started,failed,check,check,completed,accepted,done'; $x = Read-TdRun $b; Assert-Equal "$($x.result)|$($x.acceptedUtc)|$($x.closedUtc)" "completed|$t|$t"
@@ -1633,7 +1638,7 @@ Describe 'The window when things go wrong' {
         $view.Ui.Accept.IsChecked = $true; $view.Ui.Agree.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))); Assert-True ([bool](Get-TdProp $state 'acceptedUtc'))
     }
     It 'comes back without waiting when only the policy is left, and sends the yes once while the window stays open' {
-        $sent = New-Object Collections.ArrayList; function Send-Note { param($Note) [void]$sent.Add($Note.type) }; function Save-Progress { }; function Test-TdSessionProcess { $false }; function Test-TdDesktop { $true }
+        $sent = New-Object Collections.ArrayList; function Send-Note { param($Note) [void]$sent.Add($Note.type) }; function Send-Answer { [void]$sent.Add(@($state.unsentAnswers)[-1].type); $state.unsentAnswers = @() }; function Save-Progress { }; function Test-TdSessionProcess { $false }; function Test-TdDesktop { $true }
         $config = $cfg | ConvertTo-Json -Depth 20 | ConvertFrom-Json; $config.accept = [pscustomobject]@{ text = 'I agree'; mustAnswer = $true }; $config.timing.waitForProcess = 'x'; $config.timing.openDelaySeconds = 60; $state = New-TdState -Config $config; $state.result = 'completed'
         $view = New-TdWindow -Config $config -State $state -Theme 'Light'; $w = [pscustomobject]@{ Topmost = $false; Shown = 0 }; $w | Add-Member ScriptMethod Show { $this.Shown++ }; $Force = $false; $shared = @{}; $saved = @{ Ok = $true }; $takeLinkHash = { }; $failed = @{}; $inARow = @{}
         $clock = @{ Tries = @{}; Begin = [DateTime]::UtcNow }; $order = New-Object Collections.ArrayList; $startChecks = { [void]$order.Add($w.Shown) }
@@ -1682,7 +1687,7 @@ Describe 'The window when things go wrong' {
             $did = New-Object Collections.ArrayList; $config = $cfg; $StatePath = "$block\state.json"; $state = New-TdState -Config $config; $state.result = 'completed'; $signIn = 'x'; $DryRun = $false; $shared = @{}; $saved = @{ Ok = $true }; $takeLinkHash = { }
             $state | Add-Member $(if ($Declined) { 'declinedUtc' } else { 'acceptedUtc' }) ([DateTime]::UtcNow.ToString('o'))
             $view = [pscustomobject]@{ Declined = $Declined; Pressed = $true; Reason = 'r' }; $timer = [pscustomobject]@{}; $timer | Add-Member ScriptMethod Stop { }
-            function Send-Note { param($Note) [void]$did.Add($Note.type) }
+            function Send-Note { param($Note) [void]$did.Add($Note.type) }; function Send-Answer { [void]$did.Add(@($state.unsentAnswers)[-1].type); $state.unsentAnswers = @() }
             . ([scriptblock]::Create($save)); . ([scriptblock]::Create($code)); "$($did -join ',')|$($saved.Ok)"
         }
         Assert-Equal (& $close $true) 'declined,sign out|False'; Assert-Equal (& $close $false) 'accepted,done|False'
@@ -1691,6 +1696,235 @@ Describe 'The window when things go wrong' {
     It 'has a sign-out reason that Windows PowerShell can pass on' {
         Assert-Equal $script:PlannedSignOut 2147483648; Assert-True ($script:PlannedSignOut -is [uint32]); Assert-Equal $script:PlannedSignOut.ToString('X') '80000000'
         Assert-True ("$((Get-Command Invoke-TdSignOut).Definition)" -match 'ExitWindowsEx\(\$script:ForcedSignOut, \$script:PlannedSignOut\)') 'forced'; Assert-Equal $script:ForcedSignOut 4; Assert-True ($script:ForcedSignOut -is [uint32]); Assert-True ("$((Get-Command Invoke-TdSignOut).Definition)" -match '/l /f')
+    }
+}
+
+Describe 'Time that the computer was off' {
+    $t = '2026-12-26T19:00:00Z'; $sid = 'S-1-5-21-1-2-3-1001'; Mock Get-TdResetToken { '' }
+    function script:Go3 { param($Box, $Type, $Run) Add-TdEvent $Box $config ([pscustomobject]@{ runId = $Run; sid = $sid; startedUtc = $t; type = $Type; timeUtc = $t; itemId = ''; status = ''; detail = '' }) }
+    It 'does not count for the limits in the window, and a restart or a sleep loses nothing' {
+        Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase; . "$root\Client\Touchdown.Window.ps1"; $cfg = Read-TdConfig "$root\touchdown.json"
+        $s = New-TdState $cfg; Add-TdUsedTime $s 5000 -Opened; Assert-True ($s.usedSeconds -lt 5) 'a new one starts at zero'; $s.usedSeconds = 0
+        Add-TdUsedTime $s 5060; Assert-Equal $s.usedSeconds 60; Add-TdUsedTime $s 45000; Assert-Equal $s.usedSeconds 360 'we were not running, so 5 minutes at most'
+        $s = $s | ConvertTo-Json -Depth 5 | ConvertFrom-Json; Add-TdUsedTime $s 45600 -Opened; Assert-Equal $s.usedSeconds 960 'closed for 10 minutes'; Add-TdUsedTime $s 120 -Opened; Assert-Equal $s.usedSeconds 1080 'restarted 2 minutes ago'
+        $s.startedUtc = [DateTime]::UtcNow.AddHours(-62).ToString('o'); $all = @{}; foreach ($i in $cfg.items) { $all[$i.id] = $no }          # Friday to Monday
+        $news = { @(Update-TdState $s $cfg $all | Where-Object type -ne 'info').Count }; Assert-Equal (& $news) 0 'nothing late, no alert'; Assert-Equal $s.overdueSent $false
+        $v = New-TdWindow -Config $cfg -State $s -Theme 'Light'; Update-TdWindow; Assert-Equal "$($v.Ui.BarClose.Visibility)|$($v.Ui.Elapsed.Text)|$($v.Rows['office'].Note.Text)" 'Collapsed|18 min|Word, Excel and Outlook. This can take a while.'
+        $s.usedSeconds = 31 * 60; Update-TdWindow; Assert-True ($v.Rows['office'].Note.Text -match '^Still installing') 'the calm note after 30 minutes'; Assert-Equal (& $news) 0
+        $s.usedSeconds = 119 * 60; [void]@(Update-TdState $s $cfg $all); Assert-Equal $s.items.office.status 'waiting'; $s.usedSeconds = 121 * 60; $e = @(Update-TdState $s $cfg $all); Assert-Equal $e[0].type 'overdue'; Assert-Equal $s.items.office.status 'late'; $v.Window.Close()
+        $old = New-TdState $cfg; $old.startedUtc = [DateTime]::UtcNow.AddHours(-62).ToString('o'); Add-TdUsedTime $old 600 -Opened; Assert-Equal $old.usedSeconds 600 'progress from an older Touchdown: since the computer started, at most'
+    }
+    It 'asks Windows how long the computer was awake' {
+        $a = Get-TdAwakeSeconds; Start-Sleep -Milliseconds 300; $b = Get-TdAwakeSeconds; Assert-True ('Touchdown.Awake' -as [type]) 'Windows did not answer'; Assert-True ($a -gt 0 -and $b - $a -ge 0.2 -and $b - $a -lt 30) "$a $b"
+        $code = Get-Content "$root\Client\Start-Touchdown.ps1" -Raw; Assert-True ($code -match 'Add-TdUsedTime \$state -Opened' -and $code -match '(?m)^            Add-TdUsedTime \$state\r?$') 'the window counts'
+    }
+    It 'does not fail a run at startup, but it still ends' {
+        $b = New-Box; $r = [guid]::NewGuid().ToString(); Go3 $b started $r; $now = [DateTime]::UtcNow
+        try {
+            Stop-TdOldRun $b $config $now; for ($i = 1; $i -le 10; $i++) { Stop-TdOldRun $b $config $now.AddMinutes($i) }; Assert-Equal ([Math]::Round((Read-TdRun $b).usedSeconds)) 600
+            Stop-TdOldRun $b $config $now.AddHours(62); $x = Read-TdRun $b; Assert-Equal "$($x.result)|$([Math]::Round($x.usedSeconds))" '|900' 'a weekend counts 5 minutes'
+            Stop-TdOldRun $b $config $now.AddHours(61); Assert-Equal ([Math]::Round((Read-TdRun $b).usedSeconds)) 900 'the clock was put back'; Stop-TdOldRun $b $config $now.AddHours(61).AddMinutes(1); Assert-Equal ([Math]::Round((Read-TdRun $b).usedSeconds)) 960
+            $back = $now.AddDays(20); Stop-TdOldRun $b $config $back; Assert-Equal (Read-TdRun $b).result '' 'back from a holiday: not failed while it starts'
+            for ($i = 5; $i -lt 60; $i += 5) { Stop-TdOldRun $b $config $back.AddMinutes($i) }; Assert-Equal (Read-TdRun $b).result ''
+            Stop-TdOldRun $b $config $back.AddMinutes(60); Assert-Equal (Read-TdRun $b).result 'failed'; Assert-True ((Get-Content $b.Audit -Raw) -match 'Not finished after 14 days')
+        } finally { Remove-Item $b.Root -Recurse -Force }
+    }
+    It 'the first person gets the full time, however long the computer was being prepared' {
+        $b = New-Box; Start-TdSetupRun $b $config; Set-Used $b 47; Go3 $b started ([guid]::NewGuid().ToString()); Stop-TdOldRun $b $config ([DateTime]::UtcNow.AddMinutes(2))
+        $x = Read-TdRun $b; Assert-Equal $x.sid $sid; Assert-True ($x.usedSeconds -lt 300) "$($x.usedSeconds)"; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'does not say that nothing moved while it was asleep' {
+        $script:DesktopNews = @(); $b = New-Box; $d = Join-Path $TestDrive 'nologs'; [void](New-Item -ItemType Directory $d -Force); $state = @{ x = 'one' }; $look = { $state }.GetNewClosure(); $f = "$($b.Root)\Private\said.json"
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look; $j = Get-Content $f -Raw | ConvertFrom-Json; foreach ($n in 'heard', 'looked') { $j.$n = [DateTime]::UtcNow.AddHours(-9).ToString('o') }; $j | ConvertTo-Json | Set-Content $f
+            Update-TdSetupLog $b $config $d $look; Assert-Equal @(Get-ChildItem $b.Queue -Recurse -Filter *.json | Where-Object { (Get-Content $_.FullName -Raw) -match 'Nothing has moved' }).Count 0
+        } finally { Remove-Item $b.Root -Recurse -Force }
+    }
+}
+
+Describe 'Limits after the result, and in the Intune scripts' {
+    $sid = 'S-1-5-21-1-2-3-1001'; Mock Get-TdResetToken { '' }
+    It 'a week in a drawer is not a week of trying to reach the relay' {
+        $b = New-Box; $r = [guid]::NewGuid().ToString(); $t = Format-TdTime ([DateTime]::UtcNow); $step = { param($At) $x = Read-TdRun $b; Get-TdNextStep $b $config @($x) $false $At }
+        try {
+            foreach ($x in 'started', 'completed', 'done') { Add-TdEvent $b $config ([pscustomobject]@{ runId = $r; sid = $sid; startedUtc = $t; type = $x; timeUtc = $t; itemId = ''; status = ''; detail = '' }) }; Set-Used $b 40
+            $now = [DateTime]::UtcNow; Stop-TdOldRun $b $config $now.AddMinutes(1); $back = $now.AddDays(9); Stop-TdOldRun $b $config $back; Assert-Equal (& $step $back) 'wait' 'just switched on again'
+            Assert-Equal ([Math]::Round((Read-TdRun $b).usedSeconds / 60)) 2406 'one minute, and five for the time away'; Set-Used $b 47.99; $r2 = Read-TdRun $b; $r2.lookedUtc = $back.ToString('o'); Save-TdRunFile $b $r2; Assert-Equal (& $step $back) 'wait'
+            Stop-TdOldRun $b $config $back.AddMinutes(2); Assert-Equal (& $step $back.AddMinutes(2)) 'giveup'; Assert-Equal (& $step $now.AddDays(6)) 'wait' 'both have to be over'
+            $was = (Read-TdRun $b).usedSeconds; Stop-TdOldRun $b $config $back.AddMinutes(9); Assert-Equal (Read-TdRun $b).usedSeconds $was 'long enough: it stops counting'; Assert-Equal (Read-TdRun $b).result 'completed'
+        } finally { Remove-Item $b.Root -Recurse -Force }
+    }
+    It 'starts counting again at the result, so the time of the setup is not in it' {
+        $b = New-Box; $r = [guid]::NewGuid().ToString(); $t = '2026-12-26T19:00:00Z'; $e = { param($x) Add-TdEvent $b $config ([pscustomobject]@{ runId = $r; sid = $sid; startedUtc = $t; type = $x; timeUtc = $t; itemId = ''; status = ''; detail = '' }) }
+        & $e started; Set-Used $b 47; & $e completed; Assert-Equal (Get-TdProp (Read-TdRun $b) 'usedSeconds') $null; Stop-TdOldRun $b $config; Assert-Equal (Read-TdRun $b).usedSeconds 0; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'the Intune scripts do not call a computer stuck because it was switched off, and still see one where the sender stopped' {
+        $k = "HKCU:\Software\TouchdownTest-off-$PID"; $b = New-Box; $ago = { param($Hours) [DateTime]::UtcNow.AddHours(-$Hours).ToString('o') }; $global:TdTestSender = 'Running'
+        function script:Get-ScheduledTask { [CmdletBinding()] param($TaskPath, $TaskName) foreach ($n in 'Window', 'Sender') { [pscustomobject]@{ TaskName = "Touchdown $n"; State = $(if ($n -eq 'Sender') { $global:TdTestSender } else { 'Ready' }) } } }
+        function script:Start-ScheduledTask { [CmdletBinding()] param([Parameter(ValueFromPipeline)]$InputObject) process { } }; function script:Stop-Process { throw 'nothing to stop here' }
+        $run = { param($Used, $Looked, $Back, $Active = 60) @{ runId = 'r'; sid = $sid; result = ''; firstSeenUtc = (& $ago 62); activeUtc = (& $ago $Active); usedSeconds = $Used * 3600; lookedUtc = (& $ago $Looked); backUtc = (& $ago $Back) } | ConvertTo-Json | Set-Content "$($b.Runs)\r.json" }
+        $see = { param($Up = 500) $say = & "$root\Remediation\Detect-Touchdown.ps1" -Key $k -Root $b.Root -PersonHours 0 -UpHours $Up; "$LASTEXITCODE $say" }
+        try {
+            [void](New-Item $k); Set-ItemProperty $k Status 'Installed'; Set-ItemProperty $k Version '1.0.0'; foreach ($n in 'Install-Touchdown.ps1', 'Start-Touchdown.ps1', 'Send-Touchdown.ps1', 'touchdown.json') { Set-Content "$($b.Root)\$n" 'x' }
+            & $run 2 0 2; Assert-Equal (& $see) '0 In progress.' 'a weekend off'; & $run 5 0 0.2; Assert-Equal (& $see) '0 Someone is being set up right now.' 'it just came back'; & $run 5 0 2; Assert-Equal (& $see) '1 Not finished after 5 hours.'
+            & $run 2 12.1 14; Assert-Equal (& $see) '0 In progress.' 'just awake: the sender has not looked yet'; $global:TdTestSender = 'Ready'; Assert-Equal (& $see) '1 Not finished after 14 hours.' 'the sender does not run'; Assert-Equal (& $see 0.1) '0 In progress.' 'just started: it has not run yet'
+            $fix = { "$(& "$root\Remediation\Fix-Touchdown.ps1" -Key $k -Root $b.Root -Temp $b.Root -Owners $me)" }; & $run 5 0 0.2; Assert-Equal (& $fix) 'Someone is being set up right now. Nothing was changed.'
+            & $run 5 0 2; foreach ($x in 'bak', 'tmp', 'damaged') { Set-Content "$($b.Runs)\r.json.$x" 'x' }; Assert-Equal (& $fix) 'Restarted.'; Assert-Equal @(Get-ChildItem $b.Runs).Count 0 'the copy is gone too'
+        } finally { Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item $b.Root -Recurse -Force; foreach ($n in 'Get-ScheduledTask', 'Start-ScheduledTask', 'Stop-Process') { Remove-Item "function:script:$n" -ErrorAction SilentlyContinue }; Remove-Variable TdTestSender -Scope Global }
+    }
+}
+
+Describe 'Answers and endings that did not get out' {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase; . "$root\Client\Touchdown.Window.ps1"; Mock Get-TdResetToken { '' }; Mock Write-EventLog { }
+    $ask = $json.Replace('"items":[', '"accept":{"mode":"text","title":"P","text":"T","allowDecline":true},"items":[') | ConvertFrom-Json; $plain = $config
+    # The real functions of the window, without its window.
+    $ast = [Management.Automation.Language.Parser]::ParseFile("$root\Client\Start-Touchdown.ps1", [ref]$null, [ref]$null)
+    $real = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Send-Note', 'Save-Progress', 'Send-Answer', 'Send-Accepted', 'Send-Done', 'Send-Leftover' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`r`n"
+    $as = { param($config, $state, $drop, $StatePath, [string]$Do) $DryRun = $false; $saved = @{ Ok = $true; Note = $true }; . ([scriptblock]::Create($real)); . ([scriptblock]::Create($Do)) }
+    $types = { param($Box) @(Get-ChildItem $Box.Queue -Recurse -Filter *.json | Sort-Object Name | ForEach-Object { (Get-Content $_.FullName -Raw | ConvertFrom-Json).type }) -join ',' }
+    It 'keeps an answer until the sender has its note, and it counts once' {
+        foreach ($type in 'accepted', 'declined') {
+            $b = New-Box; $f = "$($b.Root)\u\state.json"; $s = New-TdState $ask; $s.result = 'completed'; $s | Add-Member "${type}Utc" ([DateTime]::UtcNow.ToString('o'))
+            try {
+                Write-TdDrop $b.Drop $s ([pscustomobject]@{ type = 'completed' })
+                & $as $ask $s "$($b.Root)\nowhere" $f "[void](Add-TdAnswer `$state '$type' 'd' (Get-TdPolicyDetail `$config `$state 'why')); Send-Answer"
+                $x = Read-TdState $f $ask; Assert-Equal @($x.unsentAnswers).Count 1 "$type is not marked as sent"; Assert-Equal @(Get-ChildItem $b.Drop).Count 1
+                Assert-Equal @((Read-TdState $f $ask 'reset').unsentAnswers).Count 1 'a reset does not lose it'
+                if ($type -eq 'accepted') { $x | Add-Member acceptSent $true }
+                & $as $ask $x $b.Drop $f 'Send-Leftover'; Assert-Equal @((Read-TdState $f $ask).unsentAnswers | Where-Object { $_ }).Count 0; [void](Receive-TdDrop $b $ask)
+                Assert-Equal (& $types $b) $(if ($type -eq 'accepted') { 'completed,accepted,done' } else { 'completed,declined' })
+                $p = (Get-ChildItem $b.Queue -Recurse -Filter *.json | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } | Where-Object type -eq $type); Assert-Equal $p.policy.reason 'why'; Assert-Equal $p.policy.decidedUtc (Format-TdTime ([DateTimeOffset]$s."${type}Utc").UtcDateTime)
+                # The note got there but the progress file could not be updated: the same answer comes again.
+                Send-TdAnswer $s $b.Drop | Out-Null; [void](Receive-TdDrop $b $ask); Assert-Equal @((& $types $b) -split ',' | Where-Object { $_ -eq $type }).Count 1 'one answer'
+            } finally { Remove-Item $b.Root -Recurse -Force }
+        }
+    }
+    It 'tries again while the window is open, and only says done when everything is handed over' {
+        $b = New-Box; $f = "$($b.Root)\u\state.json"; $s = New-TdState $ask; $s.result = 'completed'; $s | Add-Member acceptedUtc '2026-12-26T19:00:00Z'; $s | Add-Member finishUnsent '2026-12-26T18:59:00Z'
+        try {
+            & $as $ask $s "$($b.Root)\nowhere" $f 'Send-Accepted; Send-Done'; $x = Read-TdState $f $ask; Assert-Equal "$(@($x.unsentAnswers).Count)|$(Get-TdProp $x 'doneSent')|$(Get-TdProp $x 'finishUnsent')" '1||2026-12-26T18:59:00Z'
+            & $as $ask $s $b.Drop $f 'Send-Answer; Send-Done'; $x = Read-TdState $f $ask; Assert-Equal "$(@(Get-TdProp $x 'unsentAnswers' @()).Count)|$($x.doneSent)|$(Get-TdProp $x 'finishUnsent')" '0|True|'
+            $timer = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$tick' }, $false))[0].Extent.Text; Assert-True ($timer -match '\$clock\.Yes = \$true; Save-Progress' -and $timer -match '\$clock\.Again = .*; Send-Answer') 'the timer does both'
+        } finally { Remove-Item $b.Root -Recurse -Force }
+    }
+    It 'also finds an answer that was saved but never got as far as a note' {
+        $b = New-Box; $f = "$($b.Root)\u\state.json"; $s = New-TdState $ask; $s.result = 'completed'; $s | Add-Member acceptedUtc '2026-12-26T19:00:00Z'
+        & $as $ask $s $b.Drop $f 'Send-Leftover; Send-Leftover'; [void](Receive-TdDrop $b $ask); Assert-Equal (& $types $b) 'accepted,done' 'and only once'; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'the sender counts an answer once when its own files cannot be saved, and never throws one away' {
+        $b = New-Box; $s = New-TdState $ask; $s | Add-Member acceptedUtc '2026-12-26T19:00:00Z'; [void](Add-TdAnswer $s 'accepted' 'd' (Get-TdPolicyDetail $ask $s)); [void](Send-TdAnswer $s $b.Drop)
+        $script:full = $true; Mock Save-TdRunFile { throw 'the disk is full' } -ParameterFilter { $script:full }
+        try {
+            for ($i = 0; $i -lt 25; $i++) { [void](Receive-TdDrop $b $ask) }; Assert-Equal (& $types $b) '' 'nothing goes out under a number that is not saved'
+            (Get-ChildItem $b.Drop).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-3); [void](Receive-TdDrop $b $ask); Assert-Equal @(Get-ChildItem $b.Drop).Count 1 'kept'
+            $script:full = $false; [void](Receive-TdDrop $b $ask); Assert-Equal (& $types $b) 'accepted'; Assert-Equal @(Get-ChildItem $b.Drop).Count 0
+        } finally { $script:full = $false; Remove-Item $b.Root -Recurse -Force }
+    }
+    It 'signing out with the finished window open still ends the setup' {
+        $b = New-Box; $f = "$($b.Root)\u\state.json"; $s = New-TdState $plain; Write-TdDrop $b.Drop $s ([pscustomobject]@{ type = 'started' }); $s.result = 'completed'; $s | Add-Member finishUnsent '2026-12-26T19:30:00.0000000Z'; Save-TdState $s $f
+        try {
+            [void](Receive-TdDrop $b $plain); & $as $plain (Read-TdState $f $plain) $b.Drop $f 'Send-Leftover'; [void](Receive-TdDrop $b $plain); Assert-Equal (& $types $b) 'started,completed,done'
+            $r = Read-TdRun $b; Assert-Equal "$($r.result)|$($r.finishedUtc)|$(Test-TdRunClosed $plain $r)" 'completed|2026-12-26T19:30:00Z|True'
+            & $as $plain (Read-TdState $f $plain) $b.Drop $f 'Send-Leftover'; Assert-Equal @(Get-ChildItem $b.Drop).Count 0 'only once'
+            $o = New-TdState $plain; $o.result = 'completed'; & $as $plain $o $b.Drop $f 'Send-Leftover'; Assert-Equal @(Get-ChildItem $b.Drop).Count 0 'finished under an older Touchdown: nothing new'
+            $code = Get-Content "$root\Client\Start-Touchdown.ps1" -Raw; $at = $code.IndexOf("`nSend-Leftover"); Assert-True ($at -gt 0 -and $at -lt $code.IndexOf('if (-not $Force) { return }') -and $code -match "'completed' \}\)\.Count\) \{ \`$state \| Add-Member -NotePropertyName finishUnsent") 'before the window decides that there is nothing to do'
+        } finally { Remove-Item $b.Root -Recurse -Force }
+    }
+}
+
+Describe 'Windows in another language' {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase; . "$root\Client\Touchdown.Window.ps1"
+    It 'sends and stores the same times and numbers' {
+        $was = [Threading.Thread]::CurrentThread.CurrentCulture; $me3 = 'S-1-5-21-1-2-3-1001'; Mock Get-TdResetToken { '' }; $z = '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$'; $app = '11111111-2222-3333-4444-555555555555'
+        foreach ($c in 'fi-FI', 'th-TH', 'ar-SA', 'de-DE') {
+            $b = New-Box
+            try {
+                [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo($c); $year = [DateTime]::UtcNow.Year.ToString()
+                Start-TdSetupRun $b $config; Update-TdSetupRun $b $config; $s = New-TdState $config
+                Write-TdDrop $b.Drop $s ([pscustomobject]@{ type = 'started' }); Write-TdDrop $b.Drop $s ([pscustomobject]@{ type = 'declined'; policy = [pscustomobject]@{ decidedUtc = '2026-12-26T19:01:02Z'; openedUtc = '2026-12-26T19:00:02Z' } }); Assert-Equal (Receive-TdDrop $b $config) 2
+                Set-Used $b 49; Stop-TdOldRun $b $config
+                $e = @(Get-ChildItem $b.Queue -Recurse -Filter *.json | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json }); Assert-Equal @($e | Where-Object type -eq 'failed').Count 1 $c
+                foreach ($x in $e) { Assert-True ($x.timeUtc -match $z -and $x.timeUtc.StartsWith($year)) "$c $($x.type) $($x.timeUtc)" }; Assert-Equal @($e | Where-Object type -eq 'declined')[0].policy.decidedUtc '2026-12-26T19:01:02Z' $c
+                $r = Read-TdRun $b; Assert-True ($r.startedUtc -match $z) $r.startedUtc; $body = New-TdReportBody $config $r | ConvertFrom-Json; Assert-True ($body.sentUtc -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$' -and $body.sentUtc.StartsWith($year)) "$c $($body.sentUtc)"
+                Assert-Equal (Get-TdAcceptNote ([pscustomobject]@{ accept = [pscustomobject]@{ text = 'I agree' } }) ([pscustomobject]@{ policyOpenedUtc = '2026-12-26T03:02:00Z' })) 'Opened the policy at 2026-12-26 03:02 UTC. Agreed: I agree' $c
+                Assert-Equal (ConvertFrom-TdImeMessage "[DO TEL] = {`"FileId`":`"intunewin-bin_${app}_1`",`"FileSize`":1572864000,`"BytesFromPeers`":0}" $config @{}).Text 'App 11111111 download: 1,500.0 MB, 0% from nearby computers.' $c
+                $script:Pace = @{}; $seen = @{}; $at = [DateTime]::UtcNow; $dl = { param($mb, $sec) (ConvertFrom-TdImeMessage "[StatusService] Downloading app (id = $app, name X) via DO, bytes $($mb * 1MB)/104857600 for user 0" $config $seen $at.AddSeconds($sec)).Text }
+                [void](& $dl 0 0); Assert-Equal (& $dl 45 10) 'App 11111111 is downloading: 40% of 100.0 MB at 4.5 MB/s.' $c; Assert-Equal (& $dl 100 20) 'App 11111111 has downloaded (100.0 MB).' $c
+                $script:HealthLast = $null; $script:HealthSlot = ''; [void](Get-TdHealthFact $at.AddMinutes(-1)); $h = Get-TdHealthFact $at; Assert-True ("$($h.Keys)" -match "^health:$year") "$($h.Keys)"; Assert-True ("$($h.Values)" -match 'network [\d,]+\.\d Mbps down and [\d,]+\.\d Mbps up') "$c $($h.Values)"
+            } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $was; Remove-Item $b.Root -Recurse -Force }
+        }
+        $left = @(foreach ($f in Get-ChildItem "$root\Client" -Filter *.ps1) { Select-String -Path $f.FullName -Pattern "ToString\('(yyyy|HH)[^']*'\)|-Format yyyy|\{\d:N\d\}.*' -f " }); Assert-Equal $left.Count 0 "$left"
+    }
+}
+
+Describe 'Damaged progress files' {
+    $t = '2026-12-26T19:00:00Z'; $sid = 'S-1-5-21-1-2-3-1001'; $script:token2 = ''; Mock Get-TdResetToken { $script:token2 }
+    function script:Go4 { param($Box, $Run, $Type, $Item = '') Add-TdEvent $Box $config ([pscustomobject]@{ runId = $Run; sid = $sid; startedUtc = $t; type = $Type; timeUtc = $t; itemId = $Item; status = 'ok'; detail = '' }) }
+    $spoil = { param($File) [IO.File]::WriteAllBytes($File, (New-Object byte[] 300)) }          # what a power cut leaves behind
+    $seqs = { param($Box) @(Get-ChildItem $Box.Queue -Recurse -Filter *.json | Sort-Object Name | ForEach-Object { $e = Get-Content $_.FullName -Raw | ConvertFrom-Json; "$($e.seq)$($e.type)" }) -join ',' }
+    It 'swaps a file in one go, and leaves the old one when that fails' {
+        $f = Join-Path $TestDrive 'swap.json'; Save-TdSafely $f 'one'; Save-TdSafely $f 'two'; Assert-Equal ([IO.File]::ReadAllText($f)) 'two'; Assert-Equal (Test-Path "$f.tmp") $false
+        $hold = [IO.File]::Open($f, 'Open', 'Read', 'Read'); try { Assert-Throws { Save-TdSafely $f 'three' }; Assert-Equal (Test-Path $f) $true } finally { $hold.Dispose() }; Assert-Equal ([IO.File]::ReadAllText($f)) 'two'
+        foreach ($n in 'Save-TdRunFile', 'Save-TdState') { $d = "$((Get-Command $n).Definition)"; Assert-True ($d -match 'Save-TdWithCopy' -and $d -notmatch 'Move-Item') $n }
+    }
+    It 'a damaged run goes on from its copy, without using a number twice' {
+        $b = New-Box; $r = [guid]::NewGuid().ToString(); $f = "$($b.Runs)\$r.json"; foreach ($x in 'started', 'completed') { Go4 $b $r $x }
+        $old = [IO.File]::ReadAllText("$f.bak"); Go4 $b $r policy; [IO.File]::WriteAllText("$f.bak", $old); & $spoil $f          # the copy is one step behind
+        Assert-Equal (Read-TdRun $b).result 'completed'; Go4 $b $r done; Assert-Equal (& $seqs $b) '1started,2completed,3policy,14done'; Assert-Equal (Get-Content $f -Raw | ConvertFrom-Json).seq 14 'the file is good again'
+        Assert-Equal @(Get-Content $b.Audit | Where-Object { $_ -match '"repaired"' }).Count 1; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'goes on after the computer stopped in the middle of a save' {
+        $b = New-Box; $r = [guid]::NewGuid().ToString(); $f = "$($b.Runs)\$r.json"; foreach ($x in 'started', 'completed') { Go4 $b $r $x }; Move-Item $f "$f.tmp"
+        Go4 $b $r done; Assert-Equal "$((Read-TdRun $b).result)|$(& $seqs $b)" 'completed|1started,2completed,13done'; Assert-Equal (Test-Path $f) $true
+        Move-Item $f "$f.tmp"; $script:token2 = 'new'; Assert-Equal @(Read-TdRun $b).Count 0 'not after a reset by IT'; $script:token2 = ''; Remove-Item $b.Root -Recurse -Force
+        $f = Join-Path $TestDrive 'x\state.json'; $s = New-TdState $config; $s.result = 'completed'; Save-TdState $s $f; Move-Item $f "$f.tmp"; Assert-Equal (Read-TdState $f $config).runId $s.runId
+    }
+    It 'a file that is only locked is not called damaged' {
+        $b = New-Box; $r = [guid]::NewGuid().ToString(); $f = "$($b.Runs)\$r.json"; Go4 $b $r started; $hold = [IO.File]::Open($f, 'Open', 'Read', 'None')
+        try { Assert-Equal @(Read-TdRun $b).Count 0; Assert-Throws { Go4 $b $r completed } } finally { $hold.Dispose() }
+        Go4 $b $r completed; Assert-Equal (& $seqs $b) '1started,2completed'; Assert-True ((Get-Content $b.Audit -Raw) -notmatch 'damaged'); Remove-Item $b.Root -Recurse -Force
+    }
+    It 'with both files damaged, a finished setup stays finished' {
+        $b = New-Box; $win = [guid]::NewGuid().ToString(); Start-TdSetupRun $b $config; foreach ($x in 'started', 'completed', 'accepted') { Go4 $b $win $x }; $r = (Read-TdRun $b).runId; $f = "$($b.Runs)\$r.json"
+        & $spoil $f; & $spoil "$f.bak"; Assert-Equal @(Read-TdRun $b).Count 0; foreach ($x in 'started', 'accepted', 'done') { Go4 $b $win $x }
+        $x = Read-TdRun $b; Assert-Equal "$($x.runId)|$($x.result)|$([bool]$x.acceptedUtc)|$([bool]$x.closedUtc)" "$r|completed|True|True"; Assert-Equal @(Get-ChildItem $b.Queue -Directory).Count 1 'no second run'; Assert-Equal (& $seqs $b) '1setup,2started,3completed,4accepted,15done'
+        & $spoil $f; & $spoil "$f.bak"; [void](Read-TdRun $b); $script:token2 = 'new'; Go4 $b ([guid]::NewGuid().ToString()) started; Assert-Equal (Read-TdRun $b).result '' 'after a reset by IT it does start over'; $script:token2 = ''; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'a finished run with both files damaged comes back by itself, so it is tidied up' {
+        $b = New-Box; $win = [guid]::NewGuid().ToString(); $script:Told = @{}; Start-TdSetupRun $b $config; foreach ($x in 'started', 'completed', 'done') { Go4 $b $win $x }; $was = Read-TdRun $b; $f = "$($b.Runs)\$($was.runId).json"
+        try {
+            & $spoil $f; & $spoil "$f.bak"; Assert-Equal @(Read-TdRun $b).Count 0; Assert-Equal (Restore-TdRun $b $config) $true
+            $x = Read-TdRun $b; Assert-Equal "$($x.sid)|$($x.windowRunId)|$($x.startedUtc)|$($x.result)|$($x.seq)" "$sid|$win|$($was.startedUtc)|completed|14"; Assert-Equal (Test-TdRunClosed $config $x) $true; Assert-Equal (Get-TdNextStep $b $config @($x) $false) 'wait'
+            Get-ChildItem $b.Queue -Recurse -Filter *.json | Remove-Item; Assert-Equal (Get-TdNextStep $b $config @($x) $true) 'tidy'; Assert-Equal @(Get-ChildItem $b.Runs -Filter *.damaged).Count 0; Assert-Equal (Restore-TdRun $b $config) $false 'nothing left to do'
+            # A log of an older Touchdown does not say whose run it is. Then only that person's next event brings it back.
+            & $spoil $f; & $spoil "$f.bak"; [void](Read-TdRun $b); $log = Get-Content $b.Audit | ForEach-Object { $j = $_ | ConvertFrom-Json; foreach ($n in 'sid', 'startedUtc', 'windowRunId', 'seq') { $j.PSObject.Properties.Remove($n) }; $j | ConvertTo-Json -Compress }; [IO.File]::WriteAllLines($b.Audit, [string[]]$log)
+            Assert-Equal (Restore-TdRun $b $config) $false; $other = [pscustomobject]@{ runId = $win; sid = 'S-1-5-21-1-2-3-1002'; startedUtc = $t }; Assert-Equal (Restore-TdRun $b $config $other) $false 'someone else'; $other.sid = $sid; Assert-Equal (Restore-TdRun $b $config $other) $true; Assert-Equal "$((Read-TdRun $b).sid)|$((Read-TdRun $b).result)" "$sid|completed"
+            Assert-True ((Get-Content "$root\Client\Send-Touchdown.ps1" -Raw) -match 'while \(\$true\) \{\s+& \$repair') 'the sender does it in every round'
+        } finally { $script:Told = @{}; Remove-Item $b.Root -Recurse -Force }
+    }
+    It 'the window goes on from its copy too' {
+        $f = Join-Path $TestDrive 'w\state.json'; $s = New-TdState $config; $s.result = 'completed'; Save-TdState $s $f; & $spoil $f; $x = Read-TdState $f $config; Assert-Equal "$($x.runId)|$($x.result)" "$($s.runId)|completed"
+        Remove-Item $f; Assert-Equal (Read-TdState $f $config).result '' 'removed on purpose: start over'
+    }
+}
+
+Describe 'What stays in the log and in the status' {
+    $sid = 'S-1-5-21-1-2-3-1001'; $two = 'S-1-5-21-1-2-3-1002'; Mock Get-TdResetToken { '' }
+    $go = { param($Box, $Who, $Run, $Type, $Detail = '') Add-TdEvent $Box $config ([pscustomobject]@{ runId = $Run; sid = $Who; startedUtc = '2026-12-26T19:00:00Z'; type = $Type; timeUtc = (Format-TdTime ([DateTime]::UtcNow)); itemId = ''; status = ''; detail = $Detail }) }
+    It 'a second person who never finishes does not undo a finished setup' {
+        $b = New-Box; $r1 = [guid]::NewGuid().ToString(); $r2 = [guid]::NewGuid().ToString(); foreach ($x in 'started', 'completed') { & $go $b $sid $r1 $x }; & $go $b $two $r2 started; Set-Used $b 49; Stop-TdOldRun $b $config ([DateTime]::UtcNow.AddMinutes(1))
+        $all = @(Read-TdRun $b); Assert-Equal (($all | ForEach-Object result | Sort-Object) -join ',') 'completed,failed'; Assert-Equal (Get-TdMainRun $all).runId $r1
+        Assert-True ((Get-Content (Get-ChildItem $b.Logs -Filter *.html).FullName -Raw) -match 'Setup complete') 'and the page stays'
+        Assert-Equal (Get-TdMainRun @($all | Where-Object result -eq 'failed')).runId $r2; Assert-Equal (Get-TdMainRun @()) $null
+        $code = Get-Content "$root\Client\Send-Touchdown.ps1" -Raw; Assert-True ($code -match '\$last\s+= Get-TdMainRun \$finished' -and $code -notmatch '\$finished\[-1\]') 'the registry gets this one'; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'health lines leave room for what matters, for days' {
+        $run = [pscustomobject]@{ seq = 0 }; $t0 = [DateTime]::UtcNow; $kept = @(for ($i = 0; $i -lt 5760; $i++) { if (Test-TdLogRoom $run 'Health: processor 5%, memory 40% used, 100 GB disk free.' $t0.AddSeconds(30 * $i)) { $i / 120 } })
+        Assert-Equal @($kept | Where-Object { $_ -lt 2 }).Count 240 'everything at first'; Assert-True ($kept.Count -le 500 -and $kept[-1] -gt 47) "$($kept.Count) lines, the last after $($kept[-1]) hours"
+        $n = 0; for ($i = 0; $i -lt 1000; $i++) { if (Test-TdLogRoom $run 'Google Chrome is downloading: 40% of 100.0 MB.') { $n++ } }; Assert-Equal $n 400; Assert-Equal (Test-TdLogRoom $run 'Google Chrome is installing.') $true
+        $b = New-Box; $r = [guid]::NewGuid().ToString(); & $go $b $sid $r started; $f = "$($b.Runs)\$r.json"; $x = Get-Content $f -Raw | ConvertFrom-Json; $x | Add-Member healthLines 500; $x | ConvertTo-Json -Depth 5 | Set-Content $f
+        & $go $b $sid $r info 'Health: processor 5%, memory 40% used, 100 GB disk free.'; & $go $b $sid $r info 'Google Chrome FAILED to install.'; Assert-Equal (Read-TdRun $b).seq 2 'the health line took no number'
+        $x = Read-TdRun $b; $x.healthLines = 3; Save-TdRunFile $b $x; & $go $b $sid $r info 'Health: processor 6%, memory 40% used, 100 GB disk free.'; Assert-Equal "$((Read-TdRun $b).seq)|$((Read-TdRun $b).healthLines)" '3|4'; Remove-Item $b.Root -Recurse -Force
     }
 }
 

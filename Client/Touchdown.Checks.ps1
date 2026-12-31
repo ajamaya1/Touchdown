@@ -16,6 +16,38 @@ function Get-TdProp {
     if ($null -ne $Object -and $Object.PSObject.Properties[$Name] -and $null -ne $Object.$Name) { $Object.$Name } else { $Default }
 }
 
+function Format-TdTime {
+    <# A time the way it is sent and stored: the same whatever language or calendar Windows uses. #>
+    param([Parameter(Mandatory)][DateTime]$Time, [string]$Format = 'yyyy-MM-ddTHH:mm:ssZ')
+    $Time.ToString($Format, [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Format-TdText {
+    <# Like -f, but numbers look the same whatever language Windows uses. For text that is sent. #>
+    param([string]$Text, [object[]]$With)
+    [string]::Format([Globalization.CultureInfo]::InvariantCulture, $Text, $With)
+}
+
+function Save-TdSafely {
+    <# Swapped in one go, so nobody ever reads half a file. It is really on the disk before the swap, so a power cut cannot leave an empty one.
+       If the computer stops in the middle of the swap, the whole new file is there as .tmp, and whoever reads progress looks for that.
+       Quick skips the wait for the disk, for things that are easy to miss. #>
+    param([string]$Path, [string]$Text, [switch]$Quick)
+    $b = (New-Object Text.UTF8Encoding $false).GetBytes($Text); $fs = [IO.File]::Create("$Path.tmp")
+    try { $fs.Write($b, 0, $b.Length); $fs.Flush(-not $Quick) } finally { $fs.Dispose() }
+    for ($n = 1; $true; $n++) {
+        try { if (Test-Path -LiteralPath $Path) { [IO.File]::Replace("$Path.tmp", $Path, [NullString]::Value) } else { [IO.File]::Move("$Path.tmp", $Path) }; return }
+        catch { if ($n -ge 3) { throw }; Start-Sleep -Milliseconds 50 }          # a virus scanner can hold a new file for a moment
+    }
+}
+
+function Save-TdWithCopy {
+    <# Progress is kept twice. If one file gets damaged, the other one still knows what was done. #>
+    param([string]$Path, [string]$Text)
+    Save-TdSafely $Path $Text
+    try { Save-TdSafely "$Path.bak" $Text -Quick } catch { }
+}
+
 function ConvertTo-TdVersion {
     <# Always four parts, so 16, 16.0 and 16.0.0 are the same version. Some programs write "5, 1, 0, 0". #>
     param([string]$Text)
@@ -399,11 +431,17 @@ function New-TdState {
 function Read-TdState {
     <# Picks up where we left off. Starts fresh if there is nothing usable, or IT asked for a reset. #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Config, [string]$ResetToken = '')
-    $s = $null
-    if (Test-Path -LiteralPath $Path) { try { $s = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null } }
-    $id = [guid]::Empty
-    if (-not $s -or -not [guid]::TryParse([string](Get-TdProp $s 'runId'), [ref]$id) -or -not (Get-TdProp $s 'items') -or (Get-TdProp $s 'resetToken' '') -ne $ResetToken) {
-        return New-TdState -Config $Config -ResetToken $ResetToken
+    $s = $null; $id = [guid]::Empty
+    # A damaged file must not start a finished setup over, so then the copy is used. When the file is gone, only a .tmp counts (stopped in the
+    # middle of a save). Without one, someone removed it on purpose.
+    foreach ($f in $(if (Test-Path -LiteralPath $Path) { $Path, "$Path.bak" } else { "$Path.tmp" })) {
+        try { $j = Get-Content -LiteralPath $f -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { continue }
+        if ([guid]::TryParse([string](Get-TdProp $j 'runId'), [ref]$id) -and (Get-TdProp $j 'items')) { $s = $j; break }
+    }
+    if (-not $s -or (Get-TdProp $s 'resetToken' '') -ne $ResetToken) {
+        $new = New-TdState -Config $Config -ResetToken $ResetToken
+        $left = @(Get-TdProp $s 'unsentAnswers' @()); if ($left.Count) { $new | Add-Member -NotePropertyName unsentAnswers -NotePropertyValue $left }          # starting over does not take back what they answered
+        return $new
     }
     foreach ($i in $Config.items) {           # the checklist may have gained items since
         if (-not $s.items.PSObject.Properties[$i.id]) {
@@ -417,9 +455,39 @@ function Save-TdState {
     param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Path)
     $dir = Split-Path $Path
     if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
-    $tmp = "$Path.tmp"
-    [IO.File]::WriteAllText($tmp, ($State | ConvertTo-Json -Depth 5))
-    Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
+    Save-TdWithCopy $Path ($State | ConvertTo-Json -Depth 5)
+}
+
+# ---------------------------------------------------------------- how long the computer was in use
+$script:MaxLookGap = 300          # seconds. We look all the time, so a longer gap means the computer was off or asleep
+function Get-TdAwakeSeconds {
+    <# Seconds this computer has been on and awake since it started. Windows leaves out sleep, and a changed clock does not matter. #>
+    try {
+        if (-not ('Touchdown.Awake' -as [type])) { Add-Type -Namespace Touchdown -Name Awake -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool QueryUnbiasedInterruptTime(out ulong time);' }
+        $t = [uint64]0; if ([Touchdown.Awake]::QueryUnbiasedInterruptTime([ref]$t)) { return $t / 1e7 }
+    } catch { }
+    [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency
+}
+
+function Add-TdUsedTime {
+    <# Counts the time since the last look, only while the computer was on and awake. Opened: the window just started, so a long gap can be real. #>
+    param([Parameter(Mandatory)]$State, [double]$Awake = (Get-TdAwakeSeconds), [switch]$Opened, [DateTime]$NowUtc = [DateTime]::UtcNow)
+    $was = Get-TdProp $State 'awakeMark'
+    if ($null -eq $was) { $used = [Math]::Max(0, [Math]::Min($Awake, ($NowUtc - ([DateTimeOffset]$State.startedUtc).UtcDateTime).TotalSeconds)) }          # new, or from an older Touchdown
+    else {
+        $add = if ($Awake -ge [double]$was) { $Awake - [double]$was } else { $Awake }          # less than before: the computer restarted and counts from zero
+        if (-not $Opened) { $add = [Math]::Min($add, $script:MaxLookGap) }
+        $used = [double](Get-TdProp $State 'usedSeconds' 0) + $add
+    }
+    $State | Add-Member -NotePropertyName usedSeconds -NotePropertyValue $used -Force
+    $State | Add-Member -NotePropertyName awakeMark -NotePropertyValue $Awake -Force
+}
+
+function Get-TdUsedMinutes {
+    <# How long this setup has really been going. Every limit in the window uses this. #>
+    param([Parameter(Mandatory)]$State, [DateTime]$NowUtc = [DateTime]::UtcNow)
+    $used = Get-TdProp $State 'usedSeconds'
+    if ($null -ne $used) { [double]$used / 60 } else { ($NowUtc - ([DateTimeOffset]$State.startedUtc).UtcDateTime).TotalMinutes }
 }
 
 function Get-TdReasonLeft {
@@ -443,7 +511,7 @@ function Invoke-TdSignOut {
 
 function Get-TdSignIn {
     <# A name for this sign-in: Windows gives each one its own number. '' if it can't be read. #>
-    try { $x = & "$env:WINDIR\System32\whoami.exe" /logonid 2>$null; if ("$x" -match 'S-1-5-5-\d+-\d+') { "$($Matches[0]) $((Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHH'))" } else { '' } } catch { '' }
+    try { $x = & "$env:WINDIR\System32\whoami.exe" /logonid 2>$null; if ("$x" -match 'S-1-5-5-\d+-\d+') { "$($Matches[0]) $(Format-TdTime (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime() 'yyyyMMddHH')" } else { '' } } catch { '' }
 }
 
 function Test-TdAskedAlready {
@@ -456,7 +524,7 @@ function Update-TdState {
     <# Applies fresh check results. Returns only what changed, as events to report. #>
     param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Config, [Parameter(Mandatory)][hashtable]$Results, [DateTime]$NowUtc = [DateTime]::UtcNow)
     if ($State.result -eq 'completed') { return }
-    $minutes = ($NowUtc - ([DateTimeOffset]$State.startedUtc).UtcDateTime).TotalMinutes
+    $minutes = Get-TdUsedMinutes $State $NowUtc
     $allDone = $true; $overdue = Get-TdProp $Config.timing 'overdueMinutes' 0; $news = @()
     foreach ($i in $Config.items) {
         $s = $State.items.($i.id)
@@ -489,13 +557,29 @@ function Write-TdDrop {
     <# The folder is a letterbox: people can post into it but not look inside. #>
     param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Event)
     $script:DropCounter++
-    $body = [ordered]@{ schema = 1; runId = $State.runId; startedUtc = $State.startedUtc; timeUtc = [DateTime]::UtcNow.ToString('o'); type = $Event.type }
+    $body = [ordered]@{ schema = 1; runId = $State.runId; startedUtc = $State.startedUtc; timeUtc = (Get-TdProp $Event 'timeUtc' ([DateTime]::UtcNow.ToString('o'))); type = $Event.type }
     foreach ($n in 'itemId', 'status', 'detail') { $v = Get-TdProp $Event $n; if ($v) { $body[$n] = $v } }
     $policy = Get-TdProp $Event 'policy'; if ($policy) { $body.policy = $policy }
     $name = '{0:D19}-{1:D6}-{2}.json' -f [DateTime]::UtcNow.Ticks, $script:DropCounter, ([guid]::NewGuid().ToString('N').Substring(0, 8))
     $bytes = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Compress -Depth 4))
     $fs = [IO.File]::Open((Join-Path $Folder $name), 'CreateNew', 'Write', 'None')
-    try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush([bool]$policy) } finally { $fs.Dispose() }          # an answer is really on the disk before it counts as handed over
+}
+
+function Add-TdAnswer {
+    <# Keeps a yes or no to the policy with this person's progress, until Send-TdAnswer has handed it to the sender. #>
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Type, [string]$Detail, $Policy)
+    $a = [pscustomobject]@{ type = $Type; detail = $Detail; policy = $Policy; timeUtc = [DateTime]::UtcNow.ToString('o'); runId = $State.runId; startedUtc = $State.startedUtc }
+    $State | Add-Member -NotePropertyName unsentAnswers -NotePropertyValue (@(Get-TdProp $State 'unsentAnswers' @()) + $a) -Force
+    $a
+}
+
+function Send-TdAnswer {
+    <# Hands over the answers that are waiting. True when none is left. Handing over the same one twice is safe: the sender knows it by its time. #>
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Folder)
+    $left = @(foreach ($a in @(Get-TdProp $State 'unsentAnswers' @())) { try { Write-TdDrop -Folder $Folder -State $a -Event $a } catch { $a } })
+    $State | Add-Member -NotePropertyName unsentAnswers -NotePropertyValue $left -Force
+    -not $left.Count
 }
 
 $script:OpenError = ''

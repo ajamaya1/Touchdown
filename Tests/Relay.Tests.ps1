@@ -1129,7 +1129,7 @@ Describe 'Early install script' {
         [IO.File]::WriteAllText("$src\Checks\Odd.ps1", "'x'`n# SIG # Begin signature block`n# QUJD`n# SIG # End signature block`n")          # not written the way Windows does, so it stays as it is
         $want = @(Get-ChildItem $src -Recurse -File); $sum = ($want | Get-FileHash).Hash -join ','
         $m = New-TdPlatformScript -SourceFolder $src -OutFile "$work\big.ps1" -Version '9.8.7'
-        Assert-True ($m.Left -gt 25KB) "$($m.Left) left, and the signature of the script itself still has to be added"; Assert-Equal (($want | Get-FileHash).Hash -join ',') $sum 'the source is not touched'
+        Assert-True ($m.Left -gt 20KB) "$($m.Left) left, and the signature (16 KB) of the script itself still has to be added"; Assert-Equal (($want | Get-FileHash).Hash -join ',') $sum 'the source is not touched'
         powershell.exe -NoProfile -ExecutionPolicy Bypass -File $m.FullName -ExtractTo "$work\bigout" | Out-Null; Assert-Equal $LASTEXITCODE 0
         Assert-Equal @(Get-ChildItem "$work\bigout" -Recurse -File).Count $want.Count; foreach ($f in $want) { Assert-Equal (Get-FileHash $f.FullName.Replace($src, "$work\bigout")).Hash (Get-FileHash $f.FullName).Hash $f.Name }
     }

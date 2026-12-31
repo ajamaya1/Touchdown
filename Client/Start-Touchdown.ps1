@@ -37,47 +37,71 @@ $config = Get-TdActiveConfig $Root      # what is on this computer already. The 
 $drop   = Join-Path $Root 'Drop'
 $token  = [string](Get-TdProp (Get-ItemProperty 'HKLM:\SOFTWARE\Touchdown' -ErrorAction SilentlyContinue) 'ResetToken' '')
 
-if ($Reset -and (Test-Path -LiteralPath $StatePath)) { Remove-Item -LiteralPath $StatePath -Force }
+if ($Reset -and (Test-Path -LiteralPath $StatePath)) { Remove-Item -LiteralPath $StatePath -Force; Remove-Item -LiteralPath "$StatePath.bak", "$StatePath.tmp" -Force -ErrorAction SilentlyContinue }
 $isNew = -not (Test-Path -LiteralPath $StatePath)
 $state = Read-TdState -Path $StatePath -Config $config -ResetToken $token
 . "$PSScriptRoot\Touchdown.Window.ps1"
-$left = $null; $only = $state.result -eq 'completed'          # only: setup was done before, so just the policy is left
+
+$saved = @{ Ok = $true; Note = $true }          # did the last save, and the last note, work out?
+function Send-Note {
+    param($Note)
+    if ($DryRun) { return }
+    try { Write-TdDrop -Folder $drop -State $state -Event $Note; $saved.Note = $true } catch { $saved.Note = $false }      # reporting must never break the window
+}
+
+function Save-Progress {
+    # A full disk or a locked file must not end the window or lose an answer. It is tried again on the next tick.
+    try { Save-TdState $state $StatePath; $saved.Ok = $true } catch { $saved.Ok = $false }
+}
+
+function Send-Answer {
+    # A yes or no to the policy stays in the progress file until its note for the sender is really there. If not now, then a bit later or at the next sign-in.
+    param([int]$Tries = 1)
+    if ($DryRun) { $state.PSObject.Properties.Remove('unsentAnswers'); Save-Progress; return }
+    for ($n = 1; $true; $n++) {
+        Save-Progress
+        if (Send-TdAnswer -State $state -Folder $drop) { Save-Progress; return }
+        if ($n -ge $Tries) { break }; Start-Sleep -Milliseconds 200
+    }
+    if (-not $saved.Ok -and $Tries -gt 1) { try { Write-EventLog -LogName Application -Source Touchdown -EventId 1004 -EntryType Warning -Message "An answer to the policy ($(@($state.unsentAnswers)[-1].type), $(@($state.unsentAnswers)[-1].timeUtc)) could not be handed over or kept. They are asked again at the next sign-in." } catch { } }
+}
+function Send-Accepted {
+    # Their yes, once. Then a sign-out with the window still open loses nothing.
+    param([int]$Tries = 1)
+    if (-not (Get-TdProp $state 'acceptedUtc') -or (Get-TdProp $state 'acceptSent')) { return }
+    $state | Add-Member -NotePropertyName acceptSent -NotePropertyValue $true -Force; $state.PSObject.Properties.Remove('doneSent')          # a policy that came later: the window closes again
+    [void](Add-TdAnswer $state 'accepted' (Get-TdAcceptNote $config $state) (Get-TdPolicyDetail $config $state)); Send-Answer $Tries
+}
+function Send-Done {
+    # Only marked when everything is handed over. Otherwise it is told at the next sign-in.
+    param([string]$Detail)
+    Send-Note ([pscustomobject]@{ type = 'done'; detail = $Detail })          # always last: the sender tidies up after this
+    if ($saved.Note -and -not @(Get-TdProp $state 'unsentAnswers' @()).Count) { $state | Add-Member -NotePropertyName doneSent -NotePropertyValue $true -Force; $state.PSObject.Properties.Remove('finishUnsent') }
+    Save-Progress
+}
+function Send-Leftover {
+    # What did not get out last time: an answer, or the end of a setup when they signed out or shut down with the finished window open.
+    if ($DryRun) { return }
+    if (Get-TdProp $config 'accept') { Send-Accepted 5 }
+    if (@(Get-TdProp $state 'unsentAnswers' @()).Count) { Send-Answer 5 }
+    $end = Get-TdProp $state 'finishUnsent'
+    if ($end) { Send-Note ([pscustomobject]@{ type = 'completed'; timeUtc = $end }) }          # the sender skips it when it knows already
+    if ($state.result -eq 'completed' -and -not (Test-TdNeedsAccept $config $state) -and -not (Get-TdProp $state 'doneSent') -and ($end -or (Get-TdProp $state 'acceptedUtc'))) { Send-Done 'Signed out with the window open.' }
+}
+Send-Leftover
+
+$only = $state.result -eq 'completed'          # setup was done before, so just the policy is left
 if ($only -and -not (Test-TdNeedsAccept $config $state)) {
-    if (-not $Force) { if ((Get-TdProp $state 'acceptedUtc') -and -not (Get-TdProp $state 'doneSent')) { $left = $true } else { return } }
-    else { $state = New-TdState -Config $config -ResetToken $token; $isNew = $true; $only = $false }
+    if (-not $Force) { return }
+    $state = New-TdState -Config $config -ResetToken $token; $isNew = $true; $only = $false
 }
 # They closed it or declined, and are still in the same sign-in. Ask again next time, not every few minutes.
 $signIn = Get-TdSignIn
 if ($state.result -eq 'completed' -and -not $Force -and (Test-TdAskedAlready $state $signIn)) { return }
 if (@($state.items.PSObject.Properties | Where-Object { $_.Value.status -ne 'waiting' }).Count -eq 0 -and -not $state.overdueSent) { $isNew = $true }
 
-function Send-Note {
-    param($Note)
-    if ($DryRun) { return }
-    try { Write-TdDrop -Folder $drop -State $state -Event $Note } catch { }      # reporting must never break the window
-}
-
-$saved = @{ Ok = $true }
-function Save-Progress {
-    # A full disk or a locked file must not end the window or lose an answer. It is tried again on the next tick.
-    try { Save-TdState $state $StatePath; $saved.Ok = $true } catch { $saved.Ok = $false }
-}
-
-function Send-Accepted {
-    # Their yes, once. Then a sign-out with the window still open loses nothing.
-    if (-not (Get-TdProp $state 'acceptedUtc') -or (Get-TdProp $state 'acceptSent')) { return }
-    $state | Add-Member -NotePropertyName acceptSent -NotePropertyValue $true -Force; Save-Progress
-    Send-Note ([pscustomobject]@{ type = 'accepted'; detail = (Get-TdAcceptNote $config $state); policy = (Get-TdPolicyDetail $config $state) })
-}
-function Send-Done {
-    param([string]$Detail)
-    $state | Add-Member -NotePropertyName doneSent -NotePropertyValue $true -Force; Save-Progress
-    Send-Note ([pscustomobject]@{ type = 'done'; detail = $Detail })          # always last: the sender tidies up after this
-}
-# They accepted, and signed out or shut down without closing the window. Nothing is left to ask, only to tell.
-if ($left) { Send-Accepted; Send-Done 'Signed out with the window open.'; return }
-
 # Say hello right away, before the window opens, so IT sees this person land.
+if (-not $only) { Add-TdUsedTime $state -Opened }
 Save-Progress
 Send-Note ([pscustomobject]@{ type = $(if ($isNew) { 'started' } else { 'resumed' }) })
 
@@ -168,12 +192,21 @@ $tick = {
             $clock.Net = $on
         }
     }
+    & $safely 'counting the time' {
+        # Only time that the computer is on and awake counts. Saved every minute, so a restart loses no more than that.
+        if ($state.result -ne 'completed') {
+            Add-TdUsedTime $state
+            if (-not $clock.Kept) { $clock.Kept = [DateTime]::UtcNow }
+            if ([Math]::Abs(([DateTime]::UtcNow - $clock.Kept).TotalSeconds) -ge 60) { $clock.Kept = [DateTime]::UtcNow; Save-Progress }
+        }
+    }
     & $safely 'the results of the checks' {
         $r = $shared.Results
         if ($r) {
             $shared.Results = $null
             $notes = @(Update-TdState -State $state -Config $config -Results $r)
             if ($state.result -eq 'completed') { foreach ($i in $config.items) { if ($r[$i.id].Ok) { $state.items.($i.id).status = 'ok' } } }   # tidies the finish screen
+            if (@($notes | Where-Object { $_.type -eq 'completed' }).Count) { $state | Add-Member -NotePropertyName finishUnsent -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }      # until the window is closed. Send-Leftover uses it
             if ($notes.Count) { Save-Progress; foreach ($n in $notes) { Send-Note $n } }
             foreach ($n in $notes) {
                 $try = if ($n.type -eq 'check' -and $n.status -eq 'ok') { $clock.Tries[$n.itemId] }
@@ -231,7 +264,9 @@ $tick = {
     & $safely 'the policy answer' {
         # The fingerprint of the policy file belongs with the answer. It gets 8 seconds.
         $yes = Get-TdProp $state 'acceptedUtc'
+        if ($yes -and -not $clock.Yes) { $clock.Yes = $true; Save-Progress }          # kept right away, before those 8 seconds
         if ($yes -and (-not $clock.Link -or ([DateTime]::UtcNow - ([DateTimeOffset]$yes).UtcDateTime).TotalSeconds -ge 8)) { Send-Accepted }
+        if (@(Get-TdProp $state 'unsentAnswers' @()).Count -and (-not $clock.Again -or [Math]::Abs(([DateTime]::UtcNow - $clock.Again).TotalSeconds) -ge 5)) { $clock.Again = [DateTime]::UtcNow; Send-Answer }
     }
     if (-not $saved.Ok) { Save-Progress }
     & $safely 'drawing the window' { Update-TdWindow }
@@ -258,14 +293,15 @@ $w.Add_Closed({
         # When they are signed out, do not count this sign-in as asked: if the sign-out is stopped, the window comes back.
         if (-not $out) { $state | Add-Member -NotePropertyName askedSignIn -NotePropertyValue $signIn -Force }
         if ($view.Declined) {
+            $answer = Add-TdAnswer $state 'declined' (Get-TdDeclineNote $config $state) (Get-TdPolicyDetail $config $state $view.Reason); Save-Progress          # kept first
             & $takeLinkHash 8000          # the window is already gone, so nobody sees this wait
-            Send-Note ([pscustomobject]@{ type = 'declined'; detail = (Get-TdDeclineNote $config $state); policy = (Get-TdPolicyDetail $config $state $view.Reason) })
-            Clear-TdPolicyOpened $state
+            $answer.policy = Get-TdPolicyDetail $config $state $view.Reason; Clear-TdPolicyOpened $state
+            Send-Answer 5
         } else { Send-Note ([pscustomobject]@{ type = 'paused'; detail = 'Closed without agreeing. It comes back at the next sign-in.' }) }
         Save-Progress
     }
     else {
-        if (-not (Get-TdProp $state 'acceptSent')) { & $takeLinkHash 8000; Send-Accepted }
+        if (-not (Get-TdProp $state 'acceptSent')) { Save-Progress; & $takeLinkHash 8000; Send-Accepted 5 } elseif (@(Get-TdProp $state 'unsentAnswers' @()).Count) { Send-Answer 5 }
         Send-Done $(if ($view.Pressed) { '' } else { 'Closed with the X.' })
     }
     for ($n = 0; -not $saved.Ok -and $n -lt 5; $n++) { Start-Sleep -Milliseconds 200; Save-Progress }

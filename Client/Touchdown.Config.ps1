@@ -223,13 +223,6 @@ function Get-TdActiveConfig {
     $built
 }
 
-function Save-TdSafely {
-    # Swapped in one go, so nobody ever reads half a file.
-    param([string]$Path, [string]$Text)
-    [IO.File]::WriteAllText("$Path.tmp", $Text)
-    if (Test-Path -LiteralPath $Path) { [IO.File]::Replace("$Path.tmp", $Path, [NullString]::Value) } else { [IO.File]::Move("$Path.tmp", $Path) }
-}
-
 # ---------------------------------------------------------------- downloading (SYSTEM only)
 function Receive-TdChecklist {
     <# One request. Code is the web answer, or 0 when there was none. Never follows a link to somewhere else. #>
