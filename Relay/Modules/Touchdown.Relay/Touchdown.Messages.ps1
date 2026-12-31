@@ -46,11 +46,11 @@ function Step-TdProvisioned {
     <# How far pre-provisioning is, after one more line from the computer. Two lines say that it is done, and they come in any order: all the apps are there, and the setup screen is finished with them.
        The setup screen says that itself. Intune says it too, up to a minute later. So the first of the two counts.
        '' nothing yet, 'apps' or 'screens' one of the two, 'done' both, 'person' somebody is setting this computer up, so it is not pre-provisioning. The last two never change any more.
-       'late' the computer was off for a while with only one of the two. See Test-TdHalfStepOld. From there it can only become 'person'.
+       With ' late' behind it: the computer was off for a while with only one of the two. See Test-TdHalfStepOld. The alert still goes out, but says something else to do next.
        The lines come from Touchdown.SetupLog.ps1 on the computer. #>
     param([string]$Step, [string]$Text)
-    if ($Step -in 'done', 'person') { return $Step }
-    if ($Step -eq 'late') { return $(if ((Remove-TdLogSource $Text) -ceq 'Intune is installing the apps for the person.') { 'person' } else { $Step }) }
+    if ($Step -in 'done', 'done late', 'person') { return $Step }
+    if ($Step -like '*late') { $next = Step-TdProvisioned ($Step -replace ' ?late\z') $Text; return $(if ($next -eq 'person') { $next } else { "$next late".Trim() }) }
     switch -CaseSensitive -Regex (Remove-TdLogSource $Text) {
         '^All \d+ of \d+ apps are installed\. Device setup is done\.\z' { return $(if ($Step -eq 'screens') { 'done' } else { 'apps' }) }
         '^(?:Intune says the setup screens are finished|Setup screen, device setup: (?:finished|Apps \(([1-9]\d*) of \1 installed\)))\.\z' { return $(if ($Step -eq 'apps') { 'done' } else { 'screens' }) }
@@ -61,7 +61,7 @@ function Step-TdProvisioned {
 }
 
 function Test-TdHalfStepOld {
-    <# True when a computer has one of the two lines, and then was off for a while. It may be on somebody's desk by now, so the other line no longer means that a technician can reseal it.
+    <# True when a computer has one of the two lines, and then was off for a while. It may have been resealed before that, so the other line no longer means that a technician still has to.
        A restart alone does not count: the computer says only once that all the apps are there, and that line would be lost. The time between the two lines does not count either:
        Windows can go on for an hour with apps that are not on the checklist. All times are from the computer's own clock. #>
     param([string]$Step, [string]$LastUtc, [Parameter(Mandatory)][string]$TimeUtc)
@@ -362,7 +362,8 @@ function Get-TdMessage {
     $build = if (& $get 'build') { & $get 'build' } else { [string](Get-TdProp $Run 'OsBuild') }
     $windows = (@((& $get 'windows'), $(if ($build) { "build $build" })) | Where-Object { $_ }) -join ', '
     $checks = @($Info.checks | Where-Object { $_ }); $openNames = @($checks | Where-Object { $_.required -and $_.status -ne 'ok' } | ForEach-Object { $_.name })
-    $signed = [string](Get-TdProp $Run 'SignedInUtc'); $away = [int](Get-TdProp $Run 'AwayMinutes'); $took = Get-TdSpan $Run.StartedUtc $when $(if ($Type -notin 'started', 'provisioned') { $away })
+    $wasOff = $Type -eq 'provisioned' -and (Get-TdProp $Run 'Late')          # off for a while just before it was done. See Step-TdProvisioned
+    $signed = [string](Get-TdProp $Run 'SignedInUtc'); $away = [int](Get-TdProp $Run 'AwayMinutes'); $took = Get-TdSpan $Run.StartedUtc $when $(if ($wasOff -or $Type -notin 'started', 'provisioned') { $away })
     $decision = $Type -in 'accepted', 'declined'; $stuck = $Type -in 'overdue', 'failed'; $full = $Type -in 'provisioned', 'completed', 'overdue', 'failed', 'quiet'; $ahead = $Type -eq 'provisioned'; $again = $Type -eq 'continued'; $p = $Info.policy
 
     # Apps that did not install, the newest first.
@@ -480,7 +481,7 @@ function Get-TdMessage {
             if ($why.Count -gt 3) { & $line attention "And $($why.Count - 3) more" 'see the live view' }
             & $line attention 'What to do' $do
             if ($full) { New-TdShortGroup -Apps $apps -Steps $steps -Tools $tools -Wrong $wrong -More $more -Scripts $scripts -Safe $safe }
-            if ($ahead) { & $line attention 'Next' 'Press Reseal, then hand the computer over.' }
+            if ($ahead) { & $line attention 'Next' $(if ($wasOff) { 'If the green screen is showing, press Reseal. Then hand the computer over.' } else { 'Press Reseal, then hand the computer over.' }) }
             elseif ($full -and $Details) { & $line attention 'Last activity' (Limit-TdText $Info.last 250) }
             if ($stuck -and $Details) {
                 & $line attention 'Note' $note

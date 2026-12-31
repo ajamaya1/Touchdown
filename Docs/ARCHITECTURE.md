@@ -630,12 +630,13 @@ The alert goes out with the last of the two, once for each setup. They can come 
 - the setup has a person. In a normal Autopilot the computer knows who signed in from the start, and sends the name with every report,
 - someone has signed in at the desktop, or Intune says that it installs the apps for the person,
 - only one of the two came, for example because an app is missing,
-- only one of the two came, and then nothing at all for more than 40 minutes, by the computer's own clock. It was off or asleep, and may be on its person's desk by now. So the alert never goes out days late,
 - the first of the two came before the relay was updated.
 
 A restart in the middle of setup does not stop the alert. The computer says only once that all the apps are installed, so the relay keeps that line. The two lines may also be hours apart, as long as the computer is on: Windows can go on with apps that are not on the checklist. A computer that is on sends a health line every 30 minutes at least, for the first days.
 
-A computer cannot ask for this alert by name. The row of the setup keeps `apps`, `screens`, `done`, `late` (off for too long with only one of the two) or `person` in `Provisioned`, and the number of the line that sent the alert in `ProvisionedSeq`. Self-deploying mode has no person either, so there the alert goes out too, although there is nothing to reseal.
+**Off in between.** A computer can go off or to sleep with only one of the two lines sent, and be quiet for more than 40 minutes by its own clock. The alert then goes out as soon as the other line comes, if nobody has signed in by then. The relay cannot tell whether the computer was already resealed: a resealed one repeats Intune's line about 3 minutes after it starts, before anyone signs in. So this alert says `If the green screen is showing, press Reseal. Then hand the computer over.` The time it was off is not part of the duration.
+
+A computer cannot ask for this alert by name. The row of the setup keeps `apps`, `screens`, `done` or `person` in `Provisioned`, with ` late` behind it when the computer was off in between, and the number of the line that sent the alert in `ProvisionedSeq`. Self-deploying mode has no person either, so there the alert goes out too, although there is nothing to reseal.
 
 **Setup resumed.** After Reseal the computer is off, often for days. The alert goes out once, with the first of these two after `ProvisionedSeq`: the line `The computer restarted at ...`, or the event `started`. A setup without `Pre-provisioning done` never sends it. When both come in one report, both alerts go out, in that order. A computer that is restarted before it is resealed uses up this alert.
 

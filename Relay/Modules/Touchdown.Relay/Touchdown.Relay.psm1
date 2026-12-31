@@ -414,15 +414,16 @@ function Update-TdRun {
         if ($e.Type -in 'setup', 'started' -and -not $startSeq -and -not $signedIn) { $startSeq = $e.Seq }
         if ($e.Type -eq 'done' -and $state -eq 'completed' -and -not $doneSeq) { $doneSeq = $e.Seq }
         # In a normal Autopilot the computer knows its person from the start.
-        if ($Report.User -or $about['email']) { $provisioned = 'person' } elseif (Test-TdHalfStepOld $provisioned $heard $e.TimeUtc) { $provisioned = 'late' }
+        if ($Report.User -or $about['email']) { $provisioned = 'person' } elseif (Test-TdHalfStepOld $provisioned $heard $e.TimeUtc) { $provisioned = "$provisioned late"; $awayMinutes = [int]([DateTimeOffset]$e.TimeUtc - [DateTimeOffset]$heard).TotalMinutes }
         if ($e.TimeUtc -gt $heard) { $heard = $e.TimeUtc }
         # Only while nobody signed in, and only a real info line: an event this relay does not know has a status.
         if ($e.Type -eq 'info' -and -not $e.Status -and -not $desk -and -not $signedIn -and -not $provisionedSeq) {
             $provisioned = Step-TdProvisioned $provisioned $e.Detail
-            if ($provisioned -eq 'done') { $provisionedSeq = $e.Seq; $provisionedUtc = $e.TimeUtc }
+            if ($provisioned -in 'done', 'done late') { $provisionedSeq = $e.Seq; $provisionedUtc = $e.TimeUtc }
         }
         elseif ($provisionedSeq -and -not $continuedSeq -and ($e.Type -eq 'started' -or ($e.Type -eq 'info' -and -not $e.Status -and $e.Detail -clike 'The computer restarted at *'))) {
-            $continuedSeq = $e.Seq; $awayMinutes = Get-TdAwayMinutes -Line (@(if ($Previous) { Read-TdLogColumn $Previous 'SetupLogJson' }) + $setupLog + $log) -From $provisionedSeq -To $e.Seq
+            $continuedSeq = $e.Seq; $gone = Get-TdAwayMinutes -Line (@(if ($Previous) { Read-TdLogColumn $Previous 'SetupLogJson' }) + $setupLog + $log) -From $provisionedSeq -To $e.Seq
+            if ($gone -ge 10 -or -not $awayMinutes) { $awayMinutes = $gone }          # otherwise it was off just before that alert, and not after it
         }
         if ($e.Type -eq 'setup' -and -not $setupUtc) { $setupUtc = $e.TimeUtc }
         if ($e.Type -eq 'started' -and -not $signedIn) { $signedIn = $e.TimeUtc }
@@ -908,7 +909,9 @@ function Get-TdPageHeader {
 function Get-TdMessageRun {
     <# The run as it goes in a queued message. The log does not fit, and the relay's own marks are nobody's business there. #>
     param([Parameter(Mandatory)]$Run)
-    $Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NowJson, BeganUtc, EndedUtc, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Provisioned, ProvisionedSeq, ContinuedSeq, Quiet, QuietAlert, QuietAlertUtc, ClaimedUtc, ChangeTimes, GroupTag, ImagedAt, LookedUtc, ETag
+    $out = $Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NowJson, BeganUtc, EndedUtc, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Provisioned, ProvisionedSeq, ContinuedSeq, Quiet, QuietAlert, QuietAlertUtc, ClaimedUtc, ChangeTimes, GroupTag, ImagedAt, LookedUtc, ETag
+    if ((Get-TdProp $Run 'Provisioned') -eq 'done late') { $out | Add-Member Late $true }          # the alert then says something else to do next
+    $out
 }
 
 function Invoke-TdIngest {

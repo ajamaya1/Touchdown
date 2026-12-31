@@ -709,15 +709,24 @@ Describe 'Pre-provisioning' {
         Assert-Equal (& $send @($first, (& $say 2 $screens), (& $say 3 'Intune is installing the apps for the computer.'), (& $say 4 $apps))) '1 started' 'the screens came back'
         Assert-Equal (& $send @($first, (& $say 2 $screens), (& $say 3 'Intune is installing the apps for the computer.'), (& $say 4 $apps), (& $say 5 $screens))) '1 started,5 provisioned'
     }
-    It 'sends nothing when the computer was off for a while with only one of the two lines' {
+    It 'still sends it when the computer was off for a while with only one of the two lines, but not when somebody signed in' {
         Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; $own = 'Setup screen, device setup: Apps (4 of 4 installed).'; $d = '2026-12-22T14:0'
-        # Days later at the person's desk: the other line comes, or both do.
-        $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $say 2 $screens), @((& $say 3 $boot "${d}0:00Z"), (& $say 4 $own "${d}3:00Z"), (& $say 5 $apps "${d}5:00Z"))) '' $id) '1 started'; Assert-Equal (Get-Row $id).Provisioned 'late'
-        Assert-Equal (& $send @((& $say 6 $screens "${d}6:00Z"), (& $say 7 'Intune is installing the apps for the person.' "${d}7:00Z"), (& $say 8 $apps "${d}8:00Z")) '' $id) ''; Assert-Equal (Get-Row $id).Provisioned 'person'
-        Assert-Equal (& $send @($first, (& $say 2 $apps), @((& $say 3 $boot "${d}0:00Z"), (& $say 4 'Intune is installing the apps for the computer.' "${d}2:00Z"), (& $say 5 $own "${d}3:00Z")))) '1 started'
+        # Days later the other line comes, or both do. Nobody has signed in yet.
+        $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $say 2 $screens), @((& $say 3 $boot "${d}0:00Z"), (& $say 4 $own "${d}3:00Z"), (& $say 5 $apps "${d}5:00Z"))) '' $id) '1 started,3 provisioned'; $r = Get-Row $id; Assert-Equal "$($r.Provisioned) $($r.ProvisionedSeq) $($r.AwayMinutes)" 'done late 5 4237'
+        # The days it was off are no part of the duration, and it may have been resealed already.
+        $m = Get-TdMessage -Run $script:LastAlert.Run -Type provisioned -TimeUtc $script:LastAlert.TimeUtc -Info $script:LastAlert.Info; Assert-Equal (Get-Line $m 'Next') 'If the green screen is showing, press Reseal. Then hand the computer over.'; Assert-Equal (Get-Line $m 'Duration') '28 min'
+        Assert-Equal (& $send @((& $say 6 $screens "${d}6:00Z"), (& $say 7 $apps "${d}7:00Z")) '' $id) '' 'once'
+        # Its person goes on without another restart: the time it was off stays known. After another restart the newest time counts.
+        Assert-Equal (& $send @(, (Ev 8 started '' "${d}9:00Z")) 'jdoe@x.com' $id) '1 continued'; Assert-Equal (Get-Row $id).AwayMinutes 4237
+        $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $own "${d}3:00Z"), (& $say 4 $boot '2026-12-22T15:03:00Z')) '' $id) '1 started,3 provisioned,4 continued'; Assert-Equal (Get-Row $id).AwayMinutes 60
+        # Somebody signed in first. The computer sends the name from then on, or Intune says it.
+        $id = [guid]::NewGuid().ToString(); [void](& $send @($first, (& $say 2 $screens)) '' $id); Assert-Equal (& $send @(, @((& $say 3 $boot "${d}0:00Z"), (& $say 4 $own "${d}3:00Z"), (& $say 5 $apps "${d}5:00Z"))) 'jdoe@x.com' $id) ''; Assert-Equal (Get-Row $id).Provisioned 'person'
+        Assert-Equal (& $send @($first, (& $say 2 $screens), @((& $say 3 $boot "${d}0:00Z"), (& $say 4 'Intune is installing the apps for the person.' "${d}3:00Z"), (& $say 5 $apps "${d}5:00Z")))) '1 started'
+        Assert-Equal (& $send @($first, (& $say 2 $apps), @((& $say 3 $boot "${d}0:00Z"), (& $say 4 $apps "${d}3:00Z")))) '1 started' 'the same line again is not the other one'
+        Assert-Equal (& $send @($first, (& $say 2 $apps), @((& $say 3 $boot "${d}0:00Z"), (& $say 4 'Intune is installing the apps for the computer.' "${d}2:00Z"), (& $say 5 $own "${d}3:00Z")))) '1 started,3 provisioned'
         # The first line after it can be any kind, and can come before the one about the restart.
-        Assert-Equal (& $send @($first, (& $say 2 $apps), @((Ev 3 check ok "${d}0:00Z"), (& $say 4 $own "${d}0:10Z"), (& $say 5 $boot "${d}0:20Z")))) '1 started'
-        Assert-Equal (& $send @(, @($first, (& $say 2 $apps), (& $say 3 $own "${d}0:00Z")))) '1 started' 'all in one report'
+        Assert-Equal (& $send @($first, (& $say 2 $apps), @((Ev 3 check ok "${d}0:00Z"), (& $say 4 $own "${d}0:10Z"), (& $say 5 $boot "${d}0:20Z")))) '1 started,3 provisioned,3 continued'
+        Assert-Equal (& $send @(, @($first, (& $say 2 $apps), (& $say 3 $own "${d}0:00Z")))) '1 started,1 provisioned' 'all in one report'
     }
     It 'still sends it after a restart in the middle of setup, and when the two lines are far apart' {
         Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; $own = 'Setup screen, device setup: Apps (4 of 4 installed).'
