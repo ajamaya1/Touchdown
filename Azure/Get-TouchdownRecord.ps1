@@ -33,16 +33,16 @@ $fromUtc = ConvertTo-TdSearchDay $From 'From'; $toUtc = ConvertTo-TdSearchDay $T
 if ($fromUtc -and $toUtc -and $fromUtc -ge $toUtc) { throw '-From is after -To.' }
 if ($RecordId -and ($From -or $To)) { throw 'With -RecordId, leave out -From and -To. The number already says which record it is.' }
 foreach ($id in $RecordId) { [void](ConvertTo-TdRecordPath $id) }          # a typing mistake shows before anything else happens
-if (-not ($RecordId -or $Person -or $ComputerName -or $Serial -or $fromUtc -or $toUtc)) { $fromUtc = [DateTime]::UtcNow.AddDays(-30); Write-Host 'Nothing to look for was given, so these are the last 30 days.' }
+if (-not ($RecordId -or $Person -or $ComputerName -or $Serial -or $fromUtc -or $toUtc)) { $fromUtc = [DateTime]::UtcNow.AddDays(-30); Write-Host 'You gave nothing to search for, so these are the last 30 days.' }
 
 $ctx = Get-AzContext
 if (-not $ctx -or ($TenantId -and "$($ctx.Tenant.Id)" -ne "$TenantId")) { $a = @{}; if ($TenantId) { $a.Tenant = "$TenantId" }; Connect-AzAccount @a | Out-Null }
 
 $found = @(Find-TdRecord -StorageName $StorageName -RecordId $RecordId -Person $Person -ComputerName $ComputerName -Serial $Serial -FromUtc $fromUtc -ToUtc $toUtc)
 if ($PassThru) { $found } elseif ($found.Count) { $found | Format-Table -AutoSize -Wrap | Out-Host }
-Write-Host "$($found.Count) record(s) found."
+Write-Host "Records found: $($found.Count)."
 if ($Save -and $found.Count) {
     $folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Save); [void](New-Item -ItemType Directory -Path $folder -Force)
     $files = @($found | ForEach-Object { Save-TdRecordFile -StorageName $StorageName -RecordId $_.Record -Folder $folder })
-    Write-Host "$($files.Count) file(s) in $folder. Open a .html file to read or print it. They hold personal data."
+    Write-Host "Files in ${folder}: $($files.Count). Open a .html file to read or print it. They hold personal data."
 }

@@ -55,7 +55,7 @@ function Get-TdReportMark {
 }
 
 function Save-TdReportMark {
-    <# Only when nobody else saved it since it was read. Returns the new ETag. It has no LastSeenUtc, so the live page and the clean-up leave it alone. #>
+    <# Only when nobody else saved it since it was read. Returns the new ETag. It has no LastSeenUtc, so the live view and the clean-up leave it alone. #>
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][DateTime]$Day, [Parameter(Mandatory)][string]$State, [int]$Tries, [string]$ETag, [Parameter(Mandatory)][DateTimeOffset]$Now)
     Save-TdRun ([pscustomobject]@{ PartitionKey = 'relay'; RowKey = "daily-$((Get-TdSha256 $Name).Substring(0, 24))"; Place = $Name; Day = $Day.ToString('yyyy-MM-dd'); State = $State; Tries = $Tries; UpdatedUtc = $Now.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }) -ETag $ETag -New:(-not $ETag)
 }
@@ -90,7 +90,7 @@ function Get-TdReportDay {
         if ($mark.State -eq 'waiting' -and [int]$mark.Tries -lt $script:ReportTries) { return $last }
         $why = if ($mark.State -eq 'sending') { 'The relay stopped while sending it, so it may or may not have arrived.' } else { 'It failed too many times.' }
         [void](Save-TdReportMark -Name $Name -Day $last -State $(if ($mark.State -eq 'sending') { 'unsure' } else { 'failed' }) -ETag $tag -Now $Now)
-        Write-Error -ErrorAction Continue "The daily summary of $($last.ToString('yyyy-MM-dd')) for '$Name' is not tried again. $why Send-TouchdownReport.ps1 can send it."
+        Write-Error -ErrorAction Continue "The daily summary of $($last.ToString('yyyy-MM-dd')) for '$Name' will not be tried again. $why Send-TouchdownReport.ps1 can send it."
     }
     if ($last -lt $due) { $last.AddDays(1) }
 }
@@ -159,7 +159,7 @@ function Get-TdReportFailure {
 }
 
 function Get-TdReportGroup {
-    <# finished, attention or going, with the same rules as the live page. Everything can be done and the policy declined: that still needs somebody. #>
+    <# finished, attention or going, with the same rules as the live view. Everything can be done and the policy declined: that still needs somebody. #>
     param([Parameter(Mandatory)]$Run)
     $state = [string](Get-TdProp $Run 'State')
     if (Test-TdRunDone $Run) { 'finished' } elseif ($state -in 'failed', 'overdue' -or ($state -eq 'completed' -and (Get-TdProp $Run 'Decision') -eq 'declined')) { 'attention' } else { 'going' }
@@ -172,14 +172,14 @@ function ConvertTo-TdReportRow {
     $aj = [string](Get-TdProp $Run 'AboutJson'); $a = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     $cj = [string](Get-TdProp $Run 'ChecksJson'); $checks = @(if ($cj) { $cj | ConvertFrom-Json -DateKind String })
     $state = [string](Get-TdProp $Run 'State'); $group = Get-TdReportGroup $Run
-    $result = switch ($state) { 'completed' { switch ($group) { 'finished' { 'Finished' } 'attention' { 'Policy declined' } default { if (Test-TdHasPolicy) { 'Waiting for the policy' } else { 'Window not closed yet' } } } } 'failed' { 'Not finished' } 'overdue' { 'Taking too long' } 'setup' { 'Waiting for someone to sign in' } 'paused' { 'Still going, window closed' } default { 'Still going' } }
+    $result = switch ($state) { 'completed' { switch ($group) { 'finished' { 'Finished' } 'attention' { 'Policy declined' } default { if (Test-TdHasPolicy) { 'Waiting for the policy' } else { 'Window not closed yet' } } } } 'failed' { 'Not finished' } 'overdue' { 'Taking too long' } 'setup' { 'Waiting for someone to sign in' } 'paused' { 'In progress, window closed' } default { 'In progress' } }
     $answer = [string](Get-TdProp $Run 'Decision'); if (-not $answer -and (Get-TdProp $Run 'AcceptedUtc')) { $answer = 'accepted' }      # runs from before declining
     $id = [string](Get-TdProp $Run 'RecordId'); $path = Get-TdRecordPath $id; $user = [string](Get-TdProp $Run 'User'); if (-not $user) { $user = [string](Get-TdProp $a 'email') }
     $build = [string](Get-TdProp $a 'build'); if (-not $build) { $build = [string](Get-TdProp $Run 'OsBuild') }
     $start = & $utc 'StartedUtc'; $end = & $utc 'FinishedUtc'
     [pscustomobject][ordered]@{
         RunId = [string]$Run.RowKey; Group = $group; Result = $result
-        Person = $(if ($user) { $user } else { 'Not signed in yet' }); Computer = [string](Get-TdProp $Run 'DeviceName')
+        Person = $(if ($user) { $user } else { 'Nobody signed in yet' }); Computer = [string](Get-TdProp $Run 'DeviceName')
         Serial = [string]$(if ($Details) { [string](Get-TdProp $Run 'Serial') }); Model = [string]$(if ($Details) { "$(Get-TdProp $a 'manufacturer') $(Get-TdProp $a 'model')".Trim() })
         Windows = [string]$(if ($Details) { (@([string](Get-TdProp $a 'windows'), $(if ($build) { "build $build" })) | Where-Object { $_ }) -join ', ' })
         StartedUtc = $start; FinishedUtc = $end; Took = (Get-TdSpan $start $end); LastSeenUtc = (& $utc 'LastSeenUtc')
@@ -213,7 +213,7 @@ function Get-TdReportTotal {
     $n = { param($Name, $Value) @($Row | Where-Object { $_ -and $_.$Name -eq $Value }).Count }; $all = @($Row | Where-Object { $_ }).Count; $bad = & $n Group attention
     [pscustomobject]@{
         All = $all; Attention = $bad; Setups = "$all $(if ($all -eq 1) { 'setup' } else { 'setups' })"; Needs = "$bad $(if ($bad -eq 1) { 'needs' } else { 'need' }) attention"
-        States = "$(& $n Group finished) finished, $(& $n Group going) still going"; Policy = "$(& $n Answer accepted) accepted, $(& $n Answer declined) declined"
+        States = "$(& $n Group finished) finished, $(& $n Group going) in progress"; Policy = "$(& $n Answer accepted) accepted, $(& $n Answer declined) declined"
     }
 }
 
@@ -221,7 +221,7 @@ function ConvertTo-TdReportCsv {
     <# The rows for Excel. A cell that starts like a formula gets a ' in front: the text can come from a computer, and Excel would run it. Returns the text and how many rows fit. #>
     param([Parameter(Mandatory)]$Report)
     $cell = { param($v) $s = [string]$v; if ($s -match '^\s*[=+\-@]') { $s = "'$s" }; '"' + $s.Replace('"', '""') + '"' }; $time = { param($t) Get-TdLocalTime $t 'yyyy-MM-dd HH:mm' }
-    $cols = @('Person', 'Computer') + @(if ($Report.Details) { 'Serial', 'Model', 'Windows' }) + @('Started', 'Finished', 'How long', 'Result', 'Still open', 'Policy', 'Policy answer', 'Answered', 'Record', 'Record file') + @(if ($Report.Details) { 'Apps that failed' })
+    $cols = @('Person', 'Computer') + @(if ($Report.Details) { 'Serial number', 'Model', 'Windows' }) + @('Started', 'Finished', 'Duration', 'Result', 'Still open', 'Policy', 'Policy answer', 'Answered', 'Record', 'Record file') + @(if ($Report.Details) { 'Apps that failed' })
     $out = [Text.StringBuilder]::new((@($cols | ForEach-Object { & $cell $_ }) -join ',') + "`r`n"); $size = $out.Length; $n = 0
     foreach ($r in $Report.Rows) {
         $v = @($r.Person, $r.Computer) + @(if ($Report.Details) { $r.Serial, $r.Model, $r.Windows }) + @((& $time $r.StartedUtc), (& $time $r.FinishedUtc), $r.Took, $r.Result, $r.Open, $r.Policy, $r.Answer, (& $time $r.AnsweredUtc), $r.RecordId, $r.RecordFile) + @(if ($Report.Details) { $r.Failed -join '; ' })
@@ -244,14 +244,14 @@ function ConvertTo-TdDailyMail {
     $html = [Text.StringBuilder]::new($top); $shown = 0
     foreach ($r in $Report.Rows) {
         $facts = [ordered]@{}
-        Add-TdRow $facts 'Computer' $r.Computer; Add-TdRow $facts 'Serial' $r.Serial; Add-TdRow $facts 'Model' $r.Model; Add-TdRow $facts 'Windows' $r.Windows
-        Add-TdRow $facts 'Started' (& $short $r.StartedUtc); Add-TdRow $facts $(if ($r.Result -in 'Policy declined', 'Waiting for the policy', 'Window not closed yet') { 'Apps finished' } else { 'Finished' }) (& $short $r.FinishedUtc); Add-TdRow $facts 'How long' $r.Took
+        Add-TdRow $facts 'Computer' $r.Computer; Add-TdRow $facts 'Serial number' $r.Serial; Add-TdRow $facts 'Model' $r.Model; Add-TdRow $facts 'Windows' $r.Windows
+        Add-TdRow $facts 'Started' (& $short $r.StartedUtc); Add-TdRow $facts $(if ($r.Result -in 'Policy declined', 'Waiting for the policy', 'Window not closed yet') { 'Apps finished' } else { 'Finished' }) (& $short $r.FinishedUtc); Add-TdRow $facts 'Duration' $r.Took
         if ($r.Group -ne 'finished') { Add-TdRow $facts 'Last heard from' (& $short $r.LastSeenUtc); Add-TdRow $facts 'Still open' $r.Open }
         if ($r.Answer) { Add-TdRow $facts $(if ($r.Policy) { $r.Policy } else { 'Policy' }) "$(if ($r.Answer -eq 'accepted') { "$($icon.finished) accepted" } else { "$($icon.attention) declined" }), $(& $short $r.AnsweredUtc)"; Add-TdRow $facts 'Record' $r.RecordId; Add-TdRow $facts 'Record file' $r.RecordFile }
         $lines = @($facts.GetEnumerator() | ForEach-Object { "<tr><td style=`"width:34%;padding:3px 12px 3px 0;font-weight:600;vertical-align:top`">$(& $esc $_.Key)</td><td style=`"padding:3px 0;vertical-align:top;word-break:break-word`">$(& $esc $_.Value)</td></tr>" })
         if ($r.Failed.Count) { $lines += "<tr><td style=`"width:34%;padding:3px 12px 3px 0;font-weight:600;vertical-align:top`">Apps that failed</td><td style=`"padding:3px 0;vertical-align:top;word-break:break-word`">$(@($r.Failed | ForEach-Object { & $esc $_ }) -join '<br>')</td></tr>" }
         $links = @(if ($base) {
-            if ($Report.Details) { "<a href=`"$(& $esc "$base/board?run=$([uri]::EscapeDataString($r.RunId))")`">Open the live page</a>" }
+            if ($Report.Details) { "<a href=`"$(& $esc "$base/board?run=$([uri]::EscapeDataString($r.RunId))")`">Open the live view</a>" }
             if ($r.RecordFile) { "<a href=`"$(& $esc "$base/record/$([uri]::EscapeDataString($r.RecordId))")`">Open the record</a>" }
         })
         $foot = if ($links) { "<p style=`"margin:6px 0 0;font-size:14px`">$($links -join ' &nbsp; ')</p>" }
@@ -260,16 +260,16 @@ function ConvertTo-TdDailyMail {
         [void]$html.Append($block); $shown++
     }
     $notes = @(
-        if ($shown -lt $sum.All) { "Showing $shown of $($sum.All). The rest is in the attached file." }
+        if ($shown -lt $sum.All) { "Showing $shown of $($sum.All). The rest are in the attached file." }
         if ($csv.Count -lt $sum.All) { "The file has the first $($csv.Count), because an email can only be so large." }
-        if ($Report.LogsSkipped) { "For $($Report.LogsSkipped) of them the log was not read, so failed apps can be missing. The live page has them." }
-        if ($sum.All) { 'Has every setup that started, changed, finished or got a policy answer that day.' }
+        if ($Report.LogsSkipped) { "For $($Report.LogsSkipped) of them the log was not read, so failed apps can be missing. The live view has them." }
+        if ($sum.All) { 'This summary has every setup that started, changed, finished or got a policy answer that day.' }
         if ($Report.Rows | Where-Object Answer -eq 'declined') { 'A reason for declining is private. It is only in the record.' }
         "Made $(& $short $Report.MadeUtc). Times are in $((Get-TdReportZone).Id)."
         if ($Note) { $Note }
     )
     [void]$html.Append("<p style=`"margin:16px 0 0;padding-top:12px;border-top:1px solid #8a99a3;font-size:13px`">$(@($notes | ForEach-Object { & $esc $_ }) -join '<br>')</p>")
-    $page = "<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><meta name=`"viewport`" content=`"width=device-width,initial-scale=1`"><meta name=`"color-scheme`" content=`"light dark`"><meta name=`"supported-color-schemes`" content=`"light dark`"><style>:root{color-scheme:light dark}</style></head><body><div style=`"font:15px/1.45 'Segoe UI',Arial,sans-serif;max-width:640px`">$html</div></body></html>"
+    $page = "<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><meta name=`"viewport`" content=`"width=device-width,initial-scale=1`"><meta name=`"color-scheme`" content=`"light dark`"><meta name=`"supported-color-schemes`" content=`"light dark`"><style>:root{color-scheme:light dark}</style></head><body><div style=`"font:14px/1.45 'Segoe UI',Arial,sans-serif;max-width:640px`">$html</div></body></html>"
     $message = [ordered]@{
         subject = "Touchdown daily summary, $($Report.Day.ToString('MMM d', $en)): $(if ($sum.All) { $sum.Setups + $(if ($sum.Attention) { ", $($sum.Needs)" }) } else { 'no setups' })"
         body = @{ contentType = 'HTML'; content = $page }; toRecipients = @($To | ForEach-Object { @{ emailAddress = @{ address = $_ } } })
@@ -289,14 +289,14 @@ function Get-TdSendProblem {
 }
 
 function Send-TdDailyReport {
-    <# One summary for one place. Throws when it surely did not leave, so the queue tries again. Item.Ask: an administrator wants it now, for any day, whatever was sent before. Only they can queue this, never a computer. Always answers $false, because it writes its own line in the history. #>
+    <# One summary for one place. Throws when it surely did not leave, so the queue tries again. Item.Ask: an admin wants it now, for any day, whatever was sent before. Only they can queue this, never a computer. Always answers $false, because it writes its own line in the history. #>
     param([Parameter(Mandatory)]$Item, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
     $ask = [bool](Get-TdProp $Item 'Ask'); $name = [string](Get-TdProp $Item 'Webhook'); $text = [string](Get-TdProp $Item 'Day'); if ($ask) { $script:HookCache = $null }
     $hook = if ($name) { Find-TdPlace $Item }
     if (-not $hook) { Write-Warning "There is no place called '$name'. The daily summary was not sent."; return $false }
     $key = Get-TdPlaceKey $hook; $name = [string]$hook.name          # the day is remembered under the key, and people read the name
     if ($hook.kind -ne 'email') { Write-Warning "'$name' is not an email place. The daily summary only goes by email."; return $false }
-    if (-not $ask -and -not (Test-TdHookWants $hook 'daily')) { Write-Warning "'$name' does not want the daily summary any more. Not sent."; return $false }
+    if (-not $ask -and -not (Test-TdHookWants $hook 'daily')) { Write-Warning "'$name' no longer gets the daily summary. Not sent."; return $false }
     $today = [TimeZoneInfo]::ConvertTime($Now, (Get-TdReportZone)).Date; $day = if ($text -or -not $ask) { ConvertFrom-TdDay $text } else { $today.AddDays(-1) }
     if (-not $day -or $day -gt $today -or $day -lt $today.AddDays(-(Get-TdRunDays))) { Write-Warning "The daily summary needs a day like 2026-12-27, not in the future and at most $(Get-TdRunDays) days ago. Nothing was sent."; return $false }
     $label = $day.ToString('yyyy-MM-dd'); $mark = $null; $tag = ''; $tries = 1
@@ -309,7 +309,7 @@ function Send-TdDailyReport {
         $report = New-TdDailyReport -Day $day -Details ((Get-TdProp $hook 'details') -ne $false) -Now $Now; $count = $report.Rows.Count
         $quiet = -not $count -and -not $ask -and (Get-TdSetting TOUCHDOWN_REPORT_QUIET 'false') -ne 'true'
         if (-not $quiet) {
-            $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-TdDailyMail -Report $report -To @($hook.to) -Note $(if ($ask) { 'Sent by hand by an administrator.' }) | ConvertTo-Json -Depth 8 -Compress))
+            $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-TdDailyMail -Report $report -To @($hook.to) -Note $(if ($ask) { 'Sent again by an admin.' }) | ConvertTo-Json -Depth 8 -Compress))
             $web = @{ Uri = "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($hook.from))/sendMail"; Headers = @{ Authorization = 'Bearer ' + (Get-TdToken 'https://graph.microsoft.com') } }
         }
         # The claim. Of two copies with the same message, only one gets past this line.
@@ -328,15 +328,15 @@ function Send-TdDailyReport {
         $problem = Get-TdSendProblem $_.Exception          # the raw error can have the mailbox in it, so it is not logged
         if (-not $ask) { try { [void](Save-TdReportMark -Name $key -Day $day -State $(if ($problem.Never) { 'waiting' } else { 'unsure' }) -Tries $tries -ETag $tag -Now $Now) } catch { Write-Warning "Could not mark the daily summary: $($_.Exception.Message)" } }
         if ($problem.Never) { throw "Sending the daily summary of $label to '$name' failed ($($problem.Text))." }
-        Write-Error -ErrorAction Continue "The daily summary of $label for '$name' may or may not have arrived ($($problem.Text)), so it is not sent again. Send-TouchdownReport.ps1 can send it."
+        Write-Error -ErrorAction Continue "The daily summary of $label for '$name' may or may not have arrived ($($problem.Text)), so it will not be tried again. Send-TouchdownReport.ps1 can send it."
         return $false
     }
     # It left. From here on nothing may throw, or the queue would send it once more.
     try { if (-not $ask) { [void](Save-TdReportMark -Name $key -Day $day -State sent -Tries $tries -ETag $tag -Now $Now) } } catch { Write-Warning "Sent, but could not mark it: $($_.Exception.Message)" }
-    Write-Host "Sent the daily summary of $label to '$name': $count run(s)."
+    Write-Host "Sent the daily summary of $label to '$name': setups: $count."
     try {
         $at = [DateTime]::UtcNow.ToString('o')
-        Add-TdQueueMessage -Queue touchdown-history -Message @{ rows = @(@{ TimeGenerated = $at; EventTime = $at; EventType = 'notification'; Detail = "Sent the daily summary of $label to $name, $count run(s)$(if ($ask) { ', asked for by an administrator' })" }) }
+        Add-TdQueueMessage -Queue touchdown-history -Message @{ rows = @(@{ TimeGenerated = $at; EventTime = $at; EventType = 'notification'; Detail = "Sent the daily summary of $label to $name, setups: $count$(if ($ask) { ', asked for by an admin' })" }) }
     } catch { Write-Warning "Sent, but could not record it: $($_.Exception.Message)" }
     $false
 }

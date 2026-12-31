@@ -20,7 +20,7 @@ function Read-TdRecordStore {
     if ($r.StatusCode -eq 404 -and $code -ne 'ContainerNotFound') { return $null }
     if ($code -eq 'ContainerNotFound') { throw "The storage account '$StorageName' has no policy records. You need the records account, touchdownrec followed by 8 letters and numbers." }
     if ($code -eq 'AuthorizationFailure') { throw "The network rules of '$StorageName' do not let this computer in. Try from an allowed network, or ask an Azure administrator." }
-    if ($r.StatusCode -eq 403) { throw "Your account may not read the policy records. It needs the role ""Storage Blob Data Reader"" on the container policy-records in '$StorageName'. Being Owner is not enough. An Azure administrator can give it to you, and it can take 10 minutes to work." }
+    if ($r.StatusCode -eq 403) { throw "Your account is not allowed to read the policy records. It needs the role ""Storage Blob Data Reader"" on the container policy-records in '$StorageName'. Being Owner is not enough. An Azure administrator can give it to you, and it can take 10 minutes to work." }
     if ($r.StatusCode -eq 401) { throw 'Azure did not accept your sign-in for this storage account. It can belong to another company. Run Connect-AzAccount -Tenant <tenant ID> and try again.' }
     throw "Azure said no (HTTP $($r.StatusCode) $code)."
 }

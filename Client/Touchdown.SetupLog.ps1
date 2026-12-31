@@ -13,7 +13,7 @@ $script:MaxLogRead   = 8MB
 $script:GuidPattern  = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 $script:DesktopNews  = @()
 $script:FactTime     = @{}      # when something really happened, for the facts that know
-$script:NextComputerLook = [DateTime]::MinValue
+$script:NextComputerLook = -1    # seconds on $script:Clock. -1: not looked yet
 $script:Pace         = @{}      # how far each download was, to work out its speed
 $script:HealthSlot   = ''
 $script:HealthLast   = $null
@@ -260,7 +260,7 @@ function ConvertFrom-TdImeMessage {
         $own = [string]$Seen["logfile:$x"]; if ($own) { & $say $Id "writes its own log here: $own" 'ownlog' }
     }
 
-    if ($Message -match '^Agent version is: ([\d.]+)') { return [pscustomobject]@{ Key = 'ime'; Text = "Intune's helper is running, version $($Matches[1])." } }
+    if ($Message -match '^Agent version is: ([\d.]+)') { return [pscustomobject]@{ Key = 'ime'; Text = "Intune Management Extension is running, version $($Matches[1])." } }
     if ($Message -match "Policies\\Scripts\\.*_($g)\.ps1 is generated") { $x = $Matches[1].ToLower(); $Seen["lastscript:$File"] = $x; return [pscustomobject]@{ Key = "run:$x"; Text = "Script '$(Get-TdIntuneName $Config $Seen $x 'Script')' started." } }
     # This line does not say which script. It is the one that started last in the same file, and only once. Health scripts write the same line in their own file.
     if ($Message -match '^Powershell execution is done, exitCode = (-?\d+)') { $x = [string]$Seen["lastscript:$File"]; if (-not $x) { return }; $Seen["lastscript:$File"] = ''; return [pscustomobject]@{ Key = "code:$x"; Text = "Script '$(Get-TdIntuneName $Config $Seen $x 'Script')' ended with code $($Matches[1])." } }
@@ -454,9 +454,9 @@ function Get-TdSetupFact {
     # What the setup scripts did for this person.
     $d = Get-ItemProperty -LiteralPath "$UserHive\Software\AutopilotDND" -ErrorAction SilentlyContinue
     switch (Get-TdProp $d 'Status') {
-        'Started'    { $facts['dnd'] = "Turning off Do Not Disturb$(if (Get-TdProp $d 'Step') { ": $(Get-TdProp $d 'Step')" })." }
-        'ProfileOff' { $facts['dnd'] = "Do Not Disturb is off$(if (Get-TdProp $d 'When') { ", $(Get-TdProp $d 'When')" }).$(if (Get-TdProp $d 'Before') { " Before: $(Get-TdProp $d 'Before')." })$(if ((Get-TdProp $d 'ShellState') -match 'QUIET_TIME') { ' Windows is still in its first-sign-in quiet time, so some notifications may be held back.' })" }
-        'Failed'     { $facts['dnd'] = "Do Not Disturb could NOT be turned off: $(Get-TdProp $d 'LastError')" }
+        'Started'    { $facts['dnd'] = "Turning off Do not disturb$(if (Get-TdProp $d 'Step') { ": $(Get-TdProp $d 'Step')" })." }
+        'ProfileOff' { $facts['dnd'] = "Do not disturb is off$(if (Get-TdProp $d 'When') { ", $(Get-TdProp $d 'When')" }).$(if (Get-TdProp $d 'Before') { " Before: $(Get-TdProp $d 'Before')." })$(if ((Get-TdProp $d 'ShellState') -match 'QUIET_TIME') { ' Windows is still in its first-sign-in quiet time, so some notifications may be held back.' })" }
+        'Failed'     { $facts['dnd'] = "Do not disturb could NOT be turned off: $(Get-TdProp $d 'LastError')" }
     }
 
     if (-not $NoEvents) { $more = Get-TdHelloFact $Since $Seen; foreach ($k in $more.Keys) { $facts[$k] = $more[$k] } }
@@ -504,7 +504,7 @@ function Get-TdComputerFact {
         $facts['bitlocker'] = switch ([int]$d.ConversionStatus) { 1 { "Disk encryption (BitLocker): done$(if ($d.ProtectionStatus -eq 1) { ', protection is on' } else { ', protection is not on yet' })." } 2 { 'Disk encryption (BitLocker): encrypting now.' } 0 { 'Disk encryption (BitLocker): not encrypted yet.' } default { 'Disk encryption (BitLocker): paused.' } }
     } }
     . $try { $a = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Provisioning\Diagnostics\Autopilot' -ErrorAction Stop; $n = Get-TdProp $a 'DeploymentProfileName'; if ($n) { $facts['profile'] = "Autopilot profile: $n." } }
-    . $try { if (@(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo' -ErrorAction SilentlyContinue).Count) { $facts['join'] = 'The computer is joined to Microsoft Entra.' } }
+    . $try { if (@(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo' -ErrorAction SilentlyContinue).Count) { $facts['join'] = 'The computer is joined to Microsoft Entra ID.' } }
     . $try { $facts['timezone'] = "Time zone: $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\TimeZoneInformation').TimeZoneKeyName)." }
     . $try {
         $up = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -in 'Ethernet', 'Wireless80211' -and $_.GetIPProperties().GatewayAddresses.Count })
@@ -512,8 +512,8 @@ function Get-TdComputerFact {
         $facts['network'] = if ($how.Count) { "Network: connected by $($how -join ' and ')." } else { 'Network: NOT connected.' }
     }
     . $try { $x = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections' -ErrorAction Stop; $b = Get-TdProp $x 'WinHttpSettings'; $facts['proxy'] = "Proxy for Windows services: $(if ($b -and $b.Length -gt 8 -and ($b[8] -band 2)) { 'set' } else { 'none' })." }
-    . $try { $s = Get-Service IntuneManagementExtension -ErrorAction Stop; $facts['imeservice'] = "Intune's helper service: $("$($s.Status)".ToLower())." }
-    . $try { $o = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction Stop; $n = Get-TdProp $o 'VersionToReport'; if ($n) { $facts['office'] = "Microsoft 365 apps are on the computer, version $n." } }
+    . $try { $s = Get-Service IntuneManagementExtension -ErrorAction Stop; $facts['imeservice'] = "Intune Management Extension service: $("$($s.Status)".ToLower())." }
+    . $try { $o = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction Stop; $n = Get-TdProp $o 'VersionToReport'; if ($n) { $facts['office'] = "Microsoft 365 Apps are on the computer, version $n." } }
     . $try { $n = @(([ADSI]"WinNT://./$((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]),group").Invoke('Members')).Count; $facts['admins'] = "Local administrators on this computer: $n." }
     . $try {
         $disk = New-Object IO.DriveInfo $env:SystemDrive; $free = $disk.AvailableFreeSpace / 1GB
@@ -599,17 +599,23 @@ function Get-TdWindowsFact {
     foreach ($e in @($all | Where-Object { $_ } | Sort-Object TimeCreated)) {
         $one = if ($e.Properties.Count) { Limit-TdText $e.Properties[0].Value 90 } else { '' }
         $who = [IO.Path]::GetFileName(($one -split ' \(')[0])
-        $setting = if ($e.Id -eq 404 -and $e.Message -match 'CSP URI: \((.+?)\)') { Limit-TdText (Get-TdSafeSetting $Matches[1]) 160 }
+        $setting = ''; $result = ''
+        if ($e.Id -eq 404) {
+            # The parts of the event are the same in every language. The sentence around them is not.
+            $whole = $e.Properties.Count -ge 6; $uri = if ($whole) { [string]$e.Properties[4].Value } elseif ($e.Message -match 'CSP URI: \((.+?)\)') { $Matches[1] }
+            if ($uri) { $setting = Limit-TdText (Get-TdSafeSetting $uri) 160 }
+            $result = if ($e.Message -match 'Result: \((.+?)\)') { Limit-TdText $Matches[1] 80 } elseif ($whole) { try { 'error 0x{0:X8}' -f [int]$e.Properties[5].Value } catch { try { 'error 0x{0:X8}' -f [uint32]$e.Properties[5].Value } catch { '' } } }
+        }
         $code = if ($e.Id -in 1033, 1034 -and $e.Properties.Count -gt 3) { $e.Properties[3].Value }
         $t = switch ([int]$e.Id) {
             1033 { "Windows Installer finished: $one $(Limit-TdText $e.Properties[1].Value 30), code $code." } 1034 { "Windows Installer removed: $one, code $code." }
-            404 { if ($setting) { "A setting was not accepted by Windows: $setting$(if ($e.Message -match 'Result: \((.+?)\)') { " ($(Limit-TdText $Matches[1] 80))" })." } }
+            404 { if ($setting) { "A setting was not accepted by Windows: $setting$(if ($result) { " ($result)" })." } }
             43  { "Windows update started: $one." } 19 { "Windows update installed: $one." }
             20  { "Windows update FAILED: $(if ($e.Properties.Count -gt 1) { Limit-TdText $e.Properties[1].Value 80 }) ($one)." }
             21  { 'Windows updates need a restart.' }
             1074 { "A restart or shutdown was asked for by $who." }
             41  { 'The computer stopped without shutting down properly.' } 42 { 'The computer went to sleep.' } 107 { 'The computer woke up.' }
-            304 { 'Joining Microsoft Entra FAILED.' } 305 { 'Signing in to Microsoft Entra for the computer FAILED.' } 362 { 'Windows Hello: setup is blocked for now.' }
+            304 { 'Joining Microsoft Entra ID FAILED.' } 305 { 'Signing in to Microsoft Entra ID for the computer FAILED.' } 362 { 'Windows Hello: setup is blocked for now.' }
             115 { 'Autopilot: no device management was found for this company.' } 165 { 'Autopilot: waiting for the internet.' } 170 { 'Autopilot: the profile was downloaded.' }
             172 { 'Autopilot: the profile could NOT be saved.' } 180 { 'Autopilot: a step of joining FAILED.' } 185 { 'Autopilot: could NOT get its settings.' }
         }
@@ -629,7 +635,7 @@ function Update-TdSetupLog {
         $x = if ($part -eq 'all') { Get-TdSetupFact $c $s $t $seen -NoEvents } else { [ordered]@{} }
         $logs = @(Get-TdEventLogNews "$($t.Ticks) $($run.runId)"); $more = @(if ($logs.Count) { Get-TdHelloFact $t $seen $logs; Get-TdWindowsFact $t $logs })
         if ($part -eq 'all') {
-            if ([DateTime]::UtcNow -ge $script:NextComputerLook) { $more += Get-TdComputerFact -Again:($script:NextComputerLook -ne [DateTime]::MinValue); $script:NextComputerLook = [DateTime]::UtcNow.AddMinutes(1) }
+            if ($script:Clock.Elapsed.TotalSeconds -ge $script:NextComputerLook) { $more += Get-TdComputerFact -Again:($script:NextComputerLook -ge 0); $script:NextComputerLook = $script:Clock.Elapsed.TotalSeconds + 60 }
             if (-not $run.result) { $more += Get-TdHealthFact }; $more += Get-TdInstallerFact; $more += Get-TdProgramFact
         }
         foreach ($m in $more) { if ($m) { foreach ($k in $m.Keys) { $x[$k] = $m[$k] } } }

@@ -82,15 +82,15 @@ function Get-TdImagedAt {
     $hit = $script:PlaceCache[$Address]; if ($hit -and $hit.Expires -gt [DateTime]::UtcNow) { return $hit.Place }
     if (Test-TdLookPaused 'place') { return $null }
     $space = [guid]::Empty
-    if (-not [guid]::TryParse((Get-TdSetting TOUCHDOWN_WORKSPACE ''), [ref]$space)) { Set-TdLookPause 'place' 'The place of a setup cannot be looked up, because the setting TOUCHDOWN_WORKSPACE is missing. Run Deploy-TouchdownRelay.ps1 again.'; return $null }
+    if (-not [guid]::TryParse((Get-TdSetting TOUCHDOWN_WORKSPACE ''), [ref]$space)) { Set-TdLookPause 'place' 'The location of a setup cannot be looked up, because the setting TOUCHDOWN_WORKSPACE is missing. Run Deploy-TouchdownRelay.ps1 again.'; return $null }
     try {
         $status = 0; $body = @{ query = "print p = geo_info_from_ip_address('$Address')" } | ConvertTo-Json -Compress
         $r = Invoke-RestMethod -Method Post -Uri "https://api.loganalytics.io/v1/workspaces/$space/query" -Headers @{ Authorization = 'Bearer ' + (Get-TdToken 'https://api.loganalytics.io' -TimeoutSec 2) } -Body $body -ContentType 'application/json' -SkipHttpErrorCheck -StatusCodeVariable status -TimeoutSec $script:LookSeconds -OperationTimeoutSeconds $script:LookSeconds
-        if ($status -eq 403) { Set-TdLookPause 'place' "The place of a setup cannot be looked up. The relay needs the role 'Touchdown place lookup' on the log workspace. Run Deploy-TouchdownRelay.ps1 again."; return $null }
-        if ($status -ne 200) { Write-Warning "The place of a setup could not be looked up (HTTP $status). Trying again later." -WarningAction Continue; return $null }
+        if ($status -eq 403) { Set-TdLookPause 'place' "The location of a setup cannot be looked up. The relay needs the role 'Touchdown place lookup' on the Log Analytics workspace. Run Deploy-TouchdownRelay.ps1 again."; return $null }
+        if ($status -ne 200) { Write-Warning "The location of a setup could not be looked up (HTTP $status). Trying again later." -WarningAction Continue; return $null }
         $p = $r.tables[0].rows[0][0]; if ($p -is [string]) { $p = $p | ConvertFrom-Json }
         $place = ConvertTo-TdPlaceText $p
-    } catch { Write-Warning "The place of a setup could not be looked up ($($_.Exception.GetType().Name)). Trying again later." -WarningAction Continue; return $null }      # not the words of the error: those can repeat the query
+    } catch { Write-Warning "The location of a setup could not be looked up ($($_.Exception.GetType().Name)). Trying again later." -WarningAction Continue; return $null }      # not the words of the error: those can repeat the query
     if ($script:PlaceCache.Count -ge 500) { $script:PlaceCache = @{} }
     $script:PlaceCache[$Address] = @{ Place = $place; Expires = [DateTime]::UtcNow.AddHours(12) }
     $place

@@ -23,8 +23,9 @@ $pki = New-TestIntunePki
     param($Folder, $File)
     $script:DevFolder = $Folder; $script:DevChecklist = $File
     function script:Get-TdDevice { param($DeviceId) [pscustomobject]@{ id = $DeviceId; deviceName = ''; serialNumber = '' } }
-    function script:Get-TdRun { param($DeviceId, $RunId) $f = "$script:DevFolder\run-$RunId.json"; if (Test-Path $f) { Get-Content $f -Raw | ConvertFrom-Json -DateKind String } }
+    function script:Get-TdRun { param($DeviceId, $RunId, [switch]$Small) $f = "$script:DevFolder\run-$RunId.json"; if (Test-Path $f) { Get-Content $f -Raw | ConvertFrom-Json -DateKind String } }
     function script:Save-TdRun { param($Run) $Run | ConvertTo-Json | Set-Content "$script:DevFolder\run-$($Run.RowKey).json" }
+    function script:Edit-TdRun { param($DeviceId, $RunId, $Change, $ETag) $r = Get-TdRun $DeviceId $RunId; foreach ($k in $Change.Keys) { $r | Add-Member -NotePropertyName $k -NotePropertyValue $Change[$k] -Force }; Save-TdRun $r }
     function script:Get-TdUsage { param($DeviceId) }              # no daily limit here
     function script:Save-TdUsage { param($Usage) }
     function script:Get-TdBlobList { param($Container, $Prefix) }              # no older checklists or uploaded documents here
@@ -72,13 +73,20 @@ try {
                     $code = $r.StatusCode; $out = $r.Body | ConvertTo-Json -Compress; break
                 }
                 '^GET /live$' {
-                    $rows = @(Get-ChildItem $DataFolder -Filter 'run-*.json' | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json -DateKind String })
-                    $data = @{ serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); runs = @(ConvertTo-TdLiveRun $rows $ctx.Request.QueryString['log'] -All:($ctx.Request.QueryString['all'] -eq '1')) }
+                    $rows = @(Get-ChildItem $DataFolder -Filter 'run-*.json' | Where-Object Name -ne 'run-trouble.json' | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json -DateKind String })
+                    $data = @{ version = 'dev'; trouble = Get-TdTrouble; serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); runs = @(ConvertTo-TdLiveRun $rows $ctx.Request.QueryString['log'] -All:($ctx.Request.QueryString['all'] -eq '1')) }
                     if (Get-TdPushEndpoint) { $data.push = $true }
-                    $out = $data | ConvertTo-Json -Depth 6 -Compress; break
+                    $out = $data | ConvertTo-Json -Depth 8 -Compress; break
+                }
+                '^GET /wall-data$' {
+                    $rows = @(Get-ChildItem $DataFolder -Filter 'run-*.json' | Where-Object Name -ne 'run-trouble.json' | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json -DateKind String })
+                    $out = Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) | ConvertTo-Json -Depth 5 -Compress; break
                 }
                 '^POST /negotiate$' { $ticket = Get-TdLiveTicket; if ($ticket) { $out = $ticket | ConvertTo-Json -Compress } else { $code = 404; $out = '{}' }; break }
-                '^GET /board$' { $type = 'text/html; charset=utf-8'; $headers = Get-TdPageHeader; $out = Get-Content "$PSScriptRoot\..\LiveView\Page\index.html" -Raw }
+                '^GET /(board|wall)$' {
+                    # Put together by the code that ships, so the shared look and script are pasted in the same way.
+                    $type = 'text/html; charset=utf-8'; $headers = Get-TdPageHeader; $out = Get-TdPageText "$PSScriptRoot\..\LiveView\$(if ($Matches[1] -eq 'wall') { 'Wall' } else { 'Page' })\index.html"; break
+                }
                 default { $code = 404; $out = '{}' }
             }
         } catch { $code = 500; $out = '{"message":"error"}'; Write-Warning "$_ $($_.ScriptStackTrace)" }

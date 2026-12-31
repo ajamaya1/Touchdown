@@ -1,6 +1,7 @@
 # Intune Remediation, detection script. Run as SYSTEM, 64-bit.
 # Exit 1 = stuck, run the fix. Exit 0 = fine.
 param([string]$Key = 'HKLM:\SOFTWARE\Touchdown', [string]$Root = "$env:ProgramData\Touchdown", [double]$PersonHours = -1, [double]$UpHours = -1)      # -1: look it up
+$PSDefaultParameterValues['Get-CimInstance:OperationTimeoutSec'] = 30; $PSDefaultParameterValues['Invoke-CimMethod:OperationTimeoutSec'] = 30          # Windows sometimes never answers these
 $StuckAfterHours = 4          # with the computer on and awake, counted from when this person signed in, not from the install
 $QuietMinutes    = 60         # something moved, or the computer came back, more recently than this: leave them alone
 $m = Get-ItemProperty $Key -ErrorAction SilentlyContinue
@@ -14,7 +15,7 @@ $ago  = { param($t) try { ($now - ([DateTimeOffset]$t).UtcDateTime).TotalMinutes
 $runs = @(foreach ($f in @(Get-ChildItem "$Root\Private\Runs\*.json" -ErrorAction SilentlyContinue)) { try { Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } })
 $runs = @($runs | Where-Object { $_.sid -and $_.sid -ne 'S-1-5-18' -and $_.result -ne 'completed' -and -not $_.acceptedUtc })
 if (@($runs | Where-Object { [Math]::Min((& $ago $(if ($_.activeUtc) { $_.activeUtc } else { $_.firstSeenUtc })), $(if ($_.backUtc -and -not $_.result) { & $ago $_.backUtc } else { [double]::MaxValue })) -lt $QuietMinutes }).Count) { 'Someone is being set up right now.'; exit 0 }
-if ($m.Status -eq 'failed')       { "Gave up $($m.FinishedUtc)."; exit 1 }
+if ($m.Status -eq 'failed')       { "Not finished. Gave up $($m.FinishedUtc)."; exit 1 }
 
 $tasks = @(Get-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown*' -ErrorAction SilentlyContinue)
 if ($tasks.Count -lt 2)           { 'A scheduled task is missing.'; exit 1 }

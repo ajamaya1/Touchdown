@@ -1,11 +1,11 @@
 <#
-  Run this on any laptop that is already in your Intune.
+  Run this on any computer that is already in your Intune.
   It saves the public certificates that prove "Intune issued this ID card".
   They are public. There is nothing secret in the file.
 #>
 param([string]$OutFile = "$PWD\intune-ca.pem")
 $device = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Issuer -match 'Microsoft Intune.*MDM Device CA' } | Sort-Object NotAfter -Descending | Select-Object -First 1
-if (-not $device) { throw 'This computer has no Intune certificate. Run this on a laptop that is enrolled in Intune.' }
+if (-not $device) { throw 'This computer has no Intune certificate. Run this on a computer that is enrolled in Intune.' }
 
 $found = @(); $want = $device.Issuer
 while ($want) {

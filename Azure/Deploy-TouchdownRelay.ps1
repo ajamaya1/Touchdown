@@ -1,5 +1,5 @@
 #Requires -Version 7.4
-#Requires -Modules Az.Accounts, Microsoft.Graph.Authentication
+#Requires -Modules Az.Accounts
 <#
   Builds the relay and the live view in your Azure. Safe to run again: it updates what is there.
   The time zone and how long things are kept stay as they are, unless you say otherwise.
@@ -7,21 +7,31 @@
   A second run also leaves alone what you changed in Azure: how long the log workspace keeps data, its daily limit,
   the kind of storage and its network limits, and the size of the server. It says what it keeps.
 
-  You need, with one and the same account:
+  You sign in once, with Azure. These are the roles that account needs:
     Azure  Owner on the resource group. If there is no group yet, or a service has to be switched on: Owner on the subscription.
     Entra  Privileged Role Administrator, to let the relay read devices in Intune, and Cloud Application Administrator, for the
            sign-in of the live view. Global Administrator has both. PIM: switch them on first.
 
+  Your own account gets access to the files and the alert links only while this runs. It keeps no right.
+
   -CheckOnly   ask Azure if the plan is valid, but build nothing
+  -Package     go back to an earlier version: give a folder under Output\Deployed. Every run keeps what it uploaded there.
+               Only the code of the two apps goes back. Settings, records and alerts stay as they are. It needs no certificate file and no role in Entra
+  -PassThru    give the addresses and names back to another script, instead of showing them
+  -TroubleEmail  send an email when the relay itself is in trouble: its timer stopped for an hour, or it refused 20 or more reports in an hour.
+               Off by default, because Azure Monitor charges for the two rules: about 1 US dollar a month together. Look it up in the Azure pricing calculator.
+               Azure sends the email, so it also works when the relay is down. -TroubleEmail off removes it again
+  -RemoveUnknownSettings  do not ask about app settings that somebody added by hand in Azure. They are removed, because every run writes the whole list again
   -OnlyFileCertificates  trust only the certificates in -IntuneCaPath. Left out: the ones the relay trusts already stay too
   -LiveUpdates also build Azure SignalR, so the live view changes instantly. See Docs\Instant-Updates.md.
                Left out: what is there now. -LiveUpdates:$false turns it off, and the live view checks every 3 seconds again.
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Build')]
 param(
     [Parameter(Mandatory)][guid]$TenantId,        # which company: test or production
     [Parameter(Mandatory)][string]$SubscriptionId,
-    [Parameter(Mandatory)][string]$IntuneCaPath,
+    [Parameter(Mandatory, ParameterSetName = 'Build')][string]$IntuneCaPath,
+    [Parameter(Mandatory, ParameterSetName = 'Package')][string]$Package,
     [string]$ResourceGroup = 'rg-touchdown',
     [string]$Location,                                       # only for the first run. Left out: where it is now, or southcentralus the first time
     [string]$TimeZone,                                       # left out: what is there now, or America/Chicago the first time
@@ -30,11 +40,14 @@ param(
     [ValidateRange(7, 3650)][int]$RunDays,                   # a run goes off the live page's table when it was not heard from for this long. Left out: what is there now, or 30 the first time
     [ValidateRange(0, 23)][int]$ReportHour,                  # the hour of the daily summary, in the time zone above. Left out: what is there now, or 7 the first time
     [switch]$ReportWhenQuiet,                                # also send it when there were no setups. Left out: what is there now. -ReportWhenQuiet:$false turns it off
-    [switch]$ImagedAt,                                       # look up the approximate place a computer was set up, from its internet address. Left out: what is there now, or on the first time. -ImagedAt:$false turns it off
+    [switch]$ImagedAt,                                       # look up the approximate location where a computer was set up, from its internet address. Left out: what is there now, or on the first time. -ImagedAt:$false turns it off
     [switch]$LiveUpdates,
     [ValidateSet('Free_F1', 'Standard_S1')][string]$LiveUpdatesSku,      # Standard costs money. Left out: what is there now, or free
+    [ValidatePattern('\A(off|[^@\s,;<>"'']+@[^@\s,;<>"'']+\.[^@\s,;<>"'']+)\z')][string]$TroubleEmail,      # left out: what is there now, or off
     [switch]$OnlyFileCertificates,
-    [switch]$CheckOnly
+    [switch]$RemoveUnknownSettings,
+    [switch]$CheckOnly,
+    [switch]$PassThru
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -42,19 +55,25 @@ $here = $PSScriptRoot
 function Step($t) { Write-Host "`n$t" -ForegroundColor Cyan }
 
 if ($TimeZone) { $TimeZone = Resolve-TdTimeZone $TimeZone }
-$pem = Get-Content $IntuneCaPath -Raw
-$cas = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new(); $cas.ImportFromPem($pem)
-if (-not ($cas | Where-Object { $_.Subject -eq $_.Issuer })) { throw "$IntuneCaPath has no root certificate. Make it again with Export-IntuneCa.ps1." }
+if ($Package) {
+    $no = @($PSBoundParameters.Keys | Where-Object { $_ -notin 'TenantId', 'SubscriptionId', 'ResourceGroup', 'Package', 'PassThru', 'CheckOnly' -and $_ -notin [Management.Automation.Cmdlet]::CommonParameters })
+    if ($no.Count) { throw "-Package only puts code back, so it cannot be used with -$($no -join ', -'). Nothing was changed." }
+    $pair = Read-TdPackage $Package
+}
+else {
+    $version = Get-TdVersion "$here\.."
+    $pem = Get-Content $IntuneCaPath -Raw
+    $cas = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new(); $cas.ImportFromPem($pem)
+    if (-not ($cas | Where-Object { $_.Subject -eq $_.Issuer })) { throw "$IntuneCaPath has no root certificate. Make it again with Export-IntuneCa.ps1." }
+}
 
 Step 'Signing in'
 $ctx = Get-AzContext
 if (-not $ctx -or $ctx.Subscription.Id -ne $SubscriptionId -or $ctx.Tenant.Id -ne "$TenantId") { Connect-AzAccount -Tenant $TenantId -Subscription $SubscriptionId | Out-Null }
 $tenant = (Get-AzContext).Tenant.Id
 if ($tenant -ne "$TenantId") { throw "Signed in to the wrong tenant ($tenant). Nothing was changed." }
-Connect-MgGraph -TenantId $tenant -NoWelcome -Scopes 'Application.ReadWrite.All', 'AppRoleAssignment.ReadWrite.All', 'User.Read'
-$me = Invoke-MgGraphRequest GET 'https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName' -OutputType PSObject
-Assert-TdSameAccount -Tenant $tenant -GraphTenant (Get-MgContext).TenantId -Me $me
-Write-Host "Azure and Entra: $($me.userPrincipalName) in $(Get-TdCompanyText $tenant)"
+try { $me = Invoke-TdGraph GET '/me?$select=id,userPrincipalName' } catch { throw "Could not see who is signed in. This script needs a person, not an app. Nothing was changed. $($_.Exception.Message)" }
+Write-Host "$($me.userPrincipalName) in $(Get-TdCompanyText $tenant)"
 
 $hash   = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$SubscriptionId/$ResourceGroup".ToLowerInvariant()))
 $suffix = [Convert]::ToHexString($hash).Substring(0, 8).ToLowerInvariant()
@@ -62,38 +81,78 @@ $sub    = "/subscriptions/$SubscriptionId"
 $rg     = "$sub/resourceGroups/$ResourceGroup"
 $live   = "touchdown-live-$suffix"
 
+# Only the code, from an earlier run.
+if ($Package) {
+    $sites = [ordered]@{ "$rg/providers/Microsoft.Web/sites/touchdown-relay-$suffix" = $pair.Relay; "$rg/providers/Microsoft.Web/sites/$live" = $pair.LiveView }
+    foreach ($s in $sites.Keys) { if (-not (Get-TdArmThing "${s}?api-version=2023-12-01")) { throw "$(($s -split '/')[-1]) is not in $ResourceGroup, so there is nothing to put the code back in. Nothing was changed." } }
+    $now = [string](Get-TdArmProperty "$(@($sites.Keys)[0])/config/appsettings/list?api-version=2023-12-01" -Method POST).TOUCHDOWN_VERSION
+    Write-Host "Running now: $(if ($now) { $now } else { 'a version from before 1.2.0' }). The saved package: $($pair.Version)."
+    if ($CheckOnly) { Write-Host 'The saved package is good. Nothing was changed.'; return }
+    Step "Putting version $($pair.Version) back"
+    $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
+    try {
+        foreach ($s in $sites.Keys) {
+            $name = ($s -split '/')[-1]; $stage = Join-Path $work $name; Expand-Archive -LiteralPath $sites[$s] $stage
+            Send-TdCode -Site $s -Zip $sites[$s]; Set-TdAppSetting -Site $s -Name 'TOUCHDOWN_VERSION' -Value $pair.Version
+            $missing = @(Wait-TdFunctionList -Site $s -Folder $stage)
+            if ($missing.Count) { Write-Warning "The code for $name is uploaded, but Azure does not list these functions yet: $($missing -join ', '). Restart $name in the Azure portal, wait a minute, then look under Functions." }
+            Write-Host "  $name"
+        }
+    } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+    Step 'Done'
+    $result = [pscustomobject]@{ RelayUrl = "https://touchdown-relay-$suffix.azurewebsites.net"; LiveView = "https://$live.azurewebsites.net/board"; Builder = "https://$live.azurewebsites.net/builder"; KeyVault = "touchdown-$suffix"; Records = "touchdownrec$suffix"; Version = $pair.Version; First = $false }
+    if ($PassThru) { return $result }
+    $result | Select-Object * -ExcludeProperty First | Format-List; Write-Host 'To go forward again, run this script with -IntuneCaPath instead of -Package.'; return
+}
+
 Step 'Reading what is there now'
-$given = @{}; foreach ($k in 'TimeZone', 'RecordRetentionDays', 'RunDays', 'ReportHour', 'LiveUpdatesSku') { if ($PSBoundParameters.ContainsKey($k)) { $given[$k] = $PSBoundParameters[$k] } }
+$given = @{}; foreach ($k in 'TimeZone', 'RecordRetentionDays', 'RunDays', 'ReportHour', 'LiveUpdatesSku', 'TroubleEmail') { if ($PSBoundParameters.ContainsKey($k)) { $given[$k] = $PSBoundParameters[$k] } }
 if ($PSBoundParameters.ContainsKey('ReportWhenQuiet')) { $given.ReportWhenQuiet = [bool]$ReportWhenQuiet }
 if ($PSBoundParameters.ContainsKey('ImagedAt')) { $given.ImagedAt = [bool]$ImagedAt }
 if ($PSBoundParameters.ContainsKey('LiveUpdates')) { $given.LiveUpdates = [bool]$LiveUpdates }
 $place = @(Get-TdPlace -Group $rg -Suffix $suffix); $gone = $null
+if ("touchdown-relay-$suffix" -notin $place.Name) {
+    # A first run. Better to stop now than halfway.
+    try { Assert-TdEntraRole; Assert-TdAzureRole $(if ((Invoke-Arm GET "${rg}?api-version=2021-04-01" -Allow 403, 404).Code -eq 200) { $rg } else { $sub }) }
+    catch { if ($CheckOnly) { Write-Warning $_.Exception.Message } else { throw } }
+}
 if ("touchdown-$suffix" -notin $place.Name) { $gone = Get-TdDeletedVault -Subscription $sub -Name "touchdown-$suffix"; if ($gone) { $place += [pscustomobject]@{ Name = "$($gone.name) (deleted)"; Region = ("$($gone.properties.location)" -replace '\s').ToLowerInvariant() } } }
 $Location = Select-TdRegion -There $place -Given $Location; Write-Host "  Region: $Location"
 $there = Get-TdDeploySetting -Group $rg -Suffix $suffix
 $keep = Select-TdDeploySetting -Now $there -Given $given -ShortenRecordRetention:$ShortenRecordRetention
-Write-Host "  Time zone: $($keep.timeZone). Policy records are protected for $($keep.recordRetentionDays) days."
-Write-Host "  Approximate place of each setup: $(if ($keep.ContainsKey('imagedAt')) { 'off' } else { 'on. -ImagedAt:$false turns it off' })."
+Write-Host "  Version running now: $(if ($there.version) { $there.version } elseif ("touchdown-relay-$suffix" -in $place.Name) { 'from before 1.2.0' } else { 'none' }). This folder: $version."
+if (($there.version -as [version]) -gt [version]$version) { Write-Warning "Azure has a newer version ($($there.version)) than this folder ($version). Use the newest folder, unless you want to go back." }
+Write-Host "  Time zone: $($keep.timeZone). Policy records are protected for $($keep.recordRetentionDays) days.$(if ($there.recordRuleLocked) { ' That rule is locked in Azure, so it stays exactly as it is.' })"
+Write-Host "  Approximate location of each setup: $(if ($keep.ContainsKey('imagedAt')) { 'off' } else { 'on. -ImagedAt:$false turns it off' })."
+if ($keep.troubleEmail) { Write-Host "  Email when the relay is in trouble: to $($keep.troubleEmail). -TroubleEmail off turns it off." }
 $kept = @(Get-TdKeptText $keep); if ($kept.Count) { Write-Host '  Stays as it is now:'; $kept | ForEach-Object { Write-Host "    $_" } }
 
 $ca = Join-TdIntuneCa -Pem $pem -Saved $there.intuneCa -OnlyFile:$OnlyFileCertificates; $pem = $ca.Pem
 if ($ca.Damaged) { Write-Warning 'The Intune certificates saved in the relay cannot be read, so only the ones in your file are used.' }
 if ($ca.Extra.Count) {
-    Write-Host "  The relay also trusts $($ca.Extra.Count) Intune certificate(s) that are not in your file. $(if ($OnlyFileCertificates) { 'After this it does not, and computers that need them are refused:' } else { 'They stay:' })"
+    Write-Host "  The relay also trusts Intune certificates that are not in your file ($($ca.Extra.Count)). $(if ($OnlyFileCertificates) { 'After this it does not, and computers that need them are refused:' } else { 'They stay:' })"
     $ca.Extra | ForEach-Object { Write-Host "    $($_.Subject), until $($_.NotAfter.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)), $($_.Thumbprint)" }
 }
 if ($gone -and $CheckOnly) { Write-Warning "The Key Vault $($gone.name) was deleted, and Azure still keeps its name. A real run asks if it may bring it back." } elseif ($gone) { Confirm-TdVaultReturn $gone }
 
 if (-not $keep.liveUpdates -and $there.liveUpdatesSku -like 'Standard*') { Write-Warning "Instant updates are off, but touchdown-signalr-$suffix is still there and costs money. Delete it in the Azure portal if you do not need it." }
 
-$template = Get-Content "$here\azuredeploy.json" -Raw | ConvertFrom-Json -Depth 60 -AsHashtable
+$text = Get-Content "$here\azuredeploy.json" -Raw; $template = $text | ConvertFrom-Json -Depth 60 -AsHashtable
+# A rule that somebody locked is never touched, not even to write the same number again.
+if ($there.recordRuleLocked) { $template.resources = @($template.resources | Where-Object type -notlike '*/immutabilityPolicies') }
+$odd = @(Get-TdUnknownSetting -TemplateText $text -Name $there.settingNames)
+if ($odd.Count) {
+    $say = "Somebody added app settings that Touchdown does not know: $($odd -join ', '). Every run writes the whole list again, so these will be removed."
+    if ($CheckOnly -or $RemoveUnknownSettings) { Write-Warning $say }
+    elseif ((Read-Host "$say Write down their values first if you need them. Go on? (Y or N)") -notmatch '^\s*y') { throw 'The app settings that Touchdown does not know are still there. Nothing was changed.' }
+}
 $deployment = {
     param($clientId)
-    $r = Set-TdRoleAssignment -Template $template -Group $rg -Suffix $suffix -Deployer $me.id -LiveUpdates:([bool]$keep.liveUpdates)
+    $r = Set-TdRoleAssignment -Template $template -Group $rg -Suffix $suffix -LiveUpdates:([bool]$keep.liveUpdates)
     if ($r.There) { Write-Host "  Role assignments: $($r.There) are there already, $($r.Added) to add." }
-    if ($r.Old) { Write-Warning "$($r.Old) old role assignment(s) belong to another app, most likely this one before it was made again. They are not used. You can remove them in the Azure portal, under Access control (IAM), where they say 'Identity not found'.$(if ($r.OldRelay) { ' Do you send alerts by email? Then run Add-TouchdownAlerts.ps1 again for email, because Exchange only knows the old relay.' })" }
+    if ($r.Old) { Write-Warning "Old role assignments belong to another app ($($r.Old)), most likely this one before it was made again. They are not used. You can remove them in the Azure portal, under Access control (IAM), where they say 'Identity not found'.$(if ($r.OldRelay) { ' Do you send alerts by email? Then run Add-TouchdownAlerts.ps1 again for email, because Exchange only knows the old relay.' })" }
     $p = @{
-        location = @{ value = $Location }; suffix = @{ value = $suffix }; deployerObjectId = @{ value = $me.id }; liveClientId = @{ value = $clientId }
+        version = @{ value = $version }; location = @{ value = $Location }; suffix = @{ value = $suffix }; deployerObjectId = @{ value = $me.id }; liveClientId = @{ value = $clientId }
         intuneCa = @{ value = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pem)) }
     }
     foreach ($k in $keep.Keys) { $p[$k] = @{ value = $keep[$k] } }
@@ -112,103 +171,126 @@ Step 'Getting the subscription and resource group ready'
 $providers = @('Microsoft.Web', 'Microsoft.Storage', 'Microsoft.KeyVault', 'Microsoft.OperationalInsights', 'Microsoft.Insights') + @(if ($keep.liveUpdates) { 'Microsoft.SignalRService' })
 Register-TdProvider -Subscription $sub -Name $providers
 # A group cannot change region, so keep one that is already there. What is inside it can be in another region.
-if ((Invoke-Arm GET "${rg}?api-version=2021-04-01" -Allow 404).Code -eq 404) { [void](Invoke-Arm PUT "${rg}?api-version=2021-04-01" @{ location = $Location }) }
+if ((Invoke-Arm GET "${rg}?api-version=2021-04-01" -Allow 404).Code -eq 404) { [void](Invoke-Arm PUT "${rg}?api-version=2021-04-01" @{ location = $Location; tags = @{ 'made-by' = 'Touchdown' } }) }          # the tag lets Touchdown.Remove.ps1 see that the group may go too
 if ($gone) { Restore-TdVault -Group $rg -Vault $gone -Tenant $tenant; Write-Host "  $($gone.name) is back." }          # before the role assignments are read, because Azure removed the ones on it
 
 Step 'Setting up sign-in for the live view'
-$g = 'https://graph.microsoft.com/v1.0'
-$app = (Invoke-MgGraphRequest GET "$g/applications?`$filter=displayName eq 'Touchdown live view'" -OutputType PSObject).value | Select-Object -First 1
+$need = 'Cloud Application Administrator'
+$app = (Invoke-TdGraph GET "/applications?`$filter=displayName eq 'Touchdown live view'").value | Select-Object -First 1
 $appBody = New-TdSignInBody -App $app -Address "https://$live.azurewebsites.net/.auth/login/aad/callback"
 if ($app -and (Test-TdSignInApp $app $appBody)) { Write-Host '  The sign-in app is right already.' }
-elseif ($app) { Invoke-MgGraphRequest PATCH "$g/applications/$($app.id)" -Body ($appBody | ConvertTo-Json -Depth 5) -ContentType 'application/json' | Out-Null }
-else { $app = Invoke-MgGraphRequest POST "$g/applications" -Body ($appBody | ConvertTo-Json -Depth 5) -ContentType 'application/json' -OutputType PSObject }
-$sp = (Invoke-MgGraphRequest GET "$g/servicePrincipals?`$filter=appId eq '$($app.appId)'" -OutputType PSObject).value | Select-Object -First 1
+elseif ($app) { [void](Invoke-TdGraph PATCH "/applications/$($app.id)" $appBody -Need $need) }
+else { $app = Invoke-TdGraph POST '/applications' $appBody -Need $need }
+$sp = (Invoke-TdGraph GET "/servicePrincipals?`$filter=appId eq '$($app.appId)'").value | Select-Object -First 1
 $isNew = -not $sp
 if ($isNew) {
     # Only people you add can open the live view.
-    $sp = Invoke-MgGraphRequest POST "$g/servicePrincipals" -Body (@{ appId = $app.appId; appRoleAssignmentRequired = $true } | ConvertTo-Json) -ContentType 'application/json' -OutputType PSObject
+    # Entra can need a few seconds before it knows the app that was just made.
+    for ($n = 1; -not $sp; $n++) { try { $sp = Invoke-TdGraph POST '/servicePrincipals' @{ appId = $app.appId; appRoleAssignmentRequired = $true } -Need $need } catch { if ($n -ge 6 -or $_.Exception.Message -notmatch 'HTTP 40[04]') { throw }; Start-Sleep 10 } }
 }
 # Checked every time, because an earlier run may have stopped before this. You are added before the door closes, so you keep your way in.
-if (Add-TdLiveViewer -Graph $g -AppId $sp.id -UserId $me.id) { Write-Host '  You are added to the live view.' }
+if (Add-TdLiveViewer -AppId $sp.id -UserId $me.id) { Write-Host '  You are added to the live view.' }
 if ($isNew -or $sp.appRoleAssignmentRequired) { Write-Host '  Only people you add can open the live view.' }
 else {
     # Made some other way, or switched off since: everyone in the company could open it.
-    Invoke-MgGraphRequest PATCH "$g/servicePrincipals/$($sp.id)" -Body (@{ appRoleAssignmentRequired = $true } | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+    [void](Invoke-TdGraph PATCH "/servicePrincipals/$($sp.id)" @{ appRoleAssignmentRequired = $true } -Need $need)
     Write-Warning 'The live view was open to everyone in your company. Fixed: only people you add can open it now. Add the others in Entra, under Enterprise applications, Touchdown live view, Users and groups.'
 }
 
+Start-TdRight -Suffix $suffix -Group $rg -UserId $me.id
+try {
+if ("touchdownrec$suffix" -in $place.Name) { [void](Add-TdRight config) }; if ("touchdownlive$suffix" -in $place.Name) { [void](Add-TdRight access) }          # asked for early, so it works by the time the build is done
 Step 'Building in Azure (a few minutes)'
 $dep = "$rg/providers/Microsoft.Resources/deployments/touchdown"
 [void](Invoke-Arm PUT "${dep}?api-version=2022-09-01" (& $deployment $app.appId))
 do { Start-Sleep 10; $d = (Invoke-Arm GET "${dep}?api-version=2022-09-01").Data.properties; Write-Host "  $($d.provisioningState)" } while ($d.provisioningState -in 'Accepted', 'Running', 'Creating', 'Updating')
 if ($d.provisioningState -ne 'Succeeded') { throw "The build failed: $($d.error | ConvertTo-Json -Depth 20)" }
 $out = $d.outputs
+foreach ($k in 'access', 'config') { [void](Add-TdRight $k) }          # both now, so there is one wait and not two
 
 Step 'Letting the relay look up devices in Intune (read only)'
-$graphSp = (Invoke-MgGraphRequest GET "$g/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'" -OutputType PSObject).value[0]
+$graphSp = @((Invoke-TdGraph GET "/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'").value)[0]
 $relaySp = $out.relayPrincipalId.value
-$have = @((Invoke-MgGraphRequest GET "$g/servicePrincipals/$relaySp/appRoleAssignments" -OutputType PSObject).value.appRoleId)
+$have = @((Invoke-TdGraph GET "/servicePrincipals/$relaySp/appRoleAssignments").value.appRoleId)
 $allow = {
     param($name)
     $role = $graphSp.appRoles | Where-Object { $_.value -eq $name -and $_.allowedMemberTypes -contains 'Application' }
     if (-not $role) { throw "Microsoft Graph has no permission called $name." }
-    if ($role.id -notin $have) { Invoke-MgGraphRequest POST "$g/servicePrincipals/$relaySp/appRoleAssignments" -Body (@{ principalId = $relaySp; resourceId = $graphSp.id; appRoleId = $role.id } | ConvertTo-Json) -ContentType 'application/json' | Out-Null }
+    if ($role.id -notin $have) { [void](Invoke-TdGraph POST "/servicePrincipals/$relaySp/appRoleAssignments" @{ principalId = $relaySp; resourceId = $graphSp.id; appRoleId = $role.id } -Need 'Privileged Role Administrator') }
 }
 & $allow 'DeviceManagementManagedDevices.Read.All'
-try { & $allow 'DeviceManagementServiceConfig.Read.All' } catch { Write-Warning "The relay may not read group tags yet, so sites come from the approximate place only. Everything else works. Run this script again later. $($_.Exception.Message)" }
+try { & $allow 'DeviceManagementServiceConfig.Read.All' } catch { Write-Warning "The relay cannot read group tags yet, so sites come from the approximate location only. Everything else works. Run this script again later. $($_.Exception.Message)" }
 
 # Before the code, so that the new page never runs without a list.
 Step 'Choosing who is an admin'
-$tok = (Get-AzAccessToken -ResourceUrl 'https://storage.azure.com/').Token
-if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
-$first = $false
+$first = $false; $records = $out.recordsName.value
+# The lists of admins and alert places get a container of their own. Until the new code is there, the apps still use the old one.
+$move = {
+    param([switch]$Last)
+    foreach ($f in 'access.json', 'alerts.json') {
+        try { if ((Copy-TdOldFile $records (Get-TdLogin 'https://storage.azure.com/') $f) -and -not $Last) { Write-Host "  $f is moved to its own container, touchdown-access." } }
+        catch { Write-Warning "$($_.Exception.Message) The old one still works. Run this script again in a few minutes to finish moving it."; continue }
+        # Only when the new code runs for sure. The old code still needs the old place.
+        if ($Last -and -not $unlisted) { try { Complete-TdOldFile $records (Get-TdLogin 'https://storage.azure.com/') $f } catch { Write-Warning "$($_.Exception.Message) Touchdown works. Run this script again in a few minutes to finish it." } }
+    }
+}
+& $move
 try {
+    $tok = Get-TdLogin 'https://storage.azure.com/'
     $first = Add-TdFirstAdmin -StorageName $out.recordsName.value -Token $tok -Name $me.userPrincipalName -Id $me.id
     if ($first) { Write-Host '  You are the first admin. Nobody else is on the list yet.' } else { Write-Host '  There is a list already. It stays as it is.' }
 } catch { Write-Warning "$($_.Exception.Message) Until there is an admin, nobody can change the checklist on the page. Run Set-TouchdownAdmin.ps1 -StorageName $($out.recordsName.value) in a few minutes." }
 
 Step 'Uploading the code'
-$tok = (Get-AzAccessToken -ResourceUrl 'https://management.azure.com').Token
-if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
-$unlisted = $false; $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
+$unlisted = $false; $zips = @{}; $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
 try {
     foreach ($x in @{ Folder = 'Relay'; Name = $out.relayName.value }, @{ Folder = 'LiveView'; Name = $out.liveName.value }) {
         $stage = Join-Path $work $x.Folder
-        [void](New-Item -ItemType Directory $stage -Force)
-        Copy-Item "$here\..\$($x.Folder)\*" $stage -Recurse
-        if (-not (Test-Path "$stage\Modules")) { Copy-Item "$here\..\Relay\Modules" $stage -Recurse }
-        if ($x.Folder -eq 'LiveView') { Copy-TdClientRule -Client "$here\..\Client" -Module "$stage\Modules\Touchdown.Relay" }
+        New-TdStage -Root "$here\.." -App $x.Folder -To $stage
         $zip = "$stage.zip"; Compress-Archive "$stage\*" $zip
-        $uri = "https://$($x.Name).scm.azurewebsites.net/api/zipdeploy?isAsync=false"
-        for ($try = 1; ; $try++) {
-            try { Invoke-WebRequest -Method Post -Uri $uri -InFile $zip -ContentType 'application/zip' -Authentication Bearer -Token $tok -TimeoutSec 300 | Out-Null; break }
-            catch { if ($try -ge 6) { throw }; Write-Host '  Not ready yet, trying again in 20 seconds'; Start-Sleep 20 }
-        }
-        [void](Invoke-Arm POST "$rg/providers/Microsoft.Web/sites/$($x.Name)/syncfunctiontriggers?api-version=2023-12-01" -Allow 400, 409, 502, 503)
+        Send-TdCode -Site "$rg/providers/Microsoft.Web/sites/$($x.Name)" -Zip $zip; $zips[$x.Folder] = $zip
         $missing = @(Wait-TdFunctionList -Site "$rg/providers/Microsoft.Web/sites/$($x.Name)" -Folder $stage)
         if ($missing.Count) { $unlisted = $true; Write-Warning "The code for $($x.Name) is uploaded, but Azure does not list these functions yet: $($missing -join ', '). They will not run until it does. Restart $($x.Name) in the Azure portal, wait a minute, then look under Functions." }
         Write-Host "  $($x.Name)"
     }
+    try { $kept = Save-TdPackage -Relay $zips.Relay -LiveView $zips.LiveView -Version $version -Under "$here\..\Output\Deployed"; Write-Host "  Kept in $((Resolve-Path -LiteralPath $kept).ProviderPath). To put this version back later, use -Package with that folder." }
+    catch { Write-Warning "The code is uploaded, but a copy could not be kept in Output\Deployed. $($_.Exception.Message)" }
 } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
 
+& $move -Last          # somebody may have changed a list on the old page while this ran
 # After the code, because only the new code knows this file. Until it is there, the relay uses the list from before.
 Step 'Getting the list of alert places ready'
 if ($unlisted) { Write-Warning 'Not done, because Azure does not list every function yet. Alerts keep working the way they did. Run this script again later to use the Alerts tab.' }
 else {
     try {
         $moved = Move-TdAlert -Vault $out.vaultName.value -Storage $out.recordsName.value
-        if ($null -eq $moved) { Write-Host '  There is a list already. It stays as it is.' } elseif ($moved) { Write-Host "  Moved $moved place(s). Alerts go to the same places as before." } else { Write-Host '  There are no places yet.' }
+        if ($null -eq $moved) { Write-Host '  There is a list already. It stays as it is.' } elseif ($moved) { Write-Host "  Alert places moved: $moved. Alerts go to the same places as before." } else { Write-Host '  There are no alert places yet.' }
     } catch { Write-Warning "$($_.Exception.Message) The Alerts tab on the builder page cannot be used until this works." }
 }
 
+# Last, because until now something could still need them.
+Step 'Taking away access that is not needed any more'
+try { $did = @(Remove-TdOldRight -Group $rg -Suffix $suffix -UserId $me.id -Made @($out.oldRights.value)); if ($did.Count) { $did | ForEach-Object { Write-Host "  $_" } } else { Write-Host '  There is nothing to take away.' } }
+catch { Write-Warning "Not everything could be taken away. Touchdown works. Run this script again later. $($_.Exception.Message)" }
+if ($TroubleEmail -eq 'off') {
+    foreach ($x in 'scheduledQueryRules/touchdown-relay-quiet?api-version=2022-06-15', 'scheduledQueryRules/touchdown-relay-refused?api-version=2022-06-15', 'actionGroups/touchdown-trouble?api-version=2023-01-01') { [void](Invoke-Arm DELETE "$rg/providers/Microsoft.Insights/$x" -Allow 404) }
+    Write-Host '  The email about trouble with the relay is off.'
+}
+} finally { Stop-TdRight }
+
 Step 'Done'
-[pscustomobject]@{
+if (-not $there.liveStorageThere) { Write-Host 'The live view can take up to 10 minutes to open, because its access to storage is new.' }
+$result = [pscustomobject]@{
     RelayUrl = "https://$($out.relayName.value).azurewebsites.net"
     LiveView = "https://$($out.liveName.value).azurewebsites.net/board"
     Builder  = "https://$($out.liveName.value).azurewebsites.net/builder"
     KeyVault = $out.vaultName.value
     Records  = $out.recordsName.value
-} | Format-List
+    Version  = $version
+    First    = $first
+}
 if ($first) { Write-Warning 'Only you can open the live view and the builder now. Add the others on the builder page, also people who could open the live view before. They need to be in Entra too, under Enterprise applications, Touchdown live view, Users and groups.' }
-Write-Host 'Next: set up alerts in Teams or by email with Add-TouchdownAlerts.ps1'
-Write-Host "Then: put your checklist online with Set-TouchdownChecklist.ps1 -StorageName $($out.recordsName.value)"
+if ($PassThru) { return $result }
+$result | Select-Object * -ExcludeProperty First | Format-List
+Write-Host 'Next: set up alerts in Teams or by email with Add-TouchdownAlerts.ps1.'
+Write-Host "Then: publish your checklist with Set-TouchdownChecklist.ps1 -StorageName $($out.recordsName.value)"

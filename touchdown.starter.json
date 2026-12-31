@@ -1,0 +1,68 @@
+{
+  "version": "1.0.0",
+  "brand": {
+    "company": "Your company",
+    "title": "Finishing your setup",
+    "subtitle": "You can keep working while this finishes.",
+    "doneTitle": "You're all set",
+    "doneText": "Your computer is ready to use. You can close this window.",
+    "support": "Need help? Contact the IT help desk.",
+    "accent": "#0B5C6B"
+  },
+  "runFor": "firstUser",
+  "newDevicesOnly": true,
+  "timing": {
+    "checkSeconds": 5,
+    "waitForProcess": "CompanyPortal",
+    "openDelaySeconds": 5,
+    "openAnywayMinutes": 5,
+    "overdueMinutes": 120,
+    "giveUpHours": 48
+  },
+  "items": [
+    {
+      "id": "company-portal",
+      "name": "Company Portal",
+      "help": "Open it once. Your work apps come from here.",
+      "required": true,
+      "latch": true,
+      "check": { "type": "process", "name": "CompanyPortal", "loaded": true },
+      "fix": { "label": "Open", "open": ["shell:AppsFolder\\Microsoft.CompanyPortal_8wekyb3d8bbwe!App"] }
+    },
+    {
+      "id": "onedrive",
+      "name": "OneDrive",
+      "help": "Sign in with your work email so your files are backed up.",
+      "required": true,
+      "latch": true,
+      "timeoutMinutes": 60,
+      "check": { "type": "onedrive", "backup": true },
+      "fix": {
+        "label": "Sign in",
+        "open": [
+          "%ProgramFiles%\\Microsoft OneDrive\\OneDrive.exe",
+          "%LocalAppData%\\Microsoft\\OneDrive\\OneDrive.exe",
+          "%ProgramFiles(x86)%\\Microsoft OneDrive\\OneDrive.exe"
+        ]
+      }
+    },
+    {
+      "id": "office",
+      "name": "Microsoft 365 Apps",
+      "help": "Word, Excel and Outlook. This can take a while.",
+      "required": true,
+      "timeoutMinutes": 120,
+      "slowAfterMinutes": 30,
+      "slowNote": "Still installing. This one is big, so it can take up to 2 hours.",
+      "check": { "type": "app", "name": "Microsoft 365 Apps*" }
+    },
+    {
+      "id": "teams",
+      "name": "Microsoft Teams",
+      "help": "Chat, calls and meetings.",
+      "required": true,
+      "timeoutMinutes": 60,
+      "check": { "type": "appx", "name": "MSTeams" }
+    }
+  ]
+}

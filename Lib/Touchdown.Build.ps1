@@ -1,5 +1,5 @@
 #Requires -Version 7.4
-# Helpers for Build-TouchdownPackage.ps1.
+# Builds the package and the platform script. Used by Build-TouchdownPackage.ps1, Set-TouchdownChecklist.ps1 and Setup.
 
 function Resolve-TdPath {
     <# The full path, seen from the folder PowerShell is in. Windows itself keeps another current folder, which cd does not change. #>
@@ -25,6 +25,34 @@ function Get-TdNextVersion {
         'Patch' { "$($v.Major).$($v.Minor).$($v.Build + 1)" }
         default { $Version }
     }
+}
+
+function Test-TdHigherVersion { param([string]$Version, [string]$Than) $a = $null; $b = $null; [version]::TryParse($Version, [ref]$a) -and (-not [version]::TryParse($Than, [ref]$b) -or $a -gt $b) }
+
+function Get-TdRelease {
+    <# The version of this folder, from the file VERSION. Empty when there is none. #>
+    param([Parameter(Mandatory)][string]$Root)
+    $file = Join-Path $Root 'VERSION'; if (-not (Test-Path -LiteralPath $file)) { return '' }
+    $v = "$(Get-Content -LiteralPath $file -TotalCount 1)".Trim(); if ($v -match '\A\d+\.\d+\.\d+\z') { $v } else { '' }
+}
+
+function Set-TdChecklistValue {
+    <# Changes the version or the relay address. The rest of the text stays as it was written when that is possible, and means the same when it is not. #>
+    param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][ValidateSet('version', 'relayUrl')][string]$Name, [Parameter(Mandatory)][string]$Value)
+    $new = try { Set-TdJsonText $Text $Name $Value } catch { }
+    if ($new -and ($new | ConvertFrom-Json).$Name -ceq $Value) { return $new }
+    $c = $Text | ConvertFrom-Json -AsHashtable; $c[$Name] = $Value; $c | ConvertTo-Json -Depth 30
+}
+
+function Get-TdScriptVersion {
+    <# The version for a new package. Computers keep the higher one, so it never goes down. It only goes up when something is different: the release, or the checklist inside.
+       BuiltIn and BuiltInRelease: the checklist in the package before this one, and the release that made it. #>
+    param([Parameter(Mandatory)][string]$Release, [Parameter(Mandatory)][string]$Text, [string]$BuiltIn, [string]$BuiltInRelease)
+    $was = try { $BuiltIn | ConvertFrom-Json -AsHashtable } catch { }
+    if (-not $was -or (Test-TdHigherVersion $Release $was['version'])) { return $Release }
+    $new = $Text | ConvertFrom-Json -AsHashtable; $now = [string]$was['version']; $was.Remove('version'); $new.Remove('version')
+    if ($BuiltInRelease -eq $Release -and ($was | ConvertTo-Json -Depth 30 -Compress) -ceq ($new | ConvertTo-Json -Depth 30 -Compress)) { return $now }
+    Get-TdNextVersion $now Patch
 }
 
 function Get-TdBuiltInText {
@@ -201,15 +229,75 @@ exit $code
     [pscustomobject]@{ FullName = $made.FullName; Length = $made.Length; Left = 200KB - $made.Length; TooBig = $made.Length -ge 200KB }
 }
 
+function Remove-TdComment {
+    <# A script without comments and empty lines, so more fits in the platform script. Strings and here-strings stay as they are. Stops when the code itself would change. Run it before signing. #>
+    param([Parameter(Mandatory)][string]$Text)
+    $code = { param($T) $tok = $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($T, [ref]$tok, [ref]$err); if ($err.Count) { throw "The script cannot be read: $($err[0].Message)" }; $tok }
+    $words = { param($Tok) @($Tok | Where-Object Kind -notin 'Comment', 'NewLine' | ForEach-Object { "$($_.Kind) $($_.Text)" }) -join "`n" }
+    $tok = & $code $Text; $was = & $words $tok; $sb = [Text.StringBuilder]::new($Text)
+    foreach ($c in $tok | Where-Object { $_.Kind -eq 'Comment' -and $_.Text -notmatch '^#requires' } | Sort-Object { $_.Extent.StartOffset } -Descending) { [void]$sb.Remove($c.Extent.StartOffset, $c.Extent.EndOffset - $c.Extent.StartOffset) }
+    $Text = $sb.ToString(); $keep = @{}
+    foreach ($s in & $code $Text | Where-Object { $_.Kind -match 'String' -and $_.Extent.EndLineNumber -gt $_.Extent.StartLineNumber }) { foreach ($n in $s.Extent.StartLineNumber..$s.Extent.EndLineNumber) { $keep[$n] = $true } }
+    $n = 0; $out = (@(foreach ($l in $Text -split "`r?`n") { $n++; if ($keep[$n]) { $l } elseif ($l.Trim()) { $l.TrimEnd() } }) -join "`r`n") + "`r`n"
+    if ((& $words (& $code $out)) -cne $was) { throw 'Taking out the comments would change the script.' }
+    $out
+}
+
+function Compress-TdClient {
+    <# Takes the comments out of Touchdown's own scripts in a folder, so the platform script stays under what Intune takes, also when it is signed. A company's own scripts in Checks, and scripts that are signed already, stay as they are. #>
+    param([Parameter(Mandatory)][string]$Folder)
+    foreach ($f in Get-ChildItem -LiteralPath $Folder -Filter *.ps1 -File) {
+        $text = [IO.File]::ReadAllText($f.FullName); if ($text -match '# SIG # Begin signature block' -or $text -match '[^\x00-\x7F]') { continue }
+        [IO.File]::WriteAllText($f.FullName, "# Part of Touchdown. The comments are in the Client folder of the project.`r`n" + (Remove-TdComment $text))
+    }
+}
+
+function New-TdPackage {
+    <# Puts a checklist and the Client folder together. Makes the platform script, and the app package too unless -ScriptOnly. Text: the whole checklist, already checked, with the version and the relay address in it. #>
+    param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$OutputFolder, [string]$CertificateThumbprint, [string]$TimestampServer, [switch]$ScriptOnly)
+    $version = [string]($Text | ConvertFrom-Json).version; $cert = $null; $pkg = $null; $stage = Join-Path ([IO.Path]::GetTempPath()) "touchdown-build-$([guid]::NewGuid())"
+    try {
+        [void](New-Item -ItemType Directory $stage)
+        Copy-Item "$Root\Client\*" $stage -Recurse
+        Compress-TdClient $stage
+        [IO.File]::WriteAllText("$stage\touchdown.json", $Text)
+        if ($CertificateThumbprint) {
+            $cert = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -CodeSigningCert | Where-Object Thumbprint -eq $CertificateThumbprint | Select-Object -First 1
+            if (-not $cert) { throw 'That code signing certificate is not on this computer.' }
+            foreach ($f in Get-ChildItem $stage -Filter *.ps1 -Recurse) { Set-TdSignature $f.FullName $cert $TimestampServer }
+        }
+        if (-not $ScriptOnly) { $pkg = New-WingmanIntuneWin -SourceFolder $stage -SetupFile 'Install-Touchdown.ps1' -OutputFolder $OutputFolder -PackageName 'Touchdown' }
+        $script = New-TdPlatformScript -SourceFolder $stage -OutFile "$OutputFolder\Touchdown-PlatformScript.ps1" -Version $version -Certificate $cert -TimestampServer $TimestampServer
+    } finally { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    [pscustomobject]@{ Version = $version; Package = $pkg; Script = $script; Signed = [bool]$cert }
+}
+
+function Get-TdAppInIntune {
+    <# The app Touchdown in Intune and its version, or nothing. The version is the highest of the two places Intune keeps it. #>
+    $found = @(Find-WingmanIntuneApp -DisplayName 'Touchdown')
+    if ($found.Count -gt 1) { throw 'There are several apps called Touchdown in Intune. Remove the extra ones first. Nothing was uploaded.' }
+    if (-not $found.Count) { return }
+    $a = Invoke-WingmanGraph -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($found[0].id)"
+    $get = { param($o, $n) if ($o -is [Collections.IDictionary]) { $o[$n] } elseif ($o -and $o.PSObject.Properties[$n]) { $o.$n } }
+    $high = ''; foreach ($v in @(& $get $a 'displayVersion') + @(foreach ($r in & $get $a 'detectionRules') { & $get $r 'detectionValue' })) { if ($v -and (Test-TdHigherVersion $v $high)) { $high = [string]$v } }
+    [pscustomobject]@{ Id = $found[0].id; Version = $high }
+}
+
+function Assert-TdNewerApp {
+    <# Stops when Intune has this version or a higher one. Computers keep the higher one and still say the install worked, so nobody would notice. #>
+    param([Parameter(Mandatory)][string]$Version, $There)
+    if (-not $There -or -not $There.Version -or (Test-TdHigherVersion $Version $There.Version)) { return }
+    throw "Intune has Touchdown $($There.Version) already, and this one is $Version. Computers keep the higher version, so this one would never install. Nothing was uploaded. Set `"version`" in your checklist file to $($There.Version) and run this again. It then makes $(Get-TdNextVersion $There.Version Patch)."
+}
+
 function Publish-TdApp {
     <# First time: makes the app. After that: adds the new package to the same app, so assignments stay. #>
     param([string]$PackagePath, [string]$Version)
     $body  = New-TdAppBody $Version
-    $found = @(Find-WingmanIntuneApp -DisplayName 'Touchdown')
-    if ($found.Count -gt 1) { throw 'There are several apps called Touchdown in Intune. Remove the extras first.' }
-    if (-not $found.Count) { return (Publish-WingmanApp -AppBody $body -IntuneWinPath $PackagePath -OnStep { param($n) Write-Host "  $n" }).Id }
+    $there = Get-TdAppInIntune; Assert-TdNewerApp $Version $there
+    if (-not $there) { return (Publish-WingmanApp -AppBody $body -IntuneWinPath $PackagePath -OnStep { param($n) Write-Host "  $n" }).Id }
 
-    $id = $found[0].id
+    $id = $there.Id
     $app = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$id"
     $lob = "$app/microsoft.graph.win32LobApp"
     $meta = Read-WingmanIntuneWin -Path $PackagePath

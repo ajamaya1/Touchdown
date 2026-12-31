@@ -2,12 +2,14 @@
   Touchdown.Deploy.ps1
   The parts of Deploy-TouchdownRelay.ps1 that decide something, so they can be tested without Azure. Loaded by that script.
 #>
+. "$PSScriptRoot\Touchdown.Graph.ps1"
+
 function Invoke-Arm {
     param([string]$Method, [string]$Path, $Body, [int[]]$Allow = @())
     $a = @{ Method = $Method; Path = $Path }
     if ($null -ne $Body) { $a.Payload = $Body | ConvertTo-Json -Depth 60 -Compress }
     $r = Invoke-AzRestMethod @a
-    if ($r.StatusCode -ge 400 -and $r.StatusCode -notin $Allow) { throw "Azure said no ($($r.StatusCode)): $($r.Content)" }
+    if ($r.StatusCode -ge 400 -and $r.StatusCode -notin $Allow) { throw "Azure said no (HTTP $($r.StatusCode)).$(if ($r.StatusCode -eq 403) { ' Your account is not allowed to do this. You need Owner on the resource group of Touchdown. If your company uses PIM, switch the role on first.' }) Azure says: $($r.Content)" }
     [pscustomobject]@{ Code = $r.StatusCode; Data = $(if ($r.Content) { $r.Content | ConvertFrom-Json -Depth 60 }) }
 }
 
@@ -16,7 +18,7 @@ function Get-TdArmThing {
     <# One thing in Azure, or nothing when it is not there. Any other problem stops the script: guessing could shorten how long records are protected. #>
     param([string]$Path, [string]$Method = 'GET')
     $r = Invoke-Arm $Method $Path -Allow 404, 409
-    if ($r.Code -eq 409 -and $r.Data.error.code -ne 'MissingSubscriptionRegistration') { throw "Azure said no (409): $($r.Data.error.message)" }      # that one means a new subscription, so nothing is there
+    if ($r.Code -eq 409 -and $r.Data.error.code -ne 'MissingSubscriptionRegistration') { throw "Azure said no (HTTP 409). Azure says: $($r.Data.error.message)" }      # that one means a new subscription, so nothing is there
     if ($r.Code -lt 400) { $r.Data }
 }
 
@@ -33,6 +35,17 @@ function Get-TdStorageSetting {
     param([Parameter(Mandatory)][string]$Path)
     $a = Get-TdArmThing "${Path}?api-version=2023-05-01"; if (-not $a) { return }
     @{ sku = [string]$a.sku.name; publicNetworkAccess = [string]($a.properties.publicNetworkAccess ?? 'Enabled'); networkAcls = $a.properties.networkAcls ?? @{ bypass = 'AzureServices'; defaultAction = 'Allow'; ipRules = @(); virtualNetworkRules = @() } }
+}
+
+function Get-TdBlobSetting {
+    <# How a storage account keeps old and deleted files. What somebody chose stays, and the days only go up: Touchdown wants 30. Nothing when the account is not there. #>
+    param([Parameter(Mandatory)][string]$Path, [int]$Days = 30)
+    $p = Get-TdArmProperty "$Path/blobServices/default?api-version=2023-05-01"; if (-not $p) { return }
+    $out = @{ isVersioningEnabled = $true }
+    foreach ($k in 'deleteRetentionPolicy', 'containerDeleteRetentionPolicy') { $out[$k] = @{ enabled = $true; days = [Math]::Max($Days, $(if ($p.$k.enabled) { [int]$p.$k.days } else { 0 })) } }
+    foreach ($k in 'changeFeed', 'cors', 'defaultServiceVersion') { if ($p.$k) { $out[$k] = $p.$k } }          # Azure sets back what a template leaves out
+    if ($p.lastAccessTimeTrackingPolicy.enable) { $out.lastAccessTimeTrackingPolicy = $p.lastAccessTimeTrackingPolicy }
+    $out
 }
 
 function Get-TdWorkspaceSetting {
@@ -55,10 +68,19 @@ function Get-TdDeploySetting {
     $push  = Invoke-Arm GET "$Group/providers/Microsoft.SignalRService/signalR/touchdown-signalr-${Suffix}?api-version=2023-02-01" -Allow 400, 404, 409      # 400 and 409: never used in this subscription
     $table = Get-TdArmProperty "$Group/providers/Microsoft.OperationalInsights/workspaces/touchdown-logs/tables/TouchdownEvents_CL?api-version=2022-10-01"
     $plan  = Get-TdArmThing "$Group/providers/Microsoft.Web/serverfarms/touchdown-plan?api-version=2023-12-01"
+    $page  = Get-TdArmProperty "$Group/providers/Microsoft.Web/sites/touchdown-live-$Suffix/config/appsettings/list?api-version=2023-12-01" -Method POST
+    $mail  = Get-TdArmProperty "$Group/providers/Microsoft.Insights/actionGroups/touchdown-trouble?api-version=2023-01-01"
+    $main  = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix"
+    $own   = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdownlive$Suffix"
+    $names = { param($Set) @($Set.PSObject.Properties | Where-Object { $_ } | ForEach-Object Name) }
     @{
+        version = [string]$app.TOUCHDOWN_VERSION; recordRuleLocked = [string]$rule.state -eq 'Locked'; troubleEmail = [string]@($mail.emailReceivers)[0].emailAddress
+        settingNames = @{ "touchdown-relay-$Suffix" = @(& $names $app); "touchdown-live-$Suffix" = @(& $names $page) }          # only the names. A value can be a secret
+        liveStorageSettings = $own ?? $main          # the first time, the network limits of the other one
+        liveStorageThere = [bool]$own; recordsBlobSettings = Get-TdBlobSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix"
         intuneCa = [string]$app.TOUCHDOWN_INTUNE_CA; planSku = [string]$plan.sku.name; planCapacity = [int]$plan.sku.capacity
         workspaceSettings = Get-TdWorkspaceSetting "$Group/providers/Microsoft.OperationalInsights/workspaces/touchdown-logs"
-        storageSettings = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix"; recordsSettings = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix"
+        storageSettings = $main; recordsSettings = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix"
         timeZone = [string]$app.TOUCHDOWN_TIMEZONE; runDays = $app.TOUCHDOWN_RUN_DAYS -as [int]; recordRetentionDays = [int]$rule.immutabilityPeriodSinceCreationInDays
         retentionDays = [int]$table.retentionInDays; totalRetentionDays = [int]$table.totalRetentionInDays
         reportHour = [string]$app.TOUCHDOWN_REPORT_HOUR; reportWhenQuiet = [string]$app.TOUCHDOWN_REPORT_QUIET -eq 'true'; imagedAtOff = [string]$app.TOUCHDOWN_LOCATION -eq 'off'
@@ -70,7 +92,7 @@ function Resolve-TdTimeZone {
     <# The time zone by the name that works everywhere, or an error in plain words. A wrong one would put wrong times on every message and record. #>
     param([Parameter(Mandatory)][string]$Name)
     $tz = $null; $iana = ''
-    if (-not [TimeZoneInfo]::TryFindSystemTimeZoneById($Name, [ref]$tz)) { throw "The time zone '$Name' is not known. Nothing was changed. Use a name like America/Chicago or Europe/Paris, with the same capitals, after -TimeZone." }
+    if (-not [TimeZoneInfo]::TryFindSystemTimeZoneById($Name, [ref]$tz)) { throw "The time zone '$Name' is not known. Nothing was changed. Use a name like America/Chicago or Europe/Paris, with the same capitalization, after -TimeZone." }
     if (-not $tz.HasIanaId -and [TimeZoneInfo]::TryConvertWindowsIdToIanaId($tz.Id, [ref]$iana)) { $iana } else { $tz.Id }
 }
 
@@ -78,6 +100,9 @@ function Select-TdDeploySetting {
     <# What was asked for, else what is there now, else the default for a first run. #>
     param([Parameter(Mandatory)][hashtable]$Now, [hashtable]$Given = @{}, [switch]$ShortenRecordRetention)
     $days = if ($Given.RecordRetentionDays) { [int]$Given.RecordRetentionDays } elseif ($Now.recordRetentionDays) { $Now.recordRetentionDays } else { 365 }
+    if ($Now.recordRuleLocked -and $days -ne $Now.recordRetentionDays) {
+        throw "Policy records are protected for $($Now.recordRetentionDays) days, and somebody in your company locked that rule. Azure never lets anyone shorten or remove it. It can only be made longer, in the Azure portal: the storage account that starts with touchdownrec, Containers, policy-records, Access policy. Nothing was changed. Leave out -RecordRetentionDays and run this again."
+    }
     if ($days -lt $Now.recordRetentionDays -and -not $ShortenRecordRetention) {
         throw "Policy records are protected for $($Now.recordRetentionDays) days now. $days days is shorter, so nothing was changed. Add -ShortenRecordRetention if you are sure."
     }
@@ -94,7 +119,9 @@ function Select-TdDeploySetting {
         if ($out.liveUpdatesSku -eq 'Standard_S1' -and $Now.liveUpdatesSku -eq 'Standard_S1' -and $Now.liveUpdatesUnits -gt 1) { $out.liveUpdatesUnits = $Now.liveUpdatesUnits }
     }
     foreach ($k in 'retentionDays', 'totalRetentionDays', 'planCapacity') { if ($Now[$k] -gt 0) { $out[$k] = $Now[$k] } }      # the log and the server. Left out the first time, and the template has the default
-    foreach ($k in 'planSku', 'workspaceSettings', 'storageSettings', 'recordsSettings') { if ($Now[$k]) { $out[$k] = $Now[$k] } }
+    foreach ($k in 'planSku', 'workspaceSettings', 'storageSettings', 'liveStorageSettings', 'recordsSettings', 'recordsBlobSettings') { if ($Now[$k]) { $out[$k] = $Now[$k] } }
+    $mail = if ($Given.ContainsKey('TroubleEmail')) { [string]$Given.TroubleEmail } else { [string]$Now.troubleEmail }
+    if ($mail -and $mail -ne 'off') { $out.troubleEmail = $mail }
     $out
 }
 
@@ -118,11 +145,17 @@ function Join-TdIntuneCa {
     [pscustomobject]@{ Pem = $all; Extra = $extra; Damaged = $bad }
 }
 
+function Get-TdUnknownSetting {
+    <# App settings in Azure that are not in the template, as "name (app)". A template replaces the whole list, so these would be gone. #>
+    param([Parameter(Mandatory)][string]$TemplateText, [Parameter(Mandatory)][hashtable]$Name)
+    foreach ($app in $Name.Keys | Sort-Object) { foreach ($n in $Name[$app] | Sort-Object) { if (-not $TemplateText.Contains("`"name`": `"$n`"") -and -not $TemplateText.Contains("'name', '$n'")) { "$n ($app)" } } }
+}
+
 # ---------------------------------------------------------------- where it is
 function Get-TdPlace {
     <# Name and region of everything of Touchdown that is in the resource group. #>
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
-    $ours = 'touchdown-plan', 'touchdown-logs', 'touchdown-events', "touchdown$Suffix", "touchdownrec$Suffix", "touchdown-$Suffix", "touchdown-relay-$Suffix", "touchdown-live-$Suffix", "touchdown-signalr-$Suffix"
+    $ours = 'touchdown-plan', 'touchdown-logs', 'touchdown-events', "touchdown$Suffix", "touchdownlive$Suffix", "touchdownrec$Suffix", "touchdown-$Suffix", "touchdown-relay-$Suffix", "touchdown-live-$Suffix", "touchdown-signalr-$Suffix"
     foreach ($x in Get-TdArmList "$Group/resources?api-version=2021-04-01") { if ($x.name -in $ours) { [pscustomobject]@{ Name = $x.name; Region = ("$($x.location)" -replace '\s').ToLowerInvariant() } } }
 }
 
@@ -136,12 +169,22 @@ function Select-TdRegion {
     $in[0].Name
 }
 
+# ---------------------------------------------------------------- a mark on the resource group
+# The tag touchdown-setup. started: Setup began a first setup and did not finish it. removing: somebody began to remove Touchdown. It is only a help: when a tag is not allowed, everything still works.
+function Get-TdGroupMark { param([Parameter(Mandatory)][string]$Group) try { [string](Get-TdArmThing "${Group}?api-version=2021-04-01").tags.'touchdown-setup' } catch { '' } }
+function Set-TdGroupMark {
+    <# Sets the mark, or takes it away. Other tags stay as they are. #>
+    param([Parameter(Mandatory)][string]$Group, [ValidateSet('started', 'removing', '')][string]$Mark)
+    $was = Get-TdGroupMark $Group; if ($was -eq $Mark) { return }
+    try { [void](Invoke-Arm PATCH "$Group/providers/Microsoft.Resources/tags/default?api-version=2021-04-01" @{ operation = $(if ($Mark) { 'Merge' } else { 'Delete' }); properties = @{ tags = @{ 'touchdown-setup' = $(if ($Mark) { $Mark } else { $was }) } } }) } catch { }
+}
+
 # ---------------------------------------------------------------- a Key Vault that was deleted
 function Get-TdDeletedVault {
     <# The deleted vault that still holds the name, or nothing. #>
     param([Parameter(Mandatory)][string]$Subscription, [Parameter(Mandatory)][string]$Name)
     try { Get-TdArmList "$Subscription/providers/Microsoft.KeyVault/deletedVaults?api-version=2023-07-01" | Where-Object name -eq $Name | Select-Object -First 1 }
-    catch { if ($_.Exception.Message -notlike '*(403)*') { throw }; Write-Warning "You may not see deleted Key Vaults in this subscription. If the build says the name $Name is taken, ask an Owner of the subscription to look under Key vaults, Manage deleted vaults." }
+    catch { if ($_.Exception.Message -notlike '*(HTTP 403)*') { throw }; Write-Warning "You are not allowed to see deleted Key Vaults in this subscription. If the build says the name $Name is taken, ask an Owner of the subscription to look under Key vaults, Manage deleted vaults." }
 }
 
 function Confirm-TdVaultReturn {
@@ -180,17 +223,17 @@ function Get-TdLiteral {
 }
 
 function Set-TdRoleAssignment {
-    <# Gets the role assignments in the template ready for what is in Azure now. Azure refuses a second one for the same person, role and place, and never gives an old name to a new identity.
-       So one that is there already, with whatever name, is left out. It has to be exactly the same: person or app, role and place, and no condition.
+    <# Gets the role assignments in the template ready for what is in Azure now. Azure refuses a second one for the same app, role and place, and never gives an old name to a new identity.
+       So one that is there already, with whatever name, is left out. It has to be exactly the same: app, role and place, and no condition.
        The others keep their usual name on a first run. After that they get a new name, because the usual one can belong to an app that was removed since. Old: what is left over from such an app. #>
-    param([Parameter(Mandatory)]$Template, [Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [Parameter(Mandatory)][string]$Deployer, [switch]$LiveUpdates)
-    $id = @{ deployer = $Deployer }; foreach ($a in 'relay', 'live') { $id[$a] = [string](Get-TdArmThing "$Group/providers/Microsoft.Web/sites/touchdown-$a-${Suffix}?api-version=2023-12-01").identity.principalId }
+    param([Parameter(Mandatory)]$Template, [Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [switch]$LiveUpdates)
+    $id = @{}; foreach ($a in 'relay', 'live') { $id[$a] = [string](Get-TdArmThing "$Group/providers/Microsoft.Web/sites/touchdown-$a-${Suffix}?api-version=2023-12-01").identity.principalId }
     $custom = @{}; foreach ($r in Get-TdArmList "$Group/providers/Microsoft.Authorization/roleDefinitions?api-version=2022-04-01&`$filter=type eq 'CustomRole'") { $custom[[string]$r.properties.roleName] = $r.name }
     $role = @{}; foreach ($r in $Template.resources | Where-Object type -eq 'Microsoft.Authorization/roleDefinitions' | ForEach-Object { Expand-TdCopy $Template $_ }) { $role[@(Get-TdLiteral $Template $r.name $Suffix)[-1]] = $custom[@(Get-TdLiteral $Template $r.properties.roleName $Suffix) -join ''] }
     $want = @(foreach ($r in $Template.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments' | ForEach-Object { Expand-TdCopy $Template $_ }) {
         if ($r.condition -and -not $LiveUpdates) { continue }
         $name = @(Get-TdLiteral $Template $r.properties.roleDefinitionId $Suffix)[-1]          # the ID of a role of Azure, or the short name of one of our own
-        [pscustomobject]@{ Entry = $r; Who = $(if ($r.properties.principalId -match "variables\('(relay|live)'\)") { $Matches[1] } else { 'deployer' }); Place = "$Group/providers/$(@(Get-TdLiteral $Template $r.scope $Suffix) -join '')"; Role = $(if ($role.ContainsKey($name)) { $role[$name] } else { $name }) }
+        [pscustomobject]@{ Entry = $r; Who = [regex]::Match($r.properties.principalId, "variables\('(relay|live)'\)").Groups[1].Value; Place = "$Group/providers/$(@(Get-TdLiteral $Template $r.scope $Suffix) -join '')"; Role = $(if ($role.ContainsKey($name)) { $role[$name] } else { $name }) }
     })
     $now = @(foreach ($p in $want.Place | Select-Object -Unique) { Get-TdArmList "$p/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()" | Where-Object { $_.properties.scope -eq $p } })
     $there = 0; $old = @{}
@@ -198,7 +241,7 @@ function Set-TdRoleAssignment {
         $like = @($now | Where-Object { $w.Role -and $_.properties.scope -eq $w.Place -and "$($_.properties.roleDefinitionId)" -like "*/$($w.Role)" })
         foreach ($x in $like) { if ($x.properties.principalType -eq 'ServicePrincipal' -and $x.properties.principalId -notin $id.Values) { $old[[string]$x.id] = $w.Who } }
         if ($id[$w.Who] -and @($like | Where-Object { $_.properties.principalId -eq $id[$w.Who] -and -not $_.properties.condition }).Count) { $there++; continue }
-        if ($now.Count -and $w.Who -ne 'deployer') { $w.Entry.name = [guid]::NewGuid().ToString() }          # the name of one for a person has the person in it already
+        if ($now.Count) { $w.Entry.name = [guid]::NewGuid().ToString() }
         $w.Entry
     })
     $Template.resources = @($Template.resources | Where-Object type -ne 'Microsoft.Authorization/roleAssignments') + $add
@@ -222,15 +265,18 @@ function Get-TdCompanyText {
     if ($t.displayName) { "$($t.displayName)$(if ($t.defaultDomain) { " ($($t.defaultDomain))" })" } else { $Tenant }
 }
 
-function Assert-TdSameAccount {
-    <# Azure and Entra have a sign-in each. They must be the same person in the same company, because the one from Entra gets the rights in Azure. #>
-    param([Parameter(Mandatory)][string]$Tenant, [string]$GraphTenant, [Parameter(Mandatory)]$Me)
-    $fix = 'Nothing was changed. Run Disconnect-MgGraph and Disconnect-AzAccount, then run this again and choose the same account both times.'
-    if ($GraphTenant -ne $Tenant) { throw "Azure is signed in to one company ($Tenant) and Entra to another ($GraphTenant). $fix" }
-    $r = Invoke-AzRestMethod -Method GET -Uri 'https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName'
-    if ($r.StatusCode -ne 200) { throw "Could not see which person is signed in to Azure (HTTP $($r.StatusCode)). This script needs a person, not an app. $fix" }
-    $az = $r.Content | ConvertFrom-Json
-    if ($az.id -ne $Me.id) { throw "Azure is signed in as $($az.userPrincipalName) and Entra as $($Me.userPrincipalName). $fix" }
+function Assert-TdAzureRole {
+    <# Stops when Azure says the person cannot give rights, because the build needs that. When Azure does not say, it goes on. Path: the resource group, or the subscription when there is no group yet. #>
+    param([Parameter(Mandatory)][string[]]$Path)
+    $may = $null
+    foreach ($p in $Path) { try { $may = @(Get-TdArmList "$p/providers/Microsoft.Authorization/permissions?api-version=2022-04-01") } catch { return }; if ($may.Count) { break } }
+    if (-not $may.Count) { return }
+    $where = "the $(if ($Path[0] -match '/resourceGroups/') { 'resource group' } else { 'subscription' }) $(($Path[0] -split '/')[-1])"
+    foreach ($do in 'Microsoft.Authorization/roleAssignments/write', 'Microsoft.Authorization/roleDefinitions/write') {
+        if (-not @($may | Where-Object { @($_.actions | Where-Object { $do -like $_ }).Count -and -not @($_.notActions | Where-Object { $do -like $_ }).Count }).Count) {
+            throw "Azure: you need Owner on $where. Contributor is not enough, because this gives the relay its rights. If your company uses PIM, switch the role on first, run Disconnect-AzAccount, then run this again. Nothing was changed."
+        }
+    }
 }
 
 function Register-TdProvider {
@@ -248,36 +294,296 @@ function Register-TdProvider {
 
 # ---------------------------------------------------------------- did the code arrive
 function Wait-TdFunctionList {
-    <# Azure can keep its old list of functions after an upload, and then the new ones never run. Gives back the ones still missing after about a minute, or nothing. #>
+    <# Azure can keep its old list of functions after an upload. Gives back the ones still missing after about a minute, or nothing.
+       There are two lists: the one Azure keeps, and the one of the app itself. The first can stay behind for a long time while everything runs, so a function in either one counts. #>
     param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Folder, [int]$Tries = 6, [int]$Seconds = 10)
     $want = @(Get-ChildItem -LiteralPath $Folder -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'function.json') } | ForEach-Object Name)
     for ($n = 1; ; $n++) {
         $have = @(try { (Invoke-Arm GET "$Site/functions?api-version=2023-12-01").Data.value | ForEach-Object { ($_.name -split '/')[-1] } } catch { })      # no answer yet counts as not listed
         $missing = @($want | Where-Object { $_ -notin $have })
+        if ($missing.Count) {
+            $run = @(try { (Invoke-Arm GET "$Site/hostruntime/admin/functions?api-version=2023-12-01").Data | ForEach-Object { $_ } | Where-Object { $_.name } | ForEach-Object name } catch { })
+            $missing = @($missing | Where-Object { $_ -notin $run })
+        }
         if (-not $missing.Count -or $n -ge $Tries) { return $missing }
         Start-Sleep $Seconds
-        try { [void](Invoke-Arm POST "$Site/syncfunctiontriggers?api-version=2023-12-01") } catch { }              # the list above is what counts
+        try { [void](Invoke-Arm POST "$Site/syncfunctiontriggers?api-version=2023-12-01") } catch { }              # the lists above are what counts
     }
 }
 
-# ---------------------------------------------------------------- the rules for a checklist
+function Send-TdCode {
+    <# Uploads one package to an app. A new app needs a minute before it takes one. #>
+    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Zip, [int]$Tries = 6, [int]$Seconds = 20)
+    $uri = "https://$(($Site -split '/')[-1]).scm.azurewebsites.net/api/zipdeploy?isAsync=false"
+    for ($n = 1; ; $n++) {
+        try { Invoke-WebRequest -Method Post -Uri $uri -InFile $Zip -ContentType 'application/zip' -Authentication Bearer -Token (Get-TdLogin 'https://management.azure.com') -TimeoutSec 300 | Out-Null; break }
+        catch { if ($n -ge $Tries) { throw }; Write-Host "  Not ready yet. Trying again in $Seconds seconds."; Start-Sleep $Seconds }
+    }
+    [void](Invoke-Arm POST "$Site/syncfunctiontriggers?api-version=2023-12-01" -Allow 400, 409, 502, 503)
+}
+
+# ---------------------------------------------------------------- versions
+function Get-TdVersion {
+    <# The version of the files in this folder, like 1.2.0. #>
+    param([Parameter(Mandatory)][string]$Root)
+    $f = Join-Path $Root 'VERSION'; $v = if (Test-Path -LiteralPath $f) { "$(Get-Content -LiteralPath $f -TotalCount 1)".Trim() }
+    if ($v -notmatch '\A\d{1,4}\.\d{1,4}\.\d{1,4}\z') { throw "The file VERSION is missing or damaged. Unpack the whole ZIP into a new folder and run this from there. Nothing was changed." }
+    $v
+}
+
+function Save-TdPackage {
+    <# Keeps the two uploaded packages, so they can be put back with -Package. The pair from before with the same version stays too, once, with "-before" after its name. Gives back the folder. #>
+    param([Parameter(Mandatory)][string]$Relay, [Parameter(Mandatory)][string]$LiveView, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Under)
+    $to = Join-Path $Under $Version; $new = "$to-new"; $before = "$to-before"
+    if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
+    [void](New-Item -ItemType Directory $new -Force); $hash = [ordered]@{}
+    foreach ($f in @('Relay.zip', $Relay), @('LiveView.zip', $LiveView)) { Copy-Item -LiteralPath $f[1] (Join-Path $new $f[0]); $hash[$f[0]] = (Get-FileHash -LiteralPath (Join-Path $new $f[0])).Hash }
+    [IO.File]::WriteAllText((Join-Path $new 'package.json'), ([ordered]@{ version = $Version; savedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture); files = $hash } | ConvertTo-Json))
+    if (Test-Path -LiteralPath $to) { if (Test-Path -LiteralPath $before) { Remove-Item -LiteralPath $before -Recurse -Force }; Rename-Item -LiteralPath $to (Split-Path $before -Leaf) }
+    Rename-Item -LiteralPath $new $Version
+    $to
+}
+
+function Read-TdPackage {
+    <# A pair that was saved earlier, checked: both files have to be exactly what was uploaded then. #>
+    param([Parameter(Mandatory)][string]$Folder)
+    $why = 'Nothing was changed. Choose a folder under Output\Deployed that this script made.'
+    $f = Join-Path $Folder 'package.json'; if (-not (Test-Path -LiteralPath $f)) { throw "There is no saved package in $Folder. $why" }
+    $x = try { Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { }
+    if ("$($x.version)" -notmatch '\A\d{1,4}\.\d{1,4}\.\d{1,4}\z') { throw "The saved package in $Folder is damaged. $why" }
+    $out = [ordered]@{ Version = $x.version }
+    foreach ($n in 'Relay.zip', 'LiveView.zip') {
+        $z = Join-Path $Folder $n; if (-not (Test-Path -LiteralPath $z) -or (Get-FileHash -LiteralPath $z).Hash -ne $x.files.$n) { throw "$n in $Folder is missing or was changed. $why" }
+        $out[$n -replace '\.zip'] = (Resolve-Path -LiteralPath $z).ProviderPath
+    }
+    [pscustomobject]$out
+}
+
+function Set-TdAppSetting {
+    <# Changes one app setting and leaves the others as they are. #>
+    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Value)
+    $now = (Invoke-Arm POST "$Site/config/appsettings/list?api-version=2023-12-01").Data.properties; $all = @{}; foreach ($p in $now.PSObject.Properties) { $all[$p.Name] = $p.Value }
+    if (-not $all.Count) { throw "Azure did not give the settings of $(($Site -split '/')[-1]), so nothing was changed there." }      # writing now would empty the list
+    if ($all[$Name] -ceq $Value) { return }
+    $all[$Name] = $Value; [void](Invoke-Arm PUT "$Site/config/appsettings?api-version=2023-12-01" @{ properties = $all })
+}
+
+# ---------------------------------------------------------------- what goes into a package
+function New-TdStage {
+    <# Puts everything one app needs in a folder: all of its own folders, also the ones without a function, such as LiveView\Shared, and the code both apps use.
+       The live view also gets the rules for a checklist, and the starter checklist that the Settings page begins with. #>
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('Relay', 'LiveView')][string]$App, [Parameter(Mandatory)][string]$To)
+    [void](New-Item -ItemType Directory $To -Force)
+    Copy-Item "$Root\$App\*" $To -Recurse
+    if (-not (Test-Path -LiteralPath "$To\Modules")) { Copy-Item "$Root\Relay\Modules" $To -Recurse }
+    if ($App -ne 'LiveView') { return }
+    Copy-TdClientRule -Client "$Root\Client" -Module "$To\Modules\Touchdown.Relay"
+}
+
 function Copy-TdClientRule {
-    <# Puts the code computers use to check a checklist next to the live page's own code, so the builder refuses exactly what a computer would. #>
+    <# Puts the code computers use to check a checklist next to the live page's own code, so the Settings page refuses exactly what a computer would. Also the starter checklist, which the page shows before anything is online. #>
     param([Parameter(Mandatory)][string]$Client, [Parameter(Mandatory)][string]$Module)
     $to = Join-Path $Module 'Client'; [void](New-Item -ItemType Directory $to -Force)
     foreach ($f in 'Touchdown.Checks.ps1', 'Touchdown.Config.ps1', 'touchdown.schema.json') { Copy-Item -LiteralPath (Join-Path $Client $f) $to }
     $own = Join-Path $Client 'Checks'; if (Test-Path -LiteralPath $own) { Copy-Item -LiteralPath $own $to -Recurse }      # your own check scripts. They never run there, but a checklist may only name one that exists
+    $start = Join-Path (Split-Path (Resolve-Path -LiteralPath $Client).ProviderPath) 'touchdown.starter.json'; if (Test-Path -LiteralPath $start) { Copy-Item -LiteralPath $start $to }
+}
+
+# ---------------------------------------------------------------- access for the person, only while a script runs
+# Being Owner in Azure does not open files, queues or secrets. A script that needs one of those gives the person that right, waits until it works, and takes it away at the end.
+# Nothing here happens before a script calls Start-TdRight, and then only when Azure really says no.
+$script:RightNote = 'Touchdown: only while a script runs. You can remove this.'
+$script:RightFor = $null
+
+function Start-TdRight {
+    <# From now on, a "no" from storage or Key Vault can be solved by a right for this person. Suffix: the end of the names. Group: left out, it is looked up when needed. Always call Stop-TdRight in "finally". #>
+    param([Parameter(Mandatory)][string]$Suffix, [string]$Group, [string]$UserId)
+    $script:RightFor = @{ Suffix = $Suffix; Group = $Group; UserId = $UserId; Made = [Collections.Generic.List[string]]::new(); Tried = @{} }
+}
+
+function Add-TdRight {
+    <# Gives the person one right, once. $true when it is worth waiting for. $false when nothing can be done, so the caller says what is wrong. #>
+    param([Parameter(Mandatory)][ValidateSet('access', 'config', 'records', 'vault', 'queue')][string]$Kind)
+    $c = $script:RightFor; if (-not $c) { return $false }; if ($c.Tried.ContainsKey($Kind)) { return $c.Tried[$Kind] }
+    $c.Tried[$Kind] = $false
+    try {
+        if (-not $c.Group) { $c.Group = [string]@(Get-TdRelayApp | Where-Object Suffix -eq $c.Suffix)[0].Group; if (-not $c.Group) { return $false } }
+        if (-not $c.UserId) { $c.UserId = [string](Invoke-TdGraph GET '/me?$select=id').id }
+        $files = "$($c.Group)/providers/Microsoft.Storage/storageAccounts/touchdownrec$($c.Suffix)/blobServices/default/containers"
+        $where, $role = switch ($Kind) {
+            'access'  { "$files/touchdown-access", 'ba92f5b4-2d11-453d-a403-e96b0029c9fe' }          # Storage Blob Data Contributor
+            'config'  { "$files/touchdown-config", 'ba92f5b4-2d11-453d-a403-e96b0029c9fe' }
+            'records' { "$files/policy-records", '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1' }            # Storage Blob Data Reader
+            'vault'   { "$($c.Group)/providers/Microsoft.KeyVault/vaults/touchdown-$($c.Suffix)", 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7' }          # Key Vault Secrets Officer
+            'queue'   { "$($c.Group)/providers/Microsoft.Storage/storageAccounts/touchdown$($c.Suffix)", '974c5e8b-45b9-4653-ba55-5f855dd0fb88' }   # Storage Queue Data Contributor
+        }
+        $at = "$where/providers/Microsoft.Authorization/roleAssignments/$([guid]::NewGuid())"; $sub = ($c.Group -split '/')[2]
+        $c.Made.Add($at)          # before the call, so it is also taken away when the answer never comes
+        $r = Invoke-Arm PUT "${at}?api-version=2022-04-01" @{ properties = @{ roleDefinitionId = "/subscriptions/$sub/providers/Microsoft.Authorization/roleDefinitions/$role"; principalId = $c.UserId; principalType = 'User'; description = $script:RightNote } } -Allow 400, 403, 404, 409
+        if ($r.Code -ge 400) { [void]$c.Made.Remove($at) }
+        if ($r.Code -eq 409) {
+            # The person has it already, but it does not work yet. Left over from a script that was stopped? Then it goes away at the end as well.
+            foreach ($x in Get-TdArmList "$where/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()") { if ($x.properties.scope -eq $where -and $x.properties.principalId -eq $c.UserId -and $x.properties.description -eq $script:RightNote) { $c.Made.Add([string]$x.id) } }
+            if ($at -notin $c.Made -and -not $c.Made.Where({ $_ -like "$where/*" }).Count) { $c.Tried[$Kind] = $true; return $true }          # it is the person's own, so it stays
+        }
+        elseif ($r.Code -eq 404) { $c.Tried.Remove($Kind); return $false }          # not made yet, so a later try can work
+        elseif ($r.Code -ge 400) { return $false }
+        if (-not $c.Said) { $c.Said = $true; Write-Host '  Azure is giving your account access to this. That can take a few minutes. It is taken away again at the end.' }
+        $c.Tried[$Kind] = $true; $true
+    } catch { $false }
+}
+
+function Wait-TdRight {
+    <# Does a request. When Azure says no because a right is missing, it gives the right and tries again for up to ten minutes. Ask gives back something with Code, and Net when it is the network that says no. #>
+    param([Parameter(Mandatory)][string]$Kind, [Parameter(Mandatory)][scriptblock]$Ask, [int]$Tries = 40, [int]$Seconds = 15)
+    $r = & $Ask
+    if ($r.Code -ne 403 -or $r.Net -or -not (Add-TdRight $Kind)) { return $r }
+    for ($n = 1; $r.Code -eq 403 -and $n -lt $Tries; $n++) { Start-Sleep $Seconds; $r = & $Ask }
+    if ($r.Code -eq 403) { $script:RightFor.Tried[$Kind] = $false }          # waiting once is enough
+    $r
+}
+
+function Stop-TdRight {
+    <# Takes away what Add-TdRight gave. Never throws, so it does not hide a real problem. #>
+    $c = $script:RightFor; $script:RightFor = $null; if (-not $c) { return }
+    foreach ($at in $c.Made) {
+        try { [void](Invoke-Arm DELETE "${at}?api-version=2022-04-01" -Allow 404) }
+        catch { Write-Warning "Your account still has access to $((($at -split '/providers/Microsoft.Authorization/')[0] -split '/')[-1]). Remove it in the Azure portal, under Access control (IAM). Its description starts with 'Touchdown: only while a script runs'." }
+    }
+}
+
+# ---------------------------------------------------------------- the files next to the checklist
+function Get-TdConfigPlace {
+    <# Who is an admin and where alerts go are in a container of their own, so somebody who may publish a checklist cannot change those. #>
+    param([Parameter(Mandatory)][string]$Name)
+    if ($Name -match '\A(access\.json|alerts\.json|access-old/|alerts-old/)') { 'touchdown-access' } else { 'touchdown-config' }
+}
+
+function Invoke-TdStoreFile {
+    <# One request to one container, as the person running the script. #>
+    param([Parameter(Mandatory)][string]$StorageName, [Parameter(Mandatory)][securestring]$Token, [Parameter(Mandatory)][string]$Container, [Parameter(Mandatory)][string]$Name, [hashtable]$Header = @{}, $Body)
+    $a = @{ Method = 'Get'; Uri = "https://$StorageName.blob.core.windows.net/$Container/$Name"; Authentication = 'Bearer'; Token = $Token; SkipHttpErrorCheck = $true; Headers = @{ 'x-ms-version' = '2020-12-06' } + $Header }
+    if ($null -ne $Body) { $a.Method = 'Put'; $a.Body = [byte[]]$Body; $a.ContentType = 'application/json; charset=utf-8'; $a.Headers['x-ms-blob-type'] = 'BlockBlob' }
+    # AuthorizationFailure is the network limit of the account. No right helps against that.
+    (Wait-TdRight $(if ($Container -eq 'touchdown-access') { 'access' } else { 'config' }) { $r = Invoke-WebRequest @a; [pscustomobject]@{ Code = [int]$r.StatusCode; Net = (Get-TdStoreError $r) -eq 'AuthorizationFailure'; Answer = $r } }).Answer
+}
+
+function Get-TdStoreError { param($Response) if ($Response.Headers) { [string]@($Response.Headers['x-ms-error-code'])[0] } else { '' } }
+
+function Test-TdMoved {
+    <# Is the move of this list complete? Then the old place never counts again, whatever is in it: people who may only write checklists can write there. Complete-TdOldFile leaves this note in the new place, where they cannot. #>
+    param([Parameter(Mandatory)][string]$StorageName, [Parameter(Mandatory)][securestring]$Token, [Parameter(Mandatory)][string]$Name)
+    $r = Invoke-TdStoreFile $StorageName $Token 'touchdown-access' "moved/$Name"
+    if ($r.StatusCode -notin 200, 404) { throw "Could not see if $Name was moved (HTTP $($r.StatusCode))." }
+    $r.StatusCode -eq 200
+}
+
+function Copy-TdOldFile {
+    <# Before version 1.2, these two lists were next to the checklist. This copies one to its own container, for as long as the move is not complete. See Complete-TdOldFile.
+       The copy remembers which old one it was made from. When the old one changed after that, and nobody changed the copy, it is copied again: an update that was stopped halfway loses nothing.
+       Gives back true when something was copied, false when there was nothing to do. #>
+    param([Parameter(Mandatory)][string]$StorageName, [Parameter(Mandatory)][securestring]$Token, [Parameter(Mandatory)][ValidateSet('access.json', 'alerts.json')][string]$Name)
+    $new = Invoke-TdStoreFile $StorageName $Token 'touchdown-access' $Name
+    if ($new.StatusCode -notin 200, 404) { throw "The file $Name could not be read (HTTP $($new.StatusCode))." }
+    if ((Get-TdStoreError $new) -eq 'ContainerNotFound') { return $false }
+    $from = if ($new.StatusCode -eq 200) { [string]@($new.Headers['x-ms-meta-copiedfrom'])[0] } else { '' }
+    if ($new.StatusCode -eq 200 -and -not $from) { return $false }          # somebody changed it since, or it was never a copy
+    if (Test-TdMoved $StorageName $Token $Name) { return $false }
+    $old = Invoke-TdStoreFile $StorageName $Token 'touchdown-config' $Name
+    if ($old.StatusCode -eq 404) { return $false }
+    if ($old.StatusCode -ne 200) { throw "The file $Name could not be moved (HTTP $($old.StatusCode))." }
+    $tag = ([string]@($old.Headers['ETag'])[0]).Trim('"'); if ($from -and $from -eq $tag) { return $false }
+    $head = @{ 'x-ms-meta-copiedfrom' = $tag }; if ($from) { $head['If-Match'] = [string]@($new.Headers['ETag'])[0] } else { $head['If-None-Match'] = '*' }
+    $who = [string]@($old.Headers['x-ms-meta-who'])[0]; if ($who) { $head['x-ms-meta-who'] = $who }
+    $r = Invoke-TdStoreFile $StorageName $Token 'touchdown-access' $Name $head $old.RawContentStream.ToArray()
+    if ($r.StatusCode -in 409, 412) { return $false }          # somebody else was first
+    if ($r.StatusCode -ne 201) { throw "The file $Name could not be moved (HTTP $($r.StatusCode))." }
+    $true
+}
+
+function Complete-TdOldFile {
+    <# Ends the move of one list, when the new code is there and nothing uses the old place any more. In this order, so it can stop anywhere and run again:
+       the copy loses its mark, so it is never copied again; the old list is made empty; and a note in the new place says it is complete.
+       What somebody changed on the old page until the very last moment is taken along, because the old list is only emptied while it is still the one that was copied. #>
+    param([Parameter(Mandatory)][string]$StorageName, [Parameter(Mandatory)][securestring]$Token, [Parameter(Mandatory)][ValidateSet('access.json', 'alerts.json')][string]$Name)
+    $put = { param($Where, $To, $Head, $Bytes, [int[]]$Fine) $r = Invoke-TdStoreFile $StorageName $Token $Where $To $Head $Bytes; if ($r.StatusCode -ne 201 -and $r.StatusCode -notin $Fine) { throw "Moving $Name could not be finished (HTTP $($r.StatusCode))." }; $r }
+    $one = { param($Answer, $Key) [string]@($Answer.Headers[$Key])[0] }
+    $empty = [Text.Encoding]::UTF8.GetBytes($(if ($Name -eq 'access.json') { '{"people":[]}' } else { '{"places":[]}' }))
+    $done = Test-TdMoved $StorageName $Token $Name; $from = ''; $mine = ''
+    for ($n = 1; ; $n++) {
+        $new = Invoke-TdStoreFile $StorageName $Token 'touchdown-access' $Name
+        if ((Get-TdStoreError $new) -eq 'ContainerNotFound') { return }
+        if ($new.StatusCode -notin 200, 404) { throw "The file $Name could not be read (HTTP $($new.StatusCode))." }
+        $none = $new.StatusCode -eq 404; if ($none -or -not (& $one $new 'x-ms-meta-copiedfrom')) { break }          # there is none, or it is not a copy (any more)
+        $h = @{ 'If-Match' = (& $one $new 'ETag') }; $who = & $one $new 'x-ms-meta-who'; if ($who) { $h['x-ms-meta-who'] = $who }
+        $r = & $put 'touchdown-access' $Name $h $new.RawContentStream.ToArray() 412
+        if ($r.StatusCode -eq 201) { if (-not $done) { $from = & $one $new 'x-ms-meta-copiedfrom'; $mine = & $one $r 'ETag' }; break }
+        if ($n -ge 5) { throw "The file $Name keeps changing, so moving it could not be finished." }
+    }
+    for ($n = 1; ; $n++) {
+        $old = Invoke-TdStoreFile $StorageName $Token 'touchdown-config' $Name; if ($old.StatusCode -eq 404) { break }
+        if ($old.StatusCode -ne 200) { throw "The old file $Name could not be read (HTTP $($old.StatusCode))." }
+        $bytes = [byte[]]$old.RawContentStream.ToArray(); $tag = & $one $old 'ETag'; $who = & $one $old 'x-ms-meta-who'; $by = @{}; if ($who) { $by['x-ms-meta-who'] = $who }
+        if ($from -and $tag.Trim('"') -ne $from) {
+            # Changed on the old page after it was copied. It only goes over our own copy, never over what somebody changed in the new place.
+            $r = & $put 'touchdown-access' $Name (@{ 'If-Match' = $mine } + $by) $bytes 412
+            if ($r.StatusCode -eq 201) { $from = $tag.Trim('"'); $mine = & $one $r 'ETag' } else { $from = '' }
+        }
+        if ([Convert]::ToBase64String($bytes) -ceq [Convert]::ToBase64String($empty)) { break }
+        if ($none -and -not $done) { throw "The old file $Name is not copied yet." }          # it came right after the copying, so nothing else has it
+        # A copy for people who want to look back, readable by the same people as before. Nothing ever reads a list from there.
+        $copy = "history/$($Name -replace '\.json\z')-$([DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture))-$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).Substring(0, 8).ToLowerInvariant()).json"
+        [void](& $put 'touchdown-config' $copy (@{ 'If-None-Match' = '*' } + $by) $bytes (409, 412))
+        if ((& $put 'touchdown-config' $Name @{ 'If-Match' = $tag } $empty 412).StatusCode -eq 201) { break }
+        if ($n -ge 5) { throw "The old file $Name keeps changing, so moving it could not be finished." }
+    }
+    if (-not $done) { [void](& $put 'touchdown-access' "moved/$Name" @{ 'If-None-Match' = '*' } ([Text.Encoding]::UTF8.GetBytes('{"moved":true}')) (409, 412)) }
+}
+
+function Invoke-TdConfigFile {
+    <# One request for a file of the online settings. It knows in which container each file is, also in a setup from before version 1.2. #>
+    param([Parameter(Mandatory)][string]$StorageName, [Parameter(Mandatory)][securestring]$Token, [Parameter(Mandatory)][string]$Name, [hashtable]$Header = @{}, $Body)
+    $in = Get-TdConfigPlace $Name; $ask = { param($Where) Invoke-TdStoreFile $StorageName $Token $Where $Name $Header $Body }
+    if ($in -eq 'touchdown-config') { return & $ask $in }
+    # A new file must not hide an old list, so making one looks at the old place first.
+    if ($null -ne $Body -and $Header['If-None-Match'] -and $Name -in 'access.json', 'alerts.json') { [void](Copy-TdOldFile $StorageName $Token $Name) }
+    $r = & $ask $in
+    if ($r.StatusCode -ne 404) { return $r }
+    if ((Get-TdStoreError $r) -eq 'ContainerNotFound') { return & $ask 'touchdown-config' }          # not updated yet, so the apps still look there
+    if ($null -eq $Body -and $Name -in 'access.json', 'alerts.json') {
+        if (Test-TdMoved $StorageName $Token $Name) { return $r }
+        $old = & $ask 'touchdown-config'; if ($old.StatusCode -eq 404) { return $r }; if ($old.StatusCode -ne 200) { return $old }
+        [void](Copy-TdOldFile $StorageName $Token $Name); return & $ask $in
+    }
+    $r
+}
+
+function Remove-TdOldRight {
+    <# After an update: takes away the rights that version 1.2 does not need any more. Only exactly these: the app of the live view on the storage of the relay, this person on the Key Vault and the checklist, and what a stopped script left. Gives back what it did, in words.
+       A right that somebody gave on purpose stays. The ones for a person that an older template made have a name that Azure works out from the group and the person. Azure gives those names back after the build: Made.
+       What a script gave has the description in $script:RightNote. Anything else is not touched, also when it is the same role in the same place. #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [Parameter(Mandatory)][string]$UserId, [string[]]$Made = @(), [DateTime]$NowUtc = [DateTime]::UtcNow)
+    $page = [string](Get-TdArmThing "$Group/providers/Microsoft.Web/sites/touchdown-live-${Suffix}?api-version=2023-12-01").identity.principalId
+    $store = "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix"; $rec = "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix/blobServices/default/containers"; $vault = "$Group/providers/Microsoft.KeyVault/vaults/touchdown-$Suffix"
+    $others = 0; $done = @{ page = 0; you = 0; left = 0 }
+    foreach ($place in $store, $vault, "$rec/touchdown-access", "$rec/touchdown-config", "$rec/policy-records") {
+        foreach ($x in Get-TdArmList "$place/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()") {
+            $p = $x.properties; if ($p.scope -ne $place) { continue }
+            $role = ("$($p.roleDefinitionId)" -split '/')[-1]; $why = ''
+            if ($place -eq $store -and $page -and $p.principalId -eq $page -and $role -in 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b', '76199698-9eea-4c19-bc75-cec21354c6b6') { $why = 'page' }
+            elseif ($p.description -eq $script:RightNote) { $at = [DateTime]::MinValue; if ($p.createdOn) { $at = ([DateTime]$p.createdOn).ToUniversalTime() }; if ($at -lt $NowUtc.AddDays(-1)) { $why = 'left' } }          # a newer one can belong to a script that still runs
+            elseif ($place -eq "$rec/touchdown-config" -and $role -eq 'ba92f5b4-2d11-453d-a403-e96b0029c9fe' -and $p.principalId -eq $UserId -and $x.name -in $Made) { $why = 'you' }
+            elseif ($place -eq $vault -and $role -eq 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7' -and $p.principalType -eq 'User') { if ($p.principalId -eq $UserId -and $x.name -in $Made) { $why = 'you' } elseif ($p.principalId -ne $UserId) { $others++ } }
+            if ($why) { [void](Invoke-Arm DELETE "$($x.id)?api-version=2022-04-01" -Allow 404); $done[$why]++ }
+        }
+    }
+    if ($done.page) { 'The live view no longer has access to the storage of the relay. It has its own now.' }
+    if ($done.you) { 'Your account no longer has standing access to the alert links and the checklist. The scripts ask for it when they need it.' }
+    if ($done.left) { 'Access that was left over from a script that stopped early is taken away.' }
+    if ($others) { "Other people still have standing access to the alert links in Key Vault (people: $others). Do they need it? Look in the Azure portal: touchdown-$Suffix, Access control (IAM)." }
 }
 
 # ---------------------------------------------------------------- who is an admin
-function Invoke-TdConfigFile {
-    <# One request to the container with the checklist, as the person running the script. #>
-    param([Parameter(Mandatory)][string]$StorageName, [Parameter(Mandatory)][securestring]$Token, [Parameter(Mandatory)][string]$Name, [hashtable]$Header = @{}, $Body)
-    $a = @{ Method = 'Get'; Uri = "https://$StorageName.blob.core.windows.net/touchdown-config/$Name"; Authentication = 'Bearer'; Token = $Token; SkipHttpErrorCheck = $true; Headers = @{ 'x-ms-version' = '2020-12-06' } + $Header }
-    if ($null -ne $Body) { $a.Method = 'Put'; $a.Body = [byte[]]$Body; $a.ContentType = 'application/json; charset=utf-8'; $a.Headers['x-ms-blob-type'] = 'BlockBlob' }
-    Invoke-WebRequest @a
-}
-
 function Add-TdAdminEntry {
     <# The list with this person as an admin. Lines about somebody else stay as they are. Changed is false when there was nothing to do. #>
     param($Access, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][guid]$Id)
@@ -296,7 +602,7 @@ function Add-TdFirstAdmin {
         if ($code -eq 201) { return $true }
         if ($code -in 409, 412) { return $false }
         if ($code -ne 403 -or $n -ge $Tries) { throw "The list of admins could not be made (HTTP $code)." }
-        if ($n -eq 1) { Write-Host '  Waiting for the new permissions to start working' }
+        if ($n -eq 1) { Write-Host '  Waiting for the new permissions to start working.' }
         Start-Sleep $Seconds
     }
 }
@@ -317,10 +623,9 @@ function Test-TdSignInApp {
 }
 
 function Add-TdLiveViewer {
-    <# Lets one person open the live view. $true when they were added, $false when they already could. #>
-    param([Parameter(Mandatory)][string]$Graph, [Parameter(Mandatory)][string]$AppId, [Parameter(Mandatory)][string]$UserId)
-    $mine = (Invoke-MgGraphRequest GET "$Graph/users/$UserId/appRoleAssignments?`$filter=resourceId eq $AppId" -OutputType PSObject).value
-    if ($mine) { return $false }
-    Invoke-MgGraphRequest POST "$Graph/servicePrincipals/$AppId/appRoleAssignedTo" -Body (@{ principalId = $UserId; resourceId = $AppId; appRoleId = [guid]::Empty.ToString() } | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+    <# Lets one person open the live view. $true when they were added, $false when they already could. AppId: the ID of the enterprise application. #>
+    param([Parameter(Mandatory)][string]$AppId, [Parameter(Mandatory)][string]$UserId)
+    if (@((Invoke-TdGraph GET "/users/$UserId/appRoleAssignments?`$filter=resourceId eq $AppId").value | Where-Object { $_ }).Count) { return $false }
+    [void](Invoke-TdGraph POST "/servicePrincipals/$AppId/appRoleAssignedTo" @{ principalId = $UserId; resourceId = $AppId; appRoleId = [guid]::Empty.ToString() } -Need 'Cloud Application Administrator')
     $true
 }

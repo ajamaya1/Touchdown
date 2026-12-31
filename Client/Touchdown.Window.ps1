@@ -9,10 +9,10 @@ function Format-TdDuration {
     param([double]$Minutes)
     $m = [int][Math]::Floor($Minutes)
     if ($m -lt 0 -or $m -ge 720) { return '' }       # a run carried over from another day has no useful clock
-    if ($m -lt 1) { return 'less than a minute' }
+    if ($m -lt 1) { return 'less than 1 min' }
     if ($m -lt 60) { return "$m min" }
     $h = [Math]::Floor($m / 60); $r = $m % 60
-    if ($r) { "$h hr $r min" } else { "$h hr" }
+    if ($r) { "$h h $r min" } else { "$h h" }
 }
 
 # Every word an admin can change with "words" in the checklist. The same names are in touchdown.schema.json.
@@ -143,7 +143,7 @@ function Get-TdDeclineNote {
     <# For the log, which stays on the computer. So it does not repeat the reason. #>
     param($Config, $State)
     $n = [int](Get-TdProp $State 'timesDeclined' 1)
-    "Declined: $(Get-TdProp $Config.accept 'title' 'the policy')$(if ($n -gt 1) { ", $n times now" }). $(if (Test-TdSignOutOnDecline $Config) { 'They are being signed out. ' })It comes back at the next sign-in."
+    "Declined: $(Get-TdProp $Config.accept 'title' 'the policy')$(if ($n -gt 1) { ", $n times now" }). $(if (Test-TdSignOutOnDecline $Config) { 'The person is being signed out. ' })The policy comes back at the next sign-in."
 }
 
 function Get-TdAcceptNote {
@@ -151,7 +151,7 @@ function Get-TdAcceptNote {
     param($Config, $State)
     $opened = Get-TdProp $State 'policyOpenedUtc'
     $first = if ($opened) { "Opened the policy at $(Format-TdTime ([DateTimeOffset]$opened).UtcDateTime 'yyyy-MM-dd HH:mm') UTC." } elseif ((Get-TdPolicyMode $Config.accept) -eq 'link') { 'Did not open the policy.' } else { '' }
-    ("$first Agreed: $(Get-TdPolicyWording $Config.accept)").Trim()
+    ("$first Accepted: $(Get-TdPolicyWording $Config.accept)").Trim()
 }
 
 function Get-TdInitials {
@@ -210,21 +210,30 @@ function Get-TdTheme {
 }
 
 function Set-TdTheme {
-    param($Window, [string]$Theme, [string]$Accent)
+    param($Window, [string]$Theme, [string]$Accent, [bool]$Glass)
     $base = [Windows.Media.ColorConverter]::ConvertFromString($Accent)
+    # The brand color for links: mixed with white (255) or black (0) until it can be read on the left side, whatever is behind it.
+    $mix = { param($To, $Part)
+        for (; ; $Part += 0.05) {
+            $rgb = $base.R, $base.G, $base.B | ForEach-Object { [byte][Math]::Round($_ + ($To - $_) * [Math]::Min(1.0, $Part)) }
+            $c = [Windows.Media.Color]::FromRgb($rgb[0], $rgb[1], $rgb[2]); $light = $c.ScR * 0.2126 + $c.ScG * 0.7152 + $c.ScB * 0.0722
+            if ($Part -ge 1 -or $(if ($To) { $light -ge 0.412 } else { $light -le 0.099 })) { return $c }
+        } }
     if ($Theme -eq 'Contrast') {
         $c = [Windows.SystemColors]
         $map = @{ Bg = $c::WindowColor; Side = $c::WindowColor; Ink = $c::WindowTextColor; Soft = $c::WindowTextColor; Line = $c::WindowTextColor; Track = $c::GrayTextColor; Hover = $c::WindowColor
                   Edge = $c::WindowTextColor; Accent = $c::HotTrackColor; Fill = $c::HighlightColor; OnFill = $c::HighlightTextColor; Ok = $c::WindowTextColor; Bad = $c::WindowTextColor }
     } elseif ($Theme -eq 'Dark') {
-        # Mix the brand color with white so it can be read on a dark background.
-        $mix = { param($v) [byte][Math]::Round($v + (255 - $v) * 0.55) }
-        $map = @{ Bg = '#1C2226'; Side = '#232B30'; Ink = '#F1F5F7'; Soft = '#B3C0C8'; Line = '#36414A'; Track = '#3A464F'; Hover = '#2A3339'; Edge = '#8797A2'; Ok = '#5CC48D'; Bad = '#FF9C92'
-                  Accent = [Windows.Media.Color]::FromRgb((& $mix $base.R), (& $mix $base.G), (& $mix $base.B)); Fill = $base; OnFill = '#FFFFFF' }
+        $map = @{ Bg = '#1C2226'; Side = '#232B30'; Ink = '#F1F3F5'; Soft = '#B9C0C8'; Line = '#1FFFFFFF'; Track = '#3A3F45'; Hover = '#2A3339'; Edge = '#8A929B'; Ok = '#62CC92'; Bad = '#FF9C90'
+                  Accent = & $mix 255 0.55; Fill = $base; OnFill = '#FFFFFF' }
     } else {        # the same colors as Touchdown.xaml, so the window can come back from dark or high contrast
-        $map = @{ Bg = '#FFFFFF'; Side = '#F2F6F7'; Ink = '#17232B'; Soft = '#52626C'; Line = '#DDE4E8'; Track = '#E6ECEF'; Hover = '#EEF3F5'; Edge = '#7B8A94'; Ok = '#1B7F4B'; Bad = '#B3261E'
-                  Accent = $base; Fill = $base; OnFill = '#FFFFFF' }
+        $map = @{ Bg = '#FFFFFF'; Side = '#F2F6F7'; Ink = '#15181C'; Soft = '#4A525B'; Line = '#1F15181C'; Track = '#DFE3E7'; Hover = '#EEF3F5'; Edge = '#6F7780'; Ok = '#136C43'; Bad = '#A8231B'
+                  Accent = & $mix 0 0; Fill = $base; OnFill = '#FFFFFF' }
     }
+    # Texts keep 4.5:1 on Card and Rail over a white and over a black wallpaper. Do not make them more see-through.
+    $map += if (-not $Glass) { @{ Back = $map.Bg; Card = $map.Bg; Rail = $map.Side; Rim = 'Transparent' } }
+            elseif ($Theme -eq 'Dark') { @{ Back = 'Transparent'; Card = '#ED1E2125'; Rail = '#D61A1D21'; Rim = '#29FFFFFF' } }
+            else { @{ Back = 'Transparent'; Card = '#EDFFFFFF'; Rail = '#D6F4F6F8'; Rim = '#BFFFFFFF' } }
     foreach ($k in $map.Keys) {
         $color = if ($map[$k] -is [string]) { [Windows.Media.ColorConverter]::ConvertFromString($map[$k]) } else { $map[$k] }
         $b = New-Object Windows.Media.SolidColorBrush $color; $b.Freeze()
@@ -233,18 +242,46 @@ function Set-TdTheme {
 }
 
 function Get-TdLook {
-    <# Changes when Windows changes its look. High contrast themes differ only in their colors, so those are part of it. Always is brand.theme: light or dark, whatever Windows says, but never instead of high contrast. #>
-    param([string]$Always)
-    $t = Get-TdTheme; $c = [Windows.SystemColors]
-    if ($t -ne 'Contrast') { if ($Always -eq 'light') { $t = 'Light' } elseif ($Always -eq 'dark') { $t = 'Dark' } }
-    if ($t -eq 'Contrast') { "$t|$($c::WindowColor)|$($c::WindowTextColor)|$($c::HighlightColor)|$($c::HighlightTextColor)|$($c::HotTrackColor)|$($c::GrayTextColor)" } else { $t }
+    <# Changes when Windows changes its look. High contrast themes differ only in their colors, so those are part of it. Always is brand.theme: light or dark, whatever Windows says, but never instead of high contrast. Theme is a look asked for by name. #>
+    param([string]$Always, [string]$Theme, [bool]$Glass)
+    $t = if ($Theme) { $Theme } else { Get-TdTheme }; $c = [Windows.SystemColors]
+    if (-not $Theme -and $t -ne 'Contrast') { if ($Always -eq 'light') { $t = 'Light' } elseif ($Always -eq 'dark') { $t = 'Dark' } }
+    if ($t -eq 'Contrast') { "$t|$($c::WindowColor)|$($c::WindowTextColor)|$($c::HighlightColor)|$($c::HighlightTextColor)|$($c::HotTrackColor)|$($c::GrayTextColor)" } else { "$t$(if ($Glass) { '|glass' })" }
+}
+
+function Test-TdGlass {
+    <# May the wallpaper show through? Windows 11 22H2 or newer, and nothing that asks for a plain window. In doubt, or on any error: no. Is is for tests. #>
+    param($Brand, $Is)
+    try {
+        if ((Get-TdProp $Brand 'glass' $true) -eq $false) { return $false }
+        if (-not $Is) {
+            $p = New-Object byte[] 12; if (-not [Touchdown.App]::GetSystemPowerStatus($p)) { return $false }
+            $s = [Windows.SystemParameters]; $k = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+            $Is = @{ Build = [Environment]::OSVersion.Version.Build; Contrast = $s::HighContrast; Clear = Get-TdProp $k 'EnableTransparency' 1; Saver = $p[3]; Remote = $s::IsRemoteSession; Tier = [Windows.Media.RenderCapability]::Tier -shr 16 }
+        }
+        $Is.Build -ge 22621 -and -not $Is.Contrast -and $Is.Clear -eq 1 -and $Is.Saver -eq 0 -and $Is.Remote -eq $false -and $Is.Tier -ge 1
+    } catch { $false }
+}
+
+function Set-TdLook {
+    <# Gives the window this look, from Get-TdLook. What Windows can't do is left out: then the window is plain. #>
+    param([string]$Look)
+    $v = $script:TdView; $t = $Look.Split('|')[0]; $glass = $Look -like '*|glass'
+    if ($v.Handle) {
+        try {
+            $n = [Touchdown.App]; [void]$n::Dwm($v.Handle, 20, [int](Test-TdDarkBack $t)); [void]$n::Dwm($v.Handle, 33, 2)          # dark title bar, round corners
+            $glass = $n::Dwm($v.Handle, 38, $(if ($glass) { 3 } else { 1 })) -eq 0 -and $glass          # 3: the blurred wallpaper, 1: nothing
+            [Windows.Shell.WindowChrome]::GetWindowChrome($v.Window).GlassFrameThickness = $(if ($glass) { '0,0,0,9999' } else { '0,0,0,1' })          # not -1: Windows then draws its own buttons under ours
+        } catch { $glass = $false }
+    }
+    Set-TdTheme -Window $v.Window -Theme $t -Accent $v.Config.brand.accent -Glass $glass; Set-TdLogo $t
 }
 
 function Update-TdLook {
-    <# Follows light, dark and high contrast while the window is open. #>
-    $v = $script:TdView; if (-not $v.Look) { return }          # a look was asked for by name
-    $now = Get-TdLook (Get-TdProp $v.Config.brand 'theme')
-    if ($now -ne $v.Look) { $v.Look = $now; Set-TdTheme -Window $v.Window -Theme $now.Split('|')[0] -Accent $v.Config.brand.accent; Set-TdLogo $now.Split('|')[0] }
+    <# Follows light, dark, high contrast and see-through while the window is open. #>
+    $v = $script:TdView; $b = $v.Config.brand
+    $now = Get-TdLook (Get-TdProp $b 'theme') $v.Theme ($v.Handle -and (Test-TdGlass $b))
+    if ($now -ne $v.Look) { $v.Look = $now; Set-TdLook $now }
 }
 
 function Test-TdDarkBack {
@@ -284,7 +321,7 @@ function Update-TdPolicyRead {
     if ($end -gt $m.ViewportHeight + 14 -or $end -lt 20) { return }
     $scrolled = $b.ExtentHeight -gt $b.ViewportHeight + 4
     $v.PolicyRead = $true; $v.Ui.Accept.IsEnabled = $true; $v.Ui.AcceptLink.Visibility = 'Collapsed'
-    $v.Ui.AcceptHint.Text = 'Tick the box to accept.'; Send-TdSpoken $v.Ui.AcceptHint
+    $v.Ui.AcceptHint.Text = 'Check the box to accept.'; Send-TdSpoken $v.Ui.AcceptHint
     Send-TdClick 'policy' $(if ($scrolled) { 'Read to the end.' } else { 'It was all on screen.' })
 }
 
@@ -356,6 +393,9 @@ delegate bool Each(IntPtr h, IntPtr l);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
 [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint how);
 [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int value, int size);
+[DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int what, ref int value, int size);
+[DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(byte[] s);
+public static int Dwm(IntPtr h, int what, int value) { return DwmSetWindowAttribute(h, what, ref value, 4); }
 static string Kind(IntPtr h) { var s = new System.Text.StringBuilder(99); GetClassName(h, s, 99); return s.ToString(); }
 static bool Shell(string k) { return System.Text.RegularExpressions.Regex.IsMatch(k, "^(Progman|WorkerW|Shell_|Windows\\.UI\\.Core|XamlExplorer)"); }
 public static long Act, Used, By; static long own, last, since; static uint input; static Spot a, b; static System.Threading.Timer timer;
@@ -446,7 +486,7 @@ function New-TdWindow {
     # Theme and Screen are for trying things out. Left out, the window follows Windows.
     [xml]$xaml = Get-Content -LiteralPath "$PSScriptRoot\Touchdown.xaml" -Raw
     $w = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $xaml))
-    $look = if ($Theme) { '' } else { Get-TdLook (Get-TdProp $Config.brand 'theme') }; $as = if ($Theme) { $Theme } else { $look.Split('|')[0] }; $words = Get-TdProp $Config 'words'
+    $look = Get-TdLook (Get-TdProp $Config.brand 'theme') $Theme; $as = $look.Split('|')[0]; $words = Get-TdProp $Config 'words'
     Set-TdTheme -Window $w -Theme $as -Accent $Config.brand.accent
     $ui = @{}
     foreach ($n in 'Page', 'Main', 'Top', 'Foot', 'BarClose', 'BarMin', 'Logo', 'Company', 'Heading', 'Subtitle', 'ProgressArea', 'Progress', 'Elapsed', 'Count', 'Action', 'Support', 'Help',
@@ -501,7 +541,7 @@ function New-TdWindow {
 
     $script:TdView = [pscustomobject]@{
         Window = $w; Ui = $ui; Rows = $rows; Config = $Config; State = $State; Done = $false; Stuck = $false; Phase = ''; PolicyAs = ''; Took = $null; CopiedAt = $null; About = $null; Report = $null; Open = $null; Opening = ''; Pressed = $false
-        LinkOpened = $null; PolicyRead = $false; Declined = $false; Reason = ''; Answered = $false; TriedToClose = $false; Look = $look; Screen = $null
+        LinkOpened = $null; PolicyRead = $false; Declined = $false; Reason = ''; Answered = $false; TriedToClose = $false; Look = $look; Theme = $Theme; Handle = $null; Screen = $null
         Logos = $logos; Words = $words; Animate = [Windows.SystemParameters]::ClientAreaAnimation
     }
     Set-TdLogo $as
@@ -539,7 +579,7 @@ function New-TdWindow {
             if (-not (Get-TdProp $State 'acceptedUtc')) { Clear-TdPolicyOpened $State }          # the wording may have changed since last time
             $ui.PolicyText.Text = $acc.text; $ui.PolicyText.Visibility = 'Visible'
             [Windows.Automation.AutomationProperties]::SetName($ui.PolicyText, $ui.PolicyTitle.Text)
-            [Windows.Automation.AutomationProperties]::SetHelpText($ui.PolicyText, 'Read to the end to turn on the box below. Control and End takes you there.')
+            [Windows.Automation.AutomationProperties]::SetHelpText($ui.PolicyText, 'Read to the end to turn on the box below. Press Ctrl+End to go there.')
             $ui.Accept.IsEnabled = $false; $ui.AcceptHint.Text = 'Scroll to the end of the policy first.'; $ui.AcceptHint.Visibility = 'Visible'
             $ui.AcceptLink.Content = 'Go to the end'; $ui.AcceptLink.Visibility = 'Visible'
             $ui.PolicyText.AddHandler([Windows.Controls.ScrollViewer]::ScrollChangedEvent, [Windows.Controls.ScrollChangedEventHandler]{ Update-TdPolicyRead })
@@ -634,6 +674,7 @@ function New-TdWindow {
         foreach ($b in $ui.PolicyText, $ui.Reason) { if ($_.Source -eq $b -and $(if ($down) { $b.VerticalOffset + $b.ViewportHeight -lt $b.ExtentHeight - 1 } else { $b.VerticalOffset -gt 1 })) { return } }
         $_.Handled = $true; $ui.Main.ScrollToVerticalOffset($ui.Main.VerticalOffset - $_.Delta * 0.4)
     })
+    $w.Add_SourceInitialized({ $v = $script:TdView; $v.Handle = (New-Object Windows.Interop.WindowInteropHelper $v.Window).Handle; $v.Look = ''; Update-TdLook })          # just before it shows
     $w.Add_SizeChanged({ Move-TdWindow })
     $w.Add_StateChanged({ Send-TdClick 'info' $(if ($script:TdView.Window.WindowState -eq 'Minimized') { 'Window minimized.' } else { 'Window back on screen.' }) })
     $script:TdView
@@ -724,7 +765,7 @@ function Update-TdWindow {
     $moved = $ui.Count.Text -and $ui.Count.Text -ne $count          # the first count is not news
     if ($ui.Count.Text -ne $count) { $ui.Count.Text = $count }
     $time = Format-TdDuration $minutes
-    $ui.Elapsed.Text = if ($outcome -ne 'done' -and $time -match '\d') { $time } else { '' }
+    $ui.Elapsed.Text = if ($outcome -ne 'done') { $time } else { '' }
 
     if ($phase -eq $v.Phase) { if ($moved) { Send-TdSpoken $ui.Count }; return }
     if ($outcome -eq 'done' -and $null -eq $v.Took) { $v.Took = $time }

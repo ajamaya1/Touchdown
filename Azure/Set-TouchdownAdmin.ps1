@@ -8,8 +8,7 @@
   Someone else:   ... -User sam@contoso.com
   The list is damaged and nobody gets in:  ... -StartOver      (keeps the damaged one, and starts a new list with one admin)
 
-  You need to be able to write in the container touchdown-config. The person who ran Deploy-TouchdownRelay.ps1 can.
-  An Azure owner can give themselves that right: Storage Blob Data Contributor, on that container only.
+  You need Owner on the Touchdown resource group. Your account gets access to the list of admins only while this runs.
   The person must also be able to open the page: Entra, Enterprise applications, Touchdown live view, Users and groups.
 #>
 [CmdletBinding()]
@@ -19,19 +18,18 @@ param(
     [switch]$StartOver
 )
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\Touchdown.Deploy.ps1"
-function Get-Token($For) { $t = (Get-AzAccessToken -ResourceUrl $For).Token; if ($t -is [securestring]) { $t } else { ConvertTo-SecureString $t -AsPlainText -Force } }
+. "$PSScriptRoot\Touchdown.Deploy.ps1"; . "$PSScriptRoot\Touchdown.Alerts.ps1"
 
 if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
 $who = if ($User) { 'users/' + [uri]::EscapeDataString($User) } else { 'me' }
-$status = 0
-$person = Invoke-RestMethod "https://graph.microsoft.com/v1.0/${who}?`$select=id,userPrincipalName" -Authentication Bearer -Token (Get-Token 'https://graph.microsoft.com') -SkipHttpErrorCheck -StatusCodeVariable status
-if ($status -eq 404) { throw "There is nobody called $User in your company. Use the name they sign in with." }
-if ($status -ne 200) { throw "Could not look up the person in Entra (HTTP $status). Nothing was changed." }
+try { $person = Invoke-TdGraph GET "/${who}?`$select=id,userPrincipalName" -Allow 404 } catch { throw "Could not look up the person in Entra. Nothing was changed. $($_.Exception.Message)" }
+if (-not $person) { throw "There is nobody called $User in your company. Use the name they sign in with. Nothing was changed." }
 
-$tok = Get-Token 'https://storage.azure.com/'
+if ($StorageName -match '\Atouchdownrec([a-z0-9]+)\z') { Start-TdRight -Suffix $Matches[1] }
+try {
+$tok = Get-TdLogin 'https://storage.azure.com/'
 $now = Invoke-TdConfigFile $StorageName $tok 'access.json'
-if ($now.StatusCode -eq 403) { throw 'You cannot open the container touchdown-config. Give yourself Storage Blob Data Contributor on that container, wait a few minutes and run this again.' }
+if ($now.StatusCode -eq 403) { throw 'Your account is not allowed to open the container touchdown-access (HTTP 403). You need Owner on the resource group of Touchdown, or Storage Blob Data Contributor on that container. Or the storage account does not let this network in. Nothing was changed.' }
 if ($now.StatusCode -notin 200, 404) { throw "Azure said no (HTTP $($now.StatusCode)). Nothing was changed." }
 
 $list = $null; $only = @{ 'If-None-Match' = '*' }
@@ -59,3 +57,4 @@ if ($r.StatusCode -in 409, 412) { throw 'Someone else changed the list just now.
 if ($r.StatusCode -ne 201) { throw "The list could not be saved (HTTP $($r.StatusCode))." }
 "$($person.userPrincipalName) is an admin now. It works within a minute."
 if ($new.Access.people.Count -eq 1) { Write-Warning 'Nobody else is on the list, so only this person can open the live view. Add the others on the builder page.' }
+} finally { Stop-TdRight }

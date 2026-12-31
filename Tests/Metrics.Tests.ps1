@@ -5,7 +5,7 @@ Set-StrictMode -Off
 $oldPath = $env:PSModulePath; $env:PSModulePath = "$root\Relay\Modules;$oldPath"
 Import-Module "$root\Relay\Modules\Touchdown.Relay" -Force
 $mod = Get-Module Touchdown.Relay
-$envWas = @{}; foreach ($k in 'TOUCHDOWN_TIMEZONE', 'TOUCHDOWN_STORAGE', 'TOUCHDOWN_SIGNALR', 'WEBSITE_AUTH_ENABLED') { $envWas[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $null) }
+$envWas = @{}; foreach ($k in 'TOUCHDOWN_TIMEZONE', 'TOUCHDOWN_STORAGE', 'TOUCHDOWN_SIGNALR', 'TOUCHDOWN_VERSION', 'TOUCHDOWN_RUN_DAYS', 'WEBSITE_AUTH_ENABLED') { $envWas[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $null) }
 $env:TOUCHDOWN_TIMEZONE = 'UTC'; $env:TOUCHDOWN_STORAGE = 'store'; $env:WEBSITE_AUTH_ENABLED = 'True'
 & $mod {
     $script:Table = @{}; $script:Reads = 0; $script:TableDown = $false; $script:List = $null; $script:Access = $null
@@ -34,7 +34,7 @@ function Invoke-Function { param($Name, $Headers = (New-SignIn $kim), $Query = @
 function Reset-Fake {
     & $mod { $script:Table = @{}; $script:Reads = 0; $script:TableDown = $false; $script:List = $null; $script:AccessCache = $null
         $script:Access = '{"people":[{"name":"sam@contoso.com","kind":"user","role":"admin","id":"11111111-1111-1111-1111-111111111111"},{"name":"kim@contoso.com","kind":"user","role":"viewer","id":"22222222-2222-2222-2222-222222222222"}]}'
-        foreach ($n in 'Live.admin', 'Live.viewer', 'Older.admin', 'Older.viewer', 'Metrics.1', 'Metrics.7', 'Metrics.30') { (Get-TdStore $n).Data = $null } }
+        foreach ($n in 'Live.admin', 'Live.viewer', 'Older.admin', 'Older.viewer', 'Metrics.1', 'Metrics.7', 'Metrics.30', 'Wall') { (Get-TdStore $n).Data = $null } }
 }
 function Add-Row { param($Row) & $mod { param($r) $script:Table[$r.RowKey] = $r } $Row }
 function Get-Reads { & $mod { $script:Reads } }
@@ -122,6 +122,10 @@ Describe 'What is kept on the run' {
         $r = Send-Run (Rep @(@(0, 'setup'), @(1, 'info', 'Reader install command: setup.exe /key=*** is installing.'), @(1, 'info', 'Reader writes its own log here: C:\Users\pat\x.log is installing.'), @(1, 'info', "Script 'pat' is installing."), @(1, 'info', 'Program started by Intune: x.exe is installing.'), @(1, 'info', 'Signed in as pat@contoso.com.'), @(2, 'declined', 'pat does not agree')))
         Assert-Equal ($r.StatsJson | ConvertFrom-Json).apps.Count 0; Assert-True ($r.StatsJson -notmatch 'pat|setup\.exe|key|agree') $r.StatsJson
     }
+    It 'does not count a problem of Touchdown itself as an app or a failed setup' {
+        $r = Send-Run (Rep @(@(0, 'setup'), @(1, 'info', 'Touchdown had a problem with the detailed log. It carries on. Reader FAILED to install.'), @(2, 'info', 'Touchdown stopped by surprise and started again. Reader installer ended with code 1603.'), @(50, 'completed'), @(51, 'done')))
+        $s = $r.StatsJson | ConvertFrom-Json; Assert-Equal $s.apps.Count 0; Assert-Equal @($s.bad).Count 0; Assert-Equal (Get-Issues (Get-Sums $r)) ''
+    }
     It 'stays small, whatever a computer sends, and keeps the apps that failed' {
         $e = @(, @(0, 'setup')); foreach ($n in 1..200) { $e += , @(1, 'info', "$('x' * 200)$n is installing."); $name = "App $n $('y' * 90)"; $e += , @(1, 'info', "$name is installing."); $e += , @(2, 'info', $(if ($n -eq 3) { "$name FAILED to install." } else { "$name finished installing." })); $e += , @(3, 'check', 'late', "item$n") }
         $r = Send-Run (Rep $e); $s = $r.StatsJson | ConvertFrom-Json; Assert-Equal $s.apps.Count 40; Assert-Equal $s.late.Count 30; Assert-True ($r.StatsJson.Length -lt 8000) "$($r.StatsJson.Length)"; Assert-Equal @($s.apps | Where-Object { $_.f }).Count 1
@@ -173,8 +177,8 @@ Describe 'What counts' {
         if ($node) {
             $code = [regex]::Match([IO.File]::ReadAllText("$root\LiveView\Page\index.html"), '(?s)const NO_SERIAL = .*?function findReplaced\(list\) \{.*?\n\}').Value; Assert-True ([bool]$code)
             $rows = @(foreach ($n in 1..60) { [pscustomobject]@{ PartitionKey = "d$($n % 7)"; RowKey = "r$n"; Serial = @('S1', 's2 ', '', 'None', 'S3')[$n % 5]; User = "u$($n % 3)"; SetupUtc = $(if ($n % 4 -eq 0) { 'x' } else { '' }); FirstSeenUtc = (Ago (($n * 37) % 61)); StartedUtc = (Ago 1); LastSeenUtc = (Ago 0); State = 'active'; DeviceName = ''; FinishedUtc = ''; OsBuild = ''; ChecksJson = '[]' } })
-            $page = "$code`nconsole.log([...findReplaced($(ConvertTo-Json @(ConvertTo-TdLiveRun $rows) -Depth 6 -Compress)).keys()].sort().join());" | & $node -
-            Assert-Equal ((& $mod { param($r) Find-TdReplaced $r } $rows | ForEach-Object { $_ } | Sort-Object { $_ } -Culture '') -join ',') (($page -split ',' | Sort-Object { $_ } -Culture '') -join ','); Assert-True ($page.Length -gt 10)
+            $page = "$code`nconsole.log([...findReplaced($(ConvertTo-Json @(ConvertTo-TdLiveRun $rows) -Depth 6 -Compress))].map(([a, b]) => a + '>' + b.runId).sort().join());" | & $node -
+            Assert-Equal ((& $mod { param($r) Find-TdReplaced $r } $rows | ForEach-Object { $_.GetEnumerator() } | ForEach-Object { "$($_.Key)>$($_.Value)" } | Sort-Object { $_ } -Culture '') -join ',') (($page -split ',' | Sort-Object { $_ } -Culture '') -join ','); Assert-True ($page.Length -gt 10)
         }
     }
     It 'goes by group tag, then by the place, then has no site' { $m = Get-Sums @((New-OldRow @{ GroupTag = 'Austin'; ImagedAt = 'Dallas, Texas' }), (New-OldRow @{ GroupTag = ''; ImagedAt = 'Denver, Colorado' }), (New-OldRow)); Assert-Equal (($m.sites | Sort-Object) -join ';') 'Austin;Denver, Colorado'; Assert-Equal (($m.setups.site | Sort-Object) -join ',') '-1,0,1' }
@@ -204,6 +208,156 @@ Describe 'The numbers online' {
     }
     It 'answers with empty lists when there is nothing' { Reset-Fake; $a = (Invoke-Function MetricsData -Query @{ days = '7' }).Body; Assert-True ($a -match '"sites":\[\].*"setups":\[\]') $a }
 }
+Describe 'Where a setup stands, decided once' {
+    $one = { param($r, [bool]$Policy = $true, $Rows = @($r)) @(ConvertTo-TdLiveRun $Rows -HasPolicy $Policy | Where-Object runId -eq $r.RowKey)[0] }
+    $list = { param([string[]]$Status) ConvertTo-Json @($n = 0; foreach ($s in $Status) { $n++; @{ id = "a$n"; name = "App $n"; required = $true; setup = $n -lt 5; status = $s; timeUtc = '' } }) -Compress }
+    $w = 'waiting'; $ok = 'ok'
+    # State, minutes since it was heard from, checks, other columns, and what it must be called. The last one: does it need somebody.
+    $cases = @(
+        , @('setup', 1, @($w, $w, $w, $w, $w), @{}, 'progress', $false)
+        , @('setup', 1, @($ok, $ok, $w, $w, $w), @{}, 'progress', $false)
+        , @('setup', 1, @($ok, 'late', $w, $w, $w), @{}, 'late', $true)
+        , @('setup', 30, @($ok, $ok, $w, $w, $w), @{}, 'quiet', $true)
+        , @('setup', 3000, @($ok, $ok, $ok, $ok, $w), @{}, 'ready', $false)
+        , @('setup', 1, @($ok, $ok, $ok, $ok, $w), @{ Account = 'running' }, 'ready', $false)
+        , @('active', 1, @($ok, $ok, $ok, $ok, $w), @{}, 'progress', $false)
+        , @('active', 30, @($ok, $ok, $ok, $ok, $w), @{}, 'quiet', $true)
+        , @('paused', 60, @($ok, $ok, $ok, $ok, $w), @{}, 'paused', $false)
+        , @('paused', 1500, @($ok, $ok, $ok, $ok, $w), @{}, 'quiet', $true)
+        , @('overdue', 60, @($ok, $ok, $ok, $ok, 'late'), @{}, 'late', $true)
+        , @('failed', 60, @($ok, $ok, $ok, $ok, $w), @{}, 'failed', $true)
+        , @('completed', 1, @($ok, $ok, $ok, $ok, $ok), @{ DoneSeq = 0 }, 'progress', $false)
+        , @('completed', 30, @($ok, $ok, $ok, $ok, $ok), @{ DoneSeq = 0 }, 'quiet', $true)
+        , @('completed', 900, @($ok, $ok, $ok, $ok, $ok), @{ DoneSeq = 0; Decision = 'declined' }, 'progress', $true)
+        , @('completed', 900, @($ok, $ok, $ok, $ok, $ok), @{ DoneSeq = 0; Decision = 'accepted' }, 'finished', $false)
+        , @('completed', 900, @($ok, $ok, $ok, $ok, $ok), @{ DoneSeq = 9 }, 'finished', $false)
+    )
+    $rows = @(foreach ($c in $cases) { New-OldRow (@{ State = $c[0]; LastSeenUtc = (Ago $c[1]); ChecksJson = (& $list $c[2]); AcceptedUtc = ''; Decision = ''; SetupUtc = (Ago 200); Account = '' } + @{} | ForEach-Object { foreach ($k in $c[3].Keys) { $_[$k] = $c[3][$k] }; $_ }) })
+    It 'has one word for every setup, and says which ones need somebody' {
+        for ($i = 0; $i -lt $rows.Count; $i++) { $l = & $one $rows[$i]; Assert-Equal "$($l.status) $($l.needsAttention)" "$($cases[$i][4]) $($cases[$i][5])" "$i $($cases[$i][0])"; Assert-Equal $l.state $cases[$i][0] 'pages from before read this' }
+        foreach ($l in $rows | ForEach-Object { & $one $_ }) { Assert-True ((Get-TdStatusWord).Contains($l.status)); Assert-True ($l.stage -cin (Get-TdStageName)) $l.stage }
+    }
+    It 'knows the status, the stage and the percent the same way as the page does for an older relay' -Skip:(-not $node) {
+        $page = [IO.File]::ReadAllText("$root\LiveView\Page\index.html"); $code = @([IO.File]::ReadAllText("$root\LiveView\Shared\td.js"); '(?s)const needed = r.*?const way = r[^\r\n]*', '(?s)// <older>.*?// </older>' | ForEach-Object { if ($_ -like '(?s)*') { $m = [regex]::Match($page, $_); Assert-True $m.Success $_; $m.Value } else { $_ } }) -join "`n"
+        foreach ($policy in $true, $false) {
+            $runs = @($rows | ForEach-Object { & $one $_ $policy }) + @(& $one (New-OldRow @{ State = 'setup'; ChecksJson = (& $list $ok, $w); LastSeenUtc = (Ago 1); AcceptedUtc = '' }) $policy); $file = [IO.Path]::GetTempFileName()
+            try {
+                [IO.File]::WriteAllText($file, "let noPolicy = $(if ($policy) { 'false' } else { 'true' });`n$code`nfor (const { status, stage, stagePercent, startedAt, endedAt, replacedBy, ...old } of $(ConvertTo-Json $runs -Depth 8 -Compress)) { const x = older1(old); console.log([x.status, x.stage, x.stagePercent].join('|')); }")
+                $said = @(Get-Content $file -Raw | & $node -)
+            } finally { Remove-Item $file }
+            Assert-Equal $said.Count $runs.Count; for ($i = 0; $i -lt $runs.Count; $i++) { Assert-Equal "$($runs[$i].status)|$($runs[$i].stage)|$($runs[$i].stagePercent)" $said[$i] "$i $policy" }
+        }
+    }
+    It 'agrees with the numbers and with the alert about which computer went quiet' {
+        foreach ($r in $rows) {
+            $s = (& $one $r).status; $m = Get-Issues (Get-Sums @($r)); if ($s -eq 'quiet' -and $r.State -ne 'completed') { Assert-True ($m -match 'went quiet') "$($r.State) $m" } else { Assert-True ($m -notmatch 'went quiet') "$($r.State) $m" }
+            $r.LastSeenUtc = Ago 3000; $s = (& $one $r).status; $due = & $mod { param($r) Test-TdQuietDue $r ([DateTimeOffset]::UtcNow) } $r; Assert-Equal $due ($r.State -ne 'completed' -and $s -ne 'ready' -and $r.State -ne 'failed') "$($r.State) $s"
+        }
+    }
+    It 'gives the start and the end on the relay''s clock when the computer''s is 7 hours off' {
+        $r = Send-Run @((Rep $whole[0..1] 420), (Rep $whole[2..11] 420)); $l = & $one $r; Assert-Equal ([int]([DateTimeOffset]$l.endedAt - [DateTimeOffset]$l.startedAt).TotalMinutes) 60; Assert-True ([Math]::Abs(([DateTimeOffset]$l.startedAt - [DateTimeOffset](Ago 300)).TotalMinutes) -lt 2) $l.startedAt; Assert-True ($l.startedUtc -ne $l.startedAt) 'the old field stays what the computer said'
+        $r = Send-Run (Rep (, @(0, 'setup')) 420); Assert-Equal (& $one $r).endedAt ''
+        # A row from before the start was kept: a start the relay knows is impossible is not used.
+        $r = New-OldRow @{ StartedUtc = (Ago 700); FinishedUtc = (Ago 640); FirstSeenUtc = (Ago 200) }; $l = & $one $r; Assert-Equal $l.startedAt $r.FirstSeenUtc; Assert-Equal $l.endedAt $r.LastSeenUtc
+        $r = New-OldRow; $l = & $one $r; Assert-Equal "$($l.startedAt) $($l.endedAt)" "$($r.StartedUtc) $($r.FinishedUtc)"
+    }
+    It 'says which setup took the place of an older one, also when the new one is not in the same answer' {
+        $a = New-OldRow @{ Serial = 'SAME'; LastSeenUtc = (Ago (1440 * 9)); StartedUtc = (Ago (1440 * 9 + 60)); FinishedUtc = (Ago (1440 * 9)); AcceptedUtc = '' }; $b = New-OldRow @{ Serial = 'SAME' }
+        Reset-Fake; Add-Row $a; Add-Row $b; $l = ((Invoke-Function LiveOlder).Body | ConvertFrom-Json).runs; Assert-Equal $l.Count 1; Assert-Equal "$($l[0].status) $($l[0].replacedBy)" "replaced $($b.RowKey)"
+        $n = ((Invoke-Function Live).Body | ConvertFrom-Json).runs[0]; Assert-Equal "$($n.status)$($n.replacedBy)" 'finished'
+    }
+    It 'uses the text of a setup again only when nothing about it changed' {
+        Reset-Fake; $r = New-OldRow @{ State = 'active'; LastSeenUtc = (Ago 9.95); AcceptedUtc = ''; FinishedUtc = '' }; Add-Row $r; & $mod { $script:Waste = 0; $script:LiveWas = ${function:script:ConvertTo-TdLiveRun}; $script:LiveSeconds = 0; function script:ConvertTo-TdLiveRun { $script:Waste++; & $script:LiveWas @args } }
+        $ask = { param($Who = $kim) ((Invoke-Function Live (New-SignIn $Who)).Body | ConvertFrom-Json).runs[0] }; $made = { & $mod { $script:Waste } }
+        try {
+            Assert-Equal (& $ask).status 'progress'; Assert-Equal (& $ask).status 'progress'; Assert-Equal (& $made) 1; $r.GroupTag = 'Austin' | ForEach-Object { $r | Add-Member GroupTag $_ -Force; $_ }; Assert-Equal (& $ask).site 'Austin'; Assert-Equal (& $made) 2
+            Start-Sleep -Milliseconds 3500; Assert-Equal (& $ask).status 'quiet' 'only time went by'; [void](& $ask); Assert-Equal (& $made) 3
+            Add-Row (New-OldRow @{ Serial = $r.Serial; StartedUtc = (Ago 1); LastSeenUtc = (Ago 0); FinishedUtc = ''; AcceptedUtc = ''; State = 'setup' }); Assert-Equal (((Invoke-Function Live).Body | ConvertFrom-Json).runs | Where-Object runId -eq $r.RowKey).status 'replaced'
+        } finally { & $mod { Set-Item function:script:ConvertTo-TdLiveRun $script:LiveWas; $script:LiveSeconds = 2.5 } }
+    }
+    It 'says the version and how Touchdown itself is doing' {
+        Reset-Fake; & $mod { $script:TroubleWas = ${function:script:Get-TdTrouble}; function script:Get-TdTrouble { [ordered]@{ refused = 2; refusedWhy = 'x' } } }
+        try { $env:TOUCHDOWN_VERSION = '1.2"3'; $a = (Invoke-Function Live).Body | ConvertFrom-Json; Assert-Equal "$($a.version) $($a.trouble.refused)" '1.2"3 2' } finally { $env:TOUCHDOWN_VERSION = $null; & $mod { Set-Item function:script:Get-TdTrouble $script:TroubleWas } }
+        Reset-Fake; Assert-Equal ((Invoke-Function Live).Body | ConvertFrom-Json).version ''
+    }
+}
+Describe 'What is going on right now' {
+    $now = { param([object[]]$Events) $r = Send-Run (Rep (@(, @(0, 'setup')) + $Events)); $script:NowRow = $r; @(ConvertTo-TdLiveRun @($r))[0].now }
+    $say = { param($n) (@($n.doing | ForEach-Object { "$($_.name) $($_.what) $($_.percent)".Trim() }) -join ';') + "+$($n.more)|" + (@($n.wrong | ForEach-Object { "$($_.name) $($_.what) $($_.why)".Trim() }) -join ';') }
+    It 'follows an app from waiting to done, with the percent and since when' {
+        $steps = @(@(1, 'info', 'Zoom is in line to install.'), 'Zoom waiting+0|'), @(@(2, 'info', 'Zoom is downloading: 40% of 120.5 MB at 3.1 MB/s. (Log: C:\x.log)'), 'Zoom downloading 40+0|'), @(@(3, 'info', 'Zoom has downloaded (120.5 MB).'), 'Zoom downloading 100+0|'), @(@(4, 'info', 'Zoom is installing.'), 'Zoom installing+0|'), @(@(9, 'info', 'Zoom finished installing.'), '+0|')
+        for ($i = 0; $i -lt $steps.Count; $i++) { $n = & $now @($steps[0..$i] | ForEach-Object { , $_[0] }); Assert-Equal (& $say $n) $steps[$i][1] "step $i"; if ($i -in 1..3) { Assert-True ([Math]::Abs(([datetime]$n.doing[0].sinceUtc - [datetime](Ago 298)).TotalSeconds) -le 5) } }
+    }
+    It 'says why something failed in the words the computer already uses, and forgets it when a later try works' {
+        $bad = @(1, 'info', 'Zoom is installing.'), @(2, 'info', 'Zoom installer ended with code 1603 (fatal error during the installation, see the installer log).'), @(2, 'info', 'Zoom FAILED to install.')
+        Assert-Equal (& $say (& $now $bad)) '+0|Zoom failed The installer ended with code 1603 (fatal error during the installation, see the installer log).'
+        Assert-Equal (& $say (& $now ($bad + @(, @(3, 'info', 'Zoom is installing.'))))) 'Zoom installing+0|'; Assert-Equal (& $say (& $now ($bad + @(@(3, 'info', 'Zoom is installing.'), @(4, 'info', 'Zoom finished installing.'))))) '+0|'
+        Assert-Equal (& $say (& $now @(@(1, 'info', 'Zoom is downloading.'), @(2, 'info', 'Zoom FAILED to download (ErrorDownloading).')))) '+0|Zoom failed Failed to download (ErrorDownloading).'
+        $n = & $now @(@(1, 'info', 'Zoom is installing.'), @(2, 'info', "Zoom FAILED to install ($('x' * 280)).")); Assert-True ($n.wrong[0].why.Length -le 140)
+    }
+    It 'names what is late once, with since when, and shows three of each at most' {
+        $n = & $now @(@(1, 'info', 'Contoso VPN is installing.'), @(90, 'check', 'late', 'vpn')); Assert-Equal (& $say $n) '+0|Contoso VPN late'; Assert-True ([Math]::Abs(([datetime]$n.wrong[0].sinceUtc - [datetime](Ago 299)).TotalSeconds) -le 5)
+        $n = & $now @(foreach ($i in 1..5) { , @($i, 'info', "App $i is installing."); , @($i, 'info', "Bad $i is installing."); , @($i, 'info', "Bad $i FAILED to install.") }); Assert-Equal "$($n.doing.Count) $($n.more) $($n.wrong.Count)" '3 2 3'
+    }
+    It 'has the network now and at its peak, and counts scripts without keeping their names' {
+        $h = { param($At, $Down) , @($At, 'info', "Health: processor 5%, memory 40% used, 100 GB disk free, network $Down Mbps down and 1.0 Mbps up.") }
+        $n = & $now (@(& $h 1 '184.2') + @(& $h 2 '12.5') + @(@(3, 'info', "Script 'Pat secret' started."), @(4, 'info', "Script 'Pat secret' finished: Success."), @(5, 'info', "Script 'B' ended with code 1."), @(6, 'info', "Script 'C' started.")))
+        Assert-Equal "$($n.net.down) $($n.net.peak) $($n.scripts.done)/$($n.scripts.total)" '12.5 184.2 1/3'; Assert-True ("$($NowRow.StatsJson)$($NowRow.NowJson)" -notmatch 'Pat|secret')
+    }
+    It 'is in an instant update too, is empty when all is done, and is left out for a row from before' {
+        [void](& $now @(, @(1, 'info', 'Zoom is installing.'))); $NowRow.LastSeenUtc = Ago 0; $p = (& $mod { param($r) ConvertTo-TdLivePush $r 1 } $NowRow).arguments[0].run; Assert-Equal $p.now.doing[0].name 'Zoom'; Assert-Equal "$($p.status) $($p.stage)" 'progress Device setup'
+        $done = @(ConvertTo-TdLiveRun @(Send-Run (Rep $whole)))[0].now; Assert-Equal (& $say $done) '+0|'; Assert-True (-not @(ConvertTo-TdLiveRun @(New-OldRow))[0].Contains('now'))
+        Assert-True (-not (& $mod { param($r) Get-TdMessageRun $r } $NowRow).PSObject.Properties['NowJson']) 'not in an alert'
+    }
+}
+Describe 'The period before' {
+    It 'adds up the same number of days just before, also for each site' {
+        Reset-Fake; $at = { param($Days, $Long, $More = @{}) $m = 1440 * $Days; $h = @{ StartedUtc = (Ago ($m + $Long)); FinishedUtc = (Ago $m); AcceptedUtc = (Ago $m); LastSeenUtc = (Ago $m) }; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; New-OldRow $h }
+        foreach ($r in (& $at 1 60 @{ GroupTag = 'Austin' }), (& $at 8 30 @{ GroupTag = 'Austin' }), (& $at 9 50), (& $at 10 100 @{ GroupTag = 'Gone' }), (& $at 9 0 @{ State = 'failed'; AcceptedUtc = '' }), (& $at 15 60)) { Add-Row $r }
+        $m = (Invoke-Function MetricsData -Query @{ days = '7' }).Body | ConvertFrom-Json; Assert-Equal $m.setups.Count 1; $b = $m.before; Assert-Equal "$($b.all) $($b.finished) $($b.minutes) $($b.average) $($b.fine)" '4 3 50 60 3'
+        Assert-Equal "$($b.sites.'0'.finished) $($b.sites.'0'.minutes) $($b.sites.'-1'.all) $($b.sites.'-1'.finished)" '1 30 2 1'; Assert-Equal @($b.sites.PSObject.Properties).Count 2; Assert-Equal ($m.sites -join ',') 'Austin' 'a site from back then is not in the list'
+    }
+    It 'leaves it out when there is nothing to compare with' {
+        Reset-Fake; Add-Row (New-OldRow); foreach ($d in '1', '7', '30') { Assert-True (-not ((Invoke-Function MetricsData -Query @{ days = $d }).Body | ConvertFrom-Json).PSObject.Properties['before']) $d }
+        Reset-Fake; Add-Row (New-OldRow @{ StartedUtc = (Ago 14460); FinishedUtc = (Ago 14400); LastSeenUtc = (Ago 14400) }); try { $env:TOUCHDOWN_RUN_DAYS = '10'; Assert-True ((Invoke-Function MetricsData -Query @{ days = '7' }).Body -notmatch '"before"') 'older rows may be gone already' } finally { $env:TOUCHDOWN_RUN_DAYS = $null }
+    }
+}
+Describe 'The wall display' {
+    $total = { param([object[]]$Rows, $At = [DateTimeOffset]::UtcNow) & $mod { param($r, $a) Get-TdWallTotal -Row $r -Now $a } $Rows $At | ConvertTo-Json -Depth 6 | ConvertFrom-Json }
+    $busy = { param($More = @{}) $h = @{ State = 'setup'; LastSeenUtc = (Ago 1); FinishedUtc = ''; AcceptedUtc = ''; SetupUtc = (Ago 60); ChecksJson = '[{"id":"a","name":"A","required":true,"setup":true,"status":"waiting"}]' }; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; New-OldRow $h }
+    It 'never says anything private, whatever is in the table' {
+        $all = & $mod { $script:SmallColumns -split ',' }; Assert-True ($all.Count -gt 30)
+        foreach ($state in 'setup', 'active', 'paused', 'overdue', 'completed', 'failed', 'PRIVATE') {
+            $r = & $busy; foreach ($n in $all) { $r | Add-Member $n "PRIVATE $n" -Force }; foreach ($n in 'StartedUtc', 'BeganUtc', 'FirstSeenUtc') { $r.$n = Ago 60 }; $r.LastSeenUtc = Ago 1; $r.FinishedUtc = $r.EndedUtc = Ago 2; $r.State = $state; $r.DoneSeq = 5
+            $r.ChecksJson = '[{"id":"PRIVATE","name":"PRIVATE app","required":true,"setup":true,"status":"PRIVATE","timeUtc":"PRIVATE"}]'; $r.Decision = 'accepted'; $r | Add-Member LogJson 'PRIVATE'
+            Reset-Fake; Add-Row $r; $a = Invoke-Function WallData; Assert-Equal $a.StatusCode 200; Assert-True ($a.Body -notmatch 'PRIVATE') "$state $($a.Body)"
+            $t = $a.Body | ConvertFrom-Json; Assert-Equal ($t.inProgress + $t.needsAttention + $t.finishedToday) 1 $state          # it was read, and counted
+        }
+        # The fields, and nothing else.
+        Assert-Equal ($t.PSObject.Properties.Name -join ',') 'inProgress,needsAttention,finishedToday,typicalMinutes,typicalFrom,stages,sites'
+        Assert-Equal ($t.stages[0].PSObject.Properties.Name -join ',') 'name,count'; Assert-Equal ($t.stages.name -join ',') ((Get-TdStageName) -join ','); Assert-Equal ($t.sites[0].PSObject.Properties.Name -join ',') 'name,inProgress,needsAttention,finishedToday'; Assert-Equal $t.sites[0].name 'Other'
+    }
+    It 'names a site only by a group tag that 3 computers have, and never by an approximate place' {
+        $rows = @(1..3 | ForEach-Object { & $busy @{ GroupTag = 'Austin'; ImagedAt = 'Round Rock, Texas' } }) + @(1..2 | ForEach-Object { & $busy @{ GroupTag = 'Pat-Laptop' } }) + @(1..4 | ForEach-Object { & $busy @{ GroupTag = ''; ImagedAt = 'Denver, Colorado' } }) + @(& $busy)
+        $t = & $total $rows; Assert-Equal (($t.sites | ForEach-Object { "$($_.name) $($_.inProgress)" }) -join ',') 'Austin 3,Other 7'; Assert-Equal ($t.stages | Where-Object name -eq 'Device setup').count 10
+    }
+    It 'counts what is in progress, what needs somebody, and what finished today on the relay''s clock' {
+        $noon = [DateTimeOffset]::new([DateTime]::UtcNow.Date.AddHours(12), [TimeSpan]::Zero); $t0 = { param($h) $noon.AddHours($h).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        $done = { param($h, $m) New-OldRow @{ StartedUtc = $noon.AddHours($h).AddMinutes(-$m).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ'); FinishedUtc = (& $t0 $h); LastSeenUtc = (& $t0 $h); AcceptedUtc = (& $t0 $h) } }
+        $open = & $busy @{ LastSeenUtc = (& $t0 0) }; $late = & $busy @{ State = 'overdue'; LastSeenUtc = (& $t0 0) }; $no = New-OldRow @{ Decision = 'declined'; LastSeenUtc = (& $t0 0) }
+        $t = & $total @($open, $late, $no, (& $done -1 40), (& $done -11 60), (& $done -13 500)) $noon; Assert-Equal "$($t.inProgress) $($t.needsAttention) $($t.finishedToday) $($t.typicalMinutes) $($t.typicalFrom)" '1 2 2 60 3'
+        $t = & $total @((& $done -1 40), (& $done -2 60)) $noon; Assert-Equal "$($t.finishedToday)[$($t.typicalMinutes)]$($t.typicalFrom)" '2[]0' 'two computers say too much about each'
+        Assert-Equal (& $total @()).inProgress 0
+        # Set up again: one computer, not two.
+        $a = & $busy @{ Serial = 'SAME'; StartedUtc = (Ago 90) }; Assert-Equal (& $total @($a, (& $busy @{ Serial = 'SAME'; StartedUtc = (Ago 30) }))).inProgress 1
+    }
+    It 'asks for the same sign-in as the live page, and says nothing about why when the table is down' {
+        Reset-Fake; Assert-Equal (Invoke-Function WallData (New-SignIn $lee)).StatusCode 403; Assert-Equal (Invoke-Function WallData @{}).StatusCode 401; Assert-Equal (Get-Reads) 0; $env:WEBSITE_AUTH_ENABLED = 'False'; try { Assert-Equal (Invoke-Function WallData (New-SignIn $sam)).StatusCode 401 } finally { $env:WEBSITE_AUTH_ENABLED = 'True' }
+        $a = (Invoke-Function WallData (New-SignIn $sam)).Body; Assert-Equal (Invoke-Function WallData (New-SignIn $kim)).Body $a; Assert-Equal (Get-Reads) 1 'shared'
+        Reset-Fake; & $mod { $script:TableDown = $true }; $a = Invoke-Function WallData; Assert-Equal $a.StatusCode 503; Assert-True ("$($a.Body)" -notmatch 'table'); & $mod { $script:TableDown = $false }
+        Assert-Equal (Get-Content "$root\LiveView\WallData\function.json" -Raw | ConvertFrom-Json).bindings[0].route 'wall-data'
+    }
+}
 Describe 'Older setups for the live page' {
     $new = New-OldRow; $old = Send-Run (Rep @(@(0, 'setup'), @(1, 'declined', 'PRIVATE no'), @(2, 'info', 'hello'))) -Start (Ago (1440 * 10)); $old.RecordId = 'TD-202612-0123456789ABCDEF0123'; $gone = New-OldRow @{ LastSeenUtc = (Ago (1440 * 31)) }
     $fill = { Reset-Fake; foreach ($r in $new, $old, $gone) { Add-Row $r } }; $ids = { param($a) (($a.Body | ConvertFrom-Json).runs.runId | Sort-Object) -join ',' }
@@ -222,38 +376,9 @@ Describe 'Older setups for the live page' {
 }
 Describe 'The page' {
     It 'comes with the same rules as the live page, for both roles' {
-        Reset-Fake; foreach ($p in $sam, $kim) { $a = Invoke-Function Metrics (New-SignIn $p); Assert-Equal $a.StatusCode 200; Assert-Equal $a.Body $html; $b = Invoke-Function Page (New-SignIn $p); foreach ($h in 'Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy', 'Cache-Control') { Assert-Equal $a.Headers[$h] $b.Headers[$h] $h } }
-    }
-    It 'loads nothing from another site and never writes HTML' { Assert-True ($html -notmatch '(?i)<script[^>]+src|<link|https?://|url\(|@import'); Assert-True ($html -notmatch 'innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|DOMParser|setAttribute\(.on') }
-    It 'has links to both pages, and marks this one' { Assert-True ($html -match '<a href="board">Live</a><a href="metrics" aria-current="page">Metrics</a>') }
-    It 'has a script a browser can read' -Skip:(-not $node) { $code = [regex]::Match($html, '(?s)<script>(.*)</script>').Groups[1].Value; Assert-True ($code.Length -gt 1000); $said = @($code | & $node --check - 2>&1); Assert-Equal $LASTEXITCODE 0 "$said" }
-    It 'adds up, says how many computers an average rests on, and shows hostile names as text' -Skip:(-not $node) {
-        $evil = '<img src=x onerror=alert(1)>'
-        $rows = @((Send-Run (Rep $whole)), (New-OldRow @{ GroupTag = $evil; StartedUtc = (Ago 160); AboutJson = (@{ manufacturer = $evil; model = $evil } | ConvertTo-Json) }), (New-OldRow @{ GroupTag = 'Austin'; StartedUtc = (Ago 100) }), (Send-Run (Rep @(@(0, 'setup'), @(1, 'info', "$evil FAILED to install."), @(2, 'failed')))))
-        $run = { param($Data, $Site = '')
-            # A pretend page, just big enough to draw on. Text and tags are kept apart, so a tag made from data would show.
-            $code = [regex]::Match($html, '(?s)<script>(.*)</script>').Groups[1].Value
-            $ask = @"
-class Node { constructor(t) { this.t = t; this.kids = []; this.style = {}; this.dataset = {}; this.hidden = false; } append(...k) { this.kids.push(...k); } replaceChildren(...k) { this.kids = k; } set textContent(v) { this.kids = [String(v)]; } get textContent() { return this.kids.map(k => k instanceof Node ? k.textContent : k).join(this.t === 'tr' ? '|' : this.t === 'tbody' ? '\n' : ''); } }
-const tags = new Set(), ids = {}, document = { getElementById: id => ids[id] ||= new Node(id), createElement: t => { tags.add(t); return new Node(t); } }, innerWidth = 1000;
-ids.days = new Node('select'); ids.days.value = '30'; ids.site = new Node('select'); ids.site.value = '$Site';
-const answer = $Data, fetch = async u => ({ ok: true, status: 200, json: async () => u.startsWith('metrics/data') ? answer : { role: 'viewer' } });
-$code
-setTimeout(() => console.log(JSON.stringify({ tags: [...tags].sort().join(), all: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, (v.hidden ? '(hidden)' : '') + v.textContent])) })), 50);
-"@
-            $f = Join-Path ([IO.Path]::GetTempPath()) "td-$([guid]::NewGuid()).js"; [IO.File]::WriteAllText($f, $ask); try { (& $node $f | Out-String) | ConvertFrom-Json } finally { Remove-Item $f }
-        }
-        $json = { param($r) & $mod { param($r) New-TdMetrics -Row $r -Days 30 -Now ([DateTimeOffset]::UtcNow) } $r | ConvertTo-Json -Depth 8 -Compress }
-        $p = & $run (& $json $rows); Assert-Equal $p.tags 'b,div,h2,i,option,p,span,table,tbody,td,th,thead,tr' 'no tag from data'
-        Assert-True ($p.all.big -match '^3computers set up' -and $p.all.big -match '35 minaverage time, from 2 computers' -and $p.all.big -match '75%finished without help, 3 of 4') $p.all.big; Assert-True ($p.all.left -match '1 computer needed help and is not finished') $p.all.left
-        foreach ($s in 'sites', 'issues', 'policy', 'models', 'apps', 'site') { Assert-True ($p.all.$s.Contains($evil)) $s }; Assert-True ($p.all.sites.Contains('No site')); Assert-True ($p.all.stages -match 'Verification\|25 min\|1')
-        $p = & $run (& $json $rows) '=Austin'; Assert-True ($p.all.big -match '^1computer set up' -and $p.all.big -match 'No datafor the average time') $p.all.big
-        $p = & $run (& $json @($rows[0])); Assert-True ($p.all.sites -like '(hidden)*' -and $p.all.site -like '(hidden)*' -and $p.all.by -notmatch 'site') 'no site anywhere'; Assert-True ($p.all.issues -notmatch 'Where'); Assert-Equal $p.all.fresh.Substring(0, 7) 'Updated'
-        Assert-True ($p.all.net -match 'No network speeds in this period') $p.all.net
-        $fast = { param($Tag, $Down, $Up) New-OldRow @{ GroupTag = $Tag; StatsJson = "{`"times`":{},`"late`":[],`"bad`":[],`"apps`":[],`"net`":{`"d`":$Down,`"u`":$Up}}" } }
-        $p = & $run (& $json @((& $fast 'Austin' 100 10), (& $fast 'Austin' 200 20.4), (& $fast $evil 7.5 1))); Assert-True ($p.all.net -match 'Austin\|150 Mbps\|15 Mbps\|100 Mbps\|2') $p.all.net; Assert-True ($p.all.net.Contains("$evil|7.5 Mbps|1 Mbps|7.5 Mbps|1")) $p.all.net
-        $p = & $run (& $json @((& $fast '' 50 5))); Assert-True ($p.all.net -match 'All computers\|50 Mbps') $p.all.net
-        $p = & $run (& $json @()); foreach ($s in 'issues', 'policy', 'models', 'stages', 'week', 'apps') { Assert-True ($p.all.$s -match '(in this period|No policy)\.?$') "$s $($p.all.$s)" }; Assert-True ($p.all.perDay -like '(hidden)*'); Assert-True ($p.all.big -match '^0computers set up') $p.all.big
+        # The page as it is sent: with the shared look and script pasted into their marks.
+        $sent = [regex]::Replace($html, '/\*td-shared-(css|js)\*/', { param($m) [IO.File]::ReadAllText("$root\LiveView\Shared\td.$($m.Groups[1].Value)") })
+        Reset-Fake; foreach ($p in $sam, $kim) { $a = Invoke-Function Metrics (New-SignIn $p); Assert-Equal $a.StatusCode 200; Assert-Equal $a.Body $sent; $b = Invoke-Function Page (New-SignIn $p); foreach ($h in 'Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy', 'Cache-Control') { Assert-Equal $a.Headers[$h] $b.Headers[$h] $h } }
     }
 }
 } finally {

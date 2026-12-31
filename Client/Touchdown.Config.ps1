@@ -11,7 +11,9 @@
     - Scheduled tasks (startTasks) must be in the built-in checklist already.
     - Check scripts must already be installed in the Checks folder.
     - File checks look at this computer's own drives only.
-    - The relay address and the Touchdown version always come from the built-in checklist.
+    - The policy step can be made required, or sign people out when they decline, only when the built-in one does that too.
+    - When the built-in checklist has a list of sites (linkSites), new links go to those sites only.
+    - The relay address, linkSites and the Touchdown version always come from the built-in checklist.
   One bad line refuses the whole checklist, so nobody gets half of one.
 #>
 
@@ -135,7 +137,7 @@ function Test-TdChecklistRule {
     $taken = @(([pscustomobject]@{}).PSObject.Members | ForEach-Object { $_.Name }) + 'psobject', 'psbase', 'psadapted', 'psextended', 'pstypenames'      # PowerShell uses these names itself
     foreach ($d in $Config.items | Group-Object id | Where-Object Count -gt 1) { "Two items share the id '$($d.Name)'." }
     foreach ($i in $Config.items) {
-        if ($i.id -in $taken) { "The id '$($i.id)' can't be used. Pick another." }
+        if ($i.id -in $taken) { "The id '$($i.id)' cannot be used. Pick another." }
         if ($i.check.type -eq 'script' -and -not (Test-Path -LiteralPath (Join-Path $ChecksFolder $i.check.file) -PathType Leaf)) { "'$($i.name)' uses $($i.check.file), which is not in Client\Checks." }
         if ((Get-TdProp $i 'autoOpen') -and -not (Get-TdProp $i 'fix')) { "'$($i.name)' has autoOpen but no button to press." }
     }
@@ -145,6 +147,14 @@ function Test-TdWebLink {
     param([string]$Text)
     $u = $null
     $Text -match '^https://' -and $Text -notmatch '[\s"<>\\]' -and [Uri]::TryCreate($Text, [UriKind]::Absolute, [ref]$u) -and $u.Scheme -eq 'https' -and $u.Host -and -not $u.UserInfo
+}
+
+function Test-TdLinkSite {
+    <# Does this link go to one of these sites, or to a part of one? contoso.com also allows help.contoso.com. #>
+    param([string]$Link, [string[]]$Sites = @())
+    $u = $null; if (-not [Uri]::TryCreate($Link, [UriKind]::Absolute, [ref]$u)) { return $false }
+    foreach ($s in $Sites) { if ($u.Host -eq $s -or $u.Host.EndsWith(".$s", [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    $false
 }
 
 function Test-TdOnlineRule {
@@ -176,7 +186,18 @@ function Test-TdOnlineRule {
         if ($i.check.type -eq 'registry' -and $i.check.path -match '[*?/]|\\\\|\\\.\.?(\\|$)') { "'$($i.name)' has a registry path that is not written the right way." }
     }
     foreach ($t in @(Get-TdProp $Config 'startTasks' @())) { if ($t -cnotin @(Get-TdProp $BuiltIn 'startTasks' @())) { "startTasks: '$t' is not in the built-in checklist." } }
-    foreach ($l in @((Get-TdProp $Config.brand 'ticketUrl'), (Get-TdProp (Get-TdProp $Config 'accept') 'linkUrl'))) { if ($l -and -not (Test-TdWebLink $l)) { 'A web link is not written the right way.' } }
+    # Someone who gets into the page must not be able to lock everyone's window or sign everyone out.
+    $mine = Get-TdProp $Config 'accept'; $theirs = Get-TdProp $BuiltIn 'accept'
+    foreach ($x in @(@('mustAnswer', 'They have to answer'), @('signOutOnDecline', 'Sign them out if they decline'))) {
+        if ((Get-TdProp $mine $x[0] $false) -and -not (Get-TdProp $theirs $x[0] $false)) { "'$($x[1])' ($($x[0])) cannot be turned on here, because it is off in the checklist built into the Touchdown package. Turn it on in touchdown.json, build the package again and put it in Intune first." }
+    }
+    $sites = @(Get-TdProp $BuiltIn 'linkSites' @())
+    $links = @([pscustomobject]@{ At = 'The help desk link'; Url = (Get-TdProp $Config.brand 'ticketUrl'); Was = @(Get-TdProp $BuiltIn.brand 'ticketUrl') }; [pscustomobject]@{ At = 'The policy link'; Url = (Get-TdProp $mine 'linkUrl'); Was = @(Get-TdProp $theirs 'linkUrl') })
+    foreach ($l in $links) { if ($l.Url -and -not (Test-TdWebLink $l.Url)) { 'A web link is not written the right way.' } }
+    if ($sites.Count) {
+        foreach ($i in $Config.items) { foreach ($o in @(Get-TdProp (Get-TdProp $i 'fix') 'open' @())) { if (Test-TdWebLink $o) { $links += [pscustomobject]@{ At = "The button of '$($i.name)'"; Url = $o; Was = @($opens | ForEach-Object { $_ -replace '\|$', '' }) } } } }
+        foreach ($l in $links) { if ($l.Url -and $l.Url -cnotin $l.Was -and (Test-TdWebLink $l.Url) -and -not (Test-TdLinkSite $l.Url $sites)) { "$($l.At) goes to $(([Uri]$l.Url).Host). The checklist built into the Touchdown package allows only links to $($sites -join ', ')." } }
+    }
 }
 
 function ConvertFrom-TdChecklist {
@@ -187,14 +208,15 @@ function ConvertFrom-TdChecklist {
         if ($Text.Length -gt $script:MaxChecklistBytes) { return & $no 'The checklist is too big.' }
         try { $c = ConvertFrom-Json -InputObject $Text } catch { return & $no 'The checklist is not valid JSON.' }
         if ($c -isnot [Management.Automation.PSCustomObject]) { return & $no 'The checklist is not valid JSON.' }
-        # The relay address is built in. Whatever the online one says is thrown away before anything looks at it.
-        foreach ($p in @($c.PSObject.Properties | Where-Object { $_.Name -eq 'relayUrl' })) { $c.PSObject.Properties.Remove($p.Name) }
+        # The relay address and the list of allowed sites are built in. Whatever the online one says is thrown away before anything looks at it.
+        foreach ($p in @($c.PSObject.Properties | Where-Object { $_.Name -in 'relayUrl', 'linkSites' })) { $c.PSObject.Properties.Remove($p.Name) }
         $c | Add-Member -NotePropertyName relayUrl -NotePropertyValue 'https://built.in'
         $schema = Get-Content -LiteralPath (Join-Path $Root 'touchdown.schema.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $bad = @(Test-TdSchema $c $schema $schema)
         if (-not $bad.Count) { $bad = @(Test-TdChecklistRule $c (Join-Path $Root 'Checks')) + @(Test-TdOnlineRule $c $BuiltIn) }
         if ($bad.Count) { return & $no $bad }
         $version = $c.version; $c.version = [string]$BuiltIn.version; $c.relayUrl = [string]$BuiltIn.relayUrl
+        $sites = Get-TdProp $BuiltIn 'linkSites'; if ($sites) { $c | Add-Member -NotePropertyName linkSites -NotePropertyValue $sites }
         [pscustomobject]@{ Config = $c; Problems = @(); Version = $version }
     } catch { & $no "The checklist could not be checked: $($_.Exception.Message)" }
 }

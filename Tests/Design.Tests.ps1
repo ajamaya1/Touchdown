@@ -1,0 +1,134 @@
+# Every page looks and behaves the same because the look has one source, LiveView/Shared. These checks keep it that way. Run with PowerShell 7.
+# A page that is not converted yet is listed as pending. It is checked by itself as soon as one of the two marks is in it.
+$root = Split-Path $PSScriptRoot
+. "$PSScriptRoot\Assert.ps1"
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+$css = [IO.File]::ReadAllText("$root\LiveView\Shared\td.css"); $js = [IO.File]::ReadAllText("$root\LiveView\Shared\td.js"); $guide = [IO.File]::ReadAllText("$root\LiveView\Shared\README.md")
+$names = @([regex]::Match($js, '(?s)\n  return \{(.*?)\};\s*\}\)\(\);').Groups[1].Value -split ',' | ForEach-Object { ($_ -split ':')[0].Trim() } | Where-Object { $_ -match '^\w+$' })
+$relay = @(Get-ChildItem "$root\Relay\Modules\Touchdown.Relay" -Include *.ps1, *.psm1 -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+
+# What is wrong with a page. Nothing means fine. Settings draws the window and the alerts of Teams and Slack, which have colors of their own: those stand between <own-colors> and </own-colors>.
+function Get-PageProblem {
+    param([string]$Text, [string]$Name)
+    foreach ($k in 'css', 'js') { $n = [regex]::Matches($Text, "/\*td-shared-$k\*/").Count; if ($n -ne 1) { "td-shared-$k is there $n times" } }
+    if ($Text -match '(?i)<link|<script[^>]+src|@import|https?://') { "loads something: $($Matches[0])" }
+    if ($Text -match '(?i)\.(innerHTML|outerHTML)\b|insertAdjacentHTML|document\.write|\beval\(') { "puts HTML on the page: $($Matches[0])" }
+    $own = [regex]::Matches($Text, '(?s)<own-colors>.*?</own-colors>'); if ($own.Count -and $Name -ne 'Builder') { 'only Settings may have colors of its own' }
+    $rest = [regex]::Replace($Text, '(?s)<own-colors>.*?</own-colors>', '')
+    foreach ($m in [regex]::Matches($rest, '(?i)#(?:[0-9a-f]{8}|[0-9a-f]{6})\b')) { "a color of its own: $($m.Value)" }
+    foreach ($s in [regex]::Matches($rest, '(?s)<style>(.*?)</style>')) { foreach ($m in [regex]::Matches($s.Groups[1].Value, '(?i)[:,(\s]#[0-9a-f]{3,4}\b(?=[\s;,)}])|\b(?:rgba?|hsla?|oklch)\(|--(?:bg|card|raise|line|edge|field|track|ink|soft|faint|accent|on-accent|ok|warn|bad|info|idle)\s*:')) { "a color of its own: $($m.Value.Trim())" } }
+    foreach ($m in [regex]::Matches($Text, '\btd\.([A-Za-z]\w*)')) { $n = $m.Groups[1].Value; if ($n -cnotin $names -and $n -notin 'css', 'js') { "td.$n is not in td.js" } }
+}
+
+Describe 'The shared styles and script' {
+    It 'load nothing and never end their own part of the page' {
+        Assert-True ($css -notmatch '(?i)https?:|url\(|@import|</') 'td.css'
+        Assert-Equal ([regex]::Matches($js, 'https?://').Count) 1 'only the name of the SVG format'; Assert-True ($js.Contains("'http://www.w3.org/2000/svg'"))
+        Assert-True ($js -notmatch '(?i)</(style|script)|\bimport\b|XMLHttpRequest|WebSocket') 'td.js'
+        foreach ($t in $css, $js) { Assert-True ($t -notmatch '/\*td-shared-') 'a mark inside would be pasted again' }
+    }
+    It 'put text on the page as text' { Assert-True ($js -notmatch '(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|DOMParser|srcdoc|createContextualFragment') }
+    It 'have a script without mistakes' -Skip:(-not $node) { $said = & $node --check "$root\LiveView\Shared\td.js" 2>&1; Assert-Equal $LASTEXITCODE 0 "$said" }
+    It 'can be read in dark and in light' -Skip:(-not $node) {
+        $list = & $node "$root\Dev\design\contrast.mjs" --json | ConvertFrom-Json; Assert-Equal @($list).Count 94
+        foreach ($p in $list) { Assert-True ($p.ratio -ge $p.needs) "$($p.look): $($p.what) is $($p.ratio) and needs $($p.needs)" }
+        # The numbers in the design, so a change in how they are worked out shows too.
+        $of = { param($Look, $What) ($list | Where-Object { $_.look -eq $Look -and $_.what -eq $What }).ratio }
+        Assert-Equal (& $of light 'ink on card') 17.81; Assert-Equal (& $of dark 'ink on card') 14.15; Assert-Equal (& $of light 'ok on its pill') 4.55; Assert-Equal (& $of dark 'field border on card') 3.72
+    }
+    It 'have every function in the README' { Assert-True ($names.Count -gt 50) "$($names.Count)"; foreach ($n in $names) { Assert-True ($guide -cmatch "td\.$n\b") $n } }
+    It 'give the times, words and problems the way the design says' -Skip:(-not $node) {
+        $code = $js + @'
+
+const out = [], min = 60000, day = 1440 * min, d = (...a) => new Date(...a), year = new Date().getFullYear();
+out.push([td.span(20000), td.span(12 * min), td.span(65 * min), td.span(2 * day + 3 * 60 * min + 5 * min), td.span(-5), td.span(NaN)].join(' | '));
+out.push([td.took(45000), td.took(130000), td.took(120000), td.took(59.7 * 1000), td.took(3725000)].join(' | '));
+out.push([td.clock(d(2026, 11, 27, 9, 18, 32)), td.clock(d(2026, 11, 27, 9, 18, 32), true), td.stamp(d(2026, 11, 27, 9, 18)), td.when(d(year - 1, 11, 27, 9, 18)) === `Dec 27, ${year - 1}, 9:18 AM`, td.when('nonsense') === ''].join(' | '));
+const t = d(); t.setHours(9, 18, 0, 0); out.push([td.when(t), td.plural(1, 'alert'), td.plural(5000, 'alert'), td.plural(2, 'person', 'people')].join(' | '));
+const no = { type: 'declined' };
+out.push([{ status: 'late', state: 'active' }, { state: 'quiet' }, { state: 'active' }, { state: 'failed' }, { state: 'completed', status: 'progress', decision: no }, { status: 'replaced', decision: no }, { status: 'constructor' }, {}].map(r => td.statusOf(r) || '-').join(' '));
+out.push(td.csv([['=1+1', -5, 'a "b"', null]]).replace(/[\ufeff\r\n]/g, ''));
+out.push(Object.entries(td.STATUS).every(([, s]) => s.word && s.icon && s.kind));
+globalThis.fetch = async u => { if (u === 'off') throw new TypeError(); return u === 'in' ? { type: 'opaqueredirect', status: 0, ok: false, json: async () => { throw 0; } } : { type: 'basic', status: +u, ok: +u < 300, json: async () => ({ message: 'From the server.' }) }; };
+(async () => {
+  for (const [u, o] of [['off'], ['in'], ['401'], ['403'], ['403', { body: {} }], ['409', { body: {} }], ['503']]) await td.ask(u, o).then(() => out.push('no problem'), p => out.push(p.kind + ': ' + p.message.trim()));
+  out.push((await td.ask('200')).message); console.log(out.join('\n'));
+})();
+'@
+        $said = @($code | & $node -)
+        Assert-Equal $said[0] 'less than 1 min | 12 min | 1 h 5 min | 2 d 3 h | less than 1 min | less than 1 min'
+        Assert-Equal $said[1] '45 s | 2 min 10 s | 2 min | 1 min | 1 h 2 min'
+        Assert-Equal $said[2] '9:18 AM | 9:18:32 AM | 2026-12-27 09:18 | true | true'
+        Assert-Equal $said[3] '9:18 AM | 1 alert | 5,000 alerts | 2 people'
+        Assert-Equal $said[4] 'late quiet - - declined replaced - -'
+        Assert-Equal $said[5] '"''=1+1","-5","a ""b""",""'; Assert-Equal $said[6] 'true'
+        Assert-Equal $said[7] 'offline: No connection. Check the network of this computer.'
+        foreach ($i in 8, 9) { Assert-Equal $said[$i] 'signedout: Your sign-in has ended. Refresh the page.' }
+        Assert-Equal $said[10] 'denied: You are no longer on the list for this page. Ask a Touchdown admin.'
+        Assert-Equal $said[11] 'denied: From the server.'; Assert-Equal $said[12] 'conflict: From the server.'
+        Assert-Equal $said[13] 'down: The relay cannot be reached (HTTP 503).'; Assert-Equal $said[14] 'From the server.'
+    }
+}
+
+Describe 'Every page uses the shared parts' {
+    It 'and this check finds what it looks for' {
+        $good = "<style>/*td-shared-css*/`n.a{color:var(--ink)}</style><script>/*td-shared-js*/ td.header('live');</script>"
+        Assert-Equal @(Get-PageProblem $good 'Page').Count 0 "$(Get-PageProblem $good 'Page')"
+        foreach ($bad in 'td.madeUp();', 'e.innerHTML = x;', "x = '#1f6feb';", "u = 'https://x';", '/*td-shared-js*/', '/* <own-colors> #1f6feb </own-colors> */') { Assert-Equal @(Get-PageProblem $good.Replace('td.header', "$bad td.header") 'Page').Count 1 $bad }
+        foreach ($bad in '--bg:red', 'color:#abc', 'color:rgb(1 2 3)') { Assert-Equal @(Get-PageProblem $good.Replace('color:var(--ink)', $bad) 'Page').Count 1 $bad }
+        Assert-Equal @(Get-PageProblem $good.Replace('td.header', '/* <own-colors> #1f6feb </own-colors> */ td.header') 'Builder').Count 0
+    }
+    foreach ($f in Get-ChildItem "$root\LiveView\*\index.html") {
+        $name = $f.Directory.Name; $text = [IO.File]::ReadAllText($f.FullName)
+        if ($text -notmatch '/\*td-shared-(css|js)\*/') { It "$name is not converted yet: it still has styles of its own" -Pending { }; continue }
+        It "$name has both marks once, no colors of its own, and loads nothing" { $p = @(Get-PageProblem $text $name | Select-Object -Unique); Assert-Equal ($p -join '; ') '' }
+    }
+    if (-not (Test-Path "$root\LiveView\Wall\index.html")) { It 'Wall is not here yet' -Pending { } }
+}
+
+Describe 'The same words and colors outside the pages' {
+    $words = [regex]::Match($relay, '(?m)^\$script:StatusWords\s*=\s*\[ordered\]@\{([^}]*)\}'); $stages = [regex]::Match($relay, '(?m)^\$script:StageNames\s*=\s*([^#\r\n]*)')
+    if (-not $words.Success) { It 'the relay has no list of status words yet' -Pending { } }
+    else { It 'the status words are the ones of the relay' {
+        $mine = @([regex]::Matches([regex]::Match($js, '(?s)const STATUS = \{(.*?)\n  \};').Groups[1].Value, "(\w+): \{ word: '([^']+)'") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" } | Sort-Object)
+        Assert-Equal ($mine -join ', ') (@([regex]::Matches($words.Groups[1].Value, "(\w+)\s*=\s*'([^']+)'") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" } | Sort-Object) -join ', ')
+    } }
+    if (-not $stages.Success) { It 'the relay has no list of stage names yet' -Pending { } }
+    else { It 'the stage names are the ones of the relay' {
+        $list = { param($t) @([regex]::Matches($t, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }) -join ', ' }
+        Assert-Equal (& $list ([regex]::Match($js, 'const STAGES = \[([^\]]*)\]').Groups[1].Value)) (& $list $stages.Groups[1].Value)
+    } }
+    # Emails and the policy record stand alone, so they carry the light colors as numbers.
+    $light = @([regex]::Matches($css, 'light-dark\((#[0-9a-f]{6}),') | ForEach-Object { $_.Groups[1].Value })
+    foreach ($n in 'Records', 'Messages') {
+        $t = [IO.File]::ReadAllText("$root\Relay\Modules\Touchdown.Relay\Touchdown.$n.ps1"); $used = @([regex]::Matches($t, '(?i)#[0-9a-f]{6}\b') | ForEach-Object { $_.Value.ToLowerInvariant() } | Select-Object -Unique)
+        if ('#17232b' -in $used) { It "Touchdown.$n.ps1 still has the colors from before" -Pending { }; continue }
+        It "Touchdown.$n.ps1 has only colors of td.css" { foreach ($c in $used) { Assert-True ($c -in $light) "$c is not a light color of td.css" } }
+    }
+}
+
+Describe 'The design tools' {
+    It 'have no private path or name in them' {
+        foreach ($f in @(Get-ChildItem "$root\Dev\design" -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/]out[\\/]' }) + @(Get-Item "$root\Dev\Start-DevBuilder.mjs", "$root\LiveView\Shared\*")) { Assert-True ([IO.File]::ReadAllText($f.FullName) -notmatch '(?i)[a-z]:[\\/]+Users|AppData|scratch|onmicrosoft') $f.Name }
+    }
+    It 'have scripts without mistakes' -Skip:(-not $node) { foreach ($f in Get-ChildItem "$root\Dev\design" -Filter *.mjs -Recurse) { $said = & $node --check $f.FullName 2>&1; Assert-Equal $LASTEXITCODE 0 "$said" } }
+    It 'serve the pages put together, for every case' -Skip:(-not $node) {
+        $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
+        $run = Start-Process $node -ArgumentList "`"$root\Dev\Start-DevBuilder.mjs`"", $port -PassThru -WindowStyle Hidden
+        try {
+            $at = "http://127.0.0.1:$port"; for ($i = 0; $i -lt 100; $i++) { try { [void](Invoke-WebRequest "$at/api/me" -TimeoutSec 1); break } catch { Start-Sleep -Milliseconds 100 } }
+            $ask = { param($Path) Invoke-WebRequest "$at$Path" -SkipHttpErrorCheck -MaximumRedirection 0 -ErrorAction SilentlyContinue }; $data = { param($Path) (& $ask $Path).Content | ConvertFrom-Json }
+            $page = & $ask '/parts'; Assert-Equal $page.StatusCode 200; Assert-True ($page.Content.Contains($css) -and $page.Content.Contains($js) -and $page.Content -notmatch 'td-shared-css\*/'); Assert-True ("$($page.Headers['Content-Security-Policy'])" -match "default-src 'none'")
+            Assert-Equal @(Get-PageProblem ([IO.File]::ReadAllText("$root\Dev\design\parts.html")) 'parts').Count 0
+            [void](& $ask '/board?case=normal'); $l = & $data '/live'; Assert-Equal ((@($l.runs.status) | Sort-Object -Unique) -join ' ') 'failed finished late paused progress quiet ready replaced'
+            foreach ($k in 'status', 'stage', 'stagePercent', 'startedAt', 'endedAt', 'replacedBy') { foreach ($r in $l.runs) { Assert-True ($r.PSObject.Properties.Name -contains $k) $k } }; Assert-True $l.version; Assert-True ($l.trouble.PSObject.Properties.Name -contains 'caExpiresUtc')
+            foreach ($c in @{ n = 'one'; many = 1 }, @{ n = 'many'; many = 40 }, @{ n = 'failed'; many = 1 }, @{ n = 'empty'; many = 0 }) { [void](& $ask "/board?case=$($c.n)"); Assert-Equal @((& $data '/live').runs).Count $c.many $c.n }
+            [void](& $ask '/board?case=failed'); $id = (& $data '/live').runs[0].runId; Assert-True (-not (& $data '/live').runs[0].log); Assert-Equal @((& $data "/live?log=$id").runs[0].log).Count 24
+            [void](& $ask '/board?case=many'); $w = (& $ask '/wall-data').Content; Assert-True ($w -notmatch 'LT-|DT-|contoso|serial|user|imagedAt') 'totals only'; Assert-Equal (($w | ConvertFrom-Json).PSObject.Properties.Name -join ' ') 'inProgress needsAttention finishedToday typicalMinutes typicalFrom stages sites'
+            [void](& $ask '/board?case=error'); foreach ($p in '/live', '/metrics/data', '/wall-data', '/api/builder') { Assert-Equal (& $ask $p).StatusCode 503 $p }; Assert-Equal (& $ask '/api/me').StatusCode 200
+            [void](& $ask '/board?case=out'); Assert-Equal (& $ask '/live').StatusCode 302
+            [void](& $ask '/board?case=viewer'); Assert-Equal (& $data '/api/me').role 'viewer'; Assert-Equal (& $ask '/builder').StatusCode 302; Assert-Equal (& $ask '/metrics').StatusCode 200
+            [void](& $ask '/board?case=first'); $b = & $data '/api/builder'; Assert-True $b.first; Assert-Equal @($b.versions).Count 0; Assert-Equal $b.etag ''; Assert-True $b.checklist.items
+        } finally { Stop-Process -Id $run.Id -ErrorAction SilentlyContinue }
+    }
+}

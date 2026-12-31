@@ -1,11 +1,12 @@
 #Requires -Version 7.5
 #Requires -Modules Az.Accounts
 <#
-  Adds, changes, tests or removes a Teams or Slack channel, or an email. No redeploy needed.
+  Adds, changes, tests or removes one alert place: a Teams or Slack channel, or email addresses. No redeploy needed.
   Add-TouchdownAlerts.ps1 is easier for Teams and email: it only asks questions.
-  The address is typed in hidden and stored in Key Vault. The relay picks it up within 5 minutes.
+  The link is typed in hidden and stored in Key Vault. The relay picks it up within 5 minutes.
   You can also do this on the Alerts tab of the builder page. This script changes the same list.
-  You need: Key Vault Secrets Officer on the vault, and Storage Blob Data Contributor on the container touchdown-config.
+  A name that is used already means: replace that alert place. It says so when it did.
+  You need Owner on the Touchdown resource group. Your account gets access to the alert links only while this runs.
 
   Add:     Set-TouchdownWebhook.ps1 -VaultName touchdown-ab12 -Name it-team -Kind teams
   Only some messages:  ... -Name service-desk -Kind slack -Types failed, overdue
@@ -30,7 +31,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Set')][ValidateSet('teams', 'slack', 'email')][string]$Kind,
     [Parameter(ParameterSetName = 'Set')][string]$From, [Parameter(ParameterSetName = 'Set')][string[]]$To,          # only for email
     [Parameter(ParameterSetName = 'Set')][string[]]$Mention,          # only for Teams
-    [Parameter(ParameterSetName = 'Set')][Alias('Events')][ValidateSet('started', 'completed', 'overdue', 'failed', 'accepted', 'declined', 'daily')][string[]]$Types = @('started', 'completed', 'overdue', 'failed', 'accepted'),
+    [Parameter(ParameterSetName = 'Set')][Alias('Events')][ValidateSet('started', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined', 'daily')][string[]]$Types = @('started', 'completed', 'overdue', 'failed', 'quiet', 'accepted'),
     [Parameter(ParameterSetName = 'Set')][switch]$HideDetails,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove,
     [Parameter(Mandatory, ParameterSetName = 'Test')][switch]$Test,
@@ -48,11 +49,13 @@ if ($PSCmdlet.ParameterSetName -eq 'Set') {
 [void](Connect-TdAzure "$TenantId")
 $storage = 'touchdownrec' + $VaultName.Substring(10)          # both names end the same way. See azuredeploy.json
 
+Start-TdRight -Suffix $VaultName.Substring(10)
+try {
 if ($PSCmdlet.ParameterSetName -eq 'Remove') { Remove-TdAlert $VaultName $storage $Name; "Removed $Name."; return }
 if ($PSCmdlet.ParameterSetName -ne 'Set') {
     $all = @(Get-TdAlert $VaultName $storage)
     if ($List) { return $all | Select-Object name, kind, @{ n = 'gets'; e = { (Get-TdOldType $_) -join ', ' } }, @{ n = 'technical details'; e = { if ($_.details -eq $false) { 'no' } else { 'yes' } } } }
-    $h = Find-TdAlert $all $Name; if (-not $h) { throw "There is no channel called $Name." }
+    $h = Find-TdAlert $all $Name; if (-not $h) { throw "There is no alert place called $Name." }
     if ($h.kind -eq 'email') { throw 'Only the relay can send email. Run Add-TouchdownAlerts.ps1 and pick the test.' }
     Import-Module "$PSScriptRoot\..\Relay\Modules\Touchdown.Relay" -Force
     $m = [pscustomobject]@{ Title = 'Touchdown test message'; Tone = 'accent'; Groups = @([pscustomobject]@{ Title = 'Details'; Rows = [ordered]@{ Channel = $h.name; Gets = (Get-TdOldType $h) -join ', ' } }) }
@@ -66,8 +69,11 @@ if ($PSCmdlet.ParameterSetName -ne 'Set') {
 $entry = [ordered]@{ name = $Name; kind = $Kind; types = @($Types); details = -not $HideDetails }
 if ($Kind -eq 'email') { $entry.from = $From; $entry.to = @($To) }
 else {
-    $entry.url = (ConvertFrom-SecureString (Read-Host "Paste the $Kind webhook address (it stays hidden)" -AsSecureString) -AsPlainText).Trim()
+    $entry.url = (ConvertFrom-SecureString (Read-Host "Paste the $Kind link here (it stays hidden)" -AsSecureString) -AsPlainText).Trim()
     if ($Mention) { $entry.mention = @($Mention) }
 }
+$was = Find-TdAlert @(Get-TdAlert $VaultName $storage) $Name
 [void](Save-TdAlert $VaultName $storage $entry)
+if ($was) { "This took the place of the $($was.kind) alert place called $($was.name) that was there. It got: $(@(Get-TdOldType $was) -join ', ')." }
 "Saved $Name.$(if ($Kind -eq 'email') { " From $From to $($To -join ', ')." }) It gets: $($Types -join ', ')$(if ($HideDetails) { ', without technical details' })."
+} finally { Stop-TdRight }

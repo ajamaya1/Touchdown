@@ -1,111 +1,96 @@
-# Touchdown: your task list
+# Touchdown: tasks
 
-Goal: two test machines go through classic Autopilot and finish Touchdown in your **test** tenant.
+What is done, what is next, and what only a real run can prove. This is about version 1.2.0.
 
-Run the commands from the Terminal panel in this session. The line should end in `Touchdown>`. If it doesn't, type `cd Touchdown`. Then start PowerShell 7:
+## Done
 
-```powershell
-pwsh
-```
+Built, and tested with made-up data and a pretend Azure, Entra, Intune and Teams:
 
-If a step shows an error, stop there and paste it to Claude.
+- [x] The window: steps, apps, policy, problems, light and dark, see-through on Windows 11
+- [x] The sender: keeps working when a part fails or hangs, counts only the time the computer is on, and never loses a policy answer
+- [x] The relay: daily limits, a check of its own health, and the alert "Gone quiet"
+- [x] The pages: Live, Metrics, Settings and Wall display, with one shared look
+- [x] Alerts in Teams, Slack and email, with one short layout. The daily summary
+- [x] Setup: one command to build, update, check and remove everything
+- [x] The web app has its own storage. No person keeps rights on files or links
+- [x] A signed script stays small enough for Intune
 
-## 1. Gather what you need
+## Next: a first real run in the test tenant
 
-- [ ] Test tenant ID and test subscription ID
-- [ ] Production tenant ID (only used to block the lab from running there)
-- [ ] A test account that is Owner on the subscription and Privileged Role Administrator in Entra
-- [ ] A test user with an Intune license and Office
-- [ ] The group tag you want for testing
+This starts the cost, about $13 a month. If a step shows an error, stop there.
 
-## Any time: look at the window
+**1. Gather what you need**
 
-- [ ] Run this and watch it go from start to finish:
+- [ ] An account that is Owner on the subscription, and Privileged Role Administrator and Cloud Application Administrator in Microsoft Entra ID
+- [ ] A test user with a license for Intune and Microsoft 365 Apps
+- [ ] The group tag for testing
 
-```powershell
-powershell -STA -ExecutionPolicy Bypass -File .\Dev\Show-Window.ps1
-```
+**2. Get Intune ready**
 
-- [ ] Optional: save your company logo as `Client\logo.png`
+- [ ] Make a dynamic device group with this rule, with your own tag:
 
-## 2. Save the Intune certificates
-
-- [ ] Copy `Azure\Export-IntuneCa.ps1` to a laptop that is already in Intune
-- [ ] On that laptop, open PowerShell in that folder and run:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Export-IntuneCa.ps1
-```
-
-- [ ] Copy the `intune-ca.pem` it makes into the `Touchdown` folder on this PC
-
-## 3. Build the Azure side (this starts the cost, roughly $13 a month)
-
-- [ ] Run:
-
-```powershell
-.\Azure\Deploy-TouchdownRelay.ps1 -TenantId <test tenant> -SubscriptionId <subscription> -IntuneCaPath .\intune-ca.pem
-```
-
-- [ ] Save the relay address, live view address, Key Vault name and records account name (**Records**) it prints
-- [ ] Open the live view address and check that it asks you to sign in
-
-## 4. Set up alerts
-
-- [ ] For Teams: in a test channel, open Workflows, pick **Send webhook alerts to a channel** and copy the link
-- [ ] Run this and answer the questions. It hides the link as you paste, and ends with a test message:
-
-```powershell
-.\Azure\Add-TouchdownAlerts.ps1
-```
-
-- [ ] Check that the test message arrived
-
-## 5. Get Intune ready
-
-- [ ] Make a dynamic device group with this rule, using your own tag:
-
-```text
-(device.devicePhysicalIds -any (_ -eq "[OrderID]:YOUR-TAG"))
-```
+  ```text
+  (device.devicePhysicalIds -any (_ -eq "[OrderID]:YOUR-TAG"))
+  ```
 
 - [ ] Assign a classic Autopilot profile to that group
-- [ ] Make sure Company Portal, Office, Teams and OneDrive reach the test machines. Anything marked required in the checklist must install, or Touchdown never finishes.
+- [ ] Assign Company Portal, Microsoft 365 Apps, Teams and OneDrive to it. A required step on the checklist that never installs keeps Touchdown from finishing
 
-## 6. Build and upload Touchdown
+**3. Run Setup**
 
-- [ ] Run this. The checklist opens first, so fix any items that don't match what you install:
+- [ ] If this computer is not in Intune, run `Azure\Export-IntuneCa.ps1` on one that is, and copy `intune-ca.pem` into the Touchdown folder
+- [ ] Double-click `Setup.cmd` and answer the questions
+- [ ] Check that the test alert arrived in Teams
+- [ ] Add the script in Intune the way Setup shows, and assign it to the group from step 2
+- [ ] Turn off SSL inspection for the relay address in your web filter
 
-```powershell
-.\Build-TouchdownPackage.ps1 -Edit -RelayUrl <relay address> -Upload -TenantId <test tenant>
-```
+**4. Set up two test computers**
 
-- [ ] In Intune, assign Touchdown to the group from step 5 as **Required**
-- [ ] Optional: put the checklist online, so you can change it without a new package. See "Change the checklist without a rebuild" in [README.md](README.md).
+- [ ] With Hyper-V: see [test machines](Docs/ARCHITECTURE.md#test-machines-in-hyper-v)
+- [ ] Sign in as the test user
+- [ ] Check that Touchdown opens, Live shows the computer, and the alerts arrive
+- [ ] Run `.\Start-TouchdownSetup.ps1 -Check`
 
-## 7. Make two test machines
+**That is the finish line for the first run.**
 
-- [ ] Open an administrator window in this same folder:
+## What only a real run can prove
 
-```powershell
-Start-Process pwsh -Verb RunAs -ArgumentList "-NoExit -WorkingDirectory `"$PWD`""
-```
+**Azure and Setup**
 
-- [ ] In that new window, run:
+- [ ] A new deployment works from start to finish, with one sign-in, and at the cost Setup shows
+- [ ] An update from a version before 1.2.0 moves the lists of people and alert places, and the pages open again within about 10 minutes
+- [ ] The rights a script gives to a person work soon enough, and are gone at the end
+- [ ] The small roles are enough: saving a link, adding a record, looking up a location, sending a test
+- [ ] Going back with `-Package`, removing with `-Remove`, and the email of `-TroubleEmail`
+- [ ] Group tags and approximate locations are found, and the address Azure passes on cannot be made up by a computer
+- [ ] Groups in Microsoft Entra ID give the right role
 
-```powershell
-.\Lab\New-TouchdownLab.ps1 -TenantId <test tenant> -ProductionTenantId <production tenant> -IsoPath <your ISO> -GroupTag <test tag> -Count 2 -VMFolder C:\VMs
-```
+**On a computer**
 
-- [ ] If the ISO shows its tag menu, pick **no tag**
-- [ ] When a machine says READY, sign in as the test user
-- [ ] Check that Touchdown opens, the live view shows the machine, and your alert arrives
+- [ ] The script from Intune starts before the apps, during device setup
+- [ ] A signed script is under 200 KB with your own certificate and logo, and works with the signature check on
+- [ ] The see-through window on a real laptop with Windows 11: easy to read over a busy wallpaper, and plain on battery saver
+- [ ] The OneDrive step with a real work account: signed in, backed up and syncing
+- [ ] Do security tools and the web filter leave Touchdown alone?
+- [ ] How long a line takes to reach Live
+- [ ] Sleep and Modern Standby do not count as time
 
-**That's the finish line for the first run.**
+**Pages and alerts**
+
+- [ ] The seven alerts look right in Teams, Slack, email and on a phone
+- [ ] "Gone quiet" goes out once for a computer that is switched off, and not for one in its box
+- [ ] The daily summary arrives at 7 AM, once
+- [ ] Wall display on a real screen for some days: how long the sign-in lasts
+- [ ] Instant updates with the real SignalR and version 1.2.0
 
 ## Later, before production
 
-- [ ] Check the test ISO has no passwords or app secrets saved in it
-- [ ] Work through the 11 hand tests: `.\Lab\Test-TouchdownReadiness.ps1 -List`
-- [ ] Get a code signing certificate that your laptops trust
-- [ ] Ask for Zscaler not to inspect traffic to the relay address
+- [ ] Work through the hand tests: `.\Lab\Test-TouchdownReadiness.ps1 -List`
+- [ ] Get a code signing certificate that your computers trust
+- [ ] Decide on the policy: must people answer, and are they signed out when they decline?
+- [ ] Decide how many days policy records are protected, and whether to lock that rule
+- [ ] Fill in `linkSites`, so links in an online checklist only go to your own sites
+- [ ] Let IT security read [SECURITY-ARCHITECTURE.md](Docs/SECURITY-ARCHITECTURE.md), with its list of open gaps
+- [ ] Tell staff about the approximate location, or turn it off
+- [ ] Check that the test ISO has no passwords or app secrets saved in it
+- [ ] Follow [Move to production](README.md#move-to-production)

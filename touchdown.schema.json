@@ -25,7 +25,8 @@
         "logo": { "$ref": "#/definitions/picture" },
         "logoDark": { "$ref": "#/definitions/picture" },
         "icon": { "$ref": "#/definitions/picture" },
-        "theme": { "enum": ["auto", "light", "dark"], "description": "auto or left out: the same as Windows. Windows high contrast always wins." }
+        "theme": { "enum": ["auto", "light", "dark"], "description": "auto or left out: the same as Windows. Windows high contrast always wins." },
+        "glass": { "type": "boolean", "description": "true or left out: on Windows 11 the wallpaper shows through softly. false: always plain." }
       }
     },
     "accept": {
@@ -36,8 +37,8 @@
         "title": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Name of the policy, like Computer use policy." },
         "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
         "allowDecline": { "type": "boolean", "description": "true: also show a Decline button. The policy comes back at the next sign-in." },
-        "mustAnswer": { "type": "boolean", "description": "true: the window can't be closed until the person accepts or declines. Leave out for false." },
-        "signOutOnDecline": { "type": "boolean", "description": "true: declining signs the person out of the computer. They are told first. Needs allowDecline." },
+        "mustAnswer": { "type": "boolean", "description": "true: the window can't be closed until the person accepts or declines. Leave out for false. An online checklist can turn this on only when the built-in one has it on." },
+        "signOutOnDecline": { "type": "boolean", "description": "true: declining signs the person out of the computer. They are told first. Needs allowDecline. An online checklist can turn this on only when the built-in one has it on." },
         "declineReasonMin": { "type": "integer", "minimum": 0, "maximum": 200, "description": "How many characters the reason for declining needs. 0 or left out: a reason is optional. Needs allowDecline." },
         "linkLabel": { "type": "string", "maxLength": 60 },
         "linkUrl": { "type": "string", "pattern": "^https://", "maxLength": 500 }
@@ -94,6 +95,7 @@
     "relayUrl": { "type": "string", "pattern": "^(https://[^/]+|http://localhost:\\d+)/?$", "description": "Address of the relay. Not a secret." },
     "runFor": { "enum": ["firstUser", "everyUser"], "description": "firstUser: cleans up after one person finishes. everyUser: stays, and each new person gets the checklist once." },
     "startTasks": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Other scheduled tasks to start the moment someone signs in, by name. They must be in the top folder of Task Scheduler." },
+    "linkSites": { "type": "array", "maxItems": 30, "items": { "type": "string", "maxLength": 253, "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$" }, "description": "The only sites an online checklist may add links to, like contoso.com. Parts of a site, like help.contoso.com, are allowed too. Only the built-in list counts. Leave out to allow every https site." },
     "intuneNames": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 80 }, "propertyNames": { "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }, "description": "Intune app and script IDs with their names, so the detailed log can use plain names." },
     "newDevicesOnly": { "type": "boolean", "description": "true: computers already in use are skipped. Leave out for true." },
     "timing": {

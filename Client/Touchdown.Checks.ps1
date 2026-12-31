@@ -11,9 +11,19 @@ function Read-TdConfig {
     $c
 }
 
+$PSDefaultParameterValues['Get-CimInstance:OperationTimeoutSec'] = 30; $PSDefaultParameterValues['Invoke-CimMethod:OperationTimeoutSec'] = 30          # Windows sometimes never answers these
+$script:HangSeconds = 180          # a check that takes longer than this never answers
+
 function Get-TdProp {
     param($Object, [string]$Name, $Default = $null)
     if ($null -ne $Object -and $Object.PSObject.Properties[$Name] -and $null -ne $Object.$Name) { $Object.$Name } else { $Default }
+}
+
+function Limit-TdText {
+    # Cutting twice gives the same as cutting once: the window cuts, and the sender compares.
+    param($Value, [int]$Max)
+    $s = ([string]$Value -replace '\p{C}', ' ').Trim()
+    if ($s.Length -gt $Max) { $s.Substring(0, $Max).TrimEnd() } else { $s }
 }
 
 function Format-TdTime {
@@ -553,13 +563,19 @@ function Update-TdState {
 
 # ---------------------------------------------------------------- handing events to the sender
 $script:DropCounter = 0
+# The longest part of each field of a policy answer that goes in a note. Even with every letter written as \u0027 the note stays under the 16 KB the sender reads.
+# One more than the sender takes for an address and a fingerprint, so that a cut one never looks like a real one.
+$script:PolicyRoom = [ordered]@{ name = 80; mode = 20; wording = 300; address = 501; sha256 = 65; openedUtc = 40; decidedUtc = 40; reason = 500; timesDeclined = 10 }
 function Write-TdDrop {
     <# The folder is a letterbox: people can post into it but not look inside. #>
     param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Event)
     $script:DropCounter++
     $body = [ordered]@{ schema = 1; runId = $State.runId; startedUtc = $State.startedUtc; timeUtc = (Get-TdProp $Event 'timeUtc' ([DateTime]::UtcNow.ToString('o'))); type = $Event.type }
-    foreach ($n in 'itemId', 'status', 'detail') { $v = Get-TdProp $Event $n; if ($v) { $body[$n] = $v } }
-    $policy = Get-TdProp $Event 'policy'; if ($policy) { $body.policy = $policy }
+    foreach ($n in 'itemId', 'status', 'detail') { $v = Get-TdProp $Event $n; if ($v) { $body[$n] = Limit-TdText $v 300 } }
+    $policy = Get-TdProp $Event 'policy'; if ($policy) { $body.policy = [ordered]@{}; foreach ($n in $script:PolicyRoom.Keys) { $v = Get-TdProp $policy $n; if ($null -ne $v) { $body.policy[$n] = Limit-TdText $v $script:PolicyRoom[$n] } } }
+    $token = $State.PSObject.Properties['resetToken']; if ($token) { $body.resetToken = Limit-TdText $token.Value 64 }          # tells the sender which start over this belongs to
+    # What is done so far. The sender fills in what it lost, so a damaged file on its side does not end as a setup that never finished.
+    if ($Event.type -in 'started', 'resumed', 'completed' -and (Get-TdProp $State 'items')) { $body.result = [string](Get-TdProp $State 'result' ''); $body.done = @($State.items.PSObject.Properties | Where-Object { $_.Value.status -eq 'ok' } | ForEach-Object { $_.Name }) }
     $name = '{0:D19}-{1:D6}-{2}.json' -f [DateTime]::UtcNow.Ticks, $script:DropCounter, ([guid]::NewGuid().ToString('N').Substring(0, 8))
     $bytes = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Compress -Depth 4))
     $fs = [IO.File]::Open((Join-Path $Folder $name), 'CreateNew', 'Write', 'None')
@@ -569,7 +585,7 @@ function Write-TdDrop {
 function Add-TdAnswer {
     <# Keeps a yes or no to the policy with this person's progress, until Send-TdAnswer has handed it to the sender. #>
     param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Type, [string]$Detail, $Policy)
-    $a = [pscustomobject]@{ type = $Type; detail = $Detail; policy = $Policy; timeUtc = [DateTime]::UtcNow.ToString('o'); runId = $State.runId; startedUtc = $State.startedUtc }
+    $a = [pscustomobject]@{ type = $Type; detail = $Detail; policy = $Policy; timeUtc = [DateTime]::UtcNow.ToString('o'); runId = $State.runId; startedUtc = $State.startedUtc; resetToken = [string](Get-TdProp $State 'resetToken' '') }
     $State | Add-Member -NotePropertyName unsentAnswers -NotePropertyValue (@(Get-TdProp $State 'unsentAnswers' @()) + $a) -Force
     $a
 }

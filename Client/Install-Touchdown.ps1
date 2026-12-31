@@ -10,6 +10,7 @@
 [CmdletBinding()]
 param([switch]$Uninstall, [switch]$Cleanup, [switch]$AnyDevice, [ValidateSet('app', 'script')][string]$InstalledBy = 'app')
 $ErrorActionPreference = 'Stop'
+$PSDefaultParameterValues['Get-CimInstance:OperationTimeoutSec'] = 30; $PSDefaultParameterValues['Invoke-CimMethod:OperationTimeoutSec'] = 30          # Windows sometimes never answers these
 
 # Intune starts a 32-bit PowerShell. Switch to 64-bit so the registry marker lands in the right place.
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
@@ -95,6 +96,24 @@ function Protect-TdLogs {
     if ((Get-TdTrust $Path $Owners) -eq 'ok' -and (Get-TdTrust "$Path\Logs" $Owners) -eq 'ok') { [IO.Directory]::SetAccessControl("$Path\Logs", (New-TdAcl @())) }
 }
 
+function Test-TdFinished {
+    <# Set up and tidied up. While the policy still needs an answer, the program and its runs are here, and then an update goes on as usual. #>
+    param($Config, $Was, [string]$Path)
+    $Config.runFor -eq 'firstUser' -and (Get-TdProp $Was 'Status') -eq 'completed' -and -not ((Test-Path -LiteralPath "$Path\Send-Touchdown.ps1") -and (Test-Path "$Path\Private\Runs\*.json"))
+}
+function Test-TdFirstTime {
+    <# Nothing on this computer says Touchdown was here. Someone's old progress can still be, from before an uninstall. #>
+    param($Was)
+    -not (Get-TdProp $Was 'ResetToken') -and (Get-TdProp $Was 'Status') -notin 'Installed', 'completed', 'failed'
+}
+function Get-TdSignProblem {
+    <# A good signature is not enough: this computer also has to trust the one who signed, or Windows would refuse to start the scripts. '' when all is well. #>
+    param([string]$File, [string[]]$Trusted = @(Get-ChildItem Cert:\LocalMachine\TrustedPublisher -ErrorAction SilentlyContinue | ForEach-Object { $_.Thumbprint }))
+    $s = Get-AuthenticodeSignature -LiteralPath $File
+    if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Thumbprint -in $Trusted) { return '' }
+    "The scripts are signed by '$($s.SignerCertificate.GetNameInfo('SimpleName', $false))', and this computer does not trust that publisher yet. Add the signing certificate to Trusted Publishers with an Intune policy, then install again. Nothing was changed."
+}
+
 try {
     if ($Uninstall) {
         Remove-TdTask; Stop-TdProcess
@@ -120,7 +139,7 @@ try {
     try { Protect-TdLogs $root } catch { Write-Output "The logs could not be closed off: $($_.Exception.Message)" }
 
     # Already done here, and this is only a new version: note the version and leave the person alone.
-    if ($config.runFor -eq 'firstUser' -and $was -and (Get-TdProp $was 'Status') -eq 'completed') {
+    if (Test-TdFinished $config $was $root) {
         Set-ItemProperty $marker -Name Version -Value $note
         exit 0
     }
@@ -132,7 +151,7 @@ try {
         if (-not (Test-Path $marker)) { [void](New-Item $marker -Force) }
         Set-ItemProperty $marker -Name Status -Value 'skipped'
         Set-ItemProperty $marker -Name Version -Value $note
-        Write-Output 'Skipped: this computer is already in use.'
+        Write-Output 'Skipped: this computer was already in use.'
         exit 0
     }
     # What is here already? An older script must not replace a newer Touchdown, unless that one is broken.
@@ -144,6 +163,7 @@ try {
         exit 0
     }
     if (-not (Test-Path $marker)) { [void](New-Item $marker -Force) }
+    if (Test-TdFirstTime $was) { Set-ItemProperty $marker -Name ResetToken -Value ([guid]::NewGuid().ToString()) }          # so progress from before an uninstall does not count
     Set-ItemProperty $marker -Name NewDevice -Value 1
     Set-ItemProperty $marker -Name InstalledBy -Value $InstalledBy
 
@@ -154,6 +174,7 @@ try {
         Write-Output "Touchdown $($config.version) is already installed. Nothing changed."
         exit 0
     }
+    $bad = Get-TdSignProblem "$PSScriptRoot\Start-Touchdown.ps1"; if ($bad) { throw $bad }          # before the old version is stopped
     Remove-TdTask; Stop-TdProcess
 
     # Any user can create folders in ProgramData. Make sure nobody got here first with a trick folder.
@@ -196,9 +217,9 @@ try {
 
     # Written last: Intune reads Version to decide the install worked.
     Remove-Item "$marker\Problems" -Recurse -Force -ErrorAction SilentlyContinue
-    Set-ItemProperty $marker -Name Status -Value 'Installed'
     Set-ItemProperty $marker -Name InstalledUtc -Value ([DateTime]::UtcNow.ToString('o'))
-    Remove-ItemProperty $marker -Name FinishedUtc, User -ErrorAction SilentlyContinue
+    # Only the policy was left: still finished. The sender keeps the rest up to date.
+    if ((Get-TdProp $was 'Status') -ne 'completed' -or -not (Test-Path "$root\Private\Runs\*.json")) { Set-ItemProperty $marker -Name Status -Value 'Installed'; Remove-ItemProperty $marker -Name FinishedUtc, User -ErrorAction SilentlyContinue }
     Set-ItemProperty $marker -Name Version -Value $config.version
     exit 0
 } catch {

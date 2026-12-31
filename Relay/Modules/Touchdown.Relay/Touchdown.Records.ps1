@@ -25,7 +25,7 @@ function Get-TdBlobBytes {
     param([Parameter(Mandatory)][string]$Container, [Parameter(Mandatory)][string]$Name, [int]$TimeoutSec = 15)
     $r = Invoke-WebRequest -Uri (Get-TdBlobUri $Container $Name) -Headers (Get-TdStorageHeader) -SkipHttpErrorCheck -TimeoutSec $TimeoutSec
     if ($r.StatusCode -eq 404) { return $null }
-    if ($r.StatusCode -ne 200) { throw "Reading $Container failed with HTTP $($r.StatusCode)." }
+    if ($r.StatusCode -ne 200) { throw "Reading $Container failed (HTTP $($r.StatusCode))." }
     , $r.RawContentStream.ToArray()
 }
 
@@ -53,7 +53,7 @@ function Add-TdBlobOnce {
     if ($r.StatusCode -eq 201) { return $true }
     # The relay may only add, so Azure can answer "not allowed" (403) for a file that exists.
     if ($r.StatusCode -in 403, 409, 412 -and $null -ne (Get-TdBlobBytes $Container $Name)) { return $false }
-    throw "Saving to $Container failed with HTTP $($r.StatusCode)."
+    throw "Saving to $Container failed (HTTP $($r.StatusCode))."
 }
 
 # ---------------------------------------------------------------- the checklist
@@ -246,24 +246,24 @@ function New-TdPolicyRecord {
 }
 
 function ConvertTo-TdRecordHtml {
-    <# A page made for printing. Built from the saved data, and every value is encoded. #>
+    <# A page made for printing on Letter or A4. Built from the saved data, and every value is encoded. No script, and nothing comes from another site. #>
     param([Parameter(Mandatory)]$Record)
     $e = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }
     $time = { param($t) if ($t) { "$(Get-TdLocalTime $t) ($t)" } }
     $table = { param($rows) '<table>' + (@(foreach ($k in $rows.Keys) { if ("$($rows[$k])") { "<tr><th>$(& $e $k)</th><td>$(& $e $rows[$k])</td></tr>" } }) -join '') + '</table>' }
     $r = $Record.reportedByComputer; $s = $Record.seenByRelay; $i = $Record.fromIntune; $u = $Record.userCheck; $p = $r.policy
-    $yes = $Record.decision -eq 'accepted'
+    $yes = $Record.decision -eq 'accepted'; $foot = [string]$Record.recordId -replace '[^A-Za-z0-9-]'
     $word = if ($yes) { 'Policy accepted' } else { 'Policy declined' }
     $said = [ordered]@{ Person = $r.user; Email = $r.email }
     if ($p) {
         $said['Policy'] = $p.name; $said['Shown as'] = switch ($p.mode) { 'text' { 'Text in the Touchdown window' } 'link' { 'A link to open' } default { '' } }
-        $said['Wording by the box'] = $p.wording; $said['Address opened'] = [string](Get-TdProp $p 'address'); $said['Opened'] = & $time $p.openedUtc; $said['Decided'] = & $time $p.decidedUtc
+        $said['Sentence beside the box'] = $p.wording; $said['Address opened'] = [string](Get-TdProp $p 'address'); $said['Opened'] = & $time $p.openedUtc; $said['Decided'] = & $time $p.decidedUtc; $said["Received by the computer's own service"] = & $time (Get-TdProp $p 'collectedUtc')
         if (-not $yes) { $said['Reason'] = if ($p.reason) { $p.reason } else { 'None given' }; if ($p.timesDeclined) { $said['Times declined'] = $p.timesDeclined } }
         $said['Fingerprint of the policy (SHA-256)'] = if ($p.sha256) { $p.sha256 } else { 'Not available' }
     } else { $said['Decided'] = & $time $r.eventUtc; $said['Policy details'] = 'Not sent. This computer may have an older Touchdown.' }
     $said['Note'] = $r.detail
-    $said['Computer name'] = $r.deviceName; $said['Serial'] = $r.serial; $said['Type'] = $r.deviceType; $said['Model'] = "$($r.manufacturer) $($r.model)".Trim()
-    $said['Windows'] = "$($r.windows) $($r.build)".Trim(); $said['Touchdown version'] = $r.touchdownVersion; $said['Setup number'] = "$($r.runId), event $($r.eventNumber)"
+    $said['Computer name'] = $r.deviceName; $said['Serial number'] = $r.serial; $said['Type'] = $r.deviceType; $said['Model'] = "$($r.manufacturer) $($r.model)".Trim()
+    $said['Windows'] = "$($r.windows) $($r.build)".Trim(); $said['Touchdown version'] = $r.touchdownVersion; $said['Setup ID'] = "$($r.runId), event $($r.eventNumber)"
     $who = [ordered]@{ 'Name from the computer' = $u.claimedByComputer; 'Primary user in Intune' = $(if ($u.primaryUserInIntune) { $u.primaryUserInIntune } else { 'None' }); 'Do they match?' = $u.note }
     $relay = [ordered]@{
         Received = & $time $s.receivedUtc; 'Computer clock' = $s.computerClock.note; 'Intune device ID' = $s.intuneDeviceId
@@ -273,22 +273,26 @@ function ConvertTo-TdRecordHtml {
     $shown = if ($w) {
         $facts = [ordered]@{ 'Address in the online checklist' = $w.address; 'Copy kept with the records' = $w.document; 'Found in' = $w.source; 'Fingerprint (SHA-256)' = $(if ($p) { $p.sha256 } else { '' }) }
         $words = if ($w.text) { '<div class="policy">' + (& $e $w.text) + '</div>' }
-        "<h2>The policy</h2><p>$(& $e $w.note)</p>$(& $table $facts)$words"
+        "<section><h2>The policy</h2><p>$(& $e $w.note)</p>$(& $table $facts)</section>$words"
     }
-    $intune = [ordered]@{ 'Computer name' = $i.deviceName; Serial = $i.serial; 'Primary user' = $i.primaryUser }
+    $intune = [ordered]@{ 'Computer name' = $i.deviceName; 'Serial number' = $i.serial; 'Primary user' = $i.primaryUser }
 @"
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>$word $(& $e $Record.recordId)</title><style>
-body{font:15px/1.5 "Segoe UI",sans-serif;color:#17232b;background:#fff;max-width:720px;margin:40px auto;padding:0 24px}
-h1{font-size:28px;font-weight:600;margin:0}h2{font-size:17px;margin:28px 0 2px}p{margin:0 0 6px;color:#4c5c66}
-table{width:100%;border-collapse:collapse}th,td{padding:7px 0;border-bottom:1px solid #dde4e8;vertical-align:top;text-align:left;overflow-wrap:anywhere}th{width:36%;padding-right:16px;font-weight:400;color:#4c5c66}
-.policy{margin-top:14px;padding:14px 16px;border:1px solid #b9c6cd;white-space:pre-wrap;overflow-wrap:anywhere}
-@media print{body{margin:0;max-width:none}tr{break-inside:avoid}h2{break-after:avoid}}
-</style></head><body><h1>$word</h1><p>Record $(& $e $Record.recordId)</p>
-<h2>Is the name right?</h2>$(& $table $who)
-<h2>Seen by the relay</h2><p>$(& $e $s.note)</p>$(& $table $relay)
-<h2>From Intune</h2><p>$(& $e $i.note)</p>$(& $table $intune)
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>$word, $(& $e $Record.recordId)</title><style>
+body{font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;color:#15181c;background:#fff;max-width:720px;margin:32px auto 48px;padding:0 24px}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;padding-bottom:12px;border-bottom:1px solid #e0e3e7}header p{margin:0;overflow-wrap:anywhere}.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600;color:#15181c}.brand svg{color:#1a5fd0}.id{text-align:right}
+svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}.title{display:flex;gap:10px;margin-top:24px}.title svg{margin-top:1px}.yes svg{color:#17754a}.no svg{color:#855300}.title p{margin:2px 0 0}
+h1{font-size:20px;line-height:1.2;font-weight:600;margin:0}h2{font-size:16px;line-height:1.2;font-weight:600;margin:0 0 4px}p{margin:0 0 8px;color:#565e67}section{margin-top:24px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{padding:7px 0;border-top:1px solid #e0e3e7;vertical-align:top;text-align:left;overflow-wrap:anywhere}th{width:36%;padding-right:20px;box-sizing:border-box;font-weight:400;color:#565e67}
+.policy{margin-top:14px;padding:14px 16px;border:1px solid #e0e3e7;white-space:pre-wrap;overflow-wrap:anywhere}
+@page{margin:18mm;@bottom-left{content:"Record $foot \B7  printed from Touchdown";font:9pt "Segoe UI",sans-serif}@bottom-right{content:"Page " counter(page) " of " counter(pages);font:9pt "Segoe UI",sans-serif}}
+@media print{body{font-size:10.5pt;margin:0;padding:0;max-width:none}h1{font-size:15pt}.brand,h2{font-size:12pt}h2{break-after:avoid}h2+p{break-after:avoid}section{margin-top:18pt}th,td{padding:4pt 0}table,tr{break-inside:avoid}.policy{orphans:3;widows:3}}
+</style></head><body><header><p class="brand"><svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="3.5"/><path d="M5 7.5l3 3 3-5"/></svg>Touchdown</p><p class="id">Policy record<br>$(& $e $Record.recordId)</p></header>
+<div class="title $(if ($yes) { 'yes' } else { 'no' })"><svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="$(if ($yes) { 'M5.5 8.2l1.7 1.7 3.3-3.6' } else { 'M5.5 8h5' })"/></svg><div><h1>$word</h1><p>$(& $e (& $time $(if ($p -and $p.decidedUtc) { $p.decidedUtc } else { $r.eventUtc })))</p></div></div>
+<section><h2>Is the name right?</h2>$(& $table $who)</section>
+<section><h2>Seen by the relay</h2><p>$(& $e $s.note)</p>$(& $table $relay)</section>
+<section><h2>From Intune</h2><p>$(& $e $i.note)</p>$(& $table $intune)</section>
 $shown
-<h2>Reported by the computer</h2><p>$(& $e $r.note)</p>$(& $table $said)
+<section><h2>Reported by the computer</h2><p>$(& $e $r.note)</p>$(& $table $said)</section>
 </body></html>
 "@
 }

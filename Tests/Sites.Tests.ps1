@@ -10,8 +10,9 @@ $pki = New-TestIntunePki; $mod = Get-Module Touchdown.Relay; $space = '99999999-
 & $mod {
     $script:Db = @{}; $script:Sent = [Collections.Generic.List[object]]::new(); $script:Asked = [Collections.Generic.List[object]]::new()
     function script:Get-TdDevice { param($DeviceId) [pscustomobject]@{ id = $DeviceId; deviceName = 'LT-1'; serialNumber = $script:Serial } }
-    function script:Get-TdRun { param($DeviceId, $RunId) if ($script:Db[$RunId]) { $script:Db[$RunId] | ConvertTo-Json -Depth 5 | ConvertFrom-Json } }              # dates come back as dates, the way they do from Azure
-    function script:Save-TdRun { param($Run) $script:Db[$Run.RowKey] = $Run }
+    function script:Edit-TdRun { param($DeviceId, $RunId, $Change, $ETag) foreach ($k in $Change.Keys) { $script:Db[$RunId] | Add-Member -NotePropertyName $k -NotePropertyValue $Change[$k] -Force } }
+    function script:Get-TdRun { param($DeviceId, $RunId, [switch]$Small) if ($DeviceId -ne 'relay' -and $script:Db[$RunId]) { $script:Db[$RunId] | ConvertTo-Json -Depth 5 | ConvertFrom-Json } }              # dates come back as dates, the way they do from Azure
+    function script:Save-TdRun { param($Run) if ($Run.PartitionKey -ne 'relay') { $script:Db[$Run.RowKey] = $Run } }
     function script:Get-TdUsage { param($DeviceId) }
     function script:Save-TdUsage { param($Usage) }
     function script:Get-TdWebhook { [pscustomobject]@{ name = 'it'; kind = 'teams'; events = 'started', 'completed', 'failed' } }

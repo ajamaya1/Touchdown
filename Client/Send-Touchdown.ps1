@@ -25,9 +25,11 @@ $config = Get-TdActiveConfig $Root              # the last good online checklist
 foreach ($p in $paths.Drop, $paths.Queue, $paths.Runs, $paths.Logs) { if (-not (Test-Path -LiteralPath $p)) { [void](New-Item -ItemType Directory -Path $p -Force) } }
 
 $marker     = 'HKLM:\SOFTWARE\Touchdown'
-$idleSince  = [DateTime]::UtcNow
-$nextSend   = 0                                 # these are seconds on $script:Clock, which nobody can set back
-$nextBeat   = [DateTime]::UtcNow.AddMinutes(2)
+# All of these are seconds on $script:Clock. Nobody can set that one back, and Windows does change the real clock during setup.
+$tick       = { $script:Clock.Elapsed.TotalSeconds }
+$idleSince  = & $tick
+$nextSend   = 0
+$nextBeat   = $idleSince + 120
 $wait       = 5
 $lastWarned = ''
 $nextLook   = 0
@@ -38,82 +40,105 @@ $nextItems  = 0
 $breathe    = 2                                 # seconds from one report to the next, so a busy setup does not flood the relay
 $quick      = $true                             # the last look was a quick one
 $watch      = $true                             # there is a setup to follow
-$nextConfig = [DateTime]::MinValue
+$nextConfig = 0
 $configWait = 1
 $step       = ''
 $desktop    = $false
-$nextGuard  = [DateTime]::UtcNow.AddMinutes(1)
+$nextGuard  = $idleSince + 60
+$begun      = $false
+$told       = @{}
+
+$crash = Read-TdCrash $paths                    # why the last one stopped, if it did not mean to
+$safely = {
+    # One part of a round. Called with a dot, so what it sets stays set. When it fails the other parts go on, and IT hears about it once.
+    param([string]$TdPart, [scriptblock]$TdDo)
+    $script:Beat.N++; $script:Beat.At = $TdPart
+    if ($crash.Part -eq $TdPart -and $TdPart -notin 'the notes from the window', 'sending the reports' -and (& $tick) -lt 3600) { return }      # it never answered last time. The rest goes first now
+    try { . $TdDo } catch {
+        if (-not $told[$TdPart]) { $told[$TdPart] = $true; Add-TdNews $paths $config "Touchdown had a problem with $TdPart. It carries on. $($_.Exception.GetBaseException().Message)" 'problem' }
+    }
+}
+if (-not $Once) { $guard = Start-TdWatch $script:Beat "$($paths.Logs)\sender-error.txt" }
 
 Save-TdKnownPolicy $paths $built, $config
 $repair = { try { [void](Restore-TdRun $paths $config) } catch { } }      # a run whose files were both damaged. When the log is locked, the next round tries again
-Start-TdSetupRun $paths $config; & $repair
-$done = @(Read-TdRun $paths | Where-Object { $_.result })
-if ($config.runFor -eq 'firstUser' -and $done.Count) { $step = Get-TdNextStep $paths $config $done $false -Active @(Read-TdRun $paths | Where-Object { -not $_.result }) }
+$first = { Start-TdSetupRun $paths $config; $begun = $true }
+. $safely 'the first report' $first; & $repair
+if ($crash.Text) { Add-TdNews $paths $config "Touchdown stopped by surprise and started again. $($crash.Text)" 'problem' }
+. $safely 'the next step' {
+    $done = @(Read-TdRun $paths | Where-Object { $_.result })
+    if ($config.runFor -eq 'firstUser' -and $done.Count) { $step = Get-TdNextStep $paths $config $done $false -Active @(Read-TdRun $paths | Where-Object { -not $_.result }) }
+}
 while ($true) {
     & $repair
+    if (-not $begun) { . $safely 'the first report' $first }
     # Someone just signed in or reached the desktop: start the window now. It waits for the desktop, and closes itself if it is already open.
-    if (-not $Once -and ($desktop -or (Test-TdNewDesktop))) {
-        $desktop = $false
-        Start-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue
-        foreach ($t in @(Get-TdProp $config 'startTasks' @())) { Start-ScheduledTask -TaskPath '\' -TaskName $t -ErrorAction SilentlyContinue }
+    . $safely 'starting the window' {
+        if (-not $Once -and ($desktop -or (Test-TdNewDesktop))) {
+            $desktop = $false
+            Start-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue
+            foreach ($t in @(Get-TdProp $config 'startTasks' @())) { Start-ScheduledTask -TaskPath '\' -TaskName $t -ErrorAction SilentlyContinue }
+        }
     }
     # Looked up before the notes are read: a window that is gone by now has left all its notes already.
-    $gaveUp = @(if ($config.runFor -eq 'firstUser') { Read-TdRun $paths | Where-Object { $_.result -eq 'failed' } }); $windows = @(Get-TdWindowOwner $gaveUp)
+    $gaveUp = @(); $windows = @()
+    . $safely 'looking for the window' { $gaveUp = @(if ($config.runFor -eq 'firstUser') { Read-TdRun $paths | Where-Object { $_.result -eq 'failed' } }); $windows = @(Get-TdWindowOwner $gaveUp) }
     # Notes that failed are tried again about every 3 seconds, however often we come by.
-    if (-not $script:NoteTries.Count -or $script:Clock.Elapsed.TotalSeconds -ge $nextDrop) {
-        $nextDrop = $script:Clock.Elapsed.TotalSeconds + 3
-        if (Receive-TdDrop $paths $config) { $idleSince = [DateTime]::UtcNow; $nextSend = 0 }      # fresh news is sent now, even after failed tries
+    if (-not $script:NoteTries.Count -or (& $tick) -ge $nextDrop) {
+        $nextDrop = (& $tick) + 3
+        . $safely 'the notes from the window' { if (Receive-TdDrop $paths $config) { $idleSince = & $tick; $nextSend = 0 } }      # fresh news is sent now, even after failed tries
     }
-    if ([DateTime]::UtcNow -ge $nextConfig) {
+    if ((& $tick) -ge $nextConfig) {
         # The window never waits for this. It uses whatever good copy is here when it opens.
-        try {
-            $new = Update-TdOnlineChecklist $paths $built (Get-TdDeviceCertificate)
-            if ($new.Config) {
-                # A window that is already open still talks about the old items.
-                $new.Config | Add-Member -NotePropertyName oldIds -NotePropertyValue @(@($config.items | ForEach-Object { $_.id }) + @(Get-TdProp $config 'oldIds' @()) | Select-Object -Unique)
-                $config = $new.Config; Save-TdKnownPolicy $paths $config
-            }
-            if ($new.Say) {
-                $run = @(Read-TdRun $paths | Where-Object { -not (Test-TdRunClosed $config $_) } | Sort-Object firstSeenUtc)[-1]
-                if ($run) { Add-TdEvent $paths $config ([pscustomobject]@{ runId = $run.runId; sid = $run.sid; startedUtc = $run.startedUtc; type = 'info'; timeUtc = (Format-TdTime ([DateTime]::UtcNow)); itemId = ''; status = ''; detail = (Limit-TdText $new.Say 300) }) }
-                else { Write-TdAudit $paths 'checklist' @{ reason = $new.Say } }
-            }
-        } catch { $new = [pscustomobject]@{ Ok = $false }; Write-TdAudit $paths 'checklist' @{ reason = $_.Exception.Message } }
+        $new = [pscustomobject]@{ Ok = $false }
+        . $safely 'the online checklist' {
+            try {
+                $new = Update-TdOnlineChecklist $paths $built (Get-TdDeviceCertificate)
+                if ($new.Config) {
+                    # A window that is already open still talks about the old items.
+                    $new.Config | Add-Member -NotePropertyName oldIds -NotePropertyValue @(@($config.items | ForEach-Object { $_.id }) + @(Get-TdProp $config 'oldIds' @()) | Select-Object -Unique)
+                    $config = $new.Config; Save-TdKnownPolicy $paths $config
+                }
+                if ($new.Say) { Add-TdNews $paths $config $new.Say 'checklist' }
+            } catch { $new = [pscustomobject]@{ Ok = $false }; Write-TdAudit $paths 'checklist' @{ reason = $_.Exception.Message } }
+        }
         # Every 15 minutes. After a failure sooner at first, then less often.
         $configWait = if ($new.Ok) { 15 } else { [Math]::Min($configWait * 2, 15) }
-        $nextConfig = [DateTime]::UtcNow.AddMinutes($configWait); if ($new.Ok) { $configWait = 1 }
+        $nextConfig = (& $tick) + $configWait * 60; if ($new.Ok) { $configWait = 1 }
     }
     if ($step -ne 'rest') {
         # A new line in a log is read right away and sent first. The full look, at the registry, programs and health, is slower and follows in the next round.
-        $from = $script:Clock.Elapsed.TotalSeconds; $full = $from -ge $nextLook; $part = ''
-        if ($watch -and $from -ge $nextQuick -and -not ($full -and $quick) -and (Test-TdLogNews -Events:($from -ge $nextEvents))) { $part = if ($from -ge $nextEvents) { 'events' } else { 'ime' } } elseif ($full) { $part = 'all' }
+        $from = & $tick; $full = $from -ge $nextLook; $part = ''
+        . $safely 'looking for news in the logs' { if ($watch -and $from -ge $nextQuick -and -not ($full -and $quick) -and (Test-TdLogNews -Events:($from -ge $nextEvents))) { $part = if ($from -ge $nextEvents) { 'events' } else { 'ime' } } elseif ($full) { $part = 'all' } }
         if ($part) {
-            $quick = $part -ne 'all'; if (-not $quick -and $from -ge $nextItems) { Update-TdSetupRun $paths $config; $nextItems = $from + 4 }      # asking about apps is the most work
-            try { Update-TdSetupLog $paths $config -Part $part } catch { $nextQuick = $script:Clock.Elapsed.TotalSeconds + 2; Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } }
+            $quick = $part -ne 'all'; if (-not $quick -and $from -ge $nextItems) { . $safely 'checking the apps' { Update-TdSetupRun $paths $config }; $nextItems = $from + 4 }      # asking about apps is the most work
+            . $safely 'the detailed log' { try { Update-TdSetupLog $paths $config -Part $part } catch { $nextQuick = (& $tick) + 2; Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } } }
             # Close to real time, but never a burden: the pause is at least twice as long as the look took. A quick computer looks again after 2 seconds, a busy one after up to 5, and so does one where nothing happened for 2 minutes.
-            $now = $script:Clock.Elapsed.TotalSeconds; $pause = [Math]::Min(5, 2 * ($now - $from))
+            $now = & $tick; $pause = [Math]::Min(5, 2 * ($now - $from))
             if ($quick) { $nextQuick = [Math]::Max($nextQuick, $now + [Math]::Min(2, $now - $from)) }
             if ($part -ne 'ime') { $nextEvents = $now + [Math]::Max(1, $pause) }
             if (-not $quick) { $nextLook = $now + $(if ($now - $script:LastNews -gt 120) { 5 } else { [Math]::Max(2, $pause) }) }
         }
     }
-    Stop-TdOldRun $paths $config
+    . $safely 'the time limits' { Stop-TdOldRun $paths $config }
 
-    $cert = Get-TdDeviceCertificate
-    $sent = $false; $now = $script:Clock.Elapsed.TotalSeconds; $later = $now -lt $script:LastPost + $breathe
-    if ($now -ge $nextSend -and -not $later) {
-        $script:LastSendError = ''
-        $sent = Send-TdQueue $paths $config $cert
-        # Only a refused policy answer is left, and that has its own slow retry. The rest goes on as normal. Get-TdNextStep never tidies up while an answer waits.
-        if ($script:OnlyHeld) { $sent = $true }
-        if ($sent) { $wait = 5; $lastWarned = '' }
-        else {
-            # Offline, or Zscaler is not signed in yet. Wait a little longer each time, up to 5 minutes.
-            if ($script:LastSendError -ne $lastWarned) {
-                Write-TdAudit $paths 'send-delayed' @{ reason = $script:LastSendError; hasCertificate = [bool]$cert }
-                $lastWarned = $script:LastSendError
+    $sent = $false; $now = & $tick; $later = $now -lt $script:LastPost + $breathe
+    . $safely 'sending the reports' {
+        if ($now -ge $nextSend -and -not $later) {
+            $nextSend = $now + $wait          # when this breaks off, not again at once
+            $cert = Get-TdDeviceCertificate; $script:LastSendError = ''
+            $sent = Send-TdQueue $paths $config $cert
+            # Only something the relay refused is left, and that has its own slow retry. The rest goes on as normal. Get-TdNextStep never tidies up while it waits.
+            if ($script:OnlyHeld) { $sent = $true }
+            if ($sent) { $wait = 5; $lastWarned = ''; $nextSend = 0 }
+            else {
+                # Offline, or Zscaler is not signed in yet. Wait a little longer each time, up to 5 minutes.
+                if ($script:LastSendError -ne $lastWarned) {
+                    Write-TdAudit $paths 'send-delayed' @{ reason = $script:LastSendError; hasCertificate = [bool]$cert }
+                    $lastWarned = $script:LastSendError
+                }
+                $nextSend = (& $tick) + $wait; $wait = [Math]::Min($wait * 2, 300)
             }
-            $nextSend = $script:Clock.Elapsed.TotalSeconds + $wait; $wait = [Math]::Min($wait * 2, 300)
         }
     }
 
@@ -123,41 +148,46 @@ while ($true) {
     $last     = Get-TdMainRun $finished
     $watch    = [bool]@($runs | Where-Object { $_.result -ne 'failed' -and -not (Test-TdRunClosed $config $_) }).Count
 
-    if ($sent -and @($runs | Where-Object { -not (Test-TdRunClosed $config $_) }).Count -and [DateTime]::UtcNow -ge $nextBeat) { Send-TdHeartbeat $paths $config $cert; $nextBeat = [DateTime]::UtcNow.AddMinutes(2) }
+    if ($sent -and @($runs | Where-Object { -not (Test-TdRunClosed $config $_) }).Count -and (& $tick) -ge $nextBeat) { $nextBeat = (& $tick) + 120; . $safely 'the sign of life' { Send-TdHeartbeat $paths $config $cert } }
 
-    if ($finished.Count -and -not $NoCleanup -and (Test-Path $marker)) {
-        Set-ItemProperty $marker -Name Status -Value $last.result
-        Set-ItemProperty $marker -Name FinishedUtc -Value $last.finishedUtc
-        Set-ItemProperty $marker -Name User -Value $last.user
+    if ($finished.Count -and -not $NoCleanup) {
+        . $safely 'the note for Intune' {
+            if (Test-Path $marker) {
+                Set-ItemProperty $marker -Name Status -Value $last.result
+                Set-ItemProperty $marker -Name FinishedUtc -Value $last.finishedUtc
+                Set-ItemProperty $marker -Name User -Value $last.user
+            }
+        }
     }
 
-    if (-not $Once -and [DateTime]::UtcNow -ge $nextGuard) {
-        $nextGuard = [DateTime]::UtcNow.AddMinutes(1)
-        if (Test-TdWindowMissing $config $finished) { Start-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue }
+    if (-not $Once -and (& $tick) -ge $nextGuard) {
+        $nextGuard = (& $tick) + 60
+        . $safely 'bringing the window back' { if (Test-TdWindowMissing $config $finished) { Start-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue } }
     }
 
     if ($config.runFor -eq 'firstUser' -and $finished.Count -and -not $NoCleanup) {
         # Setup is done, but the person may still have the window open or have to answer the policy. Stay for that.
         $windows += @($finished | Where-Object { $_.result -eq 'failed' -and $_.runId -notin @($gaveUp | ForEach-Object { $_.runId }) } | ForEach-Object { $_.sid })      # given up on just now: look at their window first
-        $step = Get-TdNextStep $paths $config $finished $sent -Active $active -Windows $windows
-        if ($step -eq 'stay') { $idleSince = [DateTime]::UtcNow }
+        . $safely 'the next step' { $step = 'stay'; $step = Get-TdNextStep $paths $config $finished $sent -Active $active -Windows $windows }
+        if ($step -eq 'stay') { $idleSince = & $tick }
         elseif ($step -in 'tidy', 'giveup') {
             if ($step -eq 'giveup') { Write-TdAudit $paths 'unsent' @{ reason = 'Could not reach the relay for 7 days. This log is the only record.' } }
             Write-TdAudit $paths 'cleanup' @{ result = $last.result }
+            $script:Beat.Stop = $true
             & "$PSScriptRoot\Install-Touchdown.ps1" -Cleanup
             return
         }
     }
     if ($Once) { return }
     # Nothing going on for 10 minutes: stop. The task starts us again every 15 minutes and at sign-in.
-    if (-not $active.Count -and $sent -and ([DateTime]::UtcNow - $idleSince).TotalMinutes -ge 10) { return }
+    if (-not $active.Count -and $sent -and (& $tick) - $idleSince -ge 600) { $script:Beat.Stop = $true; return }
     # A desktop, a note or a new log line does not have to wait for the next round, and that starts as soon as a look or a report is due.
     # The event logs and the desktop are asked once a second, the rest twice.
     for ($n = 1; $n -le 6; $n++) {
-        Start-Sleep -Milliseconds 500; $now = $script:Clock.Elapsed.TotalSeconds; $odd = $n % 2
-        if (-not $odd -and ($desktop = Test-TdNewDesktop)) { break }
+        Start-Sleep -Milliseconds 500; $now = & $tick; $odd = $n % 2
+        if (-not $odd -and ($desktop = try { Test-TdNewDesktop } catch { $false })) { break }
         if ($later -and $now -ge $script:LastPost + $breathe) { break }
         if (Test-TdNewNote $paths) { break }
-        if ($step -ne 'rest' -and ($now -ge $nextLook -or ($watch -and $now -ge $nextQuick -and (Test-TdLogNews -Events:(-not $odd -and $now -ge $nextEvents))))) { break }
+        if ($step -ne 'rest' -and ($now -ge $nextLook -or ($watch -and $now -ge $nextQuick -and $(try { Test-TdLogNews -Events:(-not $odd -and $now -ge $nextEvents) } catch { $false })))) { break }
     }
 }

@@ -1,11 +1,11 @@
 #Requires -Version 7.4
 #Requires -Modules Az.Accounts
 <#
-  Checks a checklist and puts it online. Computers pick it up the next time they ask. No rebuild needed.
-  The one it replaces is kept in the same container, under history. To go back, download that copy and upload it again.
+  Checks a checklist and publishes it. Computers pick it up the next time they ask. No rebuild needed.
+  The one it replaces is kept in the same container, under history. To go back, download that copy and publish it again.
 
   Check only:  Set-TouchdownChecklist.ps1 -CheckOnly
-  Upload:      Set-TouchdownChecklist.ps1 -StorageName touchdownrecab12cd34
+  Publish:     Set-TouchdownChecklist.ps1 -StorageName touchdownrecab12cd34
   Computers refuse an online checklist that opens programs or runs tasks the built-in one does not have. So this compares the two.
   The built-in one is the last package you built here (Output\Touchdown-PlatformScript.ps1). Is something else on your computers? Say so with
   -BuiltInPath, and give the touchdown.json or the Touchdown-PlatformScript.ps1 that is on them.
@@ -24,7 +24,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Check')][switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\..\Lib\Touchdown.Build.ps1"
+. "$PSScriptRoot\..\Lib\Touchdown.Build.ps1"; . "$PSScriptRoot\Touchdown.Deploy.ps1"; . "$PSScriptRoot\Touchdown.Checklist.ps1"
 
 if (-not $PolicyFile) {
     $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path)
@@ -34,53 +34,27 @@ if (-not $PolicyFile) {
     $problems = @(Test-TdConfigText $text "$PSScriptRoot\..\touchdown.schema.json" "$PSScriptRoot\..\Client\Checks" (Get-TdBuiltInText $built.Path) | Where-Object { $_ -notlike 'relayUrl is still the placeholder*' })
     if (($text -replace '(?m)^\s*"relayUrl".*$') -match 'CHANGE-ME') { $problems += 'A web address still says CHANGE-ME.' }
     if ($text.Length -gt 200KB) { $problems += 'The file is larger than 200 KB.' }
-    if ($problems.Count) { $problems | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }; throw 'The checklist has problems. Nothing was uploaded.' }
+    if ($problems.Count) { $problems | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }; throw 'The checklist has problems. Nothing was published.' }
     if ($built.Same) { Write-Warning 'This checklist could only be compared with itself. If you added a button that opens a program, something that opens by itself, or a scheduled task, computers will refuse it. To be sure, give the checklist they already have with -BuiltInPath.' }
     else { Write-Host 'The checklist is good.' }
     if ($CheckOnly) { return }
 }
 
 if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
-$tok = (Get-AzAccessToken -ResourceUrl 'https://storage.azure.com/').Token
-if ($tok -isnot [securestring]) { $tok = ConvertTo-SecureString $tok -AsPlainText -Force }
-$base = "https://$StorageName.blob.core.windows.net/touchdown-config"
-function Invoke-Blob($Method, $Name, $Header = @{}, $Body) {
-    $a = @{ Method = $Method; Uri = "$base/$Name"; Authentication = 'Bearer'; Token = $tok; SkipHttpErrorCheck = $true; Headers = @{ 'x-ms-version' = '2020-12-06' } + $Header }
-    if ($null -ne $Body) { $a.Body = $Body; $a.ContentType = 'application/json; charset=utf-8'; $a.Headers['x-ms-blob-type'] = 'BlockBlob' }
-    Invoke-WebRequest @a
-}
-
+Start-TdRight -Suffix ($StorageName -replace '^touchdownrec')          # your account gets access to the checklist only while this runs
+try {
 if ($PolicyFile) {
     $file = Get-Item -LiteralPath $PolicyFile
     if ($file.Length -gt 20MB) { throw 'The document is larger than 20 MB.' }
     $note = Get-TdPolicyFileNote $file.Name; if ($note) { Write-Warning $note }
     $bytes = [IO.File]::ReadAllBytes($file.FullName)
     $name = 'policies/' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() + $file.Extension.ToLowerInvariant()
-    $r = Invoke-Blob Put $name @{ 'If-None-Match' = '*' } $bytes
-    if ($r.StatusCode -notin 201, 409) { throw "The upload failed (HTTP $($r.StatusCode))." }
+    $r = Invoke-TdBlob $StorageName Put $name -Header @{ 'If-None-Match' = '*' } -Body $bytes
+    if ($r.Code -notin 201, 409) { throw "The document could not be uploaded. $(Get-TdStorageProblem $r.Code)" }
     "The document is online as $name."; return
 }
 
-# The builder page compares with this one. A checklist that was only compared with itself never replaces one that is there.
-$r = Invoke-Blob Put 'builtin.json' $(if ($built.Same) { @{ 'If-None-Match' = '*' } } else { @{} }) ([Text.Encoding]::UTF8.GetBytes((Get-TdBuiltInText $built.Path)))
-if ($r.StatusCode -notin 201, 409, 412) { throw "The built-in checklist could not be uploaded (HTTP $($r.StatusCode)). Nothing else was changed. New permissions can take a few minutes to start working." }
-
-$bytes = [Text.Encoding]::UTF8.GetBytes($text)
-$now = Invoke-Blob Get 'touchdown.json'
-if ($now.StatusCode -eq 200) {
-    $old = $now.RawContentStream.ToArray()
-    if ([Convert]::ToBase64String($old) -ceq [Convert]::ToBase64String($bytes)) { 'This checklist is already online. Nothing to do.'; return }
-    # Named by when it was uploaded and its contents, so running this twice keeps one copy.
-    $copy = 'history/touchdown-{0}-{1}.json' -f ([DateTimeOffset]::Parse([string]@($now.Headers['Last-Modified'])[0], [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime.ToString('yyyyMMdd-HHmmss'), [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($old)).Substring(0, 8).ToLowerInvariant()
-    $keep = @{ 'If-None-Match' = '*' }; $who = [string]@($now.Headers['x-ms-meta-who'])[0]; if ($who) { $keep['x-ms-meta-who'] = $who }      # who put that one online on the builder page
-    $r = Invoke-Blob Put $copy $keep $old
-    if ($r.StatusCode -notin 201, 409) { throw "Could not keep a copy of the current checklist (HTTP $($r.StatusCode)). Nothing was changed." }
-    $only = @{ 'If-Match' = [string]@($now.Headers['ETag'])[0] }          # stops if someone else changed it in between
-}
-elseif ($now.StatusCode -eq 404) { $copy = ''; $only = @{ 'If-None-Match' = '*' } }
-else { throw "Azure said no (HTTP $($now.StatusCode)). New permissions can take a few minutes to start working." }
-
-$r = Invoke-Blob Put 'touchdown.json' $only $bytes
-if ($r.StatusCode -in 409, 412) { throw 'Someone else changed the checklist just now. Nothing was changed. Run this again.' }
-if ($r.StatusCode -ne 201) { throw "The upload failed (HTTP $($r.StatusCode))." }
-"Uploaded. Computers get it the next time they ask, after a minute at most.$(if ($copy) { " The one before is kept as $copy." })"
+$done = Publish-TdChecklist -Storage $StorageName -Text $text -BuiltInText (Get-TdBuiltInText $built.Path) -Same:$built.Same
+if (-not $done.Changed) { 'This checklist is online already. Nothing to do.'; return }
+"Published. Computers get it the next time they ask, after a minute at most.$(if ($done.Copy) { " The one before is kept as $($done.Copy)." })"
+} finally { Stop-TdRight }

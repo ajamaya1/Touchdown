@@ -13,22 +13,31 @@ $script:SharedSeconds = 60                    # how long the older runs and the 
 $script:QuietMinutes  = 10                    # the same as QUIET_MIN on the live page. Somebody who closed the window for later gets a day
 $script:MaxStatApps   = 40                    # apps kept on one run
 $script:MaxStageMinutes = 720                 # longer than half a day is waiting, for example a computer that was set up in advance, or a clock that jumped
-$script:Stages        = 'ESP', 'Apps', 'Account setup', 'Desktop', 'Verification', 'Policy'
+$script:MaxStatScripts = 60                   # setup scripts counted on one run
+$script:WallSeconds   = 10                    # how long the totals of the wall display are shared
+$script:FewComputers  = 3                     # the wall display names no site and no duration for fewer computers than this
+# The words for a stage and a status. Every page, alert and report means these. The pages have their own copy, and a test compares it with Get-TdStageName and Get-TdStatusWord.
+$script:StageNames    = 'Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy', 'Finished'
+$script:Stages        = $script:StageNames[1..6]          # the ones that take time
+$script:StatusWords   = [ordered]@{ progress = 'In progress'; ready = 'Ready for its person'; paused = 'Window closed'; late = 'Taking too long'; quiet = 'Gone quiet'; declined = 'Policy declined'; failed = 'Not finished'; finished = 'Finished'; replaced = 'Replaced' }
+function Get-TdStageName { $script:StageNames }
+function Get-TdStatusWord { $script:StatusWords }
 
 # ---------------------------------------------------------------- kept on the run
 function Read-TdStats {
-    <# times: when each part began or ended. late: items that were ever late. bad: ever overdue or failed. apps: name -> seconds, when the current try began, failed or not.
-       net: the most network traffic seen at one moment, down and up, in Mbps. That is what setup used, not a speed test. #>
+    <# times: when each part began or ended. late: items that were ever late. bad: ever overdue or failed. apps: name -> seconds, when the current try began, failed or not, and what it is doing now (w), its percent (p) and why it failed (y).
+       net: the most network traffic seen at one moment, down and up, and down the last time (n), in Mbps. That is what setup used, not a speed test. scripts: 1 when it worked. Not their names, only a short fingerprint to count each one once. #>
     param($Run)
-    $s = @{ times = [ordered]@{}; late = @(); bad = @(); apps = [ordered]@{}; net = @{ d = $null; u = $null } }
+    $new = { @{ times = [ordered]@{}; late = @(); bad = @(); apps = [ordered]@{}; scripts = [ordered]@{}; net = @{ d = $null; u = $null; n = $null } } }; $s = & $new
     try {
         $json = [string](Get-TdProp $Run 'StatsJson'); if (-not $json) { return $s }
         $j = $json | ConvertFrom-Json -AsHashtable -DateKind String
         foreach ($k in @($j['times'].Keys)) { $s.times[$k] = $j['times'][$k] }
         $s.late = @($j['late'] | Where-Object { $_ }); $s.bad = @($j['bad'] | Where-Object { $_ })
-        foreach ($a in @($j['apps'])) { if ($a) { $s.apps[[string]$a['n']] = @{ s = $a['s']; b = [string]$a['b']; f = [bool]$a['f'] } } }
-        if ($j['net']) { $s.net = @{ d = [double]$j['net']['d']; u = [double]$j['net']['u'] } }
-    } catch { Write-Warning 'The numbers kept on a run could not be read. They start again.'; $s = @{ times = [ordered]@{}; late = @(); bad = @(); apps = [ordered]@{}; net = @{ d = $null; u = $null } } }
+        foreach ($a in @($j['apps'])) { if ($a) { $s.apps[[string]$a['n']] = @{ s = $a['s']; b = [string]$a['b']; f = [bool]$a['f']; w = [string]$a['w']; p = $a['p']; y = [string]$a['y'] } } }
+        if ($j['net']) { $s.net = @{ d = [double]$j['net']['d']; u = [double]$j['net']['u']; n = $j['net']['n'] } }
+        if ($j['scripts']) { foreach ($k in @($j['scripts'].Keys)) { $s.scripts[$k] = [int]$j['scripts'][$k] } }
+    } catch { Write-Warning 'The numbers kept on a run could not be read. They start again.'; $s = & $new }
     $s
 }
 
@@ -37,8 +46,9 @@ function ConvertTo-TdStats {
     $names = @($Stats.apps.Keys)
     # Too many: the ones that are done, worked and were quick go first.
     if ($names.Count -gt $script:MaxStatApps) { $names = @($names | Sort-Object { -not $Stats.apps[$_].f }, { -not $Stats.apps[$_].b }, { -[int]$Stats.apps[$_].s } | Select-Object -First $script:MaxStatApps) }
-    $apps = @(foreach ($n in $names) { $a = $Stats.apps[$n]; $o = [ordered]@{ n = $n; s = $a.s }; if ($a.b) { $o.b = $a.b }; if ($a.f) { $o.f = 1 }; $o })
-    $o = [ordered]@{ times = $Stats.times; late = @($Stats.late); bad = @($Stats.bad); apps = $apps }; if ($null -ne $Stats.net.d) { $o.net = [ordered]@{ d = $Stats.net.d; u = $Stats.net.u } }
+    $apps = @(foreach ($n in $names) { $a = $Stats.apps[$n]; $o = [ordered]@{ n = $n; s = $a.s }; if ($a.b) { $o.b = $a.b }; if ($a.f) { $o.f = 1 }; if ($a.w) { $o.w = $a.w }; if ($null -ne $a.p) { $o.p = $a.p }; if ($a.y) { $o.y = $a.y }; $o })
+    $o = [ordered]@{ times = $Stats.times; late = @($Stats.late); bad = @($Stats.bad); apps = $apps }; if ($null -ne $Stats.net.d) { $o.net = [ordered]@{ d = $Stats.net.d; u = $Stats.net.u; n = $Stats.net.n } }
+    if ($Stats.scripts.Count) { $o.scripts = $Stats.scripts }
     ConvertTo-Json $o -Compress -Depth 4
 }
 
@@ -67,16 +77,19 @@ function Get-TdScreenFact {
 }
 
 function Get-TdAppStep {
-    <# What a line says about one app: begin, end or failed. The sentences come from Touchdown.SetupLog.ps1. Install commands are never looked at. #>
+    <# What a line says about one app: wait, begin, loaded, end, skip or failed. Doing: installing or downloading, with Percent. Why: the reason it failed, as a sentence. The sentences come from Touchdown.SetupLog.ps1. Install commands and Touchdown's own problems are never looked at. #>
     param([string]$Text)
-    if ($Text -match ' (install command|writes its own log here): ' -or $Text -cmatch '^(Intune |Setup screen|Health|Script |Windows (Hello|Installer|update)|Program (started|ended|installed))') { return }
-    if ($Text -cnotmatch '^(.+?) (is installing|is downloading(?: or installing|: \d+% of .+)?|finished installing|is installed and needs a restart|was found on the computer|does not apply to this computer, .+|FAILED to (?:install|download|unpack).*|took too long to install.*|failed earlier\. .+|installer ended with code (-?\d+).*)\.$') { return }
+    if ((Test-TdOwnTrouble $Text) -or $Text -match ' (install command|writes its own log here): ' -or $Text -cmatch '^(Intune |Setup screen|Health|Script |Windows (Hello|Installer|update)|Program (started|ended|installed))') { return }
+    if ($Text -cnotmatch '^(.+?) (is in line to install|is installing|is downloading(?: or installing|: \d+% of .+)?|has downloaded .+|finished installing|is installed and needs a restart|was found on the computer|does not apply to this computer, .+|FAILED to (?:install|download|unpack).*|took too long to install.*|failed earlier\. .+|installer ended with code (-?\d+).*)\.$') { return }
     $name = Limit-TdText $Matches[1] 60; $what = $Matches[2]; $code = [string]$Matches[3]; if (-not $name) { return }
     $step = switch -Regex -CaseSensitive ($what) {
-        '^is (installing|downloading)' { 'begin'; break } '^(finished|is installed|was found)' { 'end'; break } '^does not' { 'skip'; break }
+        '^is in line' { 'wait'; break } '^has downloaded' { 'loaded'; break } '^is (installing|downloading)' { 'begin'; break } '^(finished|is installed|was found)' { 'end'; break } '^does not' { 'skip'; break }
         '^installer' { if ($code -in '0', '1707', '3010', '1641') { '' } else { 'failed' }; break } default { 'failed' }
     }
-    if ($step) { [pscustomobject]@{ Name = $name; Step = $step } }
+    if (-not $step) { return }
+    $of = if ($what -match '^is downloading: (\d{1,3})%') { [Math]::Min(100, [int]$Matches[1]) } elseif ($step -eq 'loaded') { 100 }
+    $why = if ($step -eq 'failed') { $t = if ($code) { "The $what" } else { $what.Substring(0, 1).ToUpperInvariant() + $what.Substring(1) -creplace '^FAILED', 'Failed' }; Limit-TdText "$t." 140 }
+    [pscustomobject]@{ Name = $name; Step = $step; Doing = $(if ($null -ne $of -or $what -ceq 'is downloading') { 'downloading' } else { 'installing' }); Percent = $of; Why = [string]$why; Code = $code }
 }
 
 function Get-TdNetFact {
@@ -102,7 +115,13 @@ function Update-TdStats {
     }
     if ($Event.Type -ne 'info') { return }
     $text = Remove-TdLogSource $Event.Detail
-    $n = Get-TdNetFact $text; if ($n) { $Stats.net = @{ d = [Math]::Max([double]$Stats.net.d, $n.Down); u = [Math]::Max([double]$Stats.net.u, $n.Up) }; return }
+    $n = Get-TdNetFact $text; if ($n) { $Stats.net = @{ d = [Math]::Max([double]$Stats.net.d, $n.Down); u = [Math]::Max([double]$Stats.net.u, $n.Up); n = $n.Down }; return }
+    if ($text -cmatch "^Script '(.+)' (?:finished: (.+)|ended with code (-?\d+)|started)\.$") {
+        $said = [string]$Matches[2] + [string]$Matches[3]; $k = (Get-TdSha256 $Matches[1]).Substring(0, 8)
+        # Started again says nothing about how it went before. The same rule as in the alerts.
+        if ($Stats.scripts.Contains($k)) { if ($said) { $Stats.scripts[$k] = [int]($said -in '0', 'Success') } } elseif ($Stats.scripts.Count -lt $script:MaxStatScripts) { $Stats.scripts[$k] = [int]($said -in '0', 'Success') }
+        return
+    }
     if ($text -cmatch '^All \d+ of \d+ apps are installed\. Device setup is done\.$' -and -not $t['device']) { $t['device'] = $At }
     $s = Get-TdScreenFact $text
     if ($s) {
@@ -114,9 +133,12 @@ function Update-TdStats {
     }
     $a = Get-TdAppStep $text; if (-not $a) { return }
     $app = $Stats.apps[$a.Name]
-    if (-not $app) { if ($a.Step -notin 'begin', 'failed') { return }; $app = $Stats.apps[$a.Name] = @{ s = $null; b = ''; f = $false } }      # one that was already there took no time
+    if (-not $app) { if ($a.Step -notin 'begin', 'failed', 'wait') { return }; $app = $Stats.apps[$a.Name] = @{ s = $null; b = ''; f = $false; w = ''; p = $null; y = '' } }      # one that was already there took no time
+    if ($a.Step -eq 'wait') { if (-not $app.b) { $app.w = 'waiting' }; return }
+    if ($a.Step -eq 'loaded') { if ($app.b) { $app.w = 'downloading'; $app.p = 100 }; return }
     if ($a.Step -eq 'begin') {
-        if (-not $app.b) { $app.b = $At }                       # said twice for one install: at the start, and again after the download
+        $app.w = $a.Doing; $app.p = $a.Percent
+        if (-not $app.b) { $app.b = $At; $app.y = '' }                       # said twice for one install: at the start, and again after the download
         if (-not $Desk -and -not $t['apps']) { $t['apps'] = $At }
         return
     }
@@ -124,23 +146,50 @@ function Update-TdStats {
         $sec = [int]([DateTimeOffset]$At - [DateTimeOffset]$app.b).TotalSeconds
         if ($sec -ge 0 -and $sec -le 60 * $script:MaxStageMinutes) { $app.s = [int]$app.s + $sec }      # every try counts
     }
-    $app.b = ''; if ($a.Step -ne 'skip') { $app.f = $a.Step -eq 'failed' }
+    $app.b = ''; $app.w = ''; $app.p = $null; if ($a.Step -ne 'skip') { $app.f = $a.Step -eq 'failed' }
+    # The installer's own code says more than "failed to install", which comes right after it.
+    if ($a.Step -ne 'failed') { $app.y = '' } elseif ($a.Code -or -not $app.y) { $app.y = $a.Why }
+}
+
+function Get-TdRunNow {
+    <# What is going on at this moment, for a card on the live page whose log is not there. Made when a report is saved, never from the log. Small, whatever a computer sends. #>
+    param([Parameter(Mandatory)][hashtable]$Stats, [string]$State, $Check)
+    $out = [ordered]@{}; $open = $State -notin 'completed', 'failed'
+    if ($null -ne $Stats.net.d) { $out.net = [ordered]@{ down = $Stats.net.n; peak = $Stats.net.d } }
+    if ($Stats.scripts.Count) { $ok = 0; foreach ($v in $Stats.scripts.Values) { $ok += $v }; $out.scripts = [ordered]@{ done = $ok; total = $Stats.scripts.Count } }
+    $wrong = [Collections.Generic.List[object]]::new(); $named = @{}
+    foreach ($n in $Stats.apps.Keys) { $a = $Stats.apps[$n]; if ($a.f -and -not $a.b) { $named[(Get-TdBareName $n)] = 1; $wrong.Add([ordered]@{ name = $n; what = 'failed'; why = $a.y }) } }
+    if ($open) {
+        foreach ($c in $Check) {
+            $bare = Get-TdBareName $c.name; if ($c.status -ne 'late' -or $named[$bare]) { continue }
+            $named[$bare] = 1; $line = [ordered]@{ name = $c.name; what = 'late'; why = '' }
+            foreach ($n in $Stats.apps.Keys) { if ($Stats.apps[$n].b -and (Get-TdBareName $n) -eq $bare) { $line.sinceUtc = $Stats.apps[$n].b; break } }
+            $wrong.Add($line)
+        }
+    }
+    # What is late is said once, under wrong.
+    $doing = @(if ($open) { foreach ($w in 'installing', 'downloading', 'waiting') { foreach ($n in $Stats.apps.Keys) {
+        $a = $Stats.apps[$n]; if ($a.w -ne $w -or $named[(Get-TdBareName $n)]) { continue }
+        $line = [ordered]@{ name = $n; what = $w }; if ($null -ne $a.p) { $line.percent = $a.p }; if ($a.b) { $line.sinceUtc = $a.b }; $line
+    } } })
+    $out.doing = @($doing | Select-Object -First 3); $out.more = [Math]::Max(0, $doing.Count - 3); $out.wrong = @($wrong | Select-Object -First 3)
+    $out
 }
 
 # ---------------------------------------------------------------- one run, without names
 function Find-TdReplaced {
-    <# The runs of a computer that was set up again later. The same rule as findReplaced on the live page: by the Intune device or the serial number, never by the name. #>
+    <# The runs of a computer that was set up again later, each with the number of the newest one that took its place. The same rule as findReplaced on the live page: by the Intune device or the serial number, never by the name. #>
     param([object[]]$Row)
-    $none = '\A(0+|none|n/?a|unknown|invalid|not (specified|applicable|available)|default ?string|system serial number|to be filled.*)\z'; $out = [Collections.Generic.HashSet[string]]::new(); $byId = @{}; $bySerial = @{}
+    $none = '\A(0+|none|n/?a|unknown|invalid|not (specified|applicable|available)|default ?string|system serial number|to be filled.*)\z'; $out = @{}; $when = @{}; $byId = @{}; $bySerial = @{}
     foreach ($r in $Row) {
         $sn = ([string](Get-TdProp $r 'Serial')).Trim().ToLowerInvariant(); if ($sn -match $none) { $sn = '' }; $seen = ConvertTo-TdUtc (Get-TdProp $r 'FirstSeenUtc'); if (-not $seen) { $seen = ConvertTo-TdUtc (Get-TdProp $r 'StartedUtc') }
         $x = @{ Run = [string]$r.RowKey; At = [string]$seen; Id = [string](Get-TdProp $r 'PartitionKey'); User = [string](Get-TdProp $r 'User'); Setup = [bool](Get-TdProp $r 'SetupUtc') }
         if ($x.Id) { if (-not $byId[$x.Id]) { $byId[$x.Id] = [Collections.Generic.List[object]]::new() }; $byId[$x.Id].Add($x) }
         if ($sn) { if (-not $bySerial[$sn]) { $bySerial[$sn] = [Collections.Generic.List[object]]::new() }; $bySerial[$sn].Add($x) }
     }
-    foreach ($same in $byId.Values) { foreach ($a in $same) { foreach ($b in $same) { if ($b.At -gt $a.At -and ($b.Setup -or $b.User -ceq $a.User)) { [void]$out.Add($a.Run); break } } } }
-    foreach ($same in $bySerial.Values) { foreach ($a in $same) { foreach ($b in $same) { if ($b.At -gt $a.At -and -not ($a.Id -and $a.Id -ceq $b.Id)) { [void]$out.Add($a.Run); break } } } }
-    , $out
+    foreach ($same in $byId.Values) { if ($same.Count -lt 2) { continue }; foreach ($a in $same) { foreach ($b in $same) { if ($b.At -gt $a.At -and ($b.Setup -or $b.User -ceq $a.User) -and $b.At -gt [string]$when[$a.Run]) { $out[$a.Run] = $b.Run; $when[$a.Run] = $b.At } } } }
+    foreach ($same in $bySerial.Values) { if ($same.Count -lt 2) { continue }; foreach ($a in $same) { foreach ($b in $same) { if ($b.At -gt $a.At -and -not ($a.Id -and $a.Id -ceq $b.Id) -and $b.At -gt [string]$when[$a.Run]) { $out[$a.Run] = $b.Run; $when[$a.Run] = $b.At } } } }
+    $out
 }
 
 function Get-TdMinutes {
@@ -152,17 +201,83 @@ function Get-TdMinutes {
     [Math]::Round($m, 1)
 }
 
+# Where a setup stands. The live page, the Metrics numbers and the quiet alert all ask these, so they cannot disagree.
+function Get-TdRunFact {
+    <# Check: the items from ChecksJson. Quiet: not heard from for a while. Boxed: all its apps are there and nobody has signed in yet, so perhaps it was set up in advance and is still in its box. That is no trouble.
+       Must and MustOk: the apps that decide if device setup is done, which are the required ones, or all of them when none is required. Asked for every setup every few seconds, so it goes over the list once. #>
+    param([Parameter(Mandatory)]$Run, [object[]]$Check, [Parameter(Mandatory)][DateTimeOffset]$Now, [double]$QuietMinutes = $script:QuietMinutes)
+    $p = $Run.PSObject.Properties; $state = [string]$p['State']?.Value; $seen = [string](ConvertTo-TdUtc $p['LastSeenUtc']?.Value)
+    $answer = [string]$p['Decision']?.Value; if (-not $answer -and $p['AcceptedUtc']?.Value) { $answer = 'accepted' }      # runs from before declining
+    $all = $allOk = $can = $canOk = $must = $mustOk = 0; $late = $false
+    foreach ($c in $Check) {
+        if (-not $c) { continue }
+        $ok = [int]($c.status -eq 'ok'); $all++; $allOk += $ok; if ($c.status -eq 'late') { $late = $true }
+        if ($c.PSObject.Properties['setup']?.Value -ne $false) { $can++; $canOk += $ok; if ($c.required) { $must++; $mustOk += $ok } }
+    }
+    if (-not $must) { $must = $can; $mustOk = $canOk }; $ready = $must -gt 0 -and $mustOk -eq $must
+    [pscustomobject]@{
+        State = $state; Seen = $seen; Answer = $answer; All = $all; AllOk = $allOk; Late = $late; Must = $must; MustOk = $mustOk; Ready = $ready; Boxed = $state -eq 'setup' -and $ready
+        Quiet = [bool]$seen -and ($Now - [DateTimeOffset]$seen).TotalMinutes -gt $(if ($state -eq 'paused') { 1440 } else { $QuietMinutes }); Done = $state -eq 'completed' -and [bool](Test-TdRunDone $Run)
+    }
+}
+
+function Get-TdRunStatus {
+    <# One word: progress, late, quiet, paused, ready (for its person), failed, finished or replaced. A declined policy is still in progress: the person is asked again. See Test-TdNeedsAttention. #>
+    param([Parameter(Mandatory)]$Fact, [bool]$Replaced)
+    if ($Replaced) { return 'replaced' }
+    if ($Fact.State -eq 'failed') { return 'failed' }
+    if ($Fact.Done) { return 'finished' }
+    if ($Fact.State -eq 'overdue') { return 'late' }
+    if ($Fact.State -eq 'completed' -and $Fact.Answer -eq 'declined') { return 'progress' }
+    if ($Fact.Boxed) { return 'ready' }
+    if ($Fact.Quiet) { return 'quiet' }
+    if ($Fact.Late -and $Fact.State -ne 'completed') { return 'late' }
+    if ($Fact.State -eq 'paused') { 'paused' } else { 'progress' }
+}
+
+function Test-TdNeedsAttention { param([Parameter(Mandatory)]$Fact, [Parameter(Mandatory)][string]$Status) $Status -in 'late', 'quiet', 'failed' -or ($Status -eq 'progress' -and $Fact.State -eq 'completed' -and $Fact.Answer -eq 'declined') }
+
+function Get-TdRunStage {
+    <# The stage a setup is in, and how far it is on the whole way, in percent. Only the stages this company uses count. The same steps as journey on the live page. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Fact, [bool]$HasPolicy = $true)
+    if ($Fact.Done) { return [pscustomobject]@{ Name = 'Finished'; Percent = 100 } }
+    $p = $Run.PSObject.Properties; $desk = $Fact.State -ne 'setup'; $done = $Fact.State -eq 'completed'; $setup = [bool]$p['SetupUtc']?.Value; $account = $p['Account']?.Value
+    # Goes over the stages in order and stops at the first one that is not passed. Half of it counts as done when nobody can tell.
+    $count = 1; $at = ''; $part = 0.5; $before = 0
+    if ($setup) { if (-not $at -and -not ($desk -or $Fact.MustOk)) { $at = 'Device setup'; $before = $count }; $count++ }
+    if ($Fact.Must) { if (-not $at -and -not ($desk -or $Fact.Ready)) { $at = 'Apps'; $before = $count; $part = $Fact.MustOk / $Fact.Must }; $count++ }
+    if ($account) { if (-not $at -and -not ($desk -or $account -eq 'done')) { $at = 'Account setup'; $before = $count }; $count++ }
+    elseif ($null -ne $account -and $setup) { if (-not $at -and -not ($desk -or $Fact.Ready -or -not $Fact.Must)) { $at = 'Account setup'; $before = $count }; $count++ }      # many companies skip it. A run from before this was kept has no such stage
+    if (-not $at -and -not $desk) { $at = 'Desktop'; $before = $count }; $count++
+    if ($Fact.All) { if (-not $at -and -not $done) { $at = 'Checklist'; $before = $count; $part = $Fact.AllOk / $Fact.All }; $count++ }
+    if ($HasPolicy -or $Fact.Answer) { if (-not $at) { $at = 'Policy'; $before = $count }; $count++ }
+    if (-not $at) { $at = 'Finished'; $before = $count }; $count++
+    if ($at -in 'Apps', 'Checklist') { $part = [Math]::Max(0.12, [Math]::Min(0.92, $part)) }
+    [pscustomobject]@{ Name = $at; Percent = [Math]::Min(99, [int][Math]::Floor(100 * ($before + $part) / $count)) }
+}
+
+function Get-TdRunTime {
+    <# When a setup began and ended, on the relay's clock. Ended is empty while it goes on. Began and Ended: what was kept while the events came in, corrected for a wrong clock on the computer.
+       A row from before that only has the computer's own times. One the relay knows is impossible is not used: it first heard of this setup at FirstSeenUtc. The hour is for a first report that came late. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Fact, $Began, $Ended)
+    $p = $Run.PSObject.Properties; $first = [string](ConvertTo-TdUtc $p['FirstSeenUtc']?.Value); $low = if ($first) { ([DateTimeOffset]$first).AddHours(-1).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '' }
+    $from = [string](ConvertTo-TdUtc $Began); if (-not $from) { $from = [string](ConvertTo-TdUtc $p['StartedUtc']?.Value) }
+    if ($first -and ($from -lt $low -or $from -gt $first)) { $from = $first }
+    $to = ''
+    if ($Fact.State -eq 'completed' -or $Fact.State -eq 'failed') {
+        $to = [string](ConvertTo-TdUtc $Ended); if (-not $to) { $to = [string](ConvertTo-TdUtc $p['FinishedUtc']?.Value) }
+        if (-not $to -or $to -gt $Fact.Seen -or ($low -and $to -lt $low) -or $to -lt $from) { $to = $Fact.Seen }
+    }
+    [pscustomobject]@{ Began = $from; Ended = $to }
+}
+
 function ConvertTo-TdMetric {
     <# One run as plain facts, or nothing while it is still going well. Everything here comes from the row. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)
     $get = { param($n) [string](Get-TdProp $Run $n) }; $utc = { param($n) [string](ConvertTo-TdUtc (Get-TdProp $Run $n)) }
-    $state = & $get 'State'; $seen = & $utc 'LastSeenUtc'; if (-not $seen) { return }
-    $stats = Read-TdStats $Run; $t = $stats.times; $checks = @((& $get 'ChecksJson') | ConvertFrom-Json -DateKind String); $done = $state -eq 'completed'
-    $answer = & $get 'Decision'; if (-not $answer -and (& $get 'AcceptedUtc')) { $answer = 'accepted' }      # runs from before declining
-    $quiet = ($Now - [DateTimeOffset]$seen).TotalMinutes -gt $(if ($state -eq 'paused') { 1440 } else { $script:QuietMinutes })
-    # All its apps are there and nobody has signed in yet: perhaps set up in advance and still in its box. That is no trouble.
-    $can = @($checks | Where-Object { (Get-TdProp $_ 'setup') -ne $false }); $must = @($can | Where-Object { $_.required }); if (-not $must.Count) { $must = $can }
-    $boxed = $state -eq 'setup' -and $must.Count -and -not @($must | Where-Object { $_.status -ne 'ok' }).Count
+    $seen = & $utc 'LastSeenUtc'; if (-not $seen) { return }
+    $stats = Read-TdStats $Run; $t = $stats.times; $checks = @((& $get 'ChecksJson') | ConvertFrom-Json -DateKind String)
+    $fact = Get-TdRunFact -Run $Run -Check $checks -Now $Now; $state = $fact.State; $done = $state -eq 'completed'; $answer = $fact.Answer; $quiet = $fact.Quiet; $boxed = $fact.Boxed
 
     # What went wrong. An app that failed is not also called late.
     $issues = [Collections.Generic.List[string]]::new(); $failed = @($stats.apps.Keys | Where-Object { $stats.apps[$_].f }); $bare = @($failed | ForEach-Object { Get-TdBareName $_ })
@@ -170,13 +285,12 @@ function ConvertTo-TdMetric {
     foreach ($c in $checks) { if (($c.status -eq 'late' -or $c.id -in $stats.late) -and (Get-TdBareName $c.name) -notin $bare) { $issues.Add("$($c.name) took too long") } }
     if ($state -eq 'failed') { $issues.Add('Setup did not finish') } elseif ($state -eq 'overdue' -or $stats.bad.Count) { $issues.Add('Setup took too long') }
     elseif ($state -in 'setup', 'active', 'paused' -and $quiet -and -not $boxed) { $issues.Add('Computer went quiet during setup') }
-    if ($answer -eq 'declined') { $issues.Add('Policy declined') } elseif ($done -and $HasPolicy -and -not $answer -and $quiet -and -not (Test-TdRunDone $Run)) { $issues.Add('Policy was not answered') }
+    if ($answer -eq 'declined') { $issues.Add('Policy declined') } elseif ($done -and $HasPolicy -and -not $answer -and $quiet -and -not $fact.Done) { $issues.Add('Policy was not answered') }
     if ($done -and (& $get 'Account') -eq 'running') { $issues.Add('Account setup did not finish') }
     if (-not $done -and ($boxed -or -not $issues.Count)) { return }          # still going, or waiting for its person
 
     # The relay's own clock says how long it can have taken at most. The hour is for a report that came late.
     $first = & $utc 'FirstSeenUtc'; $max = $script:MaxStageMinutes; if ($first) { $max = [Math]::Min($max, 60 + ([DateTimeOffset]$seen - [DateTimeOffset]$first).TotalMinutes) }
-    $end = if ($t['done']) { $t['done'] } else { & $utc 'FinishedUtc' }
     $total = if (-not $done) { $null } elseif ($t['start'] -and $t['done']) { Get-TdMinutes $t['start'] $t['done'] $max } else { Get-TdMinutes (& $utc 'StartedUtc') (& $utc 'FinishedUtc') $max }
     $stage = @(
         Get-TdMinutes $t['setup'] $(if ($t['apps']) { $t['apps'] } else { $t['device'] }) $max
@@ -187,8 +301,8 @@ function ConvertTo-TdMetric {
         $(if ($t['desk'] -and $t['done']) { Get-TdMinutes $t['desk'] $t['done'] $max } elseif ($done) { Get-TdMinutes (& $utc 'SignedInUtc') (& $utc 'FinishedUtc') $max })
         $(if ($t['done'] -and $t['answer']) { Get-TdMinutes $t['done'] $t['answer'] $max } elseif ($done -and $answer -eq 'accepted' -and -not [int](Get-TdProp $Run 'DeclineCount')) { Get-TdMinutes (& $utc 'FinishedUtc') (& $utc 'AcceptedUtc') $max })
     )
-    # The day it counts for: when it was done, or when it was last heard from. A time that the relay's clock says is impossible is not used.
-    $when = if ($done -and $end -and $end -le $seen -and (-not $first -or [DateTimeOffset]$end -ge ([DateTimeOffset]$first).AddHours(-1))) { $end } else { $seen }
+    # The day it counts for: when it was done, or when it was last heard from.
+    $when = if ($done) { (Get-TdRunTime -Run $Run -Fact $fact -Ended $t['done']).Ended } else { $seen }
     $aj = & $get 'AboutJson'; $about = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     [pscustomobject]@{
         When = [DateTimeOffset]$when; Site = Get-TdSite $Run; Maker = Limit-TdText (Get-TdProp $about 'manufacturer') 60; Model = Limit-TdText (Get-TdProp $about 'model') 80
@@ -206,15 +320,17 @@ function Get-TdMetricRow {
 }
 
 function New-TdMetrics {
-    <# Pure: rows in, the answer out. Names of sites, makers, models, apps and issues are said once, and each line has their numbers. #>
-    param([object[]]$Row, [Parameter(Mandatory)][int]$Days, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)
+    <# Pure: rows in, the answer out. Names of sites, makers, models, apps and issues are said once, and each line has their numbers.
+       Before: the rows go back twice as far, and the answer also has the totals of the period just before, for all sites and for each site by its number (-1 has none). Left out when there was nothing then. #>
+    param([object[]]$Row, [Parameter(Mandatory)][int]$Days, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true, [switch]$Before)
     $rows = @($Row | Where-Object { $_ }); $gone = Find-TdReplaced $rows; $zone = Get-TdReportZone; $since = $Now.AddDays(-$Days); $today = [TimeZoneInfo]::ConvertTime($Now, $zone).Date
     $lists = @{}; foreach ($n in 'sites', 'makers', 'models', 'apps', 'issues') { $lists[$n] = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase) }
     $no = { param($List, $Text) if (-not $Text) { return -1 }; $d = $lists[$List]; if (-not $d.ContainsKey($Text)) { $d[$Text] = $d.Count }; $d[$Text] }
-    $old = 0; $lines = @(foreach ($r in $rows) {
+    $old = 0; $earlier = [Collections.Generic.List[object]]::new(); $lines = @(foreach ($r in $rows) {
         try {
-            if ($gone.Contains([string]$r.RowKey)) { $old++; continue }
-            $m = ConvertTo-TdMetric -Run $r -Now $Now -HasPolicy $HasPolicy; if (-not $m -or $m.When -lt $since) { continue }
+            if ($gone.Contains([string]$r.RowKey)) { if (-not $Before -or (ConvertTo-TdUtc $r.LastSeenUtc) -ge $since.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')) { $old++ }; continue }
+            $m = ConvertTo-TdMetric -Run $r -Now $Now -HasPolicy $HasPolicy; if (-not $m) { continue }
+            if ($m.When -lt $since) { if ($Before -and $m.When -ge $since.AddDays(-$Days)) { $earlier.Add($m) }; continue }
             [ordered]@{
                 day = [int]($today - [TimeZoneInfo]::ConvertTime($m.When, $zone).Date).TotalDays; done = [int]$m.Done; site = (& $no 'sites' $m.Site); maker = (& $no 'makers' $m.Maker); model = (& $no 'models' $m.Model)
                 min = $m.Minutes; down = $m.Down; up = $m.Up; stages = $m.Stage; answer = $m.Answer; issues = @($m.Issues | ForEach-Object { & $no 'issues' $_ }); apps = @($m.Apps | ForEach-Object { , @((& $no 'apps' $_.Name), $_.Minutes, [int]$_.Failed) })
@@ -223,6 +339,12 @@ function New-TdMetrics {
     })
     $out = [ordered]@{ days = $Days; today = $today.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture); policy = $HasPolicy; replaced = $old; stages = $script:Stages }
     foreach ($n in 'sites', 'makers', 'models', 'apps', 'issues') { $out[$n] = @($lists[$n].Keys) }
+    if ($earlier.Count) {
+        $sum = { param($List) $done = @($List | Where-Object Done); [ordered]@{ all = @($List).Count; finished = $done.Count; minutes = (Get-TdMiddle @($done.Minutes)); average = $(if (($t = @($done.Minutes | Where-Object { $null -ne $_ })).Count) { [Math]::Round(($t | Measure-Object -Average).Average, 1) }); fine = @($done | Where-Object { -not $_.Issues.Count }).Count } }
+        $out.before = & $sum $earlier; $out.before.sites = [ordered]@{}
+        # A site that only had setups back then is not in the list of this period, and nobody can pick it.
+        foreach ($g in $earlier | Group-Object Site) { $n = if ($g.Name) { if ($lists['sites'].ContainsKey($g.Name)) { $lists['sites'][$g.Name] } else { continue } } else { -1 }; $out.before.sites["$n"] = & $sum $g.Group }
+    }
     $out.setups = @($lines | Sort-Object { $_.day }, { $_.model }, { $_.min })          # not in the order of the table, which follows the device IDs
     $out
 }
@@ -230,5 +352,58 @@ function New-TdMetrics {
 function Get-TdMetricsText {
     <# What /metrics/data answers. Everyone who may see the page gets the same, so they share it. #>
     param([Parameter(Mandatory)][ValidateSet(1, 7, 30)][int]$Days)
-    (Get-TdShared "Metrics.$Days" $script:SharedSeconds { @{ Text = (ConvertTo-Json (New-TdMetrics -Row @(Get-TdMetricRow $Days) -Days $Days -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy)) -Depth 8 -Compress) } }).Text
+    # The period before can only be compared when those rows are still there.
+    $twice = 2 * $Days; $before = $twice -le 30 -and $twice -le (Get-TdRunDays)
+    (Get-TdShared "Metrics.$Days" $script:SharedSeconds { @{ Text = (ConvertTo-Json (New-TdMetrics -Row @(Get-TdMetricRow $(if ($before) { $twice } else { $Days })) -Days $Days -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy) -Before:$before) -Depth 8 -Compress) } }).Text
+}
+
+function Get-TdMiddle {
+    <# The middle value, or $null without any. One setup that took all night does not change it. #>
+    param([object[]]$Value)
+    $v = @($Value | Where-Object { $null -ne $_ } | Sort-Object); if (-not $v.Count) { return $null }
+    $h = [Math]::Floor($v.Count / 2); if ($v.Count % 2) { $v[$h] } else { [Math]::Round(($v[$h - 1] + $v[$h]) / 2, 1) }
+}
+
+# ---------------------------------------------------------------- the wall display
+function Get-TdWallTotal {
+    <# Rows in, only totals out, for a screen that visitors can see. The answer is written out here field by field. Nothing from a row goes in it as text, with one exception:
+       a group tag that at least 3 computers have. A tag with fewer, an approximate place and no tag at all are counted under Other, so nobody can be found by a rare one. #>
+    param([object[]]$Row, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)
+    $rows = @($Row | Where-Object { $_ }); $gone = Find-TdReplaced $rows; $zone = Get-TdReportZone; $today = [TimeZoneInfo]::ConvertTime($Now, $zone).Date
+    $go = $help = $done = 0; $took = [Collections.Generic.List[double]]::new(); $sites = @{}
+    $stages = [ordered]@{}; foreach ($n in $script:StageNames) { $stages[$n] = 0 }
+    foreach ($r in $rows) {
+        try {
+            if ($gone.Contains([string]$r.RowKey)) { continue }
+            $f = Get-TdRunFact -Run $r -Check @([string](Get-TdProp $r 'ChecksJson') | ConvertFrom-Json -DateKind String) -Now $Now; $status = Get-TdRunStatus -Fact $f; $kind = ''
+            if ($status -eq 'finished') {
+                $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $m = Get-TdMinutes $t.Began $t.Ended; if ($null -ne $m) { $took.Add($m) }
+                if ($t.Ended -and [TimeZoneInfo]::ConvertTime([DateTimeOffset]$t.Ended, $zone).Date -eq $today) { $done++; $kind = 'finishedToday' }
+            }
+            elseif (Test-TdNeedsAttention $f $status) { $help++; $kind = 'needsAttention' }
+            else { $go++; $kind = 'inProgress'; $stages[(Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy).Name]++ }
+            $tag = ([string](Get-TdProp $r 'GroupTag')).Trim(); if (-not $sites.ContainsKey($tag)) { $sites[$tag] = @{ all = 0; inProgress = 0; needsAttention = 0; finishedToday = 0 } }      # upper and lower case are the same
+            $sites[$tag].all++; if ($kind) { $sites[$tag][$kind]++ }
+        } catch { Write-Warning "A setup could not be counted for the wall display ($($_.Exception.GetType().Name))." -WarningAction Continue }
+    }
+    $line = { param($Name, $From) [ordered]@{ name = $Name; inProgress = [int]$From.inProgress; needsAttention = [int]$From.needsAttention; finishedToday = [int]$From.finishedToday } }
+    $other = @{ inProgress = 0; needsAttention = 0; finishedToday = 0 }; $named = [Collections.Generic.List[object]]::new()
+    foreach ($tag in $sites.Keys | Sort-Object) {
+        $s = $sites[$tag]; if ($tag -and $s.all -ge $script:FewComputers) { $named.Add((& $line (Limit-TdText $tag 40) $s)); continue }
+        foreach ($k in @($other.Keys)) { $other[$k] += $s[$k] }
+    }
+    if ($other.inProgress + $other.needsAttention + $other.finishedToday) { $named.Add((& $line 'Other' $other)) }
+    [ordered]@{
+        inProgress = $go; needsAttention = $help; finishedToday = $done
+        typicalMinutes = $(if ($took.Count -ge $script:FewComputers) { [int][Math]::Round((Get-TdMiddle @($took))) }); typicalFrom = $(if ($took.Count -ge $script:FewComputers) { $took.Count } else { 0 })
+        stages = @(foreach ($n in $stages.Keys) { [ordered]@{ name = $n; count = $stages[$n] } }); sites = @($named)
+    }
+}
+
+function Get-TdWallText {
+    <# What /wall-data answers: setups heard from in the last 7 days. Names of computers and people are not even read from the table, except the two that are needed to see that a computer was set up again. #>
+    (Get-TdShared 'Wall' $script:WallSeconds {
+        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag')
+        @{ Text = (ConvertTo-Json (Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy)) -Depth 5 -Compress) }
+    }).Text
 }

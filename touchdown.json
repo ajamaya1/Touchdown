@@ -7,7 +7,7 @@
     "subtitle": "You can keep working while this finishes.",
     "doneTitle": "You're all set",
     "doneText": "Your computer is ready to use. You can close this window.",
-    "support": "Need help? Contact the IT Service Desk.",
+    "support": "Need help? Contact the IT help desk.",
     "ticketUrl": "https://CHANGE-ME.service-now.com/sp",
     "accent": "#0B5C6B"
   },
@@ -62,7 +62,7 @@
     },
     {
       "id": "office",
-      "name": "Microsoft 365 apps",
+      "name": "Microsoft 365 Apps",
       "help": "Word, Excel and Outlook. This can take a while.",
       "required": true,
       "timeoutMinutes": 120,

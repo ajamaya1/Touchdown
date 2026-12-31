@@ -1,0 +1,65 @@
+# The health check, line by line, with a pretend Azure, Entra and Intune. Run with PowerShell 7.
+$root = Split-Path $PSScriptRoot
+. "$PSScriptRoot\Assert.ps1"
+Set-StrictMode -Off
+foreach ($f in 'Lib\Touchdown.Build.ps1', 'Azure\Touchdown.Deploy.ps1', 'Azure\Touchdown.Alerts.ps1', 'Azure\Touchdown.Checklist.ps1', 'Azure\Touchdown.Health.ps1', 'Azure\Touchdown.Setup.ps1') { . "$root\$f" }
+$realQuery = ${function:Invoke-TdLogQuery}
+. "$PSScriptRoot\SetupFakes.ps1"
+function Get-Finding { param([string]$Like) $r = Get-TdRelayApp; $script:All = @(Get-TdHealth -Relay $r -Root $root); $f = @($script:All | Where-Object Text -match $Like); if ($f.Count -ne 1) { throw "$($f.Count) lines say '$Like': $($script:All.Text -join ' / ')" }; $f[0] }
+function Assert-Finding { param([string]$Like, [string]$Mark, [string]$Fix = '') $f = Get-Finding $Like; Assert-Equal $f.Mark $Mark $f.Text; if ($Fix -and $f.Fix -notmatch $Fix) { throw "The advice is: $($f.Fix)" } }
+
+Describe 'Health' {
+    It 'has a line for everything, and nothing but OK when all is well' {
+        Reset-Fake -Installed -Version '1.2.0'; $script:IntuneScripts = @(@{ id = 's'; displayName = 'Touchdown'; runAsAccount = 'system'; runAs32Bit = $false; assignments = @(@{ id = 'g' }) })
+        $r = @(Get-TdHealth -Relay (Get-TdRelayApp) -Root $root); Assert-Equal @($r | Where-Object Mark -ne 'OK').Count 0 (@($r | Where-Object Mark -ne 'OK').Text -join ' / '); Assert-Equal $r.Count 11
+        foreach ($w in 'relay is running', 'live view is running', 'Touchdown 1\.2\.0', 'certificates', 'checklist is online', 'Alert places', 'stuck', 'last computer reported', 'refused', 'on the list', 'script is in Intune') { Assert-Equal @($r | Where-Object Text -match $w).Count 1 $w }; Assert-Equal $script:Writes.Count 0
+    }
+    It 'fails when the relay does not ask for a certificate, does not answer or misses a part' {
+        Reset-Fake -Installed; $script:CertOn = $false; Assert-Finding 'does not ask for a certificate' 'FAIL' 'Never turn this off'
+        Reset-Fake -Installed; $script:Web.relay = 0; Assert-Finding 'relay does not answer.+no answer' 'FAIL'; Reset-Fake -Installed; $script:Web.relay = 503; Assert-Finding 'HTTP 503' 'FAIL'
+        Reset-Fake -Installed; $script:Web.live = 200; Assert-Finding 'opens without a sign-in' 'FAIL'
+    }
+    It 'warns about another version, both ways' { Reset-Fake -Installed -Version '1.1.9'; Assert-Finding 'Azure has Touchdown 1\.1\.9, and this folder has 1\.2\.0' 'WARN' 'Update to 1\.2\.0'; Reset-Fake -Installed -Version '1.3.0'; Assert-Finding 'the older 1\.2\.0' 'WARN'; Reset-Fake -Installed -Version ''; Assert-Finding 'an older Touchdown' 'WARN' }
+    It 'counts the days of the certificates' {
+        $set = { param($Pem) $script:Settings.TOUCHDOWN_INTUNE_CA = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Pem)) }
+        Reset-Fake -Installed; & $set ($global:TdFakePem + "`n" + (New-FakeCa 41 'Short')); Assert-Finding 'One of the 2 Intune certificates runs out in 4[01] days' 'WARN' 'Export-IntuneCa'
+        & $set (New-FakeCa -2 'Old'); Assert-Finding 'no Intune certificate that still counts' 'FAIL'; & $set ''; Assert-Finding 'no Intune certificate that still counts' 'FAIL'
+    }
+    It 'looks at the checklist the way a computer does' {
+        Reset-Fake -Installed; $script:Blobs.Remove('touchdown.json'); Assert-Finding 'no checklist online\. Computers use the one inside' 'WARN' 'Make the script'; $script:Tags['touchdown-setup'] = 'started'; Assert-Finding 'first setup did not finish' 'FAIL' 'continues'
+        Reset-Fake -Installed; $c = Get-FakeText 'touchdown.json' | ConvertFrom-Json; $c.items[0].fix.open = @('C:\Windows\System32\calc.exe'); Set-FakeBlob 'touchdown.json' ($c | ConvertTo-Json -Depth 30); Assert-Finding 'Computers refuse the online checklist' 'FAIL' 'Settings page'
+        Reset-Fake -Installed; $script:Blobs.Remove('builtin.json'); Assert-Finding 'built-in one to compare it with is not' 'WARN'
+    }
+    It 'sees missing alert places, links that are gone and messages that are stuck' {
+        Reset-Fake -Installed; $script:Places = @(); Assert-Finding 'No alert places' 'WARN'
+        Reset-Fake -Installed; $script:Places = @([pscustomobject]@{ id = 'a'; name = 'HR'; kind = 'teams'; broken = $true }, [pscustomobject]@{ id = 'b'; name = 'Mail'; kind = 'email' }); Assert-Finding '1 alert place has no link that works: HR' 'FAIL'
+        Reset-Fake -Installed; $script:Queues = @{ 'touchdown-notify-poison' = 2; 'touchdown-history-poison' = 1 }; Assert-Finding '2 alerts could not be sent, and 1 batch of history' 'FAIL'; Reset-Fake -Installed; $script:Queues = @{ 'touchdown-notify' = 80 }; Assert-Finding '80 messages are waiting' 'WARN'
+    }
+    It 'says when the last computer reported, and why one was refused' {
+        Reset-Fake -Installed; Assert-Finding 'reported 2 hours ago\. In 7 days: 14 setups, 1 not finished' 'OK'; $script:Last = $null; Assert-Finding 'No computer has reported' 'WARN'
+        $script:Refuse = @{ Times = 1; Message = 'Refused: Not a certificate we trust (PartialChain). Issuer: CN=New CA, O=x' }; Assert-Finding 'refused a computer 1 time in 24 hours.+\(New CA\)' 'WARN' 'Export-IntuneCa'
+        $script:Refuse = @{ Times = 2; Message = "Refused: x is not in this tenant's Intune." }; Assert-Finding 'refused a computer 2 times.+not in your Intune' 'WARN'; $script:Refuse = @{ Times = 2; Message = 'Refused: No certificate was sent.' }; Assert-Finding 'sent no certificate' 'WARN' 'SSL inspection'
+    }
+    It 'names people who cannot open the live view on the screen, and not in the file' {
+        Reset-Fake -Installed; Set-FakeBlob 'access.json' (@{ people = @($script:People) + @{ name = 'kim@contoso.com'; id = 'id-kim'; kind = 'user'; role = 'viewer' } } | ConvertTo-Json -Depth 5); Assert-Finding '1 of the people and groups' 'WARN' 'Add them in Entra'
+        Assert-True ((Get-TdHealthText $script:All 'x') -match 'kim@contoso'); Assert-Equal @((Get-TdHealthText $script:All 'x' -NoNames) -match 'kim@').Count 0
+        Reset-Fake -Installed; Set-FakeBlob 'access.json' '{"people":[]}'; Assert-Finding 'no Touchdown admin' 'FAIL' 'Set-TouchdownAdmin'
+    }
+    It 'does not call it a fault when it may not look in Intune, and says what is wrong when it may' {
+        Reset-Fake -Installed; Assert-Finding 'not allowed to look in Intune' 'WARN' 'Look yourself'; $one = @{ id = 's'; displayName = 'Touchdown'; runAsAccount = 'system'; runAs32Bit = $false; assignments = @(@{ id = 'g' }) }
+        $script:IntuneScripts = @(); Assert-Finding 'no platform script called Touchdown' 'WARN'; $script:IntuneScripts = @($one + @{}); $script:IntuneScripts[0].assignments = @(); Assert-Finding 'not assigned to anyone' 'WARN'
+        $script:IntuneScripts = @($one + @{}); $script:IntuneScripts[0].runAsAccount = 'user'; $script:IntuneScripts[0].assignments = @(@{ id = 'g' }); Assert-Finding 'not set up right.+logged on credentials' 'FAIL'
+        $script:IntuneScripts = @(@{ id = 's'; displayName = 'Touchdown'; runAsAccount = 'system'; assignments = @(@{ id = 'g' }); scriptContent = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('# Installs Touchdown 1.0.3. Made by')) }); Assert-Finding 'Intune has the script of Touchdown 1\.0\.3\. The last one Setup made is 1\.1\.9' 'WARN'
+        Assert-Equal ([uri]'https://graph.microsoft.com/v1.0/../beta/x').AbsoluteUri 'https://graph.microsoft.com/beta/x' 'the way to the beta list'
+    }
+    It 'does not count a list in the old place when the move is complete' {
+        Reset-Fake -Installed; Assert-Finding 'Everyone on the list' 'OK'; Set-FakeBlob 'touchdown-access/moved/access.json' '{"moved":true}'; Assert-Finding 'no Touchdown admin' 'FAIL'
+    }
+    It 'does not say there is no admin when it may not look' { Reset-Fake -Installed -Locked; Assert-Finding 'The list of people could not be checked' 'WARN' }
+    It 'goes on when one check cannot be done' { Reset-Fake -Installed; function Get-TdAlert { throw 'Key Vault said no (HTTP 403). You need the role Key Vault Secrets Officer.' }; Assert-Finding 'The alert places could not be checked' 'WARN' 'Key Vault Secrets Officer'; Assert-Equal $script:All.Count 11 }
+    It 'reads rows from the log, and nothing from a table that is not there yet' {
+        function Invoke-Arm { $script:Answer }; $script:Answer = [pscustomobject]@{ Code = 200; Data = ('{"tables":[{"columns":[{"name":"A"},{"name":"B"}],"rows":[[1,"x"],[2,"y"]]}]}' | ConvertFrom-Json) }; $r = @(& $realQuery -Group g -Query q); Assert-Equal "$($r.Count) $($r[1].B)" '2 y'
+        $script:Answer = [pscustomobject]@{ Code = 400; Data = ('{"error":{"message":"bad","innererror":{"message":"Failed to resolve table"}}}' | ConvertFrom-Json) }; Assert-Equal @(& $realQuery -Group g -Query q).Count 0
+        $script:Answer = [pscustomobject]@{ Code = 400; Data = ('{"error":{"message":"bad"}}' | ConvertFrom-Json) }; Assert-Throws { & $realQuery -Group g -Query q } '*did not understand*'
+    }
+}

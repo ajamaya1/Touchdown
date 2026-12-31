@@ -4,6 +4,7 @@
 param([string]$Key = 'HKLM:\SOFTWARE\Touchdown', [string]$Root = "$env:ProgramData\Touchdown", [string]$Temp = "$env:SystemRoot\Temp",
       [string[]]$Owners = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'),      # SYSTEM, Administrators, Windows itself
       [double]$PersonHours = -1)      # how long someone has been signed in. -1: look it up
+$PSDefaultParameterValues['Get-CimInstance:OperationTimeoutSec'] = 30; $PSDefaultParameterValues['Invoke-CimMethod:OperationTimeoutSec'] = 30          # Windows sometimes never answers these
 $QuietMinutes = 60
 function Test-TdOurs {
     <# Made by SYSTEM or an administrator, and not a link to somewhere else. #>
@@ -63,6 +64,11 @@ try {
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
         Where-Object { $_.CommandLine -match [regex]::Escape("$Root\") + '(Start|Send)-Touchdown\.ps1' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    # Notes that nobody read yet belong to the old progress too, and would bring a part of it back. Answers to the policy stay.
+    if (Test-TdOurs "$Root\Drop") { foreach ($f in @(Get-ChildItem -LiteralPath "$Root\Drop" -Filter *.json -File -Force -ErrorAction SilentlyContinue)) {
+        $type = try { if (-not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $f.Length -le 16KB) { ([IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json).type } } catch { }
+        if ($type -notin 'accepted', 'declined') { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+    } }
     # Forget the old progress. Private\Queue stays: what is waiting there is sent first.
     Remove-Item "$Root\Private\Runs\*.json", "$Root\Private\Runs\*.json.*" -Force -ErrorAction SilentlyContinue
     Set-ItemProperty $Key -Name ResetToken -Value ([guid]::NewGuid().ToString()) -ErrorAction Stop

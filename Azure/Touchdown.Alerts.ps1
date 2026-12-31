@@ -67,23 +67,22 @@ function Get-TdHourText {
 # A setup from before that file has everything in one secret, touchdown-webhooks. It keeps working until Deploy-TouchdownRelay.ps1 moves it.
 . "$PSScriptRoot\..\Relay\Modules\Touchdown.Relay\Touchdown.PlaceRules.ps1"          # the same rules as the page and the relay
 
-function Get-TdLogin { param([Parameter(Mandatory)][string]$For) $t = (Get-AzAccessToken -ResourceUrl $For).Token; if ($t -is [securestring]) { $t } else { ConvertTo-SecureString $t -AsPlainText -Force } }
-
 function Invoke-TdVault {
-    <# Reads one secret, or saves it. Gives back the HTTP code and the value. Never throws the real error, because it can hold a link. #>
+    <# Reads one secret, or saves it. Gives back the HTTP code and the value. Never throws the real error, because it can hold a link.
+       When a script called Start-TdRight, a missing right is given first. #>
     param([Parameter(Mandatory)][string]$Vault, [Parameter(Mandatory)][string]$Secret, [string]$Value)
     $a = @{ Uri = "https://$Vault.vault.azure.net/secrets/${Secret}?api-version=7.4"; Authentication = 'Bearer'; Token = (Get-TdLogin 'https://vault.azure.net'); SkipHttpErrorCheck = $true }
     if ($PSBoundParameters.ContainsKey('Value')) { $a.Method = 'Put'; $a.ContentType = 'application/json; charset=utf-8'; $a.Body = [Text.Encoding]::UTF8.GetBytes((@{ value = $Value } | ConvertTo-Json)) }
-    $status = 0; try { $r = Invoke-RestMethod @a -StatusCodeVariable status } catch { throw "Key Vault $Vault did not answer. Try again." }
-    [pscustomobject]@{ Code = $status; Value = $(if ($status -eq 200) { [string]$r.value }) }
+    $r = Wait-TdRight 'vault' { $status = 0; try { $r = Invoke-RestMethod @a -StatusCodeVariable status } catch { throw "Key Vault $Vault did not answer. Try again." }; [pscustomobject]@{ Code = $status; Net = "$($r.error.innererror.code)" -eq 'ForbiddenByFirewall'; Value = $(if ($status -eq 200) { [string]$r.value }) } }
+    [pscustomobject]@{ Code = $r.Code; Value = $r.Value }
 }
 
 function Get-TdOldAlert {
     <# The list from before alerts.json. #>
     param([Parameter(Mandatory)][string]$Vault)
     $r = Invoke-TdVault $Vault 'touchdown-webhooks'
-    if ($r.Code -notin 200, 404) { throw "Key Vault said no (HTTP $($r.Code)). You need the role Key Vault Secrets Officer on $Vault. A new role can take a few minutes to start working." }
-    if ($r.Code -eq 200) { try { $r.Value | ConvertFrom-Json } catch { throw 'The list of places in Key Vault is damaged. Nothing was changed.' } }
+    if ($r.Code -notin 200, 404) { throw "Key Vault said no (HTTP $($r.Code)). You need Owner on the resource group of Touchdown, or the role Key Vault Secrets Officer on $Vault. A new role can take a few minutes to start working." }
+    if ($r.Code -eq 200) { try { $r.Value | ConvertFrom-Json } catch { throw 'The list of alert places in Key Vault is damaged. Nothing was changed.' } }
 }
 
 function Get-TdOldType {
@@ -97,7 +96,7 @@ function Get-TdAlertStore {
     param([Parameter(Mandatory)][string]$Vault, [Parameter(Mandatory)][string]$Storage)
     $r = Invoke-TdConfigFile $Storage (Get-TdLogin 'https://storage.azure.com/') 'alerts.json'
     if ($r.StatusCode -eq 404) { return [pscustomobject]@{ New = $false; ETag = ''; Places = @(Get-TdOldAlert $Vault) } }
-    if ($r.StatusCode -eq 403) { throw 'You cannot open the container touchdown-config. Give yourself Storage Blob Data Contributor on that container, wait a few minutes and run this again. Nothing was changed.' }
+    if ($r.StatusCode -eq 403) { throw 'Your account is not allowed to open the container touchdown-access (HTTP 403). You need Owner on the resource group of Touchdown, or Storage Blob Data Contributor on that container. Or the storage account does not let this network in. Nothing was changed.' }
     if ($r.StatusCode -ne 200) { throw "The list of alert places could not be read (HTTP $($r.StatusCode)). Nothing was changed." }
     $json = try { [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()).TrimStart([char]0xFEFF) | ConvertFrom-Json -AsHashtable -DateKind String } catch { }
     $x = ConvertFrom-TdPlaceList $json
@@ -108,6 +107,18 @@ function Get-TdAlertStore {
 function Get-TdAlert { param([Parameter(Mandatory)][string]$Vault, [Parameter(Mandatory)][string]$Storage) (Get-TdAlertStore $Vault $Storage).Places }
 function Get-TdAlertKey { param([Parameter(Mandatory)]$Place) if ($Place.PSObject.Properties['id']) { $Place.id } else { $Place.name } }      # what the relay calls it
 function Find-TdAlert { param([object[]]$In, [Parameter(Mandatory)][string]$Name) @(@($In | Where-Object { $_ -and $_.name -eq $Name }) + @($In | Where-Object { $_ -and $_.PSObject.Properties['id'] -and $_.id -eq $Name }))[0] }
+
+function Select-TdAlertName {
+    <# The name to save an alert place under. When there is one with that name already, it asks: replace it, or add another one with a number after its name? Nothing is replaced without that answer.
+       Kind: a name that belongs to another kind can never be replaced, so then it only takes the next free one. #>
+    param([object[]]$In, [Parameter(Mandatory)][string]$Name, [string]$Kind)
+    $was = Find-TdAlert $In $Name; if (-not $was) { return $Name }
+    for ($n = 2; ; $n++) { $end = "-$n"; $free = $Name.Substring(0, [Math]::Min(40 - $end.Length, $Name.Length)).TrimEnd('-') + $end; if (-not (Find-TdAlert $In $free)) { break } }
+    if ($Kind -and $was.kind -ne $Kind) { return $free }
+    $gets = @(Get-TdOldType $was) -join ', '; $to = @($was.to | Where-Object { $_ }) -join ', '
+    $do = Read-TdChoice "There is an alert place called $($was.name) already. It gets: $gets$(if ($to) { ", to $to" })." @(@{ Do = 'add'; Text = "Keep it, and add this one as $free" }, @{ Do = 'replace'; Text = "Replace $($was.name) with this one" }) { $_.Text }
+    if ($do.Do -eq 'replace') { $was.name } else { $free }
+}
 
 function Join-TdAlert {
     <# Adds one place, or replaces the one with the same name. The others stay as they are. #>
@@ -134,11 +145,11 @@ function Save-TdAlert {
     if ($Entry.url) { $why = Get-TdLinkProblem $Entry.kind $Entry.url -New; if ($why) { throw "$why Nothing was changed." } }
     if (-not $now.New) { Save-TdOldAlert $Vault (Join-TdAlert $now.Places $Entry); return $Entry.name }
     $was = Find-TdAlert $now.Places $Entry.name
-    if ($was -and $was.kind -ne $Entry.kind) { throw "$($was.name) is a place for $($was.kind) already. Choose another name, or remove that one first. Nothing was changed." }
+    if ($was -and $was.kind -ne $Entry.kind) { throw "$($was.name) is an alert place for $($was.kind) already. Choose another name, or remove that one first. Nothing was changed." }
     $id = if ($was) { $was.id } else { New-TdPlaceId $Entry.kind $Entry.name @($now.Places | ForEach-Object id) ([guid]::NewGuid().ToString('N').Substring(0, 6)) }
     $x = ConvertFrom-TdPlace @{ id = $id; name = $(if ($was) { $was.name } else { $Entry.name }); kind = $Entry.kind; types = @($Entry.types); details = [bool]($Entry.details ?? $true); hide = @(if ($was) { $was.hide }); mention = @($Entry.mention | Where-Object { $_ }); from = [string]$Entry.from; to = @($Entry.to | Where-Object { $_ }) }
     if ($x.Problems.Count) { throw "$($x.Problems -join ' ') Nothing was changed." }
-    if (-not $was -and $now.Places.Count -ge $script:MaxPlaces) { throw "At most $script:MaxPlaces places fit. Remove one first. Nothing was changed." }
+    if (-not $was -and $now.Places.Count -ge $script:MaxPlaces) { throw "There is room for $script:MaxPlaces alert places. Remove one first. Nothing was changed." }
     # The link first: a place without a link would lose alerts.
     if ($Entry.url) { $r = Invoke-TdVault $Vault "alert-$id" -Value $Entry.url; if ($r.Code -ne 200) { throw "The link could not be saved in Key Vault (HTTP $($r.Code)). Nothing was changed." } }
     $all = @(if ($was) { foreach ($o in $now.Places) { if ($o.id -eq $id) { $x.Place } else { $o } } } else { $now.Places; $x.Place })
@@ -149,10 +160,10 @@ function Save-TdAlert {
 function Remove-TdAlert {
     <# Takes a place out of the list, then writes over its link. #>
     param([Parameter(Mandatory)][string]$Vault, [Parameter(Mandatory)][string]$Storage, [Parameter(Mandatory)][string]$Name)
-    $now = Get-TdAlertStore $Vault $Storage; $was = Find-TdAlert $now.Places $Name; if (-not $was) { throw "There is no place called $Name." }
+    $now = Get-TdAlertStore $Vault $Storage; $was = Find-TdAlert $now.Places $Name; if (-not $was) { throw "There is no alert place called $Name. Nothing was changed." }
     if (-not $now.New) { return Save-TdOldAlert $Vault @($now.Places | Where-Object name -ne $Name) }
     if (-not (Save-TdAlertFile $Storage @($now.Places | Where-Object id -ne $was.id) @{ 'If-Match' = $now.ETag })) { throw 'Someone else changed the alerts just now. Run this again.' }
-    if ($was.kind -ne 'email') { $r = Invoke-TdVault $Vault "alert-$($was.id)" -Value 'removed'; if ($r.Code -ne 200) { Write-Warning "The place is removed, but its link is still in Key Vault as alert-$($was.id) (HTTP $($r.Code))." } }
+    if ($was.kind -ne 'email') { $r = Invoke-TdVault $Vault "alert-$($was.id)" -Value 'removed'; if ($r.Code -ne 200) { Write-Warning "The alert place is removed, but its link is still in Key Vault as alert-$($was.id) (HTTP $($r.Code))." } }
 }
 
 function Get-TdAlertLink {
@@ -181,7 +192,7 @@ function ConvertFrom-TdOldAlert {
         $why = @($x.Problems) + @(if (-not $mail) { Get-TdLinkProblem "$($o.kind)".ToLowerInvariant() ([string]$o.url).Trim() }) | Where-Object { $_ }
         if ($why) { $bad.Add("${shown}: $($why -join ' ')") } else { $out.Add([pscustomobject]@{ Place = $x.Place; Link = $(if (-not $mail) { ([string]$o.url).Trim() }) }) }
     }
-    if ($out.Count -gt $script:MaxPlaces) { $bad.Add("There are $($out.Count) places, and at most $script:MaxPlaces fit.") }
+    if ($out.Count -gt $script:MaxPlaces) { $bad.Add("There are $($out.Count) alert places, and there is room for $script:MaxPlaces.") }
     [pscustomobject]@{ Items = $out.ToArray(); Problems = $bad.ToArray(); Left = $left.ToArray() }
 }
 
@@ -191,14 +202,14 @@ function Move-TdAlert {
     param([Parameter(Mandatory)][string]$Vault, [Parameter(Mandatory)][string]$Storage, [int]$Tries = 10, [int]$Seconds = 20)
     $wait = {
         param([scriptblock]$Ask)
-        for ($n = 1; ; $n++) { $r = & $Ask; if (($r.Code ?? $r.StatusCode) -ne 403 -or $n -ge $Tries) { return $r }; if ($n -eq 1) { Write-Host '  Waiting for the new permissions to start working' }; Start-Sleep $Seconds }
+        for ($n = 1; ; $n++) { $r = & $Ask; if (($r.Code ?? $r.StatusCode) -ne 403 -or $n -ge $Tries) { return $r }; if ($n -eq 1) { Write-Host '  Waiting for the new permissions to start working.' }; Start-Sleep $Seconds }
     }
     $code = (& $wait { Invoke-TdConfigFile $Storage (Get-TdLogin 'https://storage.azure.com/') 'alerts.json' }).StatusCode
     if ($code -eq 200) { return }
     if ($code -ne 404) { throw "The list of alert places could not be read (HTTP $code)." }
     [void](& $wait { Invoke-TdVault $Vault 'touchdown-webhooks' })
     $x = ConvertFrom-TdOldAlert @(Get-TdOldAlert $Vault)
-    if ($x.Problems.Count) { throw "These places cannot be moved: $($x.Problems -join ' ') Nothing was moved, and alerts keep working the way they did. Repair or remove them with Set-TouchdownWebhook.ps1, then run this again." }
+    if ($x.Problems.Count) { throw "These alert places cannot be moved: $($x.Problems -join ' ') Nothing was moved, and alerts keep working the way they did. Repair or remove them with Set-TouchdownWebhook.ps1, then run this again." }
     foreach ($i in $x.Items | Where-Object Link) { $r = Invoke-TdVault $Vault "alert-$($i.Place.id)" -Value $i.Link; if ($r.Code -ne 200) { throw "A link could not be saved in Key Vault (HTTP $($r.Code)). Nothing was moved, and alerts keep working the way they did." } }
     if (-not (Save-TdAlertFile $Storage @($x.Items | ForEach-Object Place) @{ 'If-None-Match' = '*' })) { return }          # someone else was first
     if ($x.Left.Count) { Write-Warning "Not moved, because no alerts were chosen for them: $($x.Left -join ', ')." }

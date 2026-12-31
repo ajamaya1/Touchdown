@@ -2,11 +2,11 @@
   Touchdown.Places.ps1
   The places alerts go to. Loaded by Touchdown.Relay.psm1. The rules are in Touchdown.PlaceRules.ps1.
 
-  alerts.json, next to the checklist, has everything about a place except its link.
+  alerts.json, next to the access list, has everything about a place except its link.
   The link works like a password, so it has its own secret in Key Vault: alert-<id>.
 
   Two apps use this file, and each has its own part:
-    the live page app   writes links and never reads one. In Azure it has no right to
+    the live view app   writes links and never reads one. In Azure it has no right to
     the relay           reads links, right before it sends, and never writes one
 #>
 $script:PlacesBlob  = 'alerts.json'
@@ -17,7 +17,7 @@ $script:TestsPerHour = 10
 function ConvertTo-TdPlaceJson { param([object[]]$Place) ConvertTo-Json ([ordered]@{ places = @($Place | Where-Object { $_ }) }) -Depth 5 }
 function Get-TdLinkUri { param([Parameter(Mandatory)][string]$Id) if ($Id -cnotmatch $script:PlaceId) { throw 'That is not the id of a place.' }; 'https://{0}.vault.azure.net/secrets/alert-{1}?api-version=7.4' -f (Get-TdSetting TOUCHDOWN_VAULT), $Id }
 
-# ================================================================ the live page app: writes links, never reads one
+# ================================================================ the live view app: writes links, never reads one
 function Save-TdLink {
     <# Puts a link in Key Vault. Returns the HTTP code, or 0 when there was no answer. Never throws and never shows the answer, because both can hold the link. #>
     param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Link)
@@ -29,14 +29,14 @@ function Save-TdLink {
 
 function Read-TdPlaceFile {
     <# The places and what is needed to replace the file safely. Old: there is no file yet, so the relay still uses the list from before. Throws when it is damaged. #>
-    $b = Read-TdConfigBlob $script:PlacesBlob
-    if (-not $b) { return [pscustomobject]@{ Places = @(); ETag = ''; Old = $true } }
+    $b = Read-TdListBlob $script:PlacesBlob
+    if (-not $b) { return [pscustomobject]@{ Places = @(); ETag = ''; Old = $true; Blob = $null } }
     $x = ConvertFrom-TdPlaceList $b.Json
     if ($x.Problems.Count) { throw "$script:PlacesBlob is damaged. $($x.Problems -join ' ')" }
-    [pscustomobject]@{ Places = $x.Places; ETag = $b.ETag; Old = $false }
+    [pscustomobject]@{ Places = $x.Places; ETag = $b.ETag; Old = $false; Blob = $b }
 }
 
-function Save-TdPlaceFile { param([object[]]$Place, [Parameter(Mandatory)][string]$ETag, [string]$Who) Save-TdConfigBlob $script:PlacesBlob ([Text.Encoding]::UTF8.GetBytes((ConvertTo-TdPlaceJson $Place))) $ETag $Who }
+function Save-TdPlaceFile { param([object[]]$Place, [Parameter(Mandatory)]$Now, [string]$Who) Save-TdListBlob $script:PlacesBlob (ConvertTo-TdPlaceJson $Place) $Now.Blob $Who }
 
 function Invoke-TdAlerts {
     <# Everything the Alerts tab needs to start. #>
@@ -57,14 +57,15 @@ function Invoke-TdPlaceChange {
     param([Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$What, [Parameter(Mandatory)][scriptblock]$Step)
     # $no, $late and $gone are used by the steps below too.
     $no = { param([string[]]$Why) New-TdAnswer 400 @{ problems = $Why } }
-    $late = { New-TdAnswer 409 @{ message = 'Someone else changed the alerts while you were working. Load the page again to see it.' } }
-    $gone = { New-TdAnswer 404 @{ message = 'That place is not there any more.' } }
+    $late = { New-TdAnswer 409 @{ message = 'Someone else changed the alerts while you were working. Refresh the page to see it.' } }
+    $gone = { New-TdAnswer 404 @{ message = 'That alert place no longer exists. Refresh the page to see the list as it is now.' } }
     Invoke-TdChange $Request $What {
         param($me, $sent)
         if (-not (Get-TdSetting TOUCHDOWN_VAULT '')) { return New-TdAnswer 503 @{ message = 'Alerts are not ready on this page yet. Run Deploy-TouchdownRelay.ps1 again.' } }
         $now = Read-TdPlaceFile
         # Making the file here would switch the relay over to it, and every place from before would go silent.
-        if ($now.Old) { return & $no 'The places from before are not moved to this page yet. Run Deploy-TouchdownRelay.ps1 again, then load this page again.' }
+        if ($now.Old) { return & $no 'The alert places from before have not been moved to this page yet. Run Deploy-TouchdownRelay.ps1 again, then refresh this page.' }
+        if ($now.Blob.Old) { return New-TdAnswer 503 @{ message = $script:NotMoved } }
         & $Step $me $sent $now
     }
 }
@@ -75,15 +76,16 @@ function Invoke-TdPlaceSave {
     Invoke-TdPlaceChange $Request 'alert' {
         param($me, $sent, $now)
         $x = ConvertFrom-TdPlace $sent['place']; $p = $x.Place; $bad = @($x.Problems); if (-not $p) { return & $no $bad }
+        if ($p.name -match '://') { return & $no 'The name cannot be a link. Paste the link in its own box.' }          # the name is shown and logged, a link never is
         $link = $sent['link']; if ($link -is [string]) { $link = $link.Trim() }; $has = $null -ne $link -and '' -cne $link
         $was = if ($p.id) { $now.Places | Where-Object { $_.id -ceq $p.id } | Select-Object -First 1 }
         if ($p.id -and -not $was -and -not $bad.Count) { return & $(if ($sent['etag'] -cne $now.ETag) { $late } else { $gone }) }
         if ($was) {
             if ($p.kind -cne $was.kind) { $bad += 'A place cannot change from one kind to another. Add a new one.' }
-            if ($p.from -cne $was.from) { $bad += 'The mailbox alerts come from cannot change here. Use Add-TouchdownAlerts.ps1.' }
-        } elseif ($p.kind -ceq 'email') { $bad += 'An email place cannot be added here. Use Add-TouchdownAlerts.ps1.' }
+            if ($p.from -cne $was.from) { $bad += 'The mailbox alerts come from cannot be changed here. Run Add-TouchdownAlerts.ps1 to change it.' }
+        } elseif ($p.kind -ceq 'email') { $bad += 'An email place cannot be added here. Run Add-TouchdownAlerts.ps1 to add it.' }
         elseif ($now.Places.Count -ge $script:MaxPlaces) { $bad += "At most $script:MaxPlaces places fit. Remove one first." }
-        if (@($now.Places | Where-Object { $_.id -cne $p.id -and [string]::Equals($_.name, $p.name, [StringComparison]::OrdinalIgnoreCase) }).Count) { $bad += 'Another place has this name already.' }
+        if (@($now.Places | Where-Object { $_.id -cne $p.id -and [string]::Equals($_.name, $p.name, [StringComparison]::OrdinalIgnoreCase) }).Count) { $bad += 'Another alert place already has this name.' }
         if ($p.kind -ceq 'email') { if ($was -and $has) { $bad += 'Email does not use a link.' } }
         elseif ($p.kind -cin 'teams', 'slack' -and ($has -or -not $was)) { $why = Get-TdLinkProblem $p.kind $link -New; if ($why) { $bad += $why } }
         if ($bad.Count) { return & $no $bad }
@@ -99,9 +101,12 @@ function Invoke-TdPlaceSave {
             }
         }
         $all = @(if ($was) { foreach ($o in $now.Places) { if ($o.id -ceq $p.id) { $p } else { $o } } } else { $now.Places; $p })
-        $etag = Save-TdPlaceFile $all $now.ETag $me.Id
-        if (-not $etag) { return New-TdAnswer 409 @{ message = "Someone else changed the alerts just now. Load the page again to see it.$(if ($has -and $was) { ' Your new link was saved, so check this place with a test.' })" } }
-        New-TdAnswer 200 ([ordered]@{ places = $all; etag = $etag; id = $p.id })
+        $etag = Save-TdPlaceFile $all $now $me.Id; $which = "$($p.kind) place $($p.id)"
+        if (-not $etag) { $a = New-TdAnswer 409 @{ message = "Someone else changed the alerts just now. Refresh the page to see it.$(if ($has -and $was) { ' Your new link was saved, so check this place with a test.' })" }; if ($has) { $a.Audit = "but a new link was saved for $which" }; return $a }
+        $a = New-TdAnswer 200 ([ordered]@{ places = $all; etag = $etag; id = $p.id })
+        $a.Audit = if ($was) { $parts = @(@($p.Keys | Where-Object { (ConvertTo-Json @($p[$_]) -Compress) -cne (ConvertTo-Json @($was[$_]) -Compress) }) + @(if ($has) { 'link' })); "changed ${which}: $(if ($parts.Count) { $parts -join ', ' } else { 'nothing was different' })" }
+            else { "added $which, which gets $($p.types -join ', ')" }
+        $a
     }
 }
 
@@ -113,14 +118,14 @@ function Invoke-TdPlaceRemove {
         if ($sent['id'] -isnot [string]) { return & $no 'Choose the place to remove.' }
         if ($sent['etag'] -cne $now.ETag) { return & $late }
         $was = $now.Places | Where-Object { $_.id -ceq $sent['id'] } | Select-Object -First 1; if (-not $was) { return & $gone }
-        $all = @($now.Places | Where-Object { $_.id -cne $was.id }); $etag = Save-TdPlaceFile $all $now.ETag $me.Id; if (-not $etag) { return & $late }
+        $all = @($now.Places | Where-Object { $_.id -cne $was.id }); $etag = Save-TdPlaceFile $all $now $me.Id; if (-not $etag) { return & $late }
         $out = [ordered]@{ places = $all; etag = $etag }
         if ($was.kind -cne 'email') {
             $code = Save-TdLink $was.id $script:LinkGone
             # The place is gone, so this is not a failure. But the admin has to know.
             if ($code -ne 200) { Write-Error -ErrorAction Continue "The place was removed, but its link is still in Key Vault ($(if ($code) { "HTTP $code" } else { 'no answer' }))."; $out.warning = 'The place is removed, but its link is still in Key Vault. Delete the workflow in Teams or the webhook in Slack, so the link stops working.' }
         }
-        New-TdAnswer 200 $out
+        $a = New-TdAnswer 200 $out; $a.Audit = "removed $($was.kind) place $($was.id)$(if ($out.Contains('warning')) { ', but its link is still in Key Vault' })"; $a
     }
 }
 
@@ -146,7 +151,7 @@ function Invoke-TdPlaceTest {
         $was = $now.Places | Where-Object { $_.id -ceq $sent['id'] } | Select-Object -First 1; if (-not $was) { return & $gone }
         $why = Test-TdTestRoom $was.id; if ($why) { return New-TdAnswer 429 @{ message = $why } }
         Add-TdQueueMessage -Queue touchdown-test -Message ([ordered]@{ id = $was.id; whenUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') })
-        New-TdAnswer 202 @{ message = 'The test is on its way. It can take up to a minute.' }
+        $a = New-TdAnswer 202 @{ message = 'The test is on its way. It can take up to a minute.' }; $a.Audit = "sent to $($was.kind) place $($was.id)"; $a
     }
 }
 
@@ -156,7 +161,7 @@ function New-TdSampleRun {
     param([Parameter(Mandatory)][string]$Type)
     $at = { param([int]$Minute) [DateTime]::new(2026, 1, 15, 15, 0, 0).AddMinutes($Minute).ToString('yyyy-MM-ddTHH:mm:ssZ') }
     $early = $Type -eq 'started'; $done = $Type -in 'completed', 'accepted', 'declined'
-    $check = { param($Id, $Name, $Group, $Setup, $State) [ordered]@{ id = $Id; name = $Name; required = $true; setup = $Setup; group = $Group; status = $(if ($early) { 'waiting' } elseif ($done) { 'ok' } else { $State }); timeUtc = '' } }
+    $check = { param($Id, $Name, $Group, $Setup, $State) [ordered]@{ id = $Id; name = $Name; required = $true; setup = $Setup; group = $Group; status = $(if ($early) { 'waiting' } elseif ($done) { 'ok' } elseif ($Type -eq 'quiet' -and $State -eq 'late') { 'waiting' } else { $State }); timeUtc = '' } }
     $log = [Collections.Generic.List[object]]::new(); $line = { param($Minute, $Text, $What = 'info') $log.Add([ordered]@{ seq = $log.Count + 1; timeUtc = (& $at $Minute); type = $What; itemId = ''; status = ''; detail = $Text; phase = 'setup' }) }
     & $line 0 '' 'setup'
     if (-not $early) {
@@ -167,7 +172,7 @@ function New-TdSampleRun {
     [pscustomobject]@{
         PartitionKey = '00000000-0000-0000-0000-000000000001'; RowKey = '00000000-0000-0000-0000-000000000002'; DeviceName = 'CONTOSO-PC-01'; Serial = 'SAMPLE-1234'
         User = $(if ($early) { '' } else { 'pat@contoso.com' }); OsBuild = '26200.1'; AppVersion = ''; State = $(if ($early) { 'setup' } elseif ($done) { 'completed' } else { $Type })
-        StartedUtc = (& $at 0); SetupUtc = (& $at 0); SignedInUtc = $(if ($early) { '' } else { & $at 35 }); FinishedUtc = $(if ($Type -eq 'completed') { & $at 48 } else { '' })
+        StartedUtc = (& $at 0); SetupUtc = (& $at 0); SignedInUtc = $(if ($early) { '' } else { & $at 35 }); LastSeenUtc = (& $at $(if ($early) { 0 } elseif ($Type -eq 'quiet') { 36 } else { 47 })); FinishedUtc = $(if ($Type -eq 'completed') { & $at 48 } else { '' })
         AcceptedUtc = $(if ($Type -eq 'completed') { & $at 47 } else { '' }); Decision = $(if ($Type -eq 'completed') { 'accepted' } else { '' }); PolicyName = 'Computer use policy'; RecordId = $(if ($Type -eq 'completed') { 'TD-202601-00000000000000000000' } else { '' }); DeclineCount = 0
         AboutJson = '{"email":"pat@contoso.com","deviceType":"Laptop","manufacturer":"Contoso","model":"Book 5","windows":"Windows 11 Pro 25H2","build":"26200.1","groupTag":"Office"}'
         SecurityJson = $(if ($early) { '{}' } else { '{"TPM":"on","Secure Boot":"on","BitLocker":"on"}' })
@@ -178,8 +183,9 @@ function New-TdSampleRun {
 
 function Get-TdSample {
     <# One made-up message of each type, with and without details, made by the same code as the real ones. #>
-    $out = [ordered]@{}; $site = Get-TdSetting WEBSITE_HOSTNAME ''; $time = '2026-01-15T15:48:00Z'
+    $out = [ordered]@{}; $site = Get-TdSetting WEBSITE_HOSTNAME ''
     foreach ($type in $script:MessageTypes) {
+        $time = if ($type -eq 'quiet') { '2026-01-15T16:10:00Z' } else { '2026-01-15T15:48:00Z' }
         $run = New-TdSampleRun $type; $answer = $type -in 'accepted', 'declined'
         $policy = if ($answer) { [pscustomobject]@{ name = 'Computer use policy'; decidedUtc = $time; reason = $(if ($type -eq 'declined') { 'I would like to ask a question first.' } else { '' }); timesDeclined = [int]($type -eq 'declined') } }
         $say = @{ Run = $run; Type = $type; TimeUtc = $time; Wording = (Get-TdWording $type); LiveUrl = $(if ($site) { "https://$site" } else { '' }) }
@@ -192,7 +198,8 @@ function Get-TdSample {
 # ================================================================ the relay: reads links, never writes one
 function Get-TdPlaceList {
     <# The places from alerts.json, or $null when there is no such file. One bad place is left out and named in the log. When the file cannot be read at all this throws, so the queue tries again and nothing is lost. It never goes back to the list from before: that could post to a place somebody removed. #>
-    $text = Get-TdBlobText $script:ConfigContainer $script:PlacesBlob
+    $text = Get-TdBlobText $script:AccessContainer $script:PlacesBlob
+    if ($null -eq $text -and $null -eq (Get-TdBlobText $script:AccessContainer "moved/$script:PlacesBlob")) { $text = Get-TdBlobText $script:ConfigContainer $script:PlacesBlob }          # not moved yet. The live view app does that, because the relay may only read here. See Read-TdListBlob
     if ($null -eq $text) { return $null }
     $json = $null; try { $json = $text | ConvertFrom-Json -AsHashtable -Depth 10 -DateKind String } catch { }
     $x = ConvertFrom-TdPlaceList $json
@@ -207,7 +214,7 @@ function Get-TdLink {
     $status = 0
     $r = Invoke-RestMethod -Uri (Get-TdLinkUri $Id) -Headers @{ Authorization = 'Bearer ' + (Get-TdToken 'https://vault.azure.net') } -SkipHttpErrorCheck -StatusCodeVariable status -TimeoutSec 15
     if ($status -eq 404) { return '' }
-    if ($status -ne 200) { throw "Reading the link of place '$Id' failed with HTTP $status." }
+    if ($status -ne 200) { throw "Reading the link of the alert place '$Id' failed (HTTP $status)." }
     $link = [string](Get-TdProp $r 'value'); if ($link -ceq $script:LinkGone) { '' } else { $link }
 }
 
@@ -241,7 +248,7 @@ function Send-TdPlaceTest {
     param($Item)
     $j = $null; try { $j = $Item | ConvertTo-Json -Depth 3 | ConvertFrom-Json -AsHashtable -DateKind String } catch { }
     if ($j -isnot [Collections.IDictionary]) { $j = @{} }; $id = $j['id']; $when = ConvertTo-TdUtc $j['whenUtc']
-    if ($id -isnot [string] -or $id -cnotmatch $script:PlaceId -or -not $when) { Write-Warning 'A test without a place or a time was dropped.'; return }
+    if ($id -isnot [string] -or $id -cnotmatch $script:PlaceId -or -not $when) { Write-Warning 'A test without a place or a time was not sent.'; return }
     if ([Math]::Abs(([DateTimeOffset]::UtcNow - [DateTimeOffset]$when).TotalMinutes) -gt $script:TestMinutes) { Write-Warning "A test for '$id' waited too long, so it was not sent."; return }
     try { if (Send-TdNotification @{ Webhook = $id; ById = $true; Type = 'test' }) { Write-Host "Sent a test to '$id'." } }
     catch { Write-Error -ErrorAction Continue "The test for '$id' was not sent. $($_.Exception.Message)" }

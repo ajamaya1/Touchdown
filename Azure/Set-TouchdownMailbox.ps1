@@ -4,7 +4,6 @@
   Another mailbox takes the place of the first, so it asks before it does that.
   Add-TouchdownAlerts.ps1 runs this for you. Safe to run again. You need to be an Exchange Administrator.
 
-  -Device    sign in with a code on your phone or another computer
   -Yes       make the mailbox without asking, if it does not exist
   -TenantId  stop if you signed in to another company
 
@@ -14,7 +13,7 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[^@\s,;<>"'']+@[^@\s,;<>"'']+\z')][string]$Mailbox,
     [Parameter(Mandatory)][guid]$RelayAppId, [Parameter(Mandatory)][guid]$RelayObjectId,          # from Enterprise applications in Entra, not App registrations
-    [switch]$Device, [switch]$Yes, [guid]$TenantId
+    [switch]$Yes, [guid]$TenantId
 )
 $ErrorActionPreference = 'Stop'; $scope = 'Touchdown mailbox only'
 try {
@@ -22,7 +21,7 @@ try {
         if ((Read-Host "This needs Microsoft's Exchange module, for your account only. Install it now? (Y or N)") -notmatch '^\s*y') { throw 'The Exchange module is needed. Nothing was changed.' }
         Install-Module ExchangeOnlineManagement -Scope CurrentUser -Force
     }
-    Import-Module ExchangeOnlineManagement; Connect-ExchangeOnline -ShowBanner:$false -Device:$Device
+    Import-Module ExchangeOnlineManagement; Connect-ExchangeOnline -ShowBanner:$false
     if ($TenantId -and "$((Get-ConnectionInformation | Where-Object State -eq 'Connected' | Select-Object -First 1).TenantID)" -ne "$TenantId") { throw 'You signed in to another company. Nothing was changed.' }
     $domain = ($Mailbox -split '@')[1]
     if ($domain -notin @(Get-AcceptedDomain | ForEach-Object { "$($_.DomainName)" })) { throw "$domain does not belong to the company you signed in to. Nothing was changed." }

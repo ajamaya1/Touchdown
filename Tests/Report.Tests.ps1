@@ -177,13 +177,13 @@ Describe 'What the email says' {
         & $fill; Assert-Equal (Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null) $false; $w = Get-Mail; Assert-Equal $w.Count 1
         Assert-Equal "$($w[0].Method) $($w[0].Uri) $($w[0].Headers.Authorization)" 'Post https://graph.microsoft.com/v1.0/users/touchdown%40x.com/sendMail Bearer T https://graph.microsoft.com'
         $m = Read-Mail $w[0]; Assert-Equal ($m.To -join ',') 'it@x.com'; Assert-Equal $m.Subject 'Touchdown daily summary, Dec 27: 3 setups, 1 needs attention'
-        Assert-True ($m.Html.Contains('Touchdown: Sunday, December 27, 2026')); Assert-True ($m.Html.Contains('3 setups: 1 finished, 1 still going, 1 needs attention')); Assert-True ($m.Html.Contains('Policy: 1 accepted, 1 declined'))
+        Assert-True ($m.Html.Contains('Touchdown: Sunday, December 27, 2026')); Assert-True ($m.Html.Contains('3 setups: 1 finished, 1 in progress, 1 needs attention')); Assert-True ($m.Html.Contains('Policy: 1 accepted, 1 declined'))
         Assert-True ($m.Html.IndexOf('PC-BAD') -lt $m.Html.IndexOf('PC-GOING') -and $m.Html.IndexOf('PC-GOING') -lt $m.Html.IndexOf('PC-DONE')) 'the order'
     }
     It 'says what really happened when everything is done but the policy' {
         Reset-Fake; [void](Add-Run @{ DeviceName = 'PC-OK'; Decision = 'accepted'; AcceptedUtc = '2026-12-27T15:44:00Z'; DoneSeq = 9 }); [void](Add-Run @{ DeviceName = 'PC-OPEN'; DoneSeq = 0 }); [void](Add-Run @{ DeviceName = 'PC-NO'; Decision = 'declined'; DeclinedUtc = '2026-12-27T15:44:00Z'; RecordId = $record; DoneSeq = 0 })
         Assert-Equal ((@((Get-Report).Rows | ForEach-Object { "$($_.Computer) $($_.Group) $($_.Result)" })) -join ',') 'PC-NO attention Policy declined,PC-OPEN going Waiting for the policy,PC-OK finished Finished'
-        [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]; Assert-Equal $m.Subject 'Touchdown daily summary, Dec 27: 3 setups, 1 needs attention'; Assert-True $m.Html.Contains('3 setups: 1 finished, 1 still going, 1 needs attention'); Assert-Equal ([regex]::Matches($m.Html, '>Apps finished<').Count) 2; Assert-Equal @($m.Csv | ConvertFrom-Csv)[0].Result 'Policy declined'
+        [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]; Assert-Equal $m.Subject 'Touchdown daily summary, Dec 27: 3 setups, 1 needs attention'; Assert-True $m.Html.Contains('3 setups: 1 finished, 1 in progress, 1 needs attention'); Assert-Equal ([regex]::Matches($m.Html, '>Apps finished<').Count) 2; Assert-Equal @($m.Csv | ConvertFrom-Csv)[0].Result 'Policy declined'
         Set-Fake @{ List = [pscustomobject]@{ Json = @{ items = @() } } }; Assert-Equal @((Get-Report).Rows)[1].Result 'Window not closed yet' 'no policy to wait for'
     }
     It 'leaves out an app that failed and is there now, the same as an alert' {
@@ -192,10 +192,10 @@ Describe 'What the email says' {
     }
     It 'has every fact about a run, and no reason for declining' {
         & $fill; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]
-        foreach ($x in 'sam@x.com', 'SN-1', 'Contoso Book 5', 'Windows 11 Pro 25H2, build 26200.1', 'Dec 27, 9:00 AM', 'Dec 27, 9:45 AM', '45 min', 'Computer use', 'accepted, Dec 27, 9:44 AM', $record, "policy-records/2026/12/$record.html", 'Not signed in yet', 'Taking too long', '7-Zip: the installer ran into a problem (1603)', "https://live.example/record/$record", 'https://live.example/board?run=') { Assert-True $m.Html.Contains($x) $x }
+        foreach ($x in 'sam@x.com', 'SN-1', 'Contoso Book 5', 'Windows 11 Pro 25H2, build 26200.1', 'Dec 27, 9:00 AM', 'Dec 27, 9:45 AM', '45 min', 'Computer use', 'accepted, Dec 27, 9:44 AM', $record, "policy-records/2026/12/$record.html", 'Nobody signed in yet', 'Taking too long', '7-Zip: the installer ran into a problem (1603)', "https://live.example/record/$record", 'https://live.example/board?run=') { Assert-True $m.Html.Contains($x) $x }
         Assert-True (-not $m.Html.Contains('Chrome')) 'it worked in the end'; Assert-True (-not $m.Html.Contains('Item B')) 'not required'; Assert-True ($m.Text -notmatch 'SECRET' -and "$($m.Html)$($m.Csv)" -notmatch 'SECRET'); Assert-True ($m.Html -match 'reason for declining is private')
         Assert-Equal $m.File 'touchdown-2026-12-27.csv'; $c = @($m.Csv | ConvertFrom-Csv); Assert-Equal $c.Count 3
-        Assert-Equal "$($c[2].Person)|$($c[2].Computer)|$($c[2].Serial)|$($c[2].Model)|$($c[2].Started)|$($c[2].'How long')|$($c[2].Result)|$($c[2].'Policy answer')|$($c[2].'Record file')" "sam@x.com|PC-DONE|SN-1|Contoso Book 5|2026-12-27 09:00|45 min|Finished|accepted|policy-records/2026/12/$record.html"; Assert-Equal $c[0].'Apps that failed' '7-Zip: the installer ran into a problem (1603)'
+        Assert-Equal "$($c[2].Person)|$($c[2].Computer)|$($c[2].'Serial number')|$($c[2].Model)|$($c[2].Started)|$($c[2].Duration)|$($c[2].Result)|$($c[2].'Policy answer')|$($c[2].'Record file')" "sam@x.com|PC-DONE|SN-1|Contoso Book 5|2026-12-27 09:00|45 min|Finished|accepted|policy-records/2026/12/$record.html"; Assert-Equal $c[0].'Apps that failed' '7-Zip: the installer ran into a problem (1603)'
     }
     It 'leaves the technical details out for a place without them, in the file too' {
         & $fill; Set-Fake @{ Hooks = '[{"name":"daily-it","kind":"email","from":"touchdown@x.com","to":["hr@x.com"],"types":["daily"],"details":false}]' }; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]
@@ -208,11 +208,11 @@ Describe 'What the email says' {
     It 'makes hostile text harmless, in the email and in Excel' {
         Reset-Fake; $x = '<img src=x onerror=1>"''&'; [void](Add-Run @{ User = "=HYPERLINK(`"http://evil`")"; DeviceName = $x; Serial = '+1'; PolicyName = '@SUM(1)'; Decision = 'accepted'; RecordId = "../../$x" } @{ model = '-2+3'; windows = $x } @((Line 1 "$x FAILED to install.")))
         [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]; Assert-True ($m.Html -notmatch '<img|onerror=1>[^&]'); Assert-True $m.Html.Contains('&lt;img')
-        $c = @($m.Csv | ConvertFrom-Csv)[0]; Assert-Equal $c.Person "'=HYPERLINK(`"http://evil`")"; Assert-Equal $c.Serial "'+1"; Assert-Equal $c.Model "'-2+3"; Assert-Equal $c.Policy "'@SUM(1)"; Assert-Equal $c.'Record file' ''; Assert-True ($m.Html -notmatch 'href="[^"]*\.\./')
+        $c = @($m.Csv | ConvertFrom-Csv)[0]; Assert-Equal $c.Person "'=HYPERLINK(`"http://evil`")"; Assert-Equal $c.'Serial number' "'+1"; Assert-Equal $c.Model "'-2+3"; Assert-Equal $c.Policy "'@SUM(1)"; Assert-Equal $c.'Record file' ''; Assert-True ($m.Html -notmatch 'href="[^"]*\.\./')
     }
     It 'stays small enough: the email first, then the file, and says so' {
         Reset-Fake; foreach ($n in 1..30) { [void](Add-Run @{ DeviceName = "PC-$n" }) }; Set-Fake @{ MaxReportHtml = 9000; MaxReportCsv = 4000 }; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]
-        Assert-True ($m.Html.Length -lt 11000); Assert-True ($m.Html -match 'Showing (\d+) of 30\. The rest is in the attached file'); Assert-True ([int]$Matches[1] -ge 3); $rows = @($m.Csv | ConvertFrom-Csv).Count; Assert-True ($rows -gt 5 -and $rows -lt 30); Assert-True $m.Html.Contains("The file has the first $rows,"); Assert-True ($m.Html.Contains('30 setups:')) 'the totals still count all'
+        Assert-True ($m.Html.Length -lt 11000); Assert-True ($m.Html -match 'Showing (\d+) of 30\. The rest are in the attached file'); Assert-True ([int]$Matches[1] -ge 3); $rows = @($m.Csv | ConvertFrom-Csv).Count; Assert-True ($rows -gt 5 -and $rows -lt 30); Assert-True $m.Html.Contains("The file has the first $rows,"); Assert-True ($m.Html.Contains('30 setups:')) 'the totals still count all'
     }
     It 'keeps going when one run or its log cannot be read' {
         & $fill; $bad = Add-Run @{ DeviceName = 'PC-ODD'; AboutJson = '{bad' }; Set-Fake @{ BadLog = $bad }; $said = @(Send-TdDailyReport (Item '2026-12-27') -Now $seven 3>&1 6>$null); $m = Read-Mail (Get-Mail)[0]
@@ -230,7 +230,7 @@ Describe 'Never twice, and never lost without a word' {
         Reset-Fake; [void](Add-Run); foreach ($n in 1..3) { [void](& $mail) }; Assert-Equal (Get-Mail).Count 1; Assert-Equal "$((Get-Mark).Day) $((Get-Mark).State)" '2026-12-27 sent'
         [void](Send-TdDailyReport (Item '2026-12-26') -Now $seven 6>$null); Assert-Equal (Get-Mail).Count 1 'an older one that comes late'
         Assert-Equal (Start-TdDailyReport -Now $seven.AddMinutes(15)) 0
-        $q = @((Get-Queue) | Where-Object Queue -eq 'touchdown-history'); Assert-Equal $q.Count 1; Assert-Equal $q[0].Message.rows[0].Detail 'Sent the daily summary of 2026-12-27 to daily-it, 1 run(s)'; Assert-True (($q | ConvertTo-Json -Depth 6) -notmatch '@x\.com')
+        $q = @((Get-Queue) | Where-Object Queue -eq 'touchdown-history'); Assert-Equal $q.Count 1; Assert-Equal $q[0].Message.rows[0].Detail 'Sent the daily summary of 2026-12-27 to daily-it, setups: 1'; Assert-True (($q | ConvertTo-Json -Depth 6) -notmatch '@x\.com')
     }
     It 'lets one of two copies win' {
         Reset-Fake; [void](Add-Run); $key = & $mod { "daily-$((Get-TdSha256 'daily-it').Substring(0, 24))" }
@@ -289,7 +289,7 @@ Describe 'Sending one by hand' {
         Reset-Fake; $now = [DateTime]::UtcNow; $day = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($now, 'America/Chicago').Date.AddDays(-1); $noon = [TimeZoneInfo]::ConvertTimeToUtc($day.AddHours(12), [TimeZoneInfo]::FindSystemTimeZoneById('America/Chicago')).ToString('yyyy-MM-ddTHH:mm:ssZ')
         [void](Add-Run @{ FirstSeenUtc = $noon; ChangedUtc = $noon; LastSeenUtc = $noon })
         foreach ($d in '', $day.ToString('yyyy-MM-dd')) { Assert-Equal (Send-TdNotification @{ Webhook = 'mail'; Type = 'daily'; Ask = $true; Day = $d } 6>$null) $false }          # "mail" does not get the morning one
-        $w = Get-Mail; Assert-Equal $w.Count 2; $m = Read-Mail $w[0]; Assert-Equal ($m.To -join ',') 'desk@x.com'; Assert-True ($m.Html -match 'Sent by hand by an administrator'); Assert-True ($m.Html -match '1 setup: 1 finished'); Assert-True (-not (Get-Mark)) 'no claim'
+        $w = Get-Mail; Assert-Equal $w.Count 2; $m = Read-Mail $w[0]; Assert-Equal ($m.To -join ',') 'desk@x.com'; Assert-True ($m.Html -match 'Sent again by an admin'); Assert-True ($m.Html -match '1 setup: 1 finished'); Assert-True (-not (Get-Mark)) 'no claim'
         Reset-Fake; [void](Send-TdNotification @{ Webhook = 'daily-it'; Type = 'daily'; Ask = $true } 6>$null); Assert-True ((Read-Mail (Get-Mail)[0]).Html -match 'All quiet') 'also without setups, so a test always arrives'
         Reset-Fake; [void](Send-TdDailyReport ([pscustomobject]@{ Webhook = 'daily-it'; Ask = $true; Day = '2026-12-28' }) -Now $seven 6>$null); Assert-True ((Read-Mail (Get-Mail)[0]).Html -match 'No setups so far on this day')
     }
@@ -361,11 +361,11 @@ Describe 'Finding policy records' {
     }
     It 'opens one record by its number, typed in any way' { $script:Asked.Clear(); Assert-Equal (& $find @{ RecordId = " $($two.ToLower()) " }) $two; Assert-Equal $script:Asked.Count 1; Assert-Equal @(& $tool -StorageName recs -PassThru -RecordId ('TD-202612-' + 'F' * 20) 3>&1 6>$null | ForEach-Object { "$_" })[0] "There is no record TD-202612-$('F' * 20)." }
     It 'shows a table with what matters' {
-        $t = (& $tool -StorageName recs -Person 'jo@' 6>&1 | Out-String); Assert-True ($t -match '1 record\(s\) found'); Assert-True ($script:Shown -match "Answered.+Person.+Record" -and $script:Shown.Contains($three)); $r = @(& $tool -StorageName recs -Person 'jo@' -PassThru 6>$null)[0]
+        $t = (& $tool -StorageName recs -Person 'jo@' 6>&1 | Out-String); Assert-True ($t -match 'Records found: 1\.'); Assert-True ($script:Shown -match "Answered.+Person.+Record" -and $script:Shown.Contains($three)); $r = @(& $tool -StorageName recs -Person 'jo@' -PassThru 6>$null)[0]
         Assert-Equal (@($r.PSObject.Properties.Name) -join ',') 'Answered,Answer,Person,Computer,Serial,Policy,NameCheck,Record'; Assert-Equal "$($r.Answer) $($r.Computer) $($r.Serial)" 'accepted LAB-3 SN-300'
     }
     It 'saves the page and the data as they are, and never writes over a different file' {
-        $dir = Join-Path $TestDrive 'out folder'; $say = & $tool -StorageName recs -Person 'jo@' -Save $dir 6>&1 | Out-String; Assert-True ($say -match '2 file\(s\) in '); Assert-Equal ((Get-ChildItem $dir).Name -join ',') "$three.html,$three.json"
+        $dir = Join-Path $TestDrive 'out folder'; $say = & $tool -StorageName recs -Person 'jo@' -Save $dir 6>&1 | Out-String; Assert-True ($say -match 'Files in .+: 2\.'); Assert-Equal ((Get-ChildItem $dir).Name -join ',') "$three.html,$three.json"
         foreach ($e in 'html', 'json') { Assert-Equal ([IO.File]::ReadAllText("$dir\$three.$e")) $script:Files["2019/01/$three.$e"].Text }
         Set-Content "$dir\$three.html" 'mine'; $say = @(& $tool -StorageName recs -Person 'jo@' -Save $dir 3>&1 6>$null | ForEach-Object { "$_" }); Assert-True ("$say" -match 'already there and is different'); Assert-Equal (Get-Content "$dir\$three.html") 'mine'
     }

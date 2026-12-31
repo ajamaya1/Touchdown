@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en" class="wall" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wall display - Touchdown</title>
+<style>/*td-shared-css*/
+/* Sizes follow the width and the height, so one page fits a TV lying down, a TV standing up and a small screen. Bigger than the shared size: it is read from across a room. */
+:root.wall{overflow:hidden;font-size:clamp(11px,min(1.2vw,2.13vh),64px);--t-xs:1rem;--t-sm:1.1rem;--t-md:1.15rem;--t-lg:1.35rem;--t-xl:1.7rem;--icon:1.25rem;--bar:.7rem}
+.wall body{height:100vh;min-height:0;overflow:hidden}.wall body.idle{cursor:none}
+/* Moves by a few pixels every minute, so no part of the screen shows the same thing for months. */
+.wall .page{min-height:0;padding:1.4rem 1.75rem;gap:1rem;transition:transform 3s ease}.wall .page>*{flex:none}
+.w-top{min-height:0}.w-top .mark small{font-size:var(--t-xl);font-weight:400;color:var(--soft);padding-left:var(--s3);margin-left:var(--s1);border-left:1px solid var(--edge);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.w-clock{white-space:nowrap;line-height:1.25}.w-clock b{font-size:2.2rem;line-height:1}
+.wall .panel{padding:1rem 1.5rem}.wall .panel>h2{color:var(--soft);font-weight:400;font-size:var(--t-sm);margin:0 0 .5rem}
+.show{display:contents}.show>*{flex:none}.show>.sites{flex:1}
+/* The big numbers, and under them the same numbers as one bar. --n is the size of a number, --w the room it has, --len how many characters it is. */
+.big{--n:4.4rem;--w:16rem;display:grid;grid-template-columns:repeat(4,1fr);gap:1rem}.big.three{grid-template-columns:repeat(3,1fr)}
+.big>div{padding:.8rem 1.5rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card);box-shadow:var(--shadow)}
+.big span{display:flex;align-items:center;gap:.5rem;font-size:var(--t-lg);color:var(--c,var(--soft));white-space:nowrap}.big b{display:block;font-size:min(var(--n),calc(var(--w)/(var(--len)*.58)));line-height:calc(var(--n)*1.1);letter-spacing:-.02em;white-space:nowrap}.big small{display:block;color:var(--soft);font-size:var(--t-sm);line-height:1.2}
+.none{color:var(--faint)}
+.split{display:flex;gap:max(2px,.12rem);height:.9rem;border-radius:1rem;overflow:hidden}.split i{background:var(--c);transition:flex-grow 1.2s ease;flex:0 0 0;min-width:.5rem}.split:empty{background:var(--track)}
+/* The stages, one after the other: the count, a bar that shows its part of all computers in progress, the name */
+.flow{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.9rem;list-style:none;margin:0;padding:0}
+.flow li{display:grid;gap:.3rem}.flow b{font-size:2.3rem;line-height:1.1}.flow span:last-child{font-size:var(--t-lg);line-height:1.3;color:var(--soft);white-space:nowrap}
+/* The sites, one row each. Two lists beside each other when there are many. */
+.sites{display:flex;flex-direction:column;min-height:0}.lists{flex:1;display:grid;grid-template-rows:minmax(0,1fr);gap:0 3.5rem;min-height:0}.lists.two{grid-template-columns:1fr 1fr}
+.list{display:grid;--row:2.6rem;--high:4.2rem;grid-template-rows:2rem repeat(var(--rows),minmax(var(--row),var(--high)));align-content:start}
+.sites .r{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,1fr) 8.5rem 11rem 9.5rem;gap:0 1.5rem;align-items:center;border-top:1px solid var(--line)}
+.sites .two .r{grid-template-columns:minmax(0,1fr) 7.3rem 9.5rem 8.6rem;gap:0 .6rem}.sites .two .bars{display:none}
+.sites .h{border:0;color:var(--soft);font-size:1.05rem}.sites .h span{display:flex;align-items:center;justify-content:flex-end;gap:.35rem;white-space:nowrap;--icon:1.1rem}.sites .h .s-go,.sites .h .s-warn,.sites .h .s-ok{color:var(--c)}.sites .h span:first-child{justify-content:flex-start}
+.sites .name{font-size:1.45rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sites .n{text-align:right;font-size:1.8rem;line-height:1.1;font-weight:600;font-variant-numeric:tabular-nums}.sites .n.none{font-weight:400}.sites .split{height:.75rem}
+.w-pages{height:1.7rem;align-items:flex-end}.w-pages i{margin-bottom:.35rem}
+/* Fewer things to show: the numbers get the room */
+.roomy .show>.big{flex:1.5}.roomy .show>.panel{flex:1}.roomy .big{--n:8.4rem;--w:15rem}.roomy .big.three{--n:13rem;--w:21rem}.roomy .big>div{display:flex;flex-direction:column;justify-content:center;padding:1rem 2.2rem}.roomy .big span{font-size:1.65rem;--icon:1.6rem}.roomy .big small{font-size:1.4rem}.roomy .split{height:1.5rem}
+.roomy .panel{display:flex;flex-direction:column;justify-content:center}.roomy .panel>h2{font-size:1.4rem;margin-bottom:1.2rem}.roomy .flow b{font-size:4.2rem}.roomy .flow li{gap:.6rem}.roomy .flow span:last-child{font-size:1.45rem}
+.w-full{font-size:1.7rem;color:var(--soft)}.show>.w-full{flex:1}.w-full b{font-size:3rem;line-height:1.25;color:var(--ink)}.w-full svg.i{width:6rem;height:6rem;stroke-width:1}.w-full .btn{font-size:1.2rem;min-height:3rem;padding:0 1.5rem;margin-top:var(--s4)}
+.sign{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem 1rem;padding:.6rem 1.5rem;border-radius:var(--r-card);border:1px solid color-mix(in srgb,var(--c) 45%,var(--line));background:color-mix(in srgb,var(--c) 12%,var(--card));font-size:1.4rem}.sign svg.i{color:var(--c);width:1.8rem;height:1.8rem}.sign span{color:var(--soft)}.page>div:empty{display:none}
+@media (orientation:portrait){:root.wall{font-size:clamp(11px,min(2.1vw,1.2vh),64px)}.wall .page{gap:1.1rem}
+.big,.roomy .big{--n:5.6rem;--w:17rem;grid-template-columns:1fr 1fr}.roomy .big{--n:8.4rem}.big.three,.roomy .big.three{--n:13rem;--w:36rem;grid-template-columns:1fr}
+/* The flow goes down instead of across, and the bar of a site stands under its name */
+.flow,.roomy .flow{grid-auto-flow:row;gap:.35rem}.flow li,.roomy .flow li{grid-template-columns:10.5rem 1fr 4rem;gap:1.25rem;align-items:center}.flow b,.roomy .flow b{order:3;text-align:right;font-size:2rem;font-variant-numeric:tabular-nums}.flow span:last-child{order:-1}.roomy .flow{gap:1.5rem}.roomy .flow b{font-size:2.6rem}
+.sites .r{grid-template-columns:minmax(0,1fr) 7.6rem 10rem 9rem;gap:0 1rem;align-content:center}.list{--row:3.7rem;--high:5rem}.sites .r:not(.h) .bars{grid-column:1/-1;grid-row:2;padding-top:.3rem}.sites .h .bars{display:none}.sites .split{height:.5rem}}
+/* A phone or a small window: smaller, and it can scroll */
+@media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;overflow:visible}.wall .page{padding:var(--s4)}.big,.roomy .big,.roomy .big.three{--n:3.6rem;--w:10rem}.big>div,.roomy .big>div{padding:.8rem 1rem}.big span,.roomy .big span{font-size:1.1rem;gap:.3rem}
+.flow,.roomy .flow{grid-auto-flow:row;gap:.35rem}.flow li,.roomy .flow li{grid-template-columns:8.5rem 1fr 3rem}
+.sites .r{grid-template-columns:minmax(0,1fr) 3rem 3rem 3rem;gap:0 .5rem}.sites .h span:not(:first-child){font-size:0}.sites .h svg.i{width:1.4rem;height:1.4rem}.w-top .mark small{display:none}.list{--row:3.9rem;--high:3.9rem}}
+@media (forced-colors:active){.split{border:1px solid CanvasText}.split i{background:Highlight;forced-color-adjust:none;border-right:2px solid Canvas}}
+</style>
+</head>
+<body>
+<main class="page" id="page"></main>
+<script>/*td-shared-js*/
+// The wall display: a screen in a room where visitors can look at it. Totals only.
+// Whatever the server answers, only the fields that read() names are ever looked at. No text of an answer or of an error is shown, except the name of a site.
+const { el } = td, page = document.getElementById('page'), asked = new URLSearchParams(location.search), HERE = (asked.get('site') || '').trim();
+if (asked.get('theme') === 'light') document.documentElement.dataset.theme = 'light';
+
+// <wall> Plain functions. Tests run this part on its own.
+const FLOW = ['Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy'], OTHER = 'Other', FEW = 3;
+const KINDS = [['finishedToday', 'Finished today', 'ok', 'ok'], ['inProgress', 'In progress', 'go', 'go'], ['needsAttention', 'Needs attention', 'warn', 'warn']];
+const whole = v => typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(999999, Math.round(v)) : 0;
+// The name of a site is the only text that is used. It is a group tag. An @ is a person and a comma is an approximate place: those are counted under Other.
+const nameOf = v => { const t = typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim() : ''; return !t || t.length > 40 || /[@,]/.test(t) || t.toLowerCase() === 'other' ? OTHER : t; };
+const three = x => ({ inProgress: whole(x.inProgress), needsAttention: whole(x.needsAttention), finishedToday: whole(x.finishedToday) });
+const total = x => x.inProgress + x.needsAttention + x.finishedToday;
+// The answer of /wall-data in, only the allowed numbers out. null when it is not an answer of that kind.
+function read(d) {
+  if (!d || typeof d !== 'object' || typeof d.inProgress !== 'number' || typeof d.finishedToday !== 'number') return null;
+  const from = whole(d.typicalFrom), stages = Array.isArray(d.stages) ? d.stages : [], sites = new Map();
+  for (const s of Array.isArray(d.sites) ? d.sites : []) {
+    if (!s || typeof s !== 'object') continue; const name = nameOf(s.name), was = sites.get(name) || { name, inProgress: 0, needsAttention: 0, finishedToday: 0 }, n = three(s);
+    for (const [k] of KINDS) was[k] += n[k]; sites.set(name, was);
+  }
+  const other = sites.get(OTHER); sites.delete(OTHER);
+  return { ...three(d), typical: from >= FEW ? whole(d.typicalMinutes) : 0, from: from >= FEW ? from : 0,
+    stages: FLOW.map(name => ({ name, count: whole((stages.find(s => s && s.name === name) || {}).count) })),
+    sites: [...[...sites.values()].sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })), ...(other && total(other) ? [other] : [])] };
+}
+// The next time the page loads itself again: 4 in the morning.
+const nextNight = t => { const d = new Date(t); d.setHours(4, 0, 0, 0); if (+d <= t) d.setDate(d.getDate() + 1); return +d; };
+// A slow walk around the middle, in tenths of a rem. It ends where it began.
+const WALK = [[0, 0], [2, 1], [4, 3], [5, 0], [3, -3], [0, -5], [-3, -4], [-5, -1], [-4, 3], [-2, 5], [1, 4], [3, 2], [1, -2], [-1, -3], [-3, 0], [-1, 2]];
+const stepOf = minute => WALK[minute % WALK.length];
+// </wall>
+
+let data = null, got = 0, problem = null, misses = 0, at = 0, pages = 1, timer = 0, room = null; const night = nextNight(Date.now());
+const count = n => el('b', n ? null : 'none', n.toLocaleString('en-US'));
+// One bar: finished, in progress, needs attention. most makes the bars of the sites comparable.
+function split(x, most = total(x)) {
+  const parts = KINDS.map(([k, , , kind]) => { if (!x[k]) return null; const i = el('i', 's-' + kind); i.style.flexGrow = x[k]; return i; }), box = el('div', { class: 'split', 'aria-hidden': 'true' }, parts);
+  if (most) box.style.width = 100 * total(x) / most + '%'; return box;
+}
+const strip = el('div', 'w-top'), sign = el('div', { role: 'status' }), body = el('div', 'show'), timeBox = el('b'), saidBox = el('span');
+const siteBox = el('small'); siteBox.hidden = true;
+strip.append(el('a', { class: 'mark', href: 'board', title: 'Back to Live' }, td.icon('mark'), 'Touchdown', siteBox), el('div', 'w-clock', timeBox, saidBox)); page.append(strip, sign, body);
+
+const box = (name, icon, kind, text, none, small) => { const b = el('b', none ? 'none' : null, text); b.style.setProperty('--len', Math.max(2, text.length)); return el('div', '', el('span', kind ? 's-' + kind : null, td.icon(icon), name), b, el('small', '', small)); };
+const big = (x, one) => { const n = k => [x[k].toLocaleString('en-US'), !x[k]]; return el('div', one ? 'big three' : 'big',
+  box('In progress', 'go', 'go', ...n('inProgress'), 'right now'), box('Needs attention', 'warn', x.needsAttention ? 'warn' : '', ...n('needsAttention'), 'right now'), box('Finished', 'ok', 'ok', ...n('finishedToday'), 'today'),
+  one ? null : box('Typical duration', 'late', '', x.typical ? td.span(x.typical * 60000) : '\u2013', !x.typical, x.typical ? 'last 7 days' : `after ${FEW} computers`)); };
+const flow = x => { const all = x.stages.reduce((n, s) => n + s.count, 0); return td.panel('Where the computers in progress are now', '', el('ol', 'flow', x.stages.map(s => el('li', '', count(s.count), td.bar(s.count, all), el('span', '', s.name))))); };
+// Sites with nothing to count today are left out.
+function sitesPanel(list) {
+  const { rows, two } = room || { rows: 4, two: false }, fits = rows * (two ? 2 : 1), most = Math.max(...list.map(total)); pages = Math.ceil(list.length / fits); at %= pages;
+  const cell = (cls, v) => el('div', { class: cls, role: 'cell' }, v), num = n => cell(n ? 'n' : 'n none', n.toLocaleString('en-US')), head = (icon, kind, name) => el('span', { class: 's-' + kind, role: 'columnheader' }, td.icon(icon), name);
+  const part = some => { const l = el('div', { class: 'list', role: 'table', 'aria-label': 'Sites' }, el('div', { class: 'r h', role: 'row' }, el('span', { role: 'columnheader' }, 'Sites'), el('span', { class: 'bars', role: 'columnheader' }), head('go', 'go', 'In progress'), head('warn', 'warn', 'Needs attention'), head('ok', 'ok', 'Finished today')),
+    some.map(s => el('div', { class: 'r', role: 'row' }, cell('name', s.name), cell('bars', split(s, most)), num(s.inProgress), num(s.needsAttention), num(s.finishedToday)))); l.style.setProperty('--rows', Math.min(rows, list.length)); return l; };
+  const here = list.slice(at * fits, at * fits + fits);
+  return el('section', 'panel sites', el('div', two ? 'lists two' : 'lists', part(here.slice(0, rows)), two && here.length > rows ? part(here.slice(rows)) : null),
+    pages > 1 ? el('div', 'w-pages', `Page ${at + 1} of ${pages}`, pages <= 12 ? Array.from({ length: pages }, (_, i) => el('i', i === at ? 'on' : null)) : null) : null);
+}
+const full = (icon, kind, title, text, ...more) => el('div', 'w-full' + (kind ? ' s-' + kind : ''), td.icon(icon), el('b', '', title), text, more);
+const again = text => el('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, text);
+
+function draw() {
+  const since = got ? ' since ' + td.when(got) : '', old = got && Date.now() - got > 3600000, kind = problem && problem.kind; pages = 1; page.classList.remove('roomy');
+  saidBox.textContent = got ? 'Updated ' + td.when(got) : ''; sign.replaceChildren(); siteBox.hidden = true;
+  const show = (...kids) => body.replaceChildren(...kids.filter(Boolean));
+  // The words are always the page's own. A message from the server is never shown here.
+  if (kind === 'signedout') return show(full('pause', 'warn', 'Sign in again to keep this display going', (got ? 'It stopped at ' + td.when(got) + '. ' : '') + 'The Microsoft sign-in has ended.', again('Sign in')));
+  if (kind === 'denied') return show(full('no', 'warn', 'This account has no access to the wall display', 'Ask a Touchdown admin to add it.'));
+  if (problem && (!data || old)) return show(full('quiet', 'warn', 'No connection' + since, 'Trying again every 15 seconds.'));
+  if (!data) return show(full('mark', '', 'Touchdown', 'Loading'));
+  if (problem && misses > 1) { sign.append(el('div', 'sign s-warn', td.icon('quiet'), el('b', '', 'No connection' + since), el('span', '', 'Trying again. These are the last numbers.'))); }
+  const stale = problem && misses > 1, dim = list => { if (stale) for (const k of list) k.classList.add('stale'); return list; };
+  if (HERE) {
+    const s = data.sites.find(x => x.name.toLowerCase() === HERE.toLowerCase());
+    // The name from the address is not repeated. A site is only shown when the server names it.
+    if (!s) return show(full('info', '', 'No totals for this site yet', `A site shows up here once at least ${FEW} of its computers were set up in the last 7 days.`));
+    siteBox.textContent = s.name; siteBox.hidden = false; page.classList.add('roomy'); return show(...dim([big(s, true), split(s)]));
+  }
+  if (!total(data)) return show(full('mark', '', 'Nothing is in progress right now', 'Computers are counted here a few seconds after their setup starts.'));
+  // One line under Other says nothing that the big numbers do not say.
+  const sites = data.sites.filter(total), many = sites.length > 1 || sites.some(s => s.name !== OTHER); page.classList.toggle('roomy', !many);
+  const parts = [big(data), split(data), flow(data)]; if (many) parts.push(sitesPanel(sites)); show(...dim(parts));
+  if (many) measure(sites.length);
+}
+// How many sites fit. Measured on the page, because it depends on the screen.
+function measure(all) {
+  const unit = parseFloat(getComputedStyle(document.documentElement).fontSize), space = body.querySelector('.sites').clientHeight / unit - 2 * 1 - 2, tall = innerHeight > innerWidth, row = tall ? 3.7 : 2.6;
+  const one = Math.floor(space / row), less = Math.max(1, Math.floor((space - 1.7) / row)), next = innerWidth <= 760 ? { rows: all, two: false } : all <= one ? { rows: all, two: false } : tall ? { rows: less, two: false } : all <= 2 * one ? { rows: one, two: true } : { rows: less, two: true };
+  if (!room || next.rows !== room.rows || next.two !== room.two) { room = next; draw(); }
+}
+
+const tick = () => { const t = Date.now(), [x, y] = stepOf(Math.floor(t / 60000)), now = td.clock(t); if (timeBox.textContent !== now) timeBox.textContent = now; page.style.transform = `translate(${x / 10}rem,${y / 10}rem)`; };
+async function load() {
+  clearTimeout(timer); let next = 15;
+  try {
+    const d = read(await td.ask('wall-data', { seconds: 14 })); if (!d) throw new td.Problem('down', 200, '', '');
+    data = d; got = Date.now(); problem = null; misses = 0;
+    // Only right after a good answer, so a night without a connection does not leave an error page of the browser on the wall.
+    if (got >= night) { location.reload(); return; }
+  } catch (p) {
+    problem = p instanceof td.Problem ? p : new td.Problem('down', 0, '', ''); misses++;
+    // Nobody may see the numbers any more, so they go.
+    if (problem.kind === 'denied') { data = null; got = 0; } if (['denied', 'signedout'].includes(problem.kind)) next = 60; else if (misses === 1) next = 5;
+  }
+  draw(); timer = setTimeout(load, next * 1000);
+}
+setInterval(() => { if (pages > 1 && !problem) { at = (at + 1) % pages; draw(); } }, 15000);
+setInterval(tick, 1000); addEventListener('resize', () => { room = null; draw(); });
+let hide; const moved = () => { document.body.classList.remove('idle'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.add('idle'), 5000); }; addEventListener('pointermove', moved); moved();
+addEventListener('keydown', e => { if (e.key === 'Escape') location.href = 'board'; });
+// Asks the screen to stay on. A browser that cannot do it is fine.
+const awake = async () => { try { if (!document.hidden) await navigator.wakeLock.request('screen'); } catch { } }; document.addEventListener('visibilitychange', () => { if (!document.hidden) { awake(); load(); } }); awake();
+tick(); draw(); load();
+</script>
+</body>
+</html>

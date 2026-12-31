@@ -8,8 +8,9 @@ $pki = New-TestIntunePki; $mod = Get-Module Touchdown.Relay
 & $mod {
     $script:Db = @{}
     function script:Get-TdDevice { param($DeviceId) [pscustomobject]@{ deviceName = 'LDRY-1'; serialNumber = 'SN1' } }
-    function script:Get-TdRun { param($DeviceId, $RunId) $script:Db["$DeviceId$RunId"] }
-    function script:Save-TdRun { param($Run) $script:Db["$($Run.PartitionKey)$($Run.RowKey)"] = $Run }
+    function script:Get-TdRun { param($DeviceId, $RunId, [switch]$Small) if ($DeviceId -ne 'relay') { $script:Db["$DeviceId$RunId"] } }
+    function script:Edit-TdRun { param($DeviceId, $RunId, $Change, $ETag) $r = $script:Db["$DeviceId$RunId"]; foreach ($k in $Change.Keys) { $r | Add-Member -NotePropertyName $k -NotePropertyValue $Change[$k] -Force } }
+    function script:Save-TdRun { param($Run) if ($Run.PartitionKey -ne 'relay') { $script:Db["$($Run.PartitionKey)$($Run.RowKey)"] = $Run } }
     function script:Get-TdWebhook { }
     function script:Get-TdGroupTag { param($Device) }              # never the real Graph. See Sites.Tests.ps1
     function script:Get-TdUsage { param($DeviceId) }
@@ -18,7 +19,8 @@ $pki = New-TestIntunePki; $mod = Get-Module Touchdown.Relay
     function script:Get-TdLiveRow { param($Days) $script:Reads++; if ($script:ReadDown) { throw 'the table is down' }; if ($script:OnRead) { & $script:OnRead }; $script:Db.Values }
     function script:Get-TdChecklist { $script:List }
     $script:LiveSeconds = 0; $script:Reads = 0; $script:ReadDown = $false; $script:OnRead = $null; $script:List = $null      # 0: every request reads for itself
-    function script:Read-TdConfigBlob { param($Name) }              # no access list yet, so everyone signed in is a viewer. See Access.Tests.ps1
+    # One viewer. Without a list nobody gets in. See Access.Tests.ps1
+    function script:Read-TdConfigBlob { param($Name, $Container) if ($Name -eq 'access.json') { [pscustomobject]@{ Json = @{ people = @(@{ name = 'me@x.com'; id = '11111111-1111-1111-1111-111111111111'; kind = 'user'; role = 'viewer' }) }; ETag = '"1"' } } }
 }
 function Reset-Push { & $mod { $script:PushPausedUntil = [DateTime]::MinValue } }
 function Test-Paused { & $mod { $script:PushPausedUntil -gt [DateTime]::UtcNow } }
@@ -206,7 +208,13 @@ Describe 'Many open pages at once' {
     } finally { & $clear; & $set @{ LiveSeconds = 0 } }
 }
 Describe 'The page sorts out crossed messages' {
-    $node = (Get-Command node -ErrorAction SilentlyContinue).Source
+    $node = (Get-Command node -ErrorAction SilentlyContinue).Source; $html = Get-Content "$root\LiveView\Page\index.html" -Raw; $kit = Get-Content "$root\LiveView\Shared\td.js" -Raw
+    # Named parts of the page, with the shared parts in front, as text for node.
+    function Get-TdPageCode([string[]]$Part) {
+        $line = @{ needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
+        $out = foreach ($p in $Part) { $rx = if ($line[$p]) { $line[$p] } else { "(?s)// <$p>.*?// </$p>" }; $m = [regex]::Match($html, $rx); Assert-True $m.Success "the page has no part $p"; $m.Value }
+        $kit + "`nconst { el, STATUS } = td; let sites = false, byNumber = new Map(), noPolicy = false, records = true;`n" + ($out -join "`n") + "`n"
+    }
     It 'has a script a browser can read' -Skip:(-not $node) {
         $code = [regex]::Match((Get-Content "$root\LiveView\Page\index.html" -Raw), '(?s)<script>(.*)</script>').Groups[1].Value; Assert-True ($code.Length -gt 1000)
         $said = @($code | & $node --check - 2>&1); Assert-Equal $LASTEXITCODE 0 "$said"
@@ -222,13 +230,10 @@ console.log([load(2500, 0), load(2500, 600), load(2500, 2000), load(2500)].join(
         Assert-Equal ($ask | & $node -) '2 s4,1 s5,0 s5,2 s4'
         foreach ($x in 'ready = linked = pushWorks = true; linkedAt = Date.now\(\); caughtUp = false;', 'if \(wasLinked && linked && caughtUp\)', 'gapTimer = setTimeout\(load, KEPT\)') { Assert-True ($html -match $x) $x }
     }
-    It 'shows a computer that was set up again once, and the older setup as replaced' -Skip:(-not $node) {
-        $html = Get-Content "$root\LiveView\Page\index.html" -Raw; $code = [regex]::Match($html, '(?s)const ended = r.*?const inTab = [^\r\n]*').Value
-        $ask = @"
-const QUIET_MIN = 10, now = () => Date.now();
-$code
+    It 'shows a computer that was set up again once, and the older setup as replaced, also with an older relay' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode needed, older, tabs) + @'
 let no = 0; const R = (day, id, serial, user, more) => ({ runId: String(++no), deviceId: id, serial, user, device: 'PC', state: 'active', startedUtc: '2026-12-0' + day + 'T10:00:00Z', lastSeenUtc: new Date().toISOString(), checks: [], ...more });
-const say = (...list) => { replaced = findReplaced(list); return list.map(r => groupOf(r)).join('+'); }, bad = { state: 'failed' }, setup = { fromSetup: true };
+const say = (...list) => sorted(list).map(groupOf).join('+'), bad = { state: 'failed' }, setup = { fromSetup: true };
 console.log([
   say(R(1, 'a', 'S1', 'pat', bad), R(2, 'b', 'S1', 'pat', setup)),
   say(R(1, 'a', 'S1', 'pat', bad), R(2, 'a', 'S1', 'sam', setup)),
@@ -238,9 +243,12 @@ console.log([
   say(R(1, 'a', '', 'pat', bad), R(2, 'b', '', 'pat', setup)),
   say(R(1, 'a', 'Default string', 'pat', bad), R(2, 'b', 'Default string', 'pat', setup)),
   say(R(5, 'a', 'S1', 'pat', { ...bad, firstSeenUtc: '2026-12-01T10:00:00Z' }), R(2, 'b', ' s1 ', 'pat', { firstSeenUtc: '2026-12-02T10:00:00Z' }))
-].join(' ')); const three = [R(1, 'a', 'S1', 'x'), R(2, 'b', 'S1', 'x'), R(3, 'c', 'S1', 'x')]; say(...three); console.log(kind(three[0]) + ' ' + (replaced.get(three[0].runId) === three[2]) + ' ' + replaced.size);
-"@
-        $said = @($ask | & $node -); Assert-Equal $said[0] 'old+now old+now old+now now+now help+now help+now help+now old+now'; Assert-Equal $said[1] 'replaced true 2'
+].join(' ')); const three = sorted([R(1, 'a', 'S1', 'x'), R(2, 'b', 'S1', 'x'), R(3, 'c', 'S1', 'x')]); console.log(three.map(r => r.status + ':' + (r.replacedBy === three[2].runId)).join(' '));
+// The relay of today says it itself: its word counts, also when the page would think otherwise.
+console.log(say(R(1, 'a', 'S1', 'pat', { status: 'replaced', replacedBy: 'x' }), R(2, 'b', 'S9', 'pat', { status: 'quiet' }), R(3, 'c', 'S8', 'x', { status: 'ready', state: 'setup' })));
+console.log(say(R(1, 'a', 'S1', 'pat', { status: 'quiet' }), R(2, 'b', 'S2', 'pat', bad), R(3, 'c', 'S3', 'pat')));          // half of them from the newer relay
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'old+now old+now old+now now+now help+now help+now help+now old+now'; Assert-Equal $said[1] 'replaced:true replaced:true progress:false'; Assert-Equal $said[2] 'old+help+now'; Assert-Equal $said[3] 'help+help+now'
     }
     It 'ignores repeats and old news, fills gaps, and lets storage win' -Skip:(-not $node) {
         $html = Get-Content "$root\LiveView\Page\index.html" -Raw
@@ -269,52 +277,125 @@ console.log('good');
         Assert-Equal ("$code`n$checks" | & $node -) 'good'
     }
     It 'puts every computer under one tab, and never hides one that is still being set up' -Skip:(-not $node) {
-        $html = Get-Content "$root\LiveView\Page\index.html" -Raw
-        Assert-True ($html -match "fetch\('live'[^\r\n]*AbortSignal\.timeout") 'a request that never ends must not stop the page'
-        $code = [regex]::Match($html, '(?s)const ended = r.*?const inPeriod = [^\r\n]*').Value; Assert-True ([bool]$code)
-        $ask = @"
-const QUIET_MIN = 10, now = () => Date.now();
-$code
-const r = (state, min, status, more) => groupOf({ state, lastSeenUtc: new Date(Date.now() - min * 60000).toISOString(), checks: [{ status: status || 'ok' }], ...more });
-const said = type => ({ closed: true, decision: { type } });
-console.log([r('active', 1), r('setup', 1), r('paused', 60), r('paused', 1500), r('active', 30), r('setup', 30), r('active', 1, 'late'), r('overdue', 1), r('failed', 1), r('completed', 900, 'ok', said('accepted')), Object.keys(TABS).join('+')].join(' '));
-const open1 = { state: 'active', lastSeenUtc: new Date().toISOString(), checks: [{ status: 'ok' }] }; console.log(Object.keys(TABS).filter(t => inTab(open1, t)).join('+'));
-const ago = d => new Date(Date.now() - d * 864e5).toISOString(), P = (state, days, more) => [1, 7, 30].map(n => +inPeriod({ state, startedUtc: ago(20), lastSeenUtc: ago(days), checks: [], ...more }, n)).join(''); console.log([P('active', 0), P('paused', .9), P('failed', 3), P('completed', 9, { closed: true })].join(' '));
-replaced = new Map([['9', {}]]); const gone = { runId: '9', state: 'failed', checks: [] }; console.log(Object.keys(TABS).filter(t => inTab(gone, t)).join('+') + '|' + Object.keys(TABS).filter(t => inTab(gone, t, 'pc')).join('+')); replaced = new Map();
+        Assert-True ($html -match "td\.ask\('live'") 'a request that never ends must not stop the page'; Assert-True ($kit -match 'AbortSignal\.timeout') 'td.ask gives up'
+        $ask = (Get-TdPageCode needed, older, tabs) + @'
+const T = Object.keys(td.TABS), one = x => sorted([x])[0], R = (state, min, status, more) => one({ runId: '1', state, startedUtc: new Date(Date.now() - 3e6).toISOString(), lastSeenUtc: new Date(Date.now() - min * 60000).toISOString(), checks: [{ status: status || 'ok' }], ...more }), r = (...a) => groupOf(R(...a));
+const said = type => ({ closed: true, decision: { type } }), half = { checks: [{ status: 'waiting' }] };
+console.log([r('active', 1), r('setup', 1), r('paused', 60), r('paused', 1500), r('active', 30), r('setup', 30, '', half), r('active', 1, 'late'), r('overdue', 1), r('failed', 1), r('completed', 900, 'ok', said('accepted')), T.join('+')].join(' '));
+console.log(T.filter(t => inTab(R('active', 1), t)).join('+'));
+const ago = d => new Date(Date.now() - d * 864e5).toISOString(), P = (state, days, more) => [1, 7, 30].map(n => +inPeriod(one({ runId: '1', state, startedUtc: ago(20), lastSeenUtc: ago(days), checks: [], ...more }), n)).join(''); console.log([P('active', 0), P('paused', .9), P('failed', 3), P('completed', 9, { closed: true })].join(' '));
+const gone = { status: 'replaced' }; console.log(T.filter(t => inTab(gone, t)).join('+') + '|' + T.filter(t => inTab(gone, t, 'pc')).join('+'));
 console.log([r('completed', 1), r('completed', 30), r('completed', 900, 'ok', { closed: true }), r('completed', 1, 'ok', said('declined'))].join(' '));
-"@
+// B12: everything is installed and the computer waits for its person. That is not trouble, however long it takes.
+console.log(R('setup', 600).status + ' ' + r('setup', 600) + ' | ' + R('setup', 600, '', half).status);
+console.log(one({ runId: '1', status: 'progress', state: 'completed', decision: { type: 'declined' }, checks: [] }).status);
+'@
         $said = @($ask | & $node -); Assert-Equal $said[0] 'now now now help help help help help help done now+help+done'
         Assert-Equal $said[1] 'now'; Assert-Equal $said[2] '111 111 011 001'; Assert-Equal $said[3] '|done' 'an older setup of the same computer only shows in a search'; Assert-Equal $said[4] 'now help done help' 'apps done is not finished while the policy is open'
+        Assert-Equal $said[5] 'ready now | quiet'; Assert-Equal $said[6] 'declined'
     }
     It 'shows the whole way, so device setup never looks like the end' -Skip:(-not $node) {
-        $html = Get-Content "$root\LiveView\Page\index.html" -Raw
-        $code = @('(?s)const ended = r.*?const inTab = [^\r\n]*', 'const needed = r[^\r\n]*', '(?s)// <journey>.*?// </journey>' | ForEach-Object { [regex]::Match($html, $_).Value }) -join "`n"
-        $ask = @"
-const QUIET_MIN = 10, now = () => Date.now();
-$code
-const item = (status, setup) => ({ name: 'x', required: true, setup, status }), apps = n => [0, 1, 2, 3].map(i => item(i < n ? 'ok' : 'waiting', true));
-const j = (state, checks, more) => { const x = journey({ state, lastSeenUtc: new Date().toISOString(), checks, ...more }); return x.pct + '%:' + x.stages.map(s => s[0] + (s[1] && ' ' + s[1]) + (s[2] && ' ' + s[2])).join('/'); }, me = item('waiting', false), did = item('ok', false);
+        $ask = (Get-TdPageCode needed, older, tabs, journey) + @'
+const item = (status, setup) => ({ name: 'x', required: true, setup, status }), apps = n => [0, 1, 2, 3].map(i => item(i < n ? 'ok' : 'waiting', true)), at = new Date().toISOString();
+const J = (state, checks, more) => journey(sorted([{ runId: '1', state, startedUtc: at, lastSeenUtc: at, checks, ...more }])[0]);
+const j = (...a) => { const x = J(...a); return x.percent + '%:' + x.steps.map(s => s.name + (s.state && ' ' + s.state) + (s.text && ' ' + s.text)).join('/'); }, me = item('waiting', false), did = item('ok', false);
 console.log([j('setup', [...apps(2), me]), j('setup', [...apps(4), me]), j('active', [...apps(4), me]), j('completed', [...apps(4), did]), j('completed', [...apps(4), did], { decision: { type: 'declined' } }), j('completed', [...apps(4), did], { decision: { type: 'accepted' } })].join('\n'));
 console.log([j('setup', apps(4), { account: '' }), j('setup', apps(4), { account: 'running' }), j('active', apps(4), { account: 'done' }), j('active', apps(4), { account: '' }), j('active', apps(4), { fromSetup: false, account: '' }), j('overdue', [...apps(4), me])].join('\n'));
-noPolicy = true; const w = more => { const x = journey({ state: 'completed', lastSeenUtc: new Date().toISOString(), checks: apps(4), ...more }); return [x.pct, x.say, x.stages.map(s => s[0]).slice(-2).join('+')].join('/'); }; console.log([w(), w({ closed: true }), w({ decision: { type: 'declined' } })].join(' | '));
-"@
+noPolicy = true; const w = more => { const x = J('completed', apps(4), more); return [x.percent, x.say, x.steps.map(s => s.name).slice(-2).join('+')].join('/'); }; console.log([w(), w({ closed: true }), w({ decision: { type: 'declined' } })].join(' | ')); noPolicy = false;
+// The stage and the percent of the relay win. A failed app marks Apps, not the stage the computer is in.
+console.log(j('active', [...apps(3), me], { status: 'progress', stage: 'Policy', stagePercent: 81 })); console.log(j('failed', [...apps(3), did], { status: 'failed', stage: 'Checklist', stagePercent: 70, now: { wrong: [{ name: 'x', what: 'failed' }] } }));
+'@
         $said = @($ask | & $node -)
         # The stages of a setup from before account setup was kept, so that stage is not there.
-        Assert-Equal $said[0] '35%:Started ok Done/ESP ok Done/Apps now 2 of 4/Desktop/Verification/Policy/Complete'
-        Assert-Equal $said[1] '50%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop now Waiting/Verification/Policy/Complete'
-        Assert-Equal $said[2] '68%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification now 4 of 5/Policy/Complete'
-        Assert-Equal $said[3] '78%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification ok Done/Policy now Waiting/Complete'
-        Assert-Equal $said[4] '78%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification ok Done/Policy bad Declined/Complete'
-        Assert-Equal $said[5] '100%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification ok Done/Policy ok Accepted/Complete ok Done'
+        Assert-Equal $said[0] '35%:Started done Done/Device setup done Done/Apps on 2 of 4/Desktop/Checklist/Policy/Finished'
+        Assert-Equal $said[1] '50%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop on Waiting/Checklist/Policy/Finished'
+        Assert-Equal $said[2] '68%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist on 4 of 5/Policy/Finished'
+        Assert-Equal $said[3] '78%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist done Done/Policy on Waiting/Finished'
+        Assert-Equal $said[4] '78%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist done Done/Policy stop Declined/Finished'
+        Assert-Equal $said[5] '100%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist done Done/Policy done Accepted/Finished done Done'
         # Account setup shows only what is known: skipped is sure once the desktop is there.
-        Assert-Equal $said[6] '56%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Account setup skip/Desktop now Waiting/Verification/Policy/Complete'
-        Assert-Equal $said[7] '43%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Account setup now Running/Desktop/Verification/Policy/Complete'
-        Assert-Equal $said[8] '74%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Account setup ok Done/Desktop ok Done/Verification now 4 of 4/Policy/Complete'
-        Assert-Equal $said[9] '74%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Account setup skip Skipped/Desktop ok Done/Verification now 4 of 4/Policy/Complete'
-        Assert-Equal $said[10] '65%:Started ok Done/Apps ok 4 of 4/Desktop ok Done/Verification now 4 of 4/Policy/Complete'
-        Assert-Equal $said[11] '68%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification bad 4 of 5/Policy/Complete'
-        Assert-Equal $said[12] '91/Apps and sign-ins are done. The window is not closed yet./Verification+Complete | 100/Everything is done./Verification+Complete | 78/The person said no to the policy./Policy+Complete'
+        Assert-Equal $said[6] '56%:Started done Done/Device setup done Done/Apps done 4 of 4/Account setup/Desktop on Waiting/Checklist/Policy/Finished'
+        Assert-Equal $said[7] '43%:Started done Done/Device setup done Done/Apps done 4 of 4/Account setup on Running/Desktop/Checklist/Policy/Finished'
+        Assert-Equal $said[8] '74%:Started done Done/Device setup done Done/Apps done 4 of 4/Account setup done Done/Desktop done Done/Checklist on 4 of 4/Policy/Finished'
+        Assert-Equal $said[9] '74%:Started done Done/Device setup done Done/Apps done 4 of 4/Account setup Skipped/Desktop done Done/Checklist on 4 of 4/Policy/Finished'
+        Assert-Equal $said[10] '65%:Started done Done/Apps done 4 of 4/Desktop done Done/Checklist on 4 of 4/Policy/Finished'
+        Assert-Equal $said[11] '68%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist on 4 of 5/Policy/Finished'
+        Assert-Equal $said[12] '91/Apps and sign-ins are done. The window is not closed yet./Checklist+Finished | 100/Everything is done./Checklist+Finished | 78/The person declined the policy./Policy+Finished'
+        Assert-Equal $said[13] '81%:Started done Done/Device setup done Done/Apps done 3 of 4/Desktop done Done/Checklist done Done/Policy on Waiting/Finished'
+        Assert-Equal $said[14] '70%:Started done Done/Device setup done Done/Apps stop 3 of 4, 1 failed/Desktop done Done/Checklist on 4 of 5/Policy/Finished'
     }
+    It 'writes the same card with and without the new fields' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode needed, older, tabs, words) + @'
+const at = new Date().toISOString(), c = (name, status, required = true) => ({ name, status, required, setup: true }), R = more => sorted([{ runId: '1', state: 'active', startedUtc: at, lastSeenUtc: at, checks: [], ...more }])[0];
+const say = r => { const l = lines(r); return JSON.stringify(Object.values(l).flat().filter(x => x && x.name).map(x => x.name + '=' + x.text + (x.why ? ' (' + x.why + ')' : ''))); };
+const two = { checks: [c('Company Portal', 'waiting'), c('7-Zip', 'waiting')] };
+console.log(say(R(two))); console.log(say(R({ ...two, status: 'progress', stage: 'Apps', now: { doing: [{ name: 'Company Portal (whole computer)', what: 'downloading', percent: 40 }], wrong: [], more: 0 } })));
+console.log(say(R({ state: 'failed', checks: [c('Defender', 'waiting'), c('OneDrive', 'waiting')], status: 'failed', now: { wrong: [{ name: 'Defender', what: 'failed', why: 'The installer ended with code 1603.' }] } })));
+const w = (status, stage, more) => word({ status, stage, ...more }); console.log([w('progress', 'Policy'), w('progress', 'Finished'), w('ready', 'Desktop'), w('late', 'Apps')].join('|'));
+const back = m => ago(new Date(Date.now() - m * 60000).toISOString()); console.log([back(47), back(65), back(121), back(1500)].join('|'));
+'@
+        $said = @($ask | & $node -)
+        Assert-Equal $said[0] '["Company Portal=Waiting","7-Zip=Waiting"]'; Assert-Equal $said[1] '["Company Portal (whole computer)=Downloading 40%","7-Zip=Waiting"]'
+        Assert-Equal $said[2] '["Defender=Failed (The installer ended with code 1603.)","OneDrive=Not finished"]'; Assert-Equal $said[3] 'Policy|Window not closed yet||'; Assert-Equal $said[4] '47 min ago|1 h 5 min ago|2 h ago|1 d ago'
+    }
+    It 'does not call an installer code that means success a problem' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, script, app, time, digest) + @'
+const e = (seq, detail) => ({ seq, type: 'info', timeUtc: '2026-12-19T15:0' + seq + ':00Z', detail }), run = code => ({ checks: [], log: [e(1, 'Chrome is installing.'), e(2, 'Chrome installer ended with code ' + code + '.')] });
+console.log(['0', '1707', '3010', '1641', '1603', '17070'].map(c => (logText(run(c).log[1], run(c))[1] || 'fine') + '+' + digest(run(c)).apps.get('Chrome').cls).join(' '));
+'@
+        Assert-Equal ($ask | & $node -) 'fine+go fine+go fine+go fine+go warn+warn warn+warn'
+    }
+    It 'sorts and colors the lines of an old and a new Touchdown the same way' -Skip:(-not $node) {
+        $pairs = @("Intune's helper is running, version 1.2.", 'Intune Management Extension is running, version 1.2.', 'Intune/'), @("Intune's helper service: running.", 'Intune Management Extension service: running.', 'Intune/'), @('Microsoft 365 apps are on the computer, version 16.0.', 'Microsoft 365 Apps are on the computer, version 16.0.', 'App/'),
+            @('The computer is joined to Microsoft Entra.', 'The computer is joined to Microsoft Entra ID.', 'Computer/'), @('Joining Microsoft Entra FAILED.', 'Joining Microsoft Entra ID FAILED.', 'Computer/bad'), @('Signing in to Microsoft Entra for the computer FAILED.', 'Signing in to Microsoft Entra ID for the computer FAILED.', 'Computer/bad'),
+            @('Turning off Do Not Disturb.', 'Turning off Do not disturb.', 'Person/'), @('Do Not Disturb is off.', 'Do not disturb is off.', 'Person/'), @('Do Not Disturb could NOT be turned off: x', 'Do not disturb could NOT be turned off: x', 'Person/bad'), @('Touchdown did this for them: OneDrive (try 2). It is open and loaded.', 'Touchdown opened OneDrive for the person (try 2). It is open and loaded.', 'Computer/')
+        $ask = (Get-TdPageCode text, script, app, about) + "for (const [a, b] of $(ConvertTo-Json $pairs -Compress)) console.log([a, b].map(d => { const e = { type: 'info', detail: d }; return about(e) + '/' + logText(e, { checks: [] })[1]; }).join(' '));"
+        $said = @($ask | & $node -); Assert-Equal $said.Count $pairs.Count; for ($n = 0; $n -lt $pairs.Count; $n++) { Assert-Equal $said[$n] "$($pairs[$n][2]) $($pairs[$n][2])" $pairs[$n][1] }
+    }
+    It 'shows a problem of Touchdown itself as something to look at, never as an app that failed' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, script, app, about, time, digest) + @'
+for (const d of ['Touchdown had a problem with the detailed log. It carries on. Chrome FAILED to install.', 'Touchdown stopped by surprise and started again. It did NOT answer.']) { const e = { seq: 1, type: 'info', timeUtc: '2026-12-19T15:01:00Z', detail: d }, r = { checks: [], log: [e] }; console.log(about(e) + '/' + logText(e, r)[1] + '/' + digest(r).apps.size); }
+'@
+        Assert-Equal (@($ask | & $node -) -join ' ') 'Computer/warn/0 Computer/warn/0'
+    }
+    It 'says in one note what is wrong with Touchdown itself, and nothing when all is well' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode health) + @'
+const d = n => new Date(Date.now() + n * 864e5).toISOString(), well = { history: 0, notify: 0, droppedAlerts: 0, refused: 0, refusedWhy: '', lastReportUtc: d(-.1), caExpiresUtc: d(400), checkedUtc: d(0) }, h = more => { const x = health({ ...well, ...more }); return x.bad + ':' + x.list.map(l => l[0].replace(/ since .*/, ' since')).join('+'); };
+console.log([health({}).list.length, h({}), h({ refused: 3 }), h({ caExpiresUtc: d(59.5) }), h({ caExpiresUtc: d(61) }), h({ caExpiresUtc: d(.5) }), h({ caExpiresUtc: d(-1) }), h({ droppedAlerts: 1 }), h({ lastReportUtc: d(-2.9) }), h({ lastReportUtc: d(-4) }), h({ checkedUtc: d(-.04) }), h({ notify: 2, history: 1 }), health({ ...well, refused: 1, refusedWhy: 'Not in Intune.' }).list[0].join('/')].join('\n'));
+'@
+        Assert-Equal (($ask | & $node -) -join '|') ('0|false:|true:3 reports from computers were refused|true:A certificate ends in 59 days|false:|true:A certificate ends in less than a day|true:A certificate has ended|true:1 alert was dropped|false:|false:No computer has reported since|true:Touchdown has not checked itself since|true:2 alerts could not be sent+Some log lines could not be saved|1 report from computers was refused/Not in Intune.')
+    }
+    It 'draws at most four times a second, however many instant updates come' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode draw) + @'
+let n = 0, stopped = false; function paint() { clearTimeout(waiting); waiting = 0; n++; drawnAt = performance.now(); }
+const from = performance.now(), t = setInterval(() => { for (let i = 0; i < 20; i++) draw(); if (performance.now() - from > 1100) { clearInterval(t); const most = Math.floor((performance.now() - from) / 250) + 2; setTimeout(() => { const had = n; stopped = true; draw(); setTimeout(() => console.log(had >= 3 && had <= most && n === had ? 'good' : 'drawn ' + had + ' then ' + n), 300); }, 300); } }, 5);
+'@
+        Assert-Equal ($ask | & $node -) 'good'
+    }
+    It 'shows nothing more to somebody who was taken off the list, and closes the connection' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode unlink, stop, push, load) + @'
+const box = {}, $ = id => box[id] ??= { kids: ['computer'], replaceChildren() { this.kids = []; }, append(x) { this.kids.push(x); }, removeAttribute() { } }, cards = $('cards'), rows = $('rows'), gone = []; globalThis.document = { hidden: false, querySelectorAll: () => [], querySelector: s => ({ replaceChildren: () => gone.push(s), remove: () => gone.push(s) }) };
+let closed = 0, asks = 0, drawn = 0, sock = { close: () => closed++ }, linked = true, joining = 0, retryTimer = 0, timer = 0, gapTimer = 0, sleepTimer = 0, waiting = 0, stopped = false, turn = 0, runs = [{ runId: '1' }], older = [1], all = [1], hits = [1], openRun = '1', asked = '', spot = '', find = ''; byNumber.set('1', 1); const saves = new Map([[1, 1]]), owed = new Map(), told = [], draw = () => drawn++, splitSource = x => x;
+globalThis.fetch = async () => { asks++; return new Response('{}', { status: 403 }); }; td.trouble = p => p.title;
+(async () => { await load(); await load(); onPush({ version: 1, run: { runId: '2' } }); console.log([closed, asks, drawn, runs.length + older.length + all.length + hits.length + byNumber.size + saves.size, linked, ['counts', 'tools', 'foot', 'period', 'panel', 'cards', 'rows'].map(id => box[id].kids.length).join(''), box.notes.kids.join(), gone.length].join(' ')); })();
+'@
+        Assert-Equal ($ask | & $node -) '1 1 0 0 false 0000000 You are no longer on the list for this page. 2'
+    }
+    It 'loads itself again once when the sign-in ended, never over and over' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode again) + @'
+const kept = new Map(); let went = 0; globalThis.sessionStorage = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: k => kept.delete(k) }; globalThis.location = { replace: () => went++ }; const here = () => 'x', out = [];
+out.push(signInAgain(), signInAgain()); signedIn(); out.push(signInAgain()); kept.set(AGAIN, String(Date.now() - 400000)); signedIn(); out.push(signInAgain(), went); globalThis.sessionStorage = null; out.push(signInAgain(), went); console.log(out.join(' '));
+'@
+        Assert-Equal ($ask | & $node -) 'true false false true 2 false 2'; Assert-True ($html -match "if \(p\.kind === 'signedout'\) \{ unlink\(\); if \(signInAgain\(\)\) return; \}")
+    }
+    It 'shows records and reasons only to admins, and stays as it was when it cannot ask' -Skip:(-not $node) {
+        Assert-True ($html -match "td\.header\('live'\)\.then\(me => \{ records = me\.role !== 'viewer';") 'who is signed in decides about the records'
+        $ask = (Get-TdPageCode text) + "const e = { type: 'declined', detail: 'Why' }, out = []; for (records of [true, false]) out.push(logText(e, { checks: [] }).join('/')); console.log(out.join(' '));"
+        Assert-Equal ($ask | & $node -) 'Policy declined/warn/Why Policy declined/warn/'
+    }
+    It 'says how many lines are not shown and how many are no longer kept' { Assert-True ($html -match 'no longer kept'); Assert-True ($html -match 'gone = r\.log \? Math\.max\(0, \(r\.lastSeq') }
+    It 'never turns text from a computer into HTML' { Assert-True ($html -notmatch '\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|srcdoc)\b|\beval\(|new Function') }
+    It 'gets the shared look and tools once' { foreach ($x in '/*td-shared-css*/', '/*td-shared-js*/') { Assert-Equal ($html.Split($x).Count) 2 } }
     It 'loads nothing from another site' { Assert-True ((Get-Content "$root\LiveView\Page\index.html" -Raw) -notmatch '(?i)<script[^>]+src|<link|https?://') }
 }
 Describe 'The Azure plan' {

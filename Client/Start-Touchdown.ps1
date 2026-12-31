@@ -111,32 +111,60 @@ $view = New-TdWindow -Config $config -State $state -Folder $Root
 $w = $view.Window
 $view.Report = { param($Note) Save-Progress; Send-Note $Note }
 
-# The checks run on their own thread so the window never freezes.
-$shared = [hashtable]::Synchronized(@{ Ready = $null; Stop = $false; Results = $null; About = $null })
-$rs = [RunspaceFactory]::CreateRunspace(); $rs.Open()
-$worker = [PowerShell]::Create(); $worker.Runspace = $rs
-[void]$worker.AddScript({
-    param($Shared, $Config, $Lib, $Scripts)
-    . $Lib
-    $about = Get-TdAbout; $Shared.About = $about; $round = 0
-    while (-not $Shared.Stop) {
-        if (++$round % 6 -eq 0) {
-            $net = Get-TdNetworkWord
-            if ($net -ne $about.Rows['Network']) {
-                $about = [pscustomobject]@{ Person = $about.Person; Mail = $about.Mail; Rows = $about.Rows }
-                $rows = [ordered]@{}; foreach ($k in $about.Rows.Keys) { $rows[$k] = $about.Rows[$k] }
-                $rows['Network'] = $net; $about.Rows = $rows; $Shared.About = $about
+# The checks run on their own thread so the window never freezes. Hung: checks that never answered. They come last, and after three times not at all.
+$hung = [hashtable]::Synchronized(@{})
+$newWorker = {
+    $script:shared = [hashtable]::Synchronized(@{ Ready = $null; Stop = $false; Results = $null; About = $null; Beat = 0; At = '' })
+    $script:rs = [RunspaceFactory]::CreateRunspace(); $rs.Open()
+    $script:worker = [PowerShell]::Create(); $worker.Runspace = $rs
+    [void]$worker.AddScript({
+        param($Shared, $Config, $Lib, $Scripts, $Hung)
+        . $Lib
+        $about = Get-TdAbout; $Shared.About = $about; $round = 0
+        while (-not $Shared.Stop) {
+            $Shared.Beat++; $Shared.At = ''
+            if (++$round % 6 -eq 0) {
+                $net = Get-TdNetworkWord
+                if ($net -ne $about.Rows['Network']) {
+                    $about = [pscustomobject]@{ Person = $about.Person; Mail = $about.Mail; Rows = $about.Rows }
+                    $rows = [ordered]@{}; foreach ($k in $about.Rows.Keys) { $rows[$k] = $about.Rows[$k] }
+                    $rows['Network'] = $net; $about.Rows = $rows; $Shared.About = $about
+                }
             }
+            $r = @{}
+            foreach ($i in $Config.items) {
+                if ($Shared.Stop) { break }
+                if ($Hung[$i.id]) { $r[$i.id] = New-TdResult $false 'Windows did not answer.'; continue }
+                $Shared.At = $i.id; $r[$i.id] = Test-TdItem -Item $i -ScriptFolder $Scripts; $Shared.Beat++
+            }
+            $Shared.At = ''
+            # Things we open for them, once Windows has finished getting the app ready for this person.
+            $Shared.Ready = @($Config.items | Where-Object { (Get-TdProp $_ 'autoOpen') -and -not $r[$_.id].Ok } | Where-Object { Get-AppxPackage -Name $_.autoOpen -ErrorAction SilentlyContinue | Where-Object Status -eq 'Ok' } | ForEach-Object { $_.id })
+            if ($Shared.Stop) { break }
+            $Shared.Results = $r
+            foreach ($i in $Config.items) {
+                if ($Shared.Stop) { break }
+                if ($Hung[$i.id] -notin 1, 2) { continue }
+                $Shared.At = $i.id; $x = Test-TdItem -Item $i -ScriptFolder $Scripts; $Hung.Remove($i.id); $Shared.Beat++; $late = @{}; foreach ($k in $r.Keys) { $late[$k] = $r[$k] }; $late[$i.id] = $x; $r = $late; $Shared.Results = $r
+            }
+            for ($n = 0; $n -lt $Config.timing.checkSeconds * 4 -and -not $Shared.Stop; $n++) { $Shared.Beat++; Start-Sleep -Milliseconds 250 }
         }
-        $r = @{}
-        foreach ($i in $Config.items) { if ($Shared.Stop) { break }; $r[$i.id] = Test-TdItem -Item $i -ScriptFolder $Scripts }
-        # Things we open for them, once Windows has finished getting the app ready for this person.
-        $Shared.Ready = @($Config.items | Where-Object { (Get-TdProp $_ 'autoOpen') -and -not $r[$_.id].Ok } | Where-Object { Get-AppxPackage -Name $_.autoOpen -ErrorAction SilentlyContinue | Where-Object Status -eq 'Ok' } | ForEach-Object { $_.id })
-        $Shared.Results = $r
-        for ($n = 0; $n -lt $Config.timing.checkSeconds * 4 -and -not $Shared.Stop; $n++) { Start-Sleep -Milliseconds 250 }
-    }
-}).AddArgument($shared).AddArgument($config).AddArgument("$PSScriptRoot\Touchdown.Checks.ps1").AddArgument((Join-Path $Root 'Checks'))
+    }).AddArgument($shared).AddArgument($config).AddArgument("$PSScriptRoot\Touchdown.Checks.ps1").AddArgument((Join-Path $Root 'Checks')).AddArgument($hung)
+}
+. $newWorker
 $startChecks = { if (-not $clock.Checking) { $clock.Checking = $true; [void]$worker.BeginInvoke() } }
+$watchChecks = {
+    # A question to Windows can hang for good. Then this thread is left behind and a new one goes on with the other checks, so the time limits keep counting.
+    if (-not $clock.Checking) { return }
+    $awake = Get-TdAwakeSeconds
+    if ($null -eq $clock.Beat -or $shared.Beat -ne $clock.Beat) { $clock.Beat = $shared.Beat; $clock.BeatAt = $awake; return }
+    if ($awake - $clock.BeatAt -lt $script:HangSeconds) { return }
+    $at = $shared.At; $clock.Left = $true; $shared.Stop = $true; [void]$worker.BeginStop($null, $null)          # waiting for it here would freeze the window too
+    if ($at) { $hung[$at] = 1 + [int]$hung[$at] }
+    $name = if ($at) { @($config.items | Where-Object { $_.id -eq $at })[0].name } else { 'Windows' }
+    Send-Note ([pscustomobject]@{ type = 'info'; detail = "Touchdown had a problem with the checks. It carries on. $name gave no answer for $([Math]::Max(1, [int]($script:HangSeconds / 60))) minutes." })
+    . $newWorker; $clock.Beat = $null; $clock.Checking = $false; & $startChecks
+}
 
 $openItem = {
     <# Opens something on its own thread. One at a time. #>
@@ -210,7 +238,7 @@ $tick = {
             if ($notes.Count) { Save-Progress; foreach ($n in $notes) { Send-Note $n } }
             foreach ($n in $notes) {
                 $try = if ($n.type -eq 'check' -and $n.status -eq 'ok') { $clock.Tries[$n.itemId] }
-                if ($try -and $try.Count) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "Touchdown did this for them: $(@($config.items | Where-Object { $_.id -eq $n.itemId })[0].name)$(if ($try.Count -gt 1) { " (try $($try.Count))" }). It is open and loaded." }) }
+                if ($try -and $try.Count) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "Touchdown opened $(@($config.items | Where-Object { $_.id -eq $n.itemId })[0].name) for the person$(if ($try.Count -gt 1) { " (try $($try.Count))" }). It is open and loaded." }) }
             }
             if (-not $clock.Looked) {
                 $clock.Looked = $true; $left = @($config.items | Where-Object { $state.items.($_.id).status -ne 'ok' } | ForEach-Object { $_.name })
@@ -218,6 +246,7 @@ $tick = {
             }
         }
     }
+    & $safely 'watching the checks' { if ($clock.Checking) { & $watchChecks } }
     & $safely 'opening things by itself' {
         if ($clock.Opened -and $shared.Ready) {
             foreach ($i in @($config.items | Where-Object { $_.id -in $shared.Ready })) {
@@ -287,7 +316,7 @@ $tick = {
 
 $w.Add_Closed({
     $shared.Stop = $true; $out = $false
-    if ($state.result -ne 'completed') { Send-Note ([pscustomobject]@{ type = 'paused'; detail = "$(if ($view.Pressed) { "Clicked 'Finish later'." } else { 'The window was closed.' }) It comes back at the next sign-in." }) }
+    if ($state.result -ne 'completed') { Send-Note ([pscustomobject]@{ type = 'paused'; detail = "$(if ($view.Pressed) { "Clicked '$(if ($view.Stuck) { 'Close for now' } else { 'Finish later' })'." } else { 'The window was closed.' }) It comes back at the next sign-in." }) }
     elseif (Test-TdNeedsAccept $config $state) {
         $out = $view.Declined -and (Test-TdSignOutOnDecline $config)
         # When they are signed out, do not count this sign-in as asked: if the sign-out is stopped, the window comes back.
@@ -297,7 +326,7 @@ $w.Add_Closed({
             & $takeLinkHash 8000          # the window is already gone, so nobody sees this wait
             $answer.policy = Get-TdPolicyDetail $config $state $view.Reason; Clear-TdPolicyOpened $state
             Send-Answer 5
-        } else { Send-Note ([pscustomobject]@{ type = 'paused'; detail = 'Closed without agreeing. It comes back at the next sign-in.' }) }
+        } else { Send-Note ([pscustomobject]@{ type = 'paused'; detail = 'Closed without accepting. The policy comes back at the next sign-in.' }) }
         Save-Progress
     }
     else {
@@ -318,5 +347,6 @@ $timer.Add_Tick($tick)
 $timer.Start()
 [Windows.Threading.Dispatcher]::Run()
 
-$shared.Stop = $true
-$worker.Dispose(); $rs.Dispose(); $mutex.ReleaseMutex()
+$shared.Stop = $true; $mutex.ReleaseMutex()
+# A check that hangs can't be stopped. Then this program ends without waiting for it.
+$end = $worker.BeginStop($null, $null); if (-not $clock.Left -and $end.AsyncWaitHandle.WaitOne(10000)) { $worker.Dispose(); $rs.Dispose() } else { [Environment]::Exit(0) }
