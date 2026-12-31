@@ -245,6 +245,12 @@ The separate scripts in [section 11](#11-the-separate-intune-scripts) add two mo
 - An item can check for a running program, a service, a Store app, an installed app, an MSI, a file, a registry value, OneDrive (see below), or the result of a script.
 - An item past its `timeoutMinutes` turns red, but can still go green. If the sender found out from Intune's logs why an app failed, the red row says so. If everything left is red, the window says some apps did not finish and offers a ticket button.
 - Closing early is fine, unless the policy must be answered. It comes back at the next sign-in.
+- **It comes back in front when something covers it by itself** (`Update-TdFront`, twice a second). When another program opens over a fifth of the window or more, and the person has not pressed one of Touchdown's buttons in the last minute or used anything else in the last 30 seconds, Touchdown goes back in front without taking the keyboard. Everything else counts as the person's own choice and stays in front.
+  - Clicking or typing in a window makes it theirs. Touchdown then stays behind it for as long as that window exists.
+  - It goes in front of the same window 3 times at most, so two windows never keep fighting.
+  - It never goes in front of a program from the Windows folder (sign-in, Hello, permission and Explorer windows are there), or one it may not look at, such as a program running as administrator. It stays below windows that are set to be always on top.
+  - It does nothing while it is minimized, or while the computer is locked.
+  - A click or a key is noticed because Windows reports input while the mouse stands still. Touchdown sees only that there was input, never which key. It does not use a keyboard hook, and none of this is saved or sent.
 
 **The OneDrive check** (`Test-TdOneDrive`) turns green only when all of this is true. The row and the log say which part is missing.
 
@@ -805,6 +811,7 @@ Start with `C:\ProgramData\Touchdown\Logs\Touchdown.log`. CMTrace shows problems
 | Everybody is locked out | `Azure\Set-TouchdownAdmin.ps1 -StorageName <records account>` | Makes you an admin. If the list is damaged it says so, and `-StartOver` starts a new one |
 | Someone in the right group is refused | `FunctionAppLogs`, search "too many groups" | Add the person by name. Otherwise check that the group is assigned to the app and that the person is a direct member |
 | The builder says a web address is still the example one | The help desk link on Wording, and the policy link on Policy | Replace the address with CHANGE-ME in it, or empty the help desk link |
+| Another program stays in front of the window | Did the person use something else, or press a button in Touchdown, just before? | Then it counts as their choice. The same goes for programs from the Windows folder and programs running as administrator. Clicking Touchdown brings it back. |
 | The build says a setting is still an example address | The setting it names, like `brand.ticketUrl` | Replace the address with CHANGE-ME in it in `touchdown.json` |
 | Published, but computers keep the old look | The Touchdown version on the computer | An older Touchdown refuses a checklist with a logo, icon, theme or own wording. Give it the newest package |
 | The builder refuses every button that opens a program | Is `builtin.json` in `touchdown-config`? | Run `Set-TouchdownChecklist.ps1` once |

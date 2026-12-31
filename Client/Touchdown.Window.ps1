@@ -335,11 +335,92 @@ function Update-TdReason {
 function Set-TdAppName {
     <# Tells Windows this is Touchdown and not PowerShell. Without it the taskbar shows the PowerShell icon. Has to run before the first window. #>
     try {
-        if (-not ('Touchdown.App' -as [type])) { Add-Type -Namespace Touchdown -Name App -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id); [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int GetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] out string id);' }
+        if (-not ('Touchdown.App' -as [type])) {
+            Add-Type -Namespace Touchdown -Name App -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id); [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int GetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] out string id);
+public struct Box { public int L, T, R, B; }
+public struct Spot { public int X, Y; }
+public class Win { public long H; public uint Id; public bool Above; public double Over; }
+delegate bool Each(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
+[DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int what);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+[DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, int what);
+[DllImport("user32.dll")] static extern bool GetCursorPos(out Spot s);
+[DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot s);
+[DllImport("user32.dll")] static extern bool GetLastInputInfo(uint[] i);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+[DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint how);
+[DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int value, int size);
+static string Kind(IntPtr h) { var s = new System.Text.StringBuilder(99); GetClassName(h, s, 99); return s.ToString(); }
+static bool Shell(string k) { return System.Text.RegularExpressions.Regex.IsMatch(k, "^(Progman|WorkerW|Shell_|Windows\\.UI\\.Core|XamlExplorer)"); }
+public static long Act, Used, By; static long own, last, since; static uint input; static Spot a, b; static System.Threading.Timer timer;
+static void Watch(object o) {
+  // 20 times a second. Input while the mouse stands still is a click or a key. Used: it was meant for something else than Touchdown.
+  long now = DateTime.UtcNow.Ticks / 10000, f = (long)GetAncestor(GetForegroundWindow(), 3); Spot p; GetCursorPos(out p); var i = new uint[] { 8, 0 }; GetLastInputInfo(i);
+  if (f != last) { last = f; since = now; }
+  if (input != 0 && i[1] != input && p.Equals(a) && p.Equals(b)) {
+    Act = now; bool bar = Kind(GetAncestor(WindowFromPoint(p), 2)).StartsWith("Shell_");
+    if (bar || f != 0 && f != own && (now - since > 2000 || Shell(Kind((IntPtr)f)))) { By = bar ? 0 : f; Used = now; }
+  }
+  input = i[1]; b = a; a = p;
+}
+public static Win[] Look(IntPtr me) {
+  var all = new System.Collections.Generic.List<Win>(); bool found = false; uint mine; Box m; GetWindowThreadProcessId(me, out mine); GetWindowRect(me, out m);
+  own = (long)me; if (timer == null) timer = new System.Threading.Timer(Watch, null, 0, 50);
+  EnumWindows((h, l) => {
+    int hidden; uint id; Box b; DwmGetWindowAttribute(h, 14, out hidden, 4);
+    if (h == me) { found = hidden == 0 && !IsIconic(h); return true; }
+    GetWindowThreadProcessId(h, out id);
+    if (!IsWindowVisible(h) || hidden != 0 || id == mine || (GetWindowLong(h, -20) & 0x28) != 0) return true;
+    GetWindowRect(h, out b); IntPtr app = FindWindowEx(h, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null); if (app != IntPtr.Zero) GetWindowThreadProcessId(app, out id);
+    double w = Math.Min(m.R, b.R) - Math.Max(m.L, b.L), t = Math.Min(m.B, b.B) - Math.Max(m.T, b.T);
+    all.Add(new Win { H = (long)GetAncestor(h, 3), Id = id, Above = !found, Over = w > 0 && t > 0 && !IsIconic(h) ? w * t / ((double)(m.R - m.L) * (m.B - m.T)) : 0 });
+    return true;
+  }, IntPtr.Zero);
+  return found && GetForegroundWindow() != IntPtr.Zero ? all.ToArray() : null;
+}
+public static void Raise(IntPtr me) { Put(me, -1); Put(me, -2); }
+public static void Put(IntPtr me, long after) { SetWindowPos(me, (IntPtr)after, 0, 0, 0, 0, 0x13); }'
+        }
         [void][Touchdown.App]::SetCurrentProcessExplicitAppUserModelID('Touchdown.Checklist')
-    } catch { }       # only the icon is wrong then
+    } catch { }       # only the icon is wrong then, and it does not come back in front by itself
 }
 
+$script:Front = @{ Known = @{}; Until = [DateTime]::MinValue; Used = 0 }
+function Set-TdBusy { <# The person is opening something: whatever shows up in this time is theirs. #> param([int]$Seconds) $t = [DateTime]::UtcNow.AddSeconds($Seconds); if ($t -gt $script:Front.Until) { $script:Front.Until = $t } }
+
+function Test-TdComeBack {
+    <# True when Touchdown should go back in front of the windows that cover it: every one of them opened by itself. In doubt it is the person's. #>
+    param([object[]]$Covers, [bool]$Busy, [bool]$Picked, [bool]$Windows)
+    if (-not $Covers -or $Windows) { return $false }          # Windows' own sign-in, Hello and permission windows stay in front
+    foreach ($c in $Covers) { if ($Busy -or $c.Times -ge 3 -or ($Picked -and $c.Seen)) { $c.Theirs = $true } }          # 3 times: never fight with a window that keeps coming back
+    if (@($Covers | Where-Object { $_.Theirs }).Count) { return $false }
+    foreach ($c in $Covers) { $c.Times++ }
+    $true
+}
+
+function Update-TdFront {
+    <# Comes back in front, without taking the keyboard, when something that opened by itself covers a fifth of the window or more. #>
+    $w = $script:TdView.Window; $f = $script:Front
+    if (-not $w.IsVisible -or -not ('Touchdown.App' -as [type])) { return }
+    $me = (New-Object Windows.Interop.WindowInteropHelper $w).Handle; $all = [Touchdown.App]::Look($me); $n = [Touchdown.App]
+    if ($null -eq $all) { return }          # minimized, on another desktop, or the computer is locked
+    $known = @{}
+    foreach ($x in $all) { if (-not $known[$x.H]) { $k = $f.Known[$x.H]; if ($k) { $k.Seen = $true } else { $k = @{ Seen = $false; Theirs = $false; Times = 0 } }; $known[$x.H] = $k } }
+    $f.Known = $known; $now = [DateTime]::UtcNow
+    if ($n::Used -gt $f.Used) {
+        $f.Used = $n::Used; Set-TdBusy 30; $k = $known[$n::By]
+        if ($k -and -not $k.Theirs) { $k.Theirs = $true; if ($k.Times) { $n::Put($me, $n::By) } }          # they work in a window we went in front of: go behind it
+    }
+    $over = @($all | Where-Object { $_.Above -and $_.Over -ge 0.2 }); if (-not $over.Count) { return }
+    $own = @($over | Where-Object { -not $known[$_.H].Theirs } | Where-Object { $p = (Get-Process -Id $_.Id -ErrorAction SilentlyContinue).Path; -not $p -or $p -like "$env:WINDIR\*" }).Count
+    if (Test-TdComeBack -Covers @($over | ForEach-Object { $_.H } | Select-Object -Unique | ForEach-Object { $known[$_] }) -Busy ($now -lt $f.Until) -Picked ($now.Ticks / 10000 - $n::Act -lt 1500) -Windows ([bool]$own)) { $n::Raise($me) }
+}
 function Read-TdPicture {
     <# A picture from a file. It is read at once, so the file is not kept open. Nothing if it is missing or broken. #>
     param([string]$Path)
@@ -427,7 +508,7 @@ function New-TdWindow {
     foreach ($r in $rows.Values) {
         if ($r.Button) {
             $r.Button.Add_Click({
-                $v = $script:TdView; $row = $v.Rows[$this.Tag.id]
+                $v = $script:TdView; $row = $v.Rows[$this.Tag.id]; Set-TdBusy 60
                 if ($v.Open) {          # opened on its own thread: Windows can take a minute, and the window must not freeze
                     if (& $v.Open $this.Tag $true) { Send-TdClick 'info' "Clicked '$($this.Tag.fix.label)' for $($this.Tag.name)."; $row.Note.Text = 'Opening. This can take a minute.' }
                     elseif ($v.Opening -eq $this.Tag.id) { $row.Note.Text = 'Opening. This can take a minute.' }
@@ -441,7 +522,7 @@ function New-TdWindow {
         }
     }
     $ui.Ticket.Add_Click({
-        $v = $script:TdView
+        $v = $script:TdView; Set-TdBusy 60
         try { $copied = -not (Copy-TdText (Get-TdSupportText $v.Config $v.State $v.About)) } catch { $copied = $false }
         try { Start-Process -FilePath ([string]$v.Config.brand.ticketUrl); $opened = $true } catch { $opened = $false }
         Send-TdClick 'info' "Clicked 'Open a ticket'$(if (-not $opened) { ', but the help desk website did not open' })."
@@ -473,6 +554,7 @@ function New-TdWindow {
         $ui.AcceptLink.Add_Click({
             $v = $script:TdView
             if (Test-TdTypedPolicy $v.Config.accept) { $v.Ui.PolicyText.ScrollToEnd(); [void]$v.Ui.PolicyText.Focus(); $v.Ui.PolicyText.BringIntoView(); return }
+            Set-TdBusy 60
             try { Start-Process -FilePath ([string]$v.Config.accept.linkUrl) } catch { $v.Ui.AcceptHint.Text = "The policy didn't open. Try again."; Send-TdClick 'info' 'Clicked the policy link, but it did not open.'; return }
             if (-not (Get-TdProp $v.State 'policyOpenedUtc')) { $v.State | Add-Member -NotePropertyName policyOpenedUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force }
             $v.State | Add-Member -NotePropertyName policyOpenedUrl -NotePropertyValue ([string]$v.Config.accept.linkUrl) -Force

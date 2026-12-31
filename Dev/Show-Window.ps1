@@ -88,7 +88,7 @@ if ($SaveAs) {
             $script:step++
             Set-Pretend -Ok @($order | Select-Object -First $script:step) -Minutes ($script:step * 4)
         }
-        Update-TdWindow
+        Update-TdWindow; Update-TdFront
     })
 }
 $timer.Start(); $w.Show()

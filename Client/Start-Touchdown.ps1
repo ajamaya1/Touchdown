@@ -157,7 +157,7 @@ $safely = {
     }
 }
 
-$clock = @{ Checking = $false; Job = $null; Tries = @{}; Link = $null; Front = $null; Net = $null; Looked = $false; Opened = $false; Seen = $null; Desk = $null; Begin = [DateTime]::UtcNow }
+$clock = @{ Checking = $false; Job = $null; Tries = @{}; Link = $null; Net = $null; Looked = $false; Opened = $false; Seen = $null; Desk = $null; Begin = [DateTime]::UtcNow }
 $tick = {
     & $safely 'the details on the left' {
         $a = $shared.About
@@ -199,7 +199,7 @@ $tick = {
         }
     }
     & $safely 'opening something' {
-        $job = $clock.Job
+        $job = $clock.Job; if ($job -and $job.ByHand) { Set-TdBusy 60 }          # it stays in front when it opens
         if ($job -and $job.Handle.IsCompleted) {
             $clock.Job = $null; $name = $job.Item.name
             try { $did = @($job.Ps.EndInvoke($job.Handle))[-1] } catch { $did = [pscustomobject]@{ Ok = $false; Error = $_.Exception.GetBaseException().Message } }
@@ -207,7 +207,6 @@ $tick = {
             $try = $clock.Tries[$job.Item.id]
             if ($try) { $wait = Get-TdOpenWait $try.Count $did.Ok; $try.Next = if ($wait -lt 0) { [DateTime]::MaxValue } else { [DateTime]::UtcNow.AddSeconds($wait) } }
             if ($did.Ok) {
-                $w.Topmost = $true; $clock.Front = [DateTime]::UtcNow          # it may open on top of us
                 if (-not $job.ByHand) { Send-Note ([pscustomobject]@{ type = 'info'; detail = "$name`: Windows started it$(if ($try.Count -gt 1) { " (try $($try.Count))" }). Waiting for it to load." }) }
             } else {
                 $again = $try -and $wait -ge 0          # only things Touchdown opens by itself are tried again
@@ -226,7 +225,6 @@ $tick = {
             $row = $view.Rows[$job.Item.id]; if ($row -and -not $again) { $row.Note.Text = "It didn't open. Give it a few minutes and try again." }
             Send-Note ([pscustomobject]@{ type = 'info'; detail = "$($job.Item.name) did NOT work. Windows did not answer for 3 minutes.$(if ($again) { ' Trying again.' })" })
         }
-        if ($clock.Front -and ([DateTime]::UtcNow - $clock.Front).TotalSeconds -ge 12) { $w.Topmost = $false; $clock.Front = $null }
         if (-not $clock.Job) { Clear-TdBusyNote }
     }
     & $safely 'the policy file' { & $takeLinkHash 0 }
@@ -237,6 +235,7 @@ $tick = {
     }
     if (-not $saved.Ok) { Save-Progress }
     & $safely 'drawing the window' { Update-TdWindow }
+    if ($clock.Opened) { & $safely 'coming back in front' { Update-TdFront } }
     & $safely 'showing the window' {
         if (-not $clock.Opened) {
             # Never cover the Windows setup screens. At the desktop, wait for waitForProcess if there is one. If it never opens, show up anyway.

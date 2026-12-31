@@ -561,6 +561,36 @@ Describe 'Opening an app for the person' {
     }
 }
 
+Describe 'Coming back in front' {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase; . "$root\Client\Touchdown.Window.ps1"; $cfg = Read-TdConfig "$root\touchdown.json"
+    $app = { param([bool]$Seen, [bool]$Theirs, [int]$Times) @{ Seen = $Seen; Theirs = $Theirs; Times = $Times } }
+    It 'goes in front of an app that opened by itself, and stays behind what the person opened' {
+        $a = & $app; Assert-Equal (Test-TdComeBack -Covers $a) $true; Assert-Equal "$($a.Times)|$($a.Theirs)" '1|False'
+        Assert-Equal (Test-TdComeBack -Covers (& $app) -Picked $true) $true 'a click in Touchdown does not make a new window theirs'
+        $a = & $app; Assert-Equal (Test-TdComeBack -Covers $a -Busy $true) $false 'they were just opening something'; Assert-Equal (Test-TdComeBack -Covers $a) $false 'and it stays theirs an hour later'
+    }
+    It 'leaves a window alone once the person picks it' {
+        $a = & $app; [void](Test-TdComeBack -Covers $a); $a.Seen = $true; Assert-Equal (Test-TdComeBack -Covers $a -Picked $true) $false; Assert-Equal (Test-TdComeBack -Covers $a) $false
+        Assert-Equal (Test-TdComeBack -Covers (& $app $true) -Picked $true) $false 'one that was behind Touchdown all along'
+    }
+    It 'gives up after 3 times against a window that keeps coming back' {
+        $a = & $app; $got = 1..6 | ForEach-Object { Test-TdComeBack -Covers $a; $a.Seen = $true }; Assert-Equal ($got -join ',') 'True,True,True,False,False,False'
+    }
+    It 'never covers a Windows sign-in or permission window, or anything of theirs' {
+        $a = & $app; Assert-Equal (Test-TdComeBack -Covers $a -Windows $true) $false; Assert-Equal $a.Theirs $false 'looked at again when that one is gone'; Assert-Equal (Test-TdComeBack -Covers $a) $true
+        $a = & $app; Assert-Equal (Test-TdComeBack -Covers $a, (& $app $true $true)) $false; Assert-Equal $a.Times 0; Assert-Equal (Test-TdComeBack -Covers @()) $false 'nothing covers it'
+    }
+    It 'gives what a button opens a minute, and never takes the keyboard' {
+        $v = New-TdWindow -Config $cfg -State (New-TdState -Config $cfg) -Theme 'Light'; Update-TdWindow; $v.Open = { $true }; Assert-True ($script:Front.Until -lt [DateTime]::UtcNow)
+        $v.Rows['onedrive'].Button.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        $left = ($script:Front.Until - [DateTime]::UtcNow).TotalSeconds; Assert-True ($left -gt 50 -and $left -le 60) "Got $left"; Set-TdBusy 30; Assert-True (($script:Front.Until - [DateTime]::UtcNow).TotalSeconds -gt 40) 'never shorter'
+        Update-TdFront; $v.Window.Close()          # not on screen: nothing to do
+        Set-TdAppName; Assert-True ([bool]('Touchdown.App' -as [type])) 'the Windows calls compile'
+        $code = Get-Content "$root\Client\Touchdown.Window.ps1" -Raw; Assert-True ($code -match 'after, 0, 0, 0, 0, 0x13\)') 'not moved, not sized, not activated'; Assert-True ("$((Get-Command Update-TdFront).Definition)" -notmatch 'Activate|Focus\(|Topmost')
+        Assert-True ((Get-Content "$root\Client\Start-Touchdown.ps1" -Raw) -notmatch 'Topmost') 'it does not stay on top'
+    }
+}
+
 Describe 'Someone reaches the desktop' {
     $names = @{ 1 = 'defaultuser0'; 2 = 'pat'; 3 = '' }
     $look = { param($Ids) Test-TdNewDesktop @($Ids | ForEach-Object { [pscustomobject]@{ Id = $_ } }) { param($Id) $names[$Id] } }
