@@ -905,6 +905,9 @@ Describe 'The detailed log' {
         Assert-Equal (& $say @{ all = 'yes' } (& $phase DeviceSetup)) ''; Assert-Equal (& $say @{} (& $phase DeviceSetup)) 'Intune is installing the apps for the computer.'
         Assert-Equal (& $say @{ all = 'yes' } (& $phase NotInEsp)) 'Intune says the setup screens are finished.'; Assert-Equal (& $say @{ all = 'yes'; nobody = 'yes' } (& $phase AccountSetup)) 'Intune is installing the apps for the person.'
     }
+    It 'says who asked for a restart or a shutdown in plain words' {
+        foreach ($x in @('CloudExperienceHostBroker.exe', 'power off', 'A shutdown was asked for by Windows setup.'), @('CloudExperienceHostBroker.exe', 'restart', 'A restart was asked for by Windows setup.'), @('winlogon.exe', 'Neustart', 'A restart or shutdown was asked for by Windows.'), @('shutdown.exe', $null, 'A restart or shutdown was asked for by shutdown.exe.')) { Assert-Equal (Get-TdStopWords $x[0] $x[1]) $x[2] }
+    }
     It 'sends a health line only every 5 minutes while a finished computer waits for its person' {
         $script:DesktopNews = @(); $b = New-Box; $d = NewLogs; $f = "$($b.Root)\Private\said.json"; $n = @{ I = 0 }; $look = { $n.I++; @{ x = 'one'; "health:$($n.I)" = "Health: $($n.I)." } }.GetNewClosure()
         $back = { param($Heard, $Health, $All = 'yes') $j = Get-Content $f -Raw | ConvertFrom-Json; $at = { param($m) [DateTime]::UtcNow.AddMinutes(-$m).ToString('o') }; foreach ($p in @{ heard = (& $at $Heard); healthat = (& $at $Health); all = $All }.GetEnumerator()) { $j | Add-Member $p.Key $p.Value -Force }; $j | ConvertTo-Json | Set-Content $f; Update-TdSetupLog $b $config $d $look; & $count }

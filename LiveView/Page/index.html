@@ -120,13 +120,13 @@ function about(e) {
   if (e.type === 'check') return 'App'; if (e.type !== 'info') return 'Person';
   const d = e.detail;
   return OWN.test(d) ? 'Computer' : SCRIPT.test(d) ? 'Script' : /^Setup screen/.test(d) ? 'Setup' : /^Health:/.test(d) ? 'Health' : /^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)/.test(d) ? 'Person'
-    : /^(Intune|A setting)/.test(d) ? 'Intune' : /^(Windows update|Autopilot|A restart|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / are on the computer, version | download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
+    : /^(Intune|A setting)/.test(d) ? 'Intune' : /^(Windows update|Autopilot|A (?:restart|shutdown)|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / are on the computer, version | download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
 }
 // Key steps leaves out the small print. Problems keeps only what went wrong.
 function wanted(e, r) {
   if (show === 'all') return true;
   const cls = logText(e, r)[1]; if (show === 'bad') return cls === 'bad' || cls === 'warn';
-  return e.type !== 'info' || cls !== '' || ['Person', 'Script'].includes(about(e)) || /is installing\.$|finished\.$|restart/.test(e.detail);
+  return e.type !== 'info' || cls !== '' || ['Person', 'Script'].includes(about(e)) || /is installing\.$|finished\.$|restart|^A shutdown/.test(e.detail);
 }
 
 const byTime = log => log.map((e, i) => [Date.parse(e.timeUtc), e.seq, i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]).map(x => x[3]);

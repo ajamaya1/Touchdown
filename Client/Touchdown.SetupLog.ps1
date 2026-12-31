@@ -601,6 +601,14 @@ function Get-TdOffWords {
     } catch { '' }
 }
 
+function Get-TdStopWords {
+    <# Who asked for a restart or a shutdown. Windows writes the kind in its own language, so only the English words are used. #>
+    param([string]$Program, [string]$Kind)
+    $what = if ($Kind -eq 'restart') { 'A restart' } elseif ($Kind -in 'power off', 'shutdown') { 'A shutdown' } else { 'A restart or shutdown' }
+    $by = if ($Program -eq 'CloudExperienceHostBroker.exe') { 'Windows setup' } elseif ($Program -eq 'winlogon.exe') { 'Windows' } else { $Program }          # Windows setup does it after Reseal, for one
+    "$what was asked for by $by."
+}
+
 function Get-TdWindowsFact {
     <# Updates, restarts, sleep, sign-in trouble and Autopilot problems, from the Windows event logs. Only: the logs worth searching. #>
     param([DateTime]$Since, [string[]]$Only = $script:EventLogs)
@@ -638,7 +646,7 @@ function Get-TdWindowsFact {
             43  { "Windows update started: $one." } 19 { "Windows update installed: $one." }
             20  { if ($busy) { "Windows update waits for another install to finish: $busy." } else { "Windows update FAILED: $name ($one)." } }
             21  { 'Windows updates need a restart.' }
-            1074 { "A restart or shutdown was asked for by $who." }
+            1074 { "$(Get-TdStopWords $who $(if ($e.Properties.Count -gt 4) { $e.Properties[4].Value }))" }
             41  { 'The computer stopped without shutting down properly.' } 42 { 'The computer went to sleep.' } 107 { 'The computer woke up.' }
             304 { 'Joining Microsoft Entra ID FAILED.' } 305 { 'Signing in to Microsoft Entra ID for the computer FAILED.' } 362 { 'Windows Hello: setup is blocked for now.' }
             115 { 'Autopilot: no device management was found for this company.' } 165 { 'Autopilot: waiting for the internet.' } 170 { 'Autopilot: the profile was downloaded.' }
