@@ -513,7 +513,7 @@ If it stops halfway, the computer sends the report again and the relay carries o
 
 Each place picks its types. `declined` must be asked for. The list of places is in `alerts.json`, next to the checklist, and is remembered for 5 minutes. A link is read from Key Vault for every message, so a new one works right away. If the list or a link cannot be read, the report is still accepted and the messages wait in the queue.
 
-A place can hide parts of a message: applications, after sign-in, scripts, security, policy, timing or computer. "Needs attention" always stays, and so do the title, the person and the line that says what to do.
+A place can hide parts of a message: applications, after sign-in, scripts, security, policy, timing or computer. "Overview" and "Needs attention" always stay, and so do the title, the person and the line that says what to do.
 
 A link must start with `https` and point to Teams workflows or Slack. This is checked when it is saved and again before each message. The relay does not follow a redirect.
 
@@ -523,21 +523,22 @@ All six messages are built the same way:
 
 1. **Title:** what happened and which computer, like "Ready to work: LDRY-1". A phone notification shows this first.
 2. **The person,** with their email, or "Not signed in yet".
-3. **One sentence** that says if there is anything to do.
+3. **One sentence** that says if there is anything to do. `started` has none.
 4. **Groups of rows.** A group without content is left out, and every item is in one group only.
 
 | Group | What is in it | Not in |
 |---|---|---|
-| Needs attention | What failed or is still open, the reason in plain words, how often it was tried, and where the log is. Always first. | `started`, `accepted`, `declined` |
-| Applications | Apps from the checklist and other apps Intune installed, with versions | `accepted`, `declined` |
-| After sign-in | Steps for the person, like Company Portal and OneDrive, with what the check says about them | `accepted`, `declined` |
+| Overview | Device name, model, serial, session start, duration and status. Always first, and in every message. `started` has no start or duration. Without technical details there is no model or serial. | |
+| Needs attention | What failed or is still open, the reason in plain words, how often it was tried, and where the log is | `started`, `accepted`, `declined` |
+| Applications | Apps from the checklist and other apps Intune installed, with versions | `started`, `accepted`, `declined` |
+| After sign-in | Steps for the person, like Company Portal and OneDrive, with what the check says about them | `started`, `accepted`, `declined` |
 | Scripts | How many finished. A failed one is under Needs attention. | `started`, `accepted`, `declined` |
-| Security | Security tools from the checklist, then TPM, Secure Boot and BitLocker | `accepted`, `declined` |
+| Security | Security tools from the checklist, then TPM, Secure Boot and BitLocker | `started`, `accepted`, `declined` |
 | Policy | The answer, who, when and the record number | `started`, `overdue`, `failed` |
-| Timing | Start, device setup, time at the desktop, end | `accepted`, `declined` |
-| Computer | Model, serial, Windows, group tag. `overdue` adds disk, memory and network. | |
+| Timing | How long device setup and the time at the desktop took. `failed` also has when it stopped | `started`, `accepted`, `declined` |
+| Computer | Windows and group tag. `overdue` adds disk, memory and network. | |
 
-`failed` ends with the last 10 log lines that are not already in a group. A list shows 10 items at most (6 in `started`, 8 under Needs attention) and counts the rest, like "And 12 more". What is still open is shown first.
+`failed` ends with the last 10 log lines that are not already in a group. A list shows 10 items at most (8 under Needs attention) and counts the rest, like "And 12 more". What is still open is shown first.
 
 **Which group an item is in.** The relay uses `group` (`app`, `person` or `security`) when a report has it for an item. Computers do not send it yet. Until then, an item with the word "security" in its name counts as security, an item that device setup waits for is an app, and so is one that reports a version or says it is not installed. The rest are steps after sign-in.
 

@@ -134,7 +134,7 @@ Describe 'Messages' {
     It 'writes local time and escapes tricks in names' {
         $run = [pscustomobject]@{ DeviceName = 'PC'; Serial = 'S'; User = '[click](http://evil) <!channel>'; StartedUtc = '2026-12-19T15:00:00Z'; ChecksJson = '[{"id":"a","name":"Item A","required":true,"status":"waiting","timeUtc":""}]' }
         $m = Get-TdMessage $run 'failed' 'x' '2026-12-19T17:05:00Z'
-        Assert-Equal (Get-Group $m 'Timing')['Stopped'] 'Dec 19, 11:05 AM, after 2 h 5 min'; Assert-Equal $m.Lines[1] 'Item A is not done. Restart the computer, then check it in Intune.'; Assert-Equal (Get-Group $m 'Needs attention')['Item A'] "$warn not installed yet"; Assert-Equal (Get-Group $m 'Needs attention')['Note'] 'x'
+        Assert-Equal (Get-Group $m 'Timing')['Stopped'] 'Dec 19, 11:05 AM'; Assert-Equal (Get-Group $m 'Overview')['Duration'] '2 h 5 min'; Assert-Equal $m.Lines[1] 'Item A is not done. Restart the computer, then check it in Intune.'; Assert-Equal (Get-Group $m 'Needs attention')['Item A'] "$warn not installed yet"; Assert-Equal (Get-Group $m 'Needs attention')['Note'] 'x'
         Assert-True ((ConvertTo-TdTeamsBody $m | ConvertTo-Json -Depth 20).Contains('\\[click\\](http://evil)')) 'it is there, with the tricks taken out'
         Assert-True ((ConvertTo-TdTeamsBody $m | ConvertTo-Json -Depth 20) -notmatch '"\[click\]\(')
         foreach ($b in (ConvertTo-TdSlackBody $m).blocks) { foreach ($x in $b.fields) { Assert-Equal $x.type 'plain_text' } }; Assert-Equal @((ConvertTo-TdSlackBody $m).blocks | Where-Object { $_.fields }).Count 3
@@ -142,7 +142,7 @@ Describe 'Messages' {
     It 'says who agreed to the policy' {
         $run = [pscustomobject]@{ DeviceName = 'PC'; Serial = 'S'; User = 'u'; StartedUtc = '2026-12-19T15:00:00Z'; ChecksJson = '[]' }
         $m = Get-TdMessage $run 'accepted' 'Opened the policy at 2026-12-19 16:58 UTC. Agreed: I agree' '2026-12-19T17:00:00Z'
-        Assert-Equal $m.Title 'Policy accepted: PC'; Assert-Equal ($m.Lines -join '|') 'u|Nothing to do. The answer is saved.'; Assert-Equal $m.Tone 'good'; Assert-Equal @($m.Groups)[0].Title 'Policy'; Assert-True ((Get-Group $m 'Policy')['Note'] -match 'Opened the policy')
+        Assert-Equal $m.Title 'Policy accepted: PC'; Assert-Equal ($m.Lines -join '|') 'u|Nothing to do. The answer is saved.'; Assert-Equal $m.Tone 'good'; Assert-Equal ($m.Groups.Title -join ',') 'Overview,Policy'; Assert-True ((Get-Group $m 'Policy')['Note'] -match 'Opened the policy')
     }
     It 'skips webhook entries that are not https' { Assert-Equal @(ConvertFrom-TdWebhookList '[{"name":"a","kind":"teams","url":"http://x"},{"name":"b","kind":"slack","url":"https://x"}]').Count 1 }
 }
@@ -322,20 +322,20 @@ Describe 'The six messages' {
     $make = { param($Type, $Details = $true, $Row = $rowDone, $Wording) $i = New-TdMessageInfo -Run $Row -Type $Type -Policy $(if ($Type -in 'accepted', 'declined') { [pscustomobject]($policy + @{} ) }) -RecordId $(if ($Type -in 'accepted', 'declined') { 'TD-202612-0123456789ABCDEF0123' } else { '' }); Get-TdMessage -Run $Row -Type $Type -TimeUtc '2026-12-19T16:00:00Z' -Info $i -Details $Details -Wording $Wording }
     It 'has the shared facts and a link in every one' {
         foreach ($t in 'started', 'completed', 'overdue', 'failed', 'accepted', 'declined') {
-            $m = & $make $t; $f = Get-Group $m 'Computer'; Assert-True ($m.Title -like '?*: LDRY-1') $m.Title; Assert-Equal @($m.Lines).Count $(if ($t -eq 'started') { 1 } else { 2 }); Assert-Equal @($m.Lines)[0] 'jdoe@x.com'; Assert-Equal ($f.Keys -join ',').Substring(0, 30) 'Model,Serial,Windows,Group tag'; Assert-Equal $f.Model 'Contoso Book 5 (laptop)'; Assert-Equal $f.Serial 'SN1'; Assert-Equal $f.Windows '11 Pro 25H2 (26200.1)'; Assert-Equal $f['Group tag'] 'STD'
+            $m = & $make $t; $f = Get-Group $m 'Computer'; Assert-True ($m.Title -like '?*: LDRY-1') $m.Title; Assert-Equal @($m.Lines).Count $(if ($t -eq 'started') { 1 } else { 2 }); Assert-Equal @($m.Lines)[0] 'jdoe@x.com'; Assert-Equal ($f.Keys -join ',').Substring(0, 17) 'Windows,Group tag'; $o = Get-Group $m 'Overview'; Assert-Equal $m.Groups[0].Key 'overview' 'always first'; Assert-Equal ($o.Keys -join ',') $(if ($t -eq 'started') { 'Device name,Model,Serial,Status' } else { 'Device name,Model,Serial,Session start,Duration,Status' }); Assert-Equal $o.Model 'Contoso Book 5 (laptop)'; Assert-Equal $o.Serial 'SN1'; Assert-Equal $o['Device name'] 'LDRY-1'; Assert-Equal $f.Windows '11 Pro 25H2 (26200.1)'; Assert-Equal $f['Group tag'] 'STD'
             Assert-Equal $m.Links['Open the live page'] "https://live.example/board?run=$six"; Assert-Equal $m.Body ''; Assert-True (($m | ConvertTo-Json -Depth 8) -notmatch '2\.0\.0') 'not the Touchdown version'
         }
     }
     It 'adds what each one needs' {
-        $m = & $make started $true $rowOpen; Assert-Equal ($m.Groups.Title -join ',') 'Computer' 'only who and which computer'; Assert-Equal @($m.Lines).Count 1
+        $m = & $make started $true $rowOpen; Assert-Equal ($m.Groups.Title -join ',') 'Overview,Computer' 'only who and which computer'; Assert-Equal (Get-Group $m 'Overview')['Status'] 'Setting up'; Assert-Equal @($m.Lines).Count 1
         $early = $rowOpen | Select-Object *; $early.SignedInUtc = ''; $early.AboutJson = '{"model":"Virtual Machine","manufacturer":"Contoso","deviceType":"virtual machine"}'
         $early.ChecksJson = '[{"id":"a","name":"Chrome","required":true,"setup":true,"status":"waiting"},{"id":"b","name":"Wazuh","required":true,"setup":true,"status":"ok"},{"id":"c","name":"OneDrive","required":true,"setup":false,"status":"waiting"}]'
-        $m = & $make started $true $early; Assert-Equal (Get-Group $m 'Computer')['Model'] 'Contoso Virtual Machine'; Assert-Equal ($m.Groups.Title -join ',') 'Computer'; Assert-True (($m | ConvertTo-Json -Depth 8) -notmatch 'OneDrive|Chrome|Nothing to do')
+        $m = & $make started $true $early; Assert-Equal (Get-Group $m 'Overview')['Model'] 'Contoso Virtual Machine'; Assert-True (($m.Groups.Title -join ',') -match '\AOverview(,Computer)?\z'); Assert-True (($m | ConvertTo-Json -Depth 8) -notmatch 'OneDrive|Chrome|Nothing to do')
         $bad = "$warn the installer ran into a problem (error 1603), 2 tries, last at Dec 19, 9:20 AM"
-        $m = & $make completed; Assert-Equal $m.Lines[1] 'Ready in 1 h 0 min, 1 of 1 steps done. Please check: Chrome.'; Assert-Equal (Get-Group $m 'Needs attention')['Chrome'] $bad; $f = Get-Group $m 'Applications'; Assert-Equal ($f.Keys -join ',') 'Item A,Zoom'; Assert-Equal ($f.Values -join ',') "$yes 4.5,$yes 6.1"
-        $f = Get-Group $m 'Timing'; Assert-Equal (($f.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '|') 'Started=Dec 19, 9:00 AM|Device setup=30 min|At the desktop=30 min|Finished=Dec 19, 10:00 AM'
+        $m = & $make completed; Assert-Equal $m.Lines[1] 'Please check: Chrome. 1 of 1 steps done.'; Assert-Equal (Get-Group $m 'Needs attention')['Chrome'] $bad; $f = Get-Group $m 'Applications'; Assert-Equal ($f.Keys -join ',') 'Item A,Zoom'; Assert-Equal ($f.Values -join ',') "$yes 4.5,$yes 6.1"
+        $f = Get-Group $m 'Timing'; Assert-Equal (($f.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '|') 'Device setup=30 min|At the desktop=30 min'; $o = Get-Group $m 'Overview'; Assert-Equal "$($o['Session start'])|$($o.Duration)|$($o.Status)" "Dec 19, 9:00 AM|1 h 0 min|$warn Ready, but check what is below"
         $m = & $make overdue $true $rowOpen; Assert-Equal $m.Lines[1] 'Waiting for Item A, 0 of 1 steps done. It can still finish by itself. If not, check it in Intune.'; $f = Get-Group $m 'Needs attention'; Assert-Equal ($f.Keys -join ',') 'Item A,Chrome,Last thing that happened,Log on the computer'; Assert-Equal $f['Item A'] "$warn not installed yet, waiting for 1 h 0 min"; Assert-Equal $f['Last thing that happened'] 'Last real line.'
-        Assert-Equal (Get-Group $m 'Timing')['So far'] '1 h 0 min'; $f = Get-Group $m 'Computer'; Assert-Equal $f['Disk'] '200 GB free'; Assert-Equal $f['Memory'] '41% in use'; Assert-Equal $f['Network'] '12.5 Mbps down, 3 Mbps up'
+        Assert-Equal (Get-Group $m 'Overview')['Duration'] '1 h 0 min'; $f = Get-Group $m 'Computer'; Assert-Equal $f['Disk'] '200 GB free'; Assert-Equal $f['Memory'] '41% in use'; Assert-Equal $f['Network'] '12.5 Mbps down, 3 Mbps up'
         $m = & $make failed $true $rowOpen; Assert-True ($m.Lines[1] -like 'Chrome did not install, and Item A is not done. Restart the computer.*') $m.Lines[1]; $f = Get-Group $m 'Needs attention'; Assert-Equal ($f.Keys -join ',') 'Chrome,Item A,Log on the computer'; Assert-Equal $f['Chrome'] $bad; Assert-Equal $f['Item A'] "$warn not installed yet"; Assert-Equal $m.Log.Count 9; Assert-True ($m.Log[-1] -match 'Last real line'); Assert-Equal $m.Tone 'attention'
         $m = & $make declined; $f = Get-Group $m 'Policy'; Assert-Equal ($f.Keys -join ',') 'Computer use,When,Reason,Record' 'the wording and the fingerprint are in the record'; Assert-Equal $f['Computer use'] "$warn declined by jdoe@x.com"; Assert-Equal $f['When'] 'Dec 19, 9:59 AM'; Assert-Equal $f['Reason'] 'None given'; Assert-Equal $f['Record'] 'TD-202612-0123456789ABCDEF0123'; Assert-Equal $m.Links['Open the record'] 'https://live.example/record/TD-202612-0123456789ABCDEF0123'
     }
@@ -498,30 +498,30 @@ Describe 'How an alert is laid out' {
         (& $say 6 "Script 'Map drives' finished: Success."), (& $say 7 "Script 'Set wallpaper' finished: Success."), (& $is 8 'company-portal'), (& $is 9 'google-chrome'), (& $is 10 'open-company-portal'), (Ev 11 completed '' '2026-12-19T15:03:00Z'))
     $answer = New-Answer 12 accepted $policy; $late = Ev 13 done '' '2026-12-19T19:30:00Z'; $all = $whole + $answer + $late
     It 'has the approved groups, rows and order when a computer is finished, also when the window is closed hours later' {
-        $m = & $made (& $queued $all); Assert-Equal $m.Title 'Ready to work: LDRY-1'; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Nothing to do. Ready in 3 min, all 3 steps done.'
+        $m = & $made (& $queued $all); Assert-Equal $m.Title 'Ready to work: LDRY-1'; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Nothing to do. All 3 steps done.'
         $record = (Get-Row $script:Id).RecordId; Assert-True ($record -like 'TD-202612-*')
         Assert-Equal (@((Get-Rows $m).GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join "`n") (@(
+            'Overview/Device name=LDRY-1', 'Overview/Model=Contoso Book 5 (laptop)', 'Overview/Serial=SN1', 'Overview/Session start=Dec 19, 9:00 AM', 'Overview/Duration=3 min', "Overview/Status=$yes Ready to work"
             "Applications/Company Portal=$yes 9.9", "Applications/Google Chrome=$yes 9.9", "Applications/Open Company Portal=$yes 9.9", "Scripts/Finished=$yes 2 of 2"
             "Security/TPM=$yes on", "Security/Secure Boot=$yes on", "Security/BitLocker=$wait not on yet"
             "Policy/Computer use=$yes accepted by jdoe@x.com", 'Policy/When=Dec 19, 10:00 AM', "Policy/Record=$record"
-            'Timing/Started=Dec 19, 9:00 AM', 'Timing/Finished=Dec 19, 9:03 AM'
-            'Computer/Model=Contoso Book 5 (laptop)', 'Computer/Serial=SN1', 'Computer/Windows=11 Pro 26H2 (26300.10251)', 'Computer/Group tag=STD') -join "`n")
+            'Computer/Windows=11 Pro 26H2 (26300.10251)', 'Computer/Group tag=STD') -join "`n")
         Assert-Equal ($m.Links.Keys -join ',') 'Open in Intune,Open the live page,Open the record'; Assert-Equal $m.Links['Open the record'] "https://live.example/record/$record"
     }
     It 'uses the time of the message when the run has no finish time' {
-        $q = & $queued $all; $q.Run.FinishedUtc = ''; $m = & $made $q; Assert-True ($m.Lines[1] -like '*Ready in 4 h 30 min*') $m.Lines[1]; Assert-Equal (Get-Group $m 'Timing')['Finished'] 'Dec 19, 1:30 PM'
+        $q = & $queued $all; $q.Run.FinishedUtc = ''; $m = & $made $q; Assert-Equal (Get-Group $m 'Overview')['Duration'] '4 h 30 min'
     }
     It 'keeps apps, steps after sign-in and security tools apart' {
         $mix = @{ items = @(@{ id = 'teams'; name = 'Microsoft Teams'; required = $true; setup = $true }, @{ id = 'late-app'; name = 'Big App'; required = $true; setup = $false }, @{ id = 'company-portal'; name = 'Company Portal'; required = $true; setup = $false }, @{ id = 'onedrive'; name = 'OneDrive'; required = $true; setup = $false }
             @{ id = 'edr'; name = 'Security protection'; required = $true; setup = $true }, @{ id = 'agent'; name = 'Agent X'; required = $false; setup = $true; group = 'security' }, @{ id = 'odd'; name = 'Odd'; required = $false; setup = $true; group = '<b>' }) }
         $c = { param($Seq, $Id, $Detail = '', $Status = 'ok') $e = Ev $Seq check $Status '2026-12-19T15:10:00Z'; $e.itemId = $Id; $e.detail = $Detail; $e }
         $e = @((Ev 1 started), (& $say 2 'Company Portal version 11.2 is on the computer.'), (& $c 3 teams 'Version 26.1'), (& $c 4 'late-app' 'Version 3'), (& $c 5 'company-portal'), (& $c 6 onedrive 'Signed in, Desktop, Documents and Pictures backed up, syncing.'), (& $c 7 edr), (& $c 8 agent), (Ev 9 completed), (Ev 10 done))
-        $q = & $queued $e completed $mix; $m = & $made $q; Assert-Equal ($m.Groups.Title -join ',') 'Applications,After sign-in,Security,Timing,Computer'
+        $q = & $queued $e completed $mix; $m = & $made $q; Assert-Equal ($m.Groups.Title -join ',') 'Overview,Applications,After sign-in,Security'
         $say2 = { param($g) @((Get-Group $m $g).GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '|' }
         Assert-Equal (& $say2 'Applications') "Microsoft Teams=$yes 26.1|Big App=$yes 3|Odd=$wait not installed yet (optional)|Company Portal=$yes 11.2"
         Assert-Equal (& $say2 'After sign-in') "Company Portal=$yes done|OneDrive=$yes signed in, Desktop, Documents and Pictures backed up, syncing"
         Assert-Equal (& $say2 'Security') "Security protection=$yes in place|Agent X=$yes in place"
-        $m = & $made $q $false; Assert-Equal ($m.Groups.Title -join ',') 'Applications,After sign-in,Timing'; Assert-Equal (& $say2 'After sign-in') "Company Portal=$yes done|OneDrive=$yes done"; Assert-True ((& $say2 'Applications') -notmatch '26\.1|11\.2')
+        $m = & $made $q $false; Assert-Equal ($m.Groups.Title -join ',') 'Overview,Applications,After sign-in'; Assert-Equal (& $say2 'After sign-in') "Company Portal=$yes done|OneDrive=$yes done"; Assert-True ((& $say2 'Applications') -notmatch '26\.1|11\.2')
         $e = @((Ev 1 started '' '2026-12-19T15:00:00Z'), (& $c 2 teams 'Version 26.1'), (& $c 3 'late-app' 'Not installed yet.' late), (& $c 4 onedrive 'OneDrive is running but nobody is signed in.' late), (& $c 5 'company-portal'), (& $c 6 edr), (Ev 7 overdue '' '2026-12-19T15:30:00Z'))
         $m = & $made (& $queued $e overdue $mix); Assert-Equal $m.Lines[1] 'Waiting for Big App and OneDrive, 3 of 7 steps done. Ask the person to finish OneDrive. If the rest does not finish by itself, check it in Intune.'
         $f = Get-Group $m 'Needs attention'; Assert-Equal $f['Big App'] "$warn not installed yet, waiting for 30 min"; Assert-Equal $f['OneDrive'] "$warn running but nobody is signed in, waiting for 30 min"; Assert-True (-not (Get-Group $m 'After sign-in').Contains('OneDrive')) 'in one place only'
@@ -547,9 +547,9 @@ Describe 'How an alert is laid out' {
     }
     It 'puts what went wrong first, with the reason and the log' {
         $m = & $texts @('Notepad++ is installing.', 'Notepad++ installer ended with code 1603.', 'Zoom finished installing.', 'Secure Boot is OFF.') failed
-        Assert-Equal ($m.Groups.Title -join ',') 'Needs attention,Applications,Security,Timing,Computer'; $f = Get-Group $m 'Needs attention'; Assert-Equal @($f.Keys)[0] 'Notepad++'; Assert-Equal $f['Notepad++'] "$warn the installer ran into a problem (error 1603), at Dec 19, 9:10 AM"
+        Assert-Equal ($m.Groups.Title -join ',') 'Overview,Needs attention,Applications,Security,Timing'; $f = Get-Group $m 'Needs attention'; Assert-Equal @($f.Keys)[0] 'Notepad++'; Assert-Equal $f['Notepad++'] "$warn the installer ran into a problem (error 1603), at Dec 19, 9:10 AM"
         Assert-Equal $f['Log on the computer'] 'C:\ProgramData\Example (1).log'; Assert-True (-not (Get-Group $m 'Applications').Contains('Notepad++')) 'not twice'; Assert-Equal (Get-Group $m 'Security')['Secure Boot'] "$warn off"
-        $m = & $texts @('Secure Boot is on.') overdue; Assert-Equal ($m.Groups.Title -join ',') 'Needs attention,Security,Timing,Computer'; Assert-Equal (Get-Group $m 'Needs attention')['Log on the computer'] 'C:\ProgramData\Touchdown\Logs\Touchdown.log'
+        $m = & $texts @('Secure Boot is on.') overdue; Assert-Equal ($m.Groups.Title -join ',') 'Overview,Needs attention,Security'; Assert-Equal (Get-Group $m 'Needs attention')['Log on the computer'] 'C:\ProgramData\Touchdown\Logs\Touchdown.log'
         foreach ($x in @('took too long to install, so Intune stopped it.', 'it took too long, so Intune stopped it'), @('FAILED to download (ErrorDownloading).', 'the download did not work (error ErrorDownloading)'), @('FAILED to unpack.', 'the download could not be unpacked'), @('FAILED to install.', 'the install did not work'), @('installer ended with code 77.', 'the install did not work (error 77)')) { Assert-Equal (Get-Group (& $texts @("Zoom $($x[0])") failed) 'Needs attention')['Zoom'] "$warn $($x[1]), at Dec 19, 9:10 AM" }
         Assert-Equal (& $texts @('Zoom FAILED to install.') failed).Lines[1] 'Zoom did not install, and Company Portal, Google Chrome and 1 more are not done. Restart the computer, then check the app in Intune.'
     }
@@ -581,7 +581,7 @@ Describe 'How an alert is laid out' {
     }
     It 'counts each script once, by its last result, and names the ones that failed' {
         $m = & $texts @("Script 'It''s <b> A' started.", "Script 'It''s <b> A' ended with code 1.", "Script 'It''s <b> A' finished: Failed.", "Script 'B' finished: Failed.", "Script 'B' finished: Success.", "Script 'C' ended with code 0.", "Script 'C' started.", "Health script 'D': found a problem.")
-        Assert-Equal (Get-Group $m 'Scripts')['Finished'] "$warn 2 of 3"; Assert-Equal (Get-Group $m 'Needs attention')["Script: It''s <b> A"] "$warn the script failed"; Assert-True ($m.Lines[1].EndsWith("Please check: Script: It''s <b> A.")) $m.Lines[1]
+        Assert-Equal (Get-Group $m 'Scripts')['Finished'] "$warn 2 of 3"; Assert-Equal (Get-Group $m 'Needs attention')["Script: It''s <b> A"] "$warn the script failed"; Assert-True ($m.Lines[1].Contains("Please check: Script: It''s <b> A.")) $m.Lines[1]
         $f = Get-Group (& $texts @("Script 'A' finished: Success.", "Script 'B' started.")) 'Scripts'; Assert-Equal $f['Finished'] "$wait 1 of 2"; Assert-Equal $f['B'] "$wait still running"
         $f = Get-Group (& $texts @(1..12 | ForEach-Object { "Script 'S$_' finished: Failed." })) 'Needs attention'; Assert-Equal $f['Script: S8'] "$warn the script failed"; Assert-Equal @($f.Keys -like 'Script: *').Count 8; Assert-Equal $f['And 1 more'] "$warn also not done"
         Assert-True ('Scripts' -notin (& $texts @('Zoom finished installing.')).Groups.Title)
@@ -590,7 +590,7 @@ Describe 'How an alert is laid out' {
         $b = 'Disk encryption (BitLocker): '; Assert-Equal (Get-Group (& $texts @("${b}done, protection is not on yet.", "${b}done, protection is on.")) 'Security')['BitLocker'] "$yes on"
         Assert-Equal (Get-Group (& $texts @("${b}done, protection is on.", "${b}done, protection is not on yet.")) 'Security')['BitLocker'] "$wait not on yet"
         foreach ($x in @("${b}encrypting now.", 'BitLocker', 'encrypting now'), @("${b}not encrypted yet.", 'BitLocker', 'not encrypted yet'), @("${b}paused.", 'BitLocker', 'paused'), @("${b}something new, maybe on.", 'BitLocker', 'something new, maybe on'), @('Secure Boot is OFF.', 'Secure Boot', 'off'), @('Security chip (TPM): version 2.0, NOT ready.', 'TPM', 'not ready'), @('Security chip (TPM): NOT found.', 'TPM', 'not found')) {
-            $m = & $texts @($x[0]); $f = Get-Group $m 'Security'; $soon = $x[2] -eq 'encrypting now'; Assert-Equal $f.Count 1 $x[0]; Assert-Equal $f[$x[1]] "$(if ($soon) { $wait } else { $warn }) $($x[2])"; Assert-Equal ($m.Lines[1] -like "*Please check: $($x[1]).") (-not $soon) $m.Lines[1] }
+            $m = & $texts @($x[0]); $f = Get-Group $m 'Security'; $soon = $x[2] -eq 'encrypting now'; Assert-Equal $f.Count 1 $x[0]; Assert-Equal $f[$x[1]] "$(if ($soon) { $wait } else { $warn }) $($x[2])"; Assert-Equal ($m.Lines[1] -like "*Please check: $($x[1]).*") (-not $soon) $m.Lines[1] }
         Assert-True ('Security' -notin (& $texts @('Zoom finished installing.', 'Security update for Windows is ready.')).Groups.Title)
     }
     It 'keeps the security words when the log line is gone, and reads the log of an older run' {
@@ -617,8 +617,8 @@ Describe 'How an alert is laid out' {
         $q.Run.Decision = ''; Assert-Equal (Get-Group (& $made $q) 'Policy')['Policy'] "$yes accepted by jdoe@x.com" 'from before declining'
     }
     It 'gives HR the finished computer without the technical parts' {
-        $m = & $made (& $queued ($whole + $answer + $late)) $false; Assert-Equal ($m.Groups.Title -join ',') 'Applications,Policy,Timing'; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Nothing to do. Ready in 3 min, all 3 steps done.'
-        Assert-Equal ((Get-Rows $m).Keys -join ',') 'Applications/Company Portal,Applications/Google Chrome,Applications/Open Company Portal,Policy/Computer use,Policy/When,Policy/Record,Timing/Started,Timing/Finished'
+        $m = & $made (& $queued ($whole + $answer + $late)) $false; Assert-Equal ($m.Groups.Title -join ',') 'Overview,Applications,Policy'; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Nothing to do. All 3 steps done.'
+        Assert-Equal ((Get-Rows $m).Keys -join ',') 'Overview/Device name,Overview/Session start,Overview/Duration,Overview/Status,Applications/Company Portal,Applications/Google Chrome,Applications/Open Company Portal,Policy/Computer use,Policy/When,Policy/Record'
         Assert-Equal (Get-Group $m 'Applications')['Google Chrome'] "$yes installed" 'no version'; Assert-Equal ($m.Links.Keys -join ',') 'Open the live page,Open the record'
     }
     It 'names the computer in an email subject and a phone notification' {

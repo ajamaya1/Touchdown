@@ -9,10 +9,19 @@
       ],
       "Groups": [
         {
-          "Title": "Computer",
+          "Title": "Overview",
           "Rows": {
+            "Device name": "LT-4F7K2M3",
             "Model": "Contoso Laptop 14",
             "Serial": "4F7K2M3",
+            "Status": "Setting up"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
+        {
+          "Title": "Computer",
+          "Rows": {
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
@@ -35,7 +44,17 @@
       "Lines": [
         "jordan.lee@contoso.example"
       ],
-      "Groups": [],
+      "Groups": [
+        {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Status": "Setting up"
+          },
+          "More": 0,
+          "Key": "overview"
+        }
+      ],
       "Log": [],
       "Note": "",
       "Links": {
@@ -51,9 +70,22 @@
       "Body": "",
       "Lines": [
         "jordan.lee@contoso.example",
-        "Nothing to do. Ready in 31 min, all 5 steps done."
+        "Nothing to do. All 5 steps done."
       ],
       "Groups": [
+        {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Model": "Contoso Laptop 14",
+            "Serial": "4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "31 min",
+            "Status": "✅ Ready to work"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
         {
           "Title": "Applications",
           "Rows": {
@@ -105,10 +137,8 @@
         {
           "Title": "Timing",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM",
             "Device setup": "18 min",
-            "At the desktop": "13 min",
-            "Finished": "Dec 18, 9:49 AM"
+            "At the desktop": "13 min"
           },
           "More": 0,
           "Key": "timing"
@@ -116,8 +146,6 @@
         {
           "Title": "Computer",
           "Rows": {
-            "Model": "Contoso Laptop 14",
-            "Serial": "4F7K2M3",
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
@@ -140,9 +168,20 @@
       "Body": "",
       "Lines": [
         "jordan.lee@contoso.example",
-        "Nothing to do. Ready in 31 min, all 5 steps done."
+        "Nothing to do. All 5 steps done."
       ],
       "Groups": [
+        {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "31 min",
+            "Status": "✅ Ready to work"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
         {
           "Title": "Applications",
           "Rows": {
@@ -175,10 +214,8 @@
         {
           "Title": "Timing",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM",
             "Device setup": "18 min",
-            "At the desktop": "13 min",
-            "Finished": "Dec 18, 9:49 AM"
+            "At the desktop": "13 min"
           },
           "More": 0,
           "Key": "timing"
@@ -203,6 +240,19 @@
         "Waiting for Contoso VPN and OneDrive, 3 of 5 steps done. Restart the computer. If it fails again, look at the app's own install log."
       ],
       "Groups": [
+        {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Model": "Contoso Laptop 14",
+            "Serial": "4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "2 h 0 min",
+            "Status": "⚠️ Taking too long"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
         {
           "Title": "Needs attention",
           "Rows": {
@@ -253,10 +303,8 @@
         {
           "Title": "Timing",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM",
             "Device setup": "18 min",
-            "At the desktop": "1 h 42 min",
-            "So far": "2 h 0 min"
+            "At the desktop": "1 h 42 min"
           },
           "More": 0,
           "Key": "timing"
@@ -264,8 +312,6 @@
         {
           "Title": "Computer",
           "Rows": {
-            "Model": "Contoso Laptop 14",
-            "Serial": "4F7K2M3",
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard",
             "Disk": "402 GB free",
@@ -293,6 +339,17 @@
         "Waiting for Contoso VPN and OneDrive, 3 of 5 steps done. IT can see why."
       ],
       "Groups": [
+        {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "2 h 0 min",
+            "Status": "⚠️ Taking too long"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
         {
           "Title": "Needs attention",
           "Rows": {
@@ -322,10 +379,8 @@
         {
           "Title": "Timing",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM",
             "Device setup": "18 min",
-            "At the desktop": "1 h 42 min",
-            "So far": "2 h 0 min"
+            "At the desktop": "1 h 42 min"
           },
           "More": 0,
           "Key": "timing"
@@ -349,6 +404,19 @@
         "Contoso VPN did not install, and OneDrive is not done. Restart the computer. If it fails again, look at the app's own install log."
       ],
       "Groups": [
+        {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Model": "Contoso Laptop 14",
+            "Serial": "4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "48 h 0 min",
+            "Status": "⚠️ Did not finish"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
         {
           "Title": "Needs attention",
           "Rows": {
@@ -398,10 +466,9 @@
         {
           "Title": "Timing",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM",
             "Device setup": "18 min",
             "At the desktop": "47 h 42 min",
-            "Stopped": "Dec 20, 9:18 AM, after 48 h 0 min"
+            "Stopped": "Dec 20, 9:18 AM"
           },
           "More": 0,
           "Key": "timing"
@@ -409,8 +476,6 @@
         {
           "Title": "Computer",
           "Rows": {
-            "Model": "Contoso Laptop 14",
-            "Serial": "4F7K2M3",
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
@@ -442,6 +507,17 @@
       ],
       "Groups": [
         {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "48 h 0 min",
+            "Status": "⚠️ Did not finish"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
+        {
           "Title": "Needs attention",
           "Rows": {
             "Contoso VPN": "⚠️ not installed yet",
@@ -470,10 +546,9 @@
         {
           "Title": "Timing",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM",
             "Device setup": "18 min",
             "At the desktop": "47 h 42 min",
-            "Stopped": "Dec 20, 9:18 AM, after 48 h 0 min"
+            "Stopped": "Dec 20, 9:18 AM"
           },
           "More": 0,
           "Key": "timing"
@@ -498,6 +573,19 @@
       ],
       "Groups": [
         {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Model": "Contoso Laptop 14",
+            "Serial": "4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "31 min",
+            "Status": "✅ Policy accepted"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
+        {
           "Title": "Policy",
           "Rows": {
             "Computer use policy": "✅ accepted by jordan.lee@contoso.example",
@@ -510,8 +598,6 @@
         {
           "Title": "Computer",
           "Rows": {
-            "Model": "Contoso Laptop 14",
-            "Serial": "4F7K2M3",
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
@@ -537,6 +623,17 @@
         "Nothing to do. The answer is saved."
       ],
       "Groups": [
+        {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "31 min",
+            "Status": "✅ Policy accepted"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
         {
           "Title": "Policy",
           "Rows": {
@@ -567,6 +664,19 @@
       ],
       "Groups": [
         {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Model": "Contoso Laptop 14",
+            "Serial": "4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "31 min",
+            "Status": "⚠️ Policy declined"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
+        {
           "Title": "Policy",
           "Rows": {
             "Computer use policy": "⚠️ declined by jordan.lee@contoso.example",
@@ -580,8 +690,6 @@
         {
           "Title": "Computer",
           "Rows": {
-            "Model": "Contoso Laptop 14",
-            "Serial": "4F7K2M3",
             "Windows": "11 Enterprise 25H2 (26200.1)",
             "Group tag": "Standard"
           },
@@ -607,6 +715,17 @@
         "Talk to them about it. They are asked again at the next sign-in."
       ],
       "Groups": [
+        {
+          "Title": "Overview",
+          "Rows": {
+            "Device name": "LT-4F7K2M3",
+            "Session start": "Dec 18, 9:18 AM",
+            "Duration": "31 min",
+            "Status": "⚠️ Policy declined"
+          },
+          "More": 0,
+          "Key": "overview"
+        },
         {
           "Title": "Policy",
           "Rows": {

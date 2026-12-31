@@ -407,8 +407,8 @@ function older(was, live) {
 const ALERTS = [['started', 'Setup started'], ['completed', 'Ready to work'], ['overdue', 'Taking too long'], ['failed', 'Did not finish'], ['accepted', 'Policy accepted'], ['declined', 'Policy declined']];
 const DAILY = ['daily', 'Daily summary'];          // only for email
 const SETS = [['all', 'Everything', ALERTS.map(a => a[0])], ['ends', 'Start and finish', ['started', 'completed']], ['bad', 'Only problems', ['overdue', 'failed']], ['work', 'Start, finish and problems', ['started', 'completed', 'overdue', 'failed']], ['hr', 'Policy answers without technical details (HR)', ['accepted', 'declined']]];
-// The groups in a message. The names on the left are the ones in "hide". "Needs attention" is not here, because it always stays.
-const GROUPS = [['applications', 'Applications', 'Which apps are installed.'], ['afterSignIn', 'After sign-in', 'What the person does themselves, like OneDrive.'], ['scripts', 'Scripts', 'How many scripts finished.'], ['security', 'Security', 'Encryption and other protection.'], ['policy', 'Policy', 'The answer, when, and the record number.'], ['timing', 'Timing', 'How long each part took.'], ['computer', 'Computer', 'Model, serial number and Windows version.']];
+// The groups in a message. The names on the left are the ones in "hide". "Overview" and "Needs attention" are not here, because they always stay.
+const GROUPS = [['applications', 'Applications', 'Which apps are installed.'], ['afterSignIn', 'After sign-in', 'What the person does themselves, like OneDrive.'], ['scripts', 'Scripts', 'How many scripts finished.'], ['security', 'Security', 'Encryption and other protection.'], ['policy', 'Policy', 'The answer, when, and the record number.'], ['timing', 'Timing', 'How long each part took.'], ['computer', 'Computer', 'Windows version and group tag.']];
 const TECH = ['scripts', 'security', 'computer'];          // never there without technical details
 const KIND = { teams: 'Teams', slack: 'Slack', email: 'Email' };
 const PLACE = { most: 20, name: 60, mention: 10, to: 20, link: 2000 };
@@ -862,7 +862,7 @@ function placeEdit() {
     ${set === 'own' ? `<div role="group" aria-label="Pick each one" style="margin-bottom:16px">${[...ALERTS, ...(mail ? [DAILY] : [])].map(([k, t]) => alertTick('at-' + k, `data-type="${k}"`, E.types.includes(k), t, k === 'daily' ? 'One email a day with everything from the day before.' : '')).join('')}</div>` : ''}
     <h3>What the message shows</h3>${alertTick('alFine', '', E.details, 'Technical details', 'Versions, errors, logs and a button to Intune. Switch this off for people outside IT. They also do not see why someone declined.')}
     ${GROUPS.filter(g => E.details || !TECH.includes(g[0])).map(([k, t, n]) => alertTick('ag-' + k, `data-group="${k}"`, !E.hide.includes(k), t, n)).join('')}
-    <p class="soft" style="border-top:1px solid var(--line);padding-top:12px">What needs attention is always shown.</p>
+    <p class="soft" style="border-top:1px solid var(--line);padding-top:12px">The overview and what needs attention are always shown.</p>
     ${teams ? `<h3>Who to alert by name</h3><label class="f"><span>Work email</span><input id="alWho" autocomplete="off" spellcheck="false" value="${esc(E.who)}" placeholder="name@contoso.example" aria-describedby="alWhoN"><small id="alWhoN">Optional. Teams then tells them about each message. Up to ${PLACE.mention}, with a comma between them.</small></label>` : ''}
     <div class="note">These alerts are for every computer, from the moment you save. This is not part of publishing.</div>
     <div id="alBad" tabindex="-1">${bad(refusedPlace)}</div>

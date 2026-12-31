@@ -283,7 +283,7 @@ return [[e(), ''], [e({ id: '' }), ''], [e({ id: '' }), ok], [e(), 'x'], [e({ na
     }
     It 'has a made-up example of all six, with a name on every group' {
         Assert-Equal ($sample.PSObject.Properties.Name -join ' ') 'started completed overdue failed accepted declined'
-        foreach ($t in $sample.PSObject.Properties) { foreach ($v in 'full', 'plain') { foreach ($g in $t.Value.$v.Groups) { Assert-True ($g.Key -ceq 'attention' -or $g.Key -cin $hideNames) "$($t.Name) $($g.Title)" } } }
+        foreach ($t in $sample.PSObject.Properties) { foreach ($v in 'full', 'plain') { foreach ($g in $t.Value.$v.Groups) { Assert-True ($g.Key -cin 'overview', 'attention' -or $g.Key -cin $hideNames) "$($t.Name) $($g.Title)" } } }
         foreach ($m in [regex]::Matches($sampleText, '[\w.-]+@[\w.-]+|https://[\w.-]+')) { Assert-True ($m.Value -match 'contoso\.example$|^https://intune\.microsoft\.com$') $m.Value }
     }
     It 'draws exactly what Teams, Slack and email get, for every alert, with and without details, and with groups left out' -Skip:(-not $node) {

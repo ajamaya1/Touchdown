@@ -3,7 +3,7 @@ param([string]$Repo = (Split-Path $PSScriptRoot))
 $env:TOUCHDOWN_TIMEZONE = 'America/Chicago'; $env:TOUCHDOWN_LIVE_URL = 'https://touchdown.contoso.example'
 Import-Module "$Repo\Relay\Modules\Touchdown.Relay" -Force
 $out = & (Get-Module Touchdown.Relay) {
-    $keys = @{ 'Needs attention' = 'attention'; Applications = 'applications'; 'After sign-in' = 'afterSignIn'; Scripts = 'scripts'; Security = 'security'; Policy = 'policy'; Timing = 'timing'; Computer = 'computer' }
+    $keys = @{ Overview = 'overview'; 'Needs attention' = 'attention'; Applications = 'applications'; 'After sign-in' = 'afterSignIn'; Scripts = 'scripts'; Security = 'security'; Policy = 'policy'; Timing = 'timing'; Computer = 'computer' }
     $n = 0; $line = { param($Type, $Item, $Status, $Detail, $Utc) $script:n++; [ordered]@{ seq = $script:n; timeUtc = "2026-12-18T$($Utc)Z"; type = $Type; phase = 'desktop'; itemId = $Item; status = $Status; detail = $Detail } }
     $script:n = 0
     $log = @(

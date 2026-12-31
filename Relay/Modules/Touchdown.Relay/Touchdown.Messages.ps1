@@ -292,7 +292,7 @@ function Get-TdMessage {
         policy = $(if ($p) { $p.name } else { 'the policy' }); reason = $(if ($p -and $p.reason) { $p.reason } else { 'none given' })
     }
     if (-not $Details) { foreach ($k in 'deviceType', 'model', 'serial', 'windows', 'error', 'reason') { $value[$k] = '(ask IT)' } }
-    # Older versions of Touchdown send a sentence and no policy part. "Not finished after 48 hours" is already in Timing.
+    # Older versions of Touchdown send a sentence and no policy part. "Not finished after 48 hours" is already in Overview.
     $note = if ($Detail -and -not $p -and ($Details -or $Type -eq 'accepted') -and $Detail -notmatch '^Not finished after \d+ hours\.$') { $Detail }
 
     # Every item goes in one place: with what needs attention, or in its own group.
@@ -348,8 +348,8 @@ function Get-TdMessage {
     $sum = switch ($Type) {
         'started' { '' }          # only who and which computer. What is still to come is the same every time
         'completed' {
-            $ready = "$(@($(if ($took) { "Ready in $took" } else { 'Ready' }), $count | Where-Object { $_ }) -join ', ')."; $look = @(@($wrong | ForEach-Object { $_.Name }) + $loose)
-            if ($look.Count) { "$ready $(if ($Details) { 'Please check' } else { 'Still open' }): $(Join-TdName $look)." } elseif ($answer -eq 'declined') { "$ready The policy is not accepted yet." } else { "Nothing to do. $ready" }
+            $ready = if ($count) { "$(& $big $count)." }; $look = @(@($wrong | ForEach-Object { $_.Name }) + $loose)
+            if ($look.Count) { "$(if ($Details) { 'Please check' } else { 'Still open' }): $(Join-TdName $look). $ready" } elseif ($answer -eq 'declined') { "The policy is not accepted yet. $ready" } else { "Nothing to do. $ready" }
         }
         'overdue' {
             $names = @($wrong | Where-Object { $_.Name -in $openNames } | ForEach-Object { $_.Name }); $theirs = @($wrong | Where-Object { $_.Name -in $openNames -and $_.Group -eq 'person' -and $signed } | ForEach-Object { $_.Name })
@@ -404,34 +404,39 @@ function Get-TdMessage {
         } else { Add-TdRow $policy $name "$warn not accepted yet" }
     }
 
+    # First in every message: which computer, since when, and how it is going. A setup that just started has no duration yet.
+    $top = [ordered]@{}; Add-TdRow $top 'Device name' $Run.DeviceName
+    if ($Details) {
+        Add-TdRow $top 'Model' $(if ($model -and $kind -and $model -notmatch [regex]::Escape($kind)) { "$model ($kind)" } elseif ($model) { $model } else { $kind })
+        Add-TdRow $top 'Serial' $Run.Serial
+    }
+    if ($Type -ne 'started') { Add-TdRow $top 'Session start' (& $short $Run.StartedUtc); Add-TdRow $top 'Duration' $took }
+    Add-TdRow $top 'Status' $(switch ($Type) { 'started' { 'Setting up' } 'completed' { if ($wrong.Count) { "$warn Ready, but check what is below" } else { "$yes Ready to work" } } 'overdue' { "$warn Taking too long" } 'failed' { "$warn Did not finish" } 'accepted' { "$yes Policy accepted" } 'declined' { "$warn Policy declined" } })
+
     # How long each part took. A run without device setup has only one part.
     $timing = [ordered]@{}; $parts = $signed -and (Get-TdProp $Run 'SetupUtc')
     if (-not $decision -and $Type -ne 'started') {
-        Add-TdRow $timing 'Started' (& $short $Run.StartedUtc)
         if ($parts) { Add-TdRow $timing 'Device setup' (Get-TdSpan $Run.StartedUtc $signed); if ($full) { Add-TdRow $timing 'At the desktop' (Get-TdSpan $signed $when) } }
         switch ($Type) {
-            'completed' { Add-TdRow $timing 'Finished' (& $short $when); Add-TdRow $timing 'Note' $note }
-            'overdue'   { Add-TdRow $timing 'So far' $took }
-            'failed'    { Add-TdRow $timing 'Stopped' "$(& $short $TimeUtc)$(if ($took) { ", after $took" })" }
+            'completed' { Add-TdRow $timing 'Note' $note }
+            'failed'    { Add-TdRow $timing 'Stopped' (& $short $TimeUtc) }
         }
     }
 
     $computer = [ordered]@{}
     if ($Details) {
-        Add-TdRow $computer 'Model' $(if ($model -and $kind -and $model -notmatch [regex]::Escape($kind)) { "$model ($kind)" } elseif ($model) { $model } else { $kind })
-        Add-TdRow $computer 'Serial' $Run.Serial
         $edition = (& $get 'windows') -replace '^Windows (?=\S)', ''
         Add-TdRow $computer 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition })
         Add-TdRow $computer 'Group tag' (& $get 'groupTag')
         if ($Type -eq 'overdue' -and $Info.health) { Add-TdRow $computer 'Disk' $Info.health.disk; Add-TdRow $computer 'Memory' $Info.health.memory; Add-TdRow $computer 'Network' $Info.health.network }
     }
 
-    $all = @{ 'Needs attention' = $trouble; Applications = [ordered]@{}; 'After sign-in' = [ordered]@{}; Scripts = $scripts; Security = [ordered]@{}; Policy = $policy; Timing = $timing; Computer = $computer }; $over = @{}
+    $all = @{ Overview = $top; 'Needs attention' = $trouble; Applications = [ordered]@{}; 'After sign-in' = [ordered]@{}; Scripts = $scripts; Security = [ordered]@{}; Policy = $policy; Timing = $timing; Computer = $computer }; $over = @{}
     if (-not $decision -and $Type -ne 'started') {
         $over['Applications'] = Add-TdList $all['Applications'] $apps -Max 10 -More $more; $over['After sign-in'] = Add-TdList $all['After sign-in'] $steps -Max 10
         $over['Security'] = Add-TdList $all['Security'] $tools -Max 8; foreach ($k in $safe.Keys) { Add-TdRow $all['Security'] $k $safe[$k] }
     }
-    $keys = [ordered]@{ 'Needs attention' = 'attention'; Applications = 'applications'; 'After sign-in' = 'afterSignIn'; Scripts = 'scripts'; Security = 'security'; Policy = 'policy'; Timing = 'timing'; Computer = 'computer' }
+    $keys = [ordered]@{ Overview = 'overview'; 'Needs attention' = 'attention'; Applications = 'applications'; 'After sign-in' = 'afterSignIn'; Scripts = 'scripts'; Security = 'security'; Policy = 'policy'; Timing = 'timing'; Computer = 'computer' }
     $groups = @(foreach ($k in $keys.Keys) { if ($all[$k].Count) { [pscustomobject]@{ Title = $k; Key = $keys[$k]; Rows = $all[$k]; More = [int]$over[$k] } } })
 
     $links = [ordered]@{}; $rowKey = [string](Get-TdProp $Run 'RowKey'); $base = $LiveUrl.TrimEnd('/'); $id = [guid]::Empty
