@@ -693,11 +693,19 @@ Computers get it the next time they ask, within about 15 minutes.
 
 Instant updates go to every open page. So they never contain a record number, or what a computer wrote about declining. An admin's page gets those from `/live`, a few seconds later.
 
-Each computer has one bar with a percentage for the whole way, and four steps under it: Device setup, Desktop, Apps and sign-ins, and Policy. The percentage counts the prepared computer, every item on the checklist, the desktop and the policy. It never goes back while the page is open, and only a finished computer reaches 100%.
+Every computer is one row: computer, person, status, progress, time and when it started. A click on the row opens the whole way, the apps and scripts, the live log and "Download log".
 
-The page has four tabs, each with a count: Setting up now, Needs attention, Finished and Last 7 days. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. A link from a message opens Last 7 days with that computer open.
+The progress bar goes through stages: Started, ESP, Apps, Account setup, Desktop, Verification, Policy and Complete. Only the stages your company uses are shown. There is no Policy stage when the checklist has no policy, and Account setup says Skipped only once the desktop is there, because only then is it certain. A setup from before Touchdown kept account setup does not show that stage. The bar never goes back while the page is open, and only a finished computer reaches 100%.
 
-When a computer was set up again, for example after it was wiped, the older setup says Replaced. It is only under Last 7 days and no longer counts as needing attention. The page goes by the Intune device or the serial number, never by the name alone. Two people who share one computer both stay, unless it was set up from the start in between. The page also shows a note when messages or history could not be delivered.
+The page has three tabs, each with a count: In progress, Needs attention and Finished. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. A link from a message opens the tab that computer is in, with its details open.
+
+The counter at the top is for the last 1, 7 or 30 days. A computer that is still being set up is always shown, whatever period is picked. The first 7 days come with every answer. Older computers are asked for at `/live/older`, only when someone picks 30 days, and again every 5 minutes. The typical time is the middle one of all finished setups, so one very slow computer does not change it much.
+
+The page can also show and filter by site. It does so only when the relay sends a site for a computer. The relay does not do that yet.
+
+The page says nothing about its connection while it works. When the connection is lost, it says so at the top, with the time of the last update.
+
+When a computer was set up again, for example after it was wiped, the older setup says Replaced. It is under no tab and in no count. A search finds it under Finished. The page goes by the Intune device or the serial number, never by the name alone. Two people who share one computer both stay, unless it was set up from the start in between. The page also shows a note when messages or history could not be delivered.
 
 The table keeps up to 1,000 lines each for device setup and the desktop, and fewer if the lines are long. Health readings and download progress go first. Log Analytics has the full history.
 

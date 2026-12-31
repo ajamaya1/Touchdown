@@ -5,39 +5,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Touchdown live view</title>
 <style>
-:root{color-scheme:light dark;--bg:#f3f6f7;--panel:#fff;--ink:#17232b;--soft:#52626c;--line:#dbe3e7;--accent:#0b5c6b;--ok:#1b7f4b;--bad:#b3261e;--warn:#8a5a00;--idle:#a9b6bd}
-@media (prefers-color-scheme:dark){:root{--bg:#10191e;--panel:#18242b;--ink:#e8eff2;--soft:#a3b3bc;--line:#2b3a43;--accent:#6cc5d4;--ok:#5fc78e;--bad:#ff8a80;--warn:#e9b44c;--idle:#50626d}}
+:root{color-scheme:light dark;--bg:#fff;--panel:#fff;--ink:#16181a;--soft:#687076;--line:#e6e8ea;--accent:#1f6feb;--ok:#1a7f4b;--bad:#c42b1c;--warn:#8a5a00}
+@media (prefers-color-scheme:dark){:root{--bg:#121314;--panel:#121314;--ink:#eceeef;--soft:#949ba1;--line:#2a2d2f;--accent:#6ea8ff;--ok:#4cb67f;--bad:#ff7b6e;--warn:#e9b44c}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
-.wrap{max-width:1180px;margin:0 auto;padding:32px 20px 64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1320px;margin:0 auto;padding:36px 20px 64px}
+nav{border-bottom:1px solid var(--line)}nav div{display:flex;gap:28px;max-width:1320px;margin:0 auto;padding:0 20px;font-size:15px}
+nav a{color:var(--soft);text-decoration:none;padding:13px 0;border-bottom:2px solid transparent;margin-bottom:-1px}nav a:hover{color:var(--ink)}
+nav a[aria-current]{color:var(--ink);font-weight:600;border-color:var(--ink)}#toBuilder{margin-left:auto}
 header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
-h1{font-size:28px;font-weight:600;margin:0}
-#fresh{color:var(--soft);font-size:14px}
-#fresh.bad{color:var(--bad);font-weight:600}
-@media(min-width:600px){#fresh{margin-left:auto}}
-#toBuilder{color:var(--accent);font-size:14px}
-.bar{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 16px;align-items:center}
-input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 12px;width:320px;max-width:100%}
+h1{font-size:24px;font-weight:600;letter-spacing:-.01em;margin:0}
+#fresh{color:var(--soft)}#fresh.bad{color:var(--bad);font-weight:600}
+.sum{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;margin:18px 0 26px;font-size:15px;color:var(--soft)}
+.sum select{margin-left:6px;font-size:15px;font-weight:600;padding:5px 8px}
+.nums{display:flex;flex-wrap:wrap;gap:4px 28px}.nums b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.bar{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 12px;align-items:center;justify-content:space-between}
+.pickers{display:flex;flex-wrap:wrap;gap:10px}
+select,input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 10px;max-width:100%}input{width:260px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px}
+.tabs button{font:inherit;color:var(--soft);background:none;border:0;border-radius:999px;padding:7px 13px;cursor:pointer}.tabs button:hover{background:var(--line)}
+.tabs button.some{color:var(--bad)}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
 #list{list-style:none;margin:0;padding:0}
-.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);margin:24px 0 16px}
-.tabs button{font:inherit;color:var(--soft);background:none;border:0;border-bottom:3px solid transparent;margin-bottom:-1px;padding:8px 12px;cursor:pointer}
-.tabs button:hover{color:var(--ink)}
-.tabs button[aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--accent)}
-.tabs button.some{color:var(--bad)}
-.rest{margin:8px 0 0}
-.run{display:grid;grid-template-columns:minmax(180px,1.1fr) minmax(150px,.8fr) minmax(320px,2.4fr);gap:8px 24px;padding:16px 20px;background:var(--panel);border:1px solid var(--line)}
-.run+.run{border-top:0}
-.run:first-child{border-top-left-radius:6px;border-top-right-radius:6px}
-.run:last-child,.run:has(+.rest){border-bottom-left-radius:6px;border-bottom-right-radius:6px}
-.run>div{min-width:0}
-.name{font-weight:600;font-size:16px;overflow-wrap:anywhere}
+.cols,.run{display:grid;grid-template-columns:minmax(130px,1fr) minmax(160px,1.2fr) minmax(170px,1.1fr) minmax(180px,1.3fr) 84px 100px 20px;gap:4px 20px;align-items:center;border-bottom:1px solid var(--line)}
+.sites .cols,.sites .run{grid-template-columns:minmax(130px,1fr) minmax(160px,1.2fr) minmax(76px,.6fr) minmax(170px,1.1fr) minmax(180px,1.3fr) 84px 100px 20px}
+.cols{font-size:12px;color:var(--soft);padding:10px 0}
+.run{padding:14px 0;cursor:pointer}.run:hover .name{text-decoration:underline;text-underline-offset:3px}.run>*{min-width:0}
+.name{font-weight:600;overflow-wrap:anywhere}
 .sub{color:var(--soft);font-size:13px;overflow-wrap:anywhere}
-.state{font-weight:600}
-.completed .state{color:var(--ok)}.failed .state,.overdue .state{color:var(--bad)}.paused .state,.quiet .state{color:var(--warn)}.active .state,.setup .state{color:var(--accent)}
+.num{font-variant-numeric:tabular-nums}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12.5px;font-weight:600;background:color-mix(in srgb,var(--c) 13%,transparent);color:var(--c);--c:var(--accent)}
+.completed .pill{--c:var(--ok)}.failed .pill,.overdue .pill{--c:var(--bad)}.quiet .pill,.paused .pill,.declined .pill{--c:var(--warn)}.replaced .pill{--c:var(--soft)}
+.go{display:grid;grid-template-columns:1fr 40px;gap:10px;align-items:center}.go b{font-weight:400;font-size:13px;color:var(--soft);text-align:right;font-variant-numeric:tabular-nums}
+.pipe{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.pipe i{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width 1.2s cubic-bezier(.4,0,.2,1),background .4s}
+.pipe.ok i{background:var(--ok)}.pipe.bad i{background:var(--bad)}.pipe.still i{background:var(--soft)}
+.flow{margin:12px 0 2px}.flow .pipe{height:8px;border-radius:4px}
+.track{display:grid;grid-template-columns:repeat(var(--n),1fr);list-style:none;margin:8px 0 0;padding:0}
+.track li{font-size:12px;color:var(--soft);min-width:0;padding-right:8px}.track b{display:block;font-weight:400;font-size:13px}
+.track .ok b{color:var(--ink)}.track .now b{color:var(--accent);font-weight:600}.track .bad,.track .bad b{color:var(--bad);font-weight:600}
+.open{font:inherit;color:var(--soft);background:none;border:0;padding:4px;cursor:pointer;line-height:1;justify-self:end}.open:hover{color:var(--ink)}
+.flow,.extra,.whole,.log,.cut{grid-column:1/-1}.extra,.whole,.log,.cut{cursor:auto}
+.extra{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline;margin-top:8px}.extra .more{margin-left:auto}
 .more{font:inherit;font-size:13px;color:var(--accent);background:none;border:0;padding:4px 0;cursor:pointer;text-decoration:underline}
-.more[aria-disabled=true]{color:var(--soft);cursor:default;text-decoration:none}
-.log{overflow-anchor:none;grid-column:1/-1;list-style:none;margin:0;padding:0 12px 8px;height:460px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;font-size:13px}
+.more[aria-disabled=true]{color:var(--soft);cursor:default;text-decoration:none}.rest{margin:12px 0 0}
+.log{overflow-anchor:none;list-style:none;margin:0;padding:0 12px 8px;max-height:460px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;font-size:13px}
 .log li.part{position:sticky;top:0;display:flex;justify-content:space-between;gap:12px;margin:0 -12px 4px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:14px;font-weight:600}
 .log li.part:not(:first-child){margin-top:12px;border-top:1px solid var(--line)}
 .log li.part span{font-weight:400;color:var(--soft)}
@@ -48,18 +59,9 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 .log .src{display:block;color:var(--soft);font-size:12px}
 .log time{color:var(--soft);font-variant-numeric:tabular-nums}
 .log .ok{color:var(--ok)}.log .bad{color:var(--bad)}.log .warn{color:var(--warn)}
-.more+.more{margin-left:16px}
-.cut{grid-column:1/-1}
-.whole{grid-column:1/-1;display:grid;gap:16px;margin-top:8px}
-.policy .state{color:var(--accent)}.declined .state{color:var(--warn)}
-.step{display:flex;gap:10px;align-items:baseline}.step b{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}.step span{font-weight:600}
-.way{height:10px;margin:6px 0 8px;border-radius:5px;background:var(--line);overflow:hidden}.way i{display:block;height:100%;background:var(--accent)}.way.bad i{background:var(--bad)}.way.ok i{background:var(--ok)}
-.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 12px;list-style:none;margin:0 0 6px;padding:0}
-.steps li{min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--soft)}
-.steps li b{display:block;font-weight:600;color:var(--ink)}
-.steps .ok{color:var(--ok)}.steps .now{color:var(--accent);font-weight:600}.steps .bad{color:var(--bad);font-weight:600}
+.whole{display:grid;gap:16px;margin-top:8px}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 20px;margin:0}
-.facts div{min-width:0}.facts dt{color:var(--soft);font-size:12px}.facts dd{margin:0;font-size:14px;overflow-wrap:anywhere}
+.facts div{min-width:0}.facts dt{color:var(--soft);font-size:12px}.facts dd{margin:0;overflow-wrap:anywhere}
 .meter{display:block;height:5px;margin-top:4px;border-radius:2px;background:var(--line);overflow:hidden}.meter i{display:block;height:100%;background:var(--accent)}.meter .bad{background:var(--bad)}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px 28px}
 .pair h3,.line h3{font-size:14px;font-weight:600;margin:0 0 4px}
@@ -67,42 +69,47 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var
 .pair td{padding:5px 8px 5px 0;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 .pair td:last-child{text-align:right;padding-right:0;white-space:nowrap;color:var(--soft);font-variant-numeric:tabular-nums}
 .pair td:nth-child(2){min-width:84px}
-.pair .ok{color:var(--ok)}.pair .bad{color:var(--bad)}.pair .warn{color:var(--warn)}.pair .go{color:var(--accent)}
+.pair .ok{color:var(--ok)}.pair .bad{color:var(--bad)}.pair .warn{color:var(--warn)}.pair .go{display:table-cell;color:var(--accent)}
 .line{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:space-between}
 .pick button{font:inherit;font-size:13px;color:var(--soft);background:none;border:1px solid var(--line);padding:4px 10px;cursor:pointer}
 .pick button:first-child{border-radius:4px 0 0 4px}.pick button:last-child{border-radius:0 4px 4px 0}.pick button+button{border-left:0}
 .pick button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--panel);font-weight:600}
-.note{margin:0 0 16px;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:4px}
+.note{margin:0 0 16px;padding:10px 14px;border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:4px}
 .said{font-size:13px;overflow-wrap:anywhere}.said.accepted{color:var(--ok)}.said.declined{color:var(--warn)}.said a{color:inherit}
 .empty{padding:48px 20px;text-align:center;color:var(--soft)}
-@media (max-width:760px){.log li{grid-template-columns:80px 1fr}.log em{display:none}.run{grid-template-columns:1fr}input{width:100%}}
+@media (max-width:900px){.pickers,.pickers>*{width:100%}.cols{display:none}#list{border-top:1px solid var(--line)}.run,.sites .run{grid-template-columns:1fr auto}.run>.wide{grid-column:1/-1}.run .open{grid-row:1;grid-column:2}.run>.began{justify-self:end}
+.track{display:block}.track li:not(.now):not(.bad){display:none}.log li{grid-template-columns:80px 1fr}.log em{display:none}}
+@media (prefers-reduced-motion:reduce){.pipe i{transition:none}}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header><h1>Touchdown live view</h1><div id="fresh" role="status">Loading</div><a id="toBuilder" href="builder" hidden>Change Touchdown</a></header>
-  <div class="tabs" id="tabs" role="group" aria-label="Which computers to show"></div>
+<nav aria-label="Pages"><div><a href="board" aria-current="page">Live</a><a href="metrics">Metrics</a><a id="toBuilder" href="builder" hidden>Change Touchdown</a></div></nav>
+<div class="wrap" id="page">
+  <header><h1>Touchdown live view</h1><div id="fresh" role="status">Loading</div></header>
+  <div class="sum"><label>Last <select id="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label><div class="nums" id="nums"></div></div>
   <div class="bar">
-    <input id="find" type="search" placeholder="Find a person, device or serial" aria-label="Find a person, device or serial">
+    <div class="tabs" id="tabs" role="group" aria-label="Which computers to show"></div>
+    <div class="pickers"><select id="site" aria-label="Site" hidden></select><input id="find" type="search" placeholder="Find a person, device or serial" aria-label="Find a person, device or serial"></div>
   </div>
   <p id="gone" class="note" role="status" hidden></p>
   <p id="trouble" class="note" role="status" hidden></p>
+  <div class="cols" id="cols" aria-hidden="true"></div>
   <ul id="list"></ul>
 </div>
 <script>
 const QUIET_MIN = 10;
 const FEW = 25;                       // finished computers shown before "Show all"
-let runs = [], skew = 0, tab = 'now', allDone = false, lastGood = 0, openRun = '', timer = 0, turn = 0, show = 'all', jumped = false;
+let runs = [], older = [], olderAt = 0, olderNo = '', skew = 0, tab = 'now', allDone = false, lastGood = 0, openRun = '', timer = 0, turn = 0, show = 'all', jumped = false;
 // A link in a message opens one computer: board?run=<number>. Anything that is not such a number is ignored.
 let asked = (new URLSearchParams(location.search).get('run') || '').toLowerCase();
-if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked)) { openRun = asked; tab = 'all'; } else asked = '';
+if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked)) openRun = asked; else asked = '';
 const $ = id => document.getElementById(id);
 // Policy records and reasons for declining are for admins. The server decides that. This only keeps links that would not open off the page. Without an answer, everything looks the way it always did.
 let records = true;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const now = () => Date.now() + skew;
 const span = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : Math.floor(m / 1440) + ' d ' + Math.floor(m % 1440 / 60) + ' h'; };
-const when = s => new Date(s).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const when = s => new Date(s).toLocaleString([], { ...(now() - Date.parse(s) < 6 * 864e5 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
 
 // Finished means all of it: apps, sign-ins and the policy. The apps alone only get someone to the policy.
 const ended = r => r.state === 'completed' && !refused(r) && (!!r.decision || !!r.closed);
@@ -125,10 +132,12 @@ function findReplaced(list) {
 const quietMin = r => r.state === 'paused' ? 1440 : QUIET_MIN;
 const kind = r => replaced.has(r.runId) ? 'replaced' : refused(r) ? 'declined' : ['active', 'setup', 'paused'].includes(r.state) || (r.state === 'completed' && !ended(r)) ? now() - Date.parse(r.lastSeenUtc) > quietMin(r) * 60000 ? 'quiet' : r.state === 'completed' ? 'policy' : r.state : r.state;
 const open = r => !['completed', 'failed'].includes(r.state);
-// Each computer is under one tab and moves to the next by itself. Last 7 days has them all, also a setup that was replaced: the same computer was set up again later.
+// Each computer is under one tab and moves to the next by itself. A setup that was replaced is under none, because the same computer was set up again later. A search finds it under Finished.
 const groupOf = r => replaced.has(r.runId) ? 'old' : ended(r) ? 'done' : ['overdue', 'failed', 'quiet', 'declined'].includes(kind(r)) || (open(r) && r.checks.some(c => c.status === 'late')) ? 'help' : 'now';
-const TABS = { now: ['Setting up now', 'Nobody is setting up a laptop right now.'], help: ['Needs attention', 'Nothing needs attention.'], done: ['Finished', 'Nobody has finished in the last 7 days.'], all: ['Last 7 days', 'No setups in the last 7 days.'] };
-const inTab = (r, t) => t === 'all' || groupOf(r) === t;
+const TABS = { now: ['In progress', 'Nothing is in progress right now.'], help: ['Needs attention', 'Nothing needs attention.'], done: ['Finished', 'Nothing finished in this period.'] };
+const inTab = (r, t, find) => groupOf(r) === t || !!find && t === 'done' && groupOf(r) === 'old';
+// The period never hides a computer that is still being set up.
+const inPeriod = (r, days) => groupOf(r) === 'now' || now() - Date.parse(r.lastSeenUtc) < days * 864e5;
 
 // Touchdown puts where a line came from behind it: "… (Log: C:\…\AppWorkload.log)". Take that apart, so the sentence can be read on its own.
 function splitSource(run) {
@@ -198,20 +207,28 @@ function digest(r) {
 
 // The apps that decide if device setup is done: the required ones, or all of them when none is required.
 const needed = r => { const can = r.checks.filter(c => c.setup !== false), must = can.filter(c => c.required); return must.length ? must : can; };
-// The four steps from the first setup screen to the end. at is the step the computer is on now, 4 when all are done.
+// The way from the first setup screen to the end, as stages: only the ones this company uses.
 // <journey>
-const STEPS = ['Device setup', 'Desktop', 'Apps and sign-ins', 'Policy'];
+// How far into a stage: 3 of 4 apps is three quarters. Without a count, half.
+const share = t => { const m = /^(\d+) of (\d+)$/.exec(t || ''); return m ? Math.max(.12, Math.min(.92, m[1] / m[2])) : .5; };
 function journey(r) {
-  const must = needed(r), got = must.filter(c => c.status === 'ok').length, ready = must.length > 0 && got === must.length, all = r.checks.filter(c => c.status === 'ok').length, no = refused(r), last = noPolicy && !r.decision ? 'Close the window' : STEPS[3];
-  const at = r.state === 'setup' ? (ready ? 1 : 0) : r.state === 'completed' ? (ended(r) ? 4 : 3) : 2;
-  const left = (at === 0 ? must : r.checks).filter(c => c.status !== 'ok').map(c => c.name + (c.status === 'late' ? ' (late)' : '') + (c.required ? '' : ' (optional)'));
-  const still = left.length ? ' Still open: ' + left.join(', ') + '.' : '';
-  const say = [got + ' of ' + must.length + ' apps installed.' + still, 'Device setup is done. Next, the person reaches the desktop.', all + ' of ' + r.checks.length + ' done.' + still,
-    no ? 'The person said no to the policy.' : 'Apps and sign-ins are done. ' + (last === STEPS[3] ? 'The policy still needs an answer.' : 'The window is not closed yet.'), r.decision ? 'Everything is done, and the policy is accepted.' : 'Everything is done.'][at];
-  const bad = r.state === 'failed' || r.state === 'overdue' || no;
-  // One count for the whole way: the computer prepared, every item on the checklist, the desktop and the policy. Only the very end is 100.
-  const parts = r.checks.length + 3, met = at === 4 ? parts : at === 3 ? parts - 1 : 1 + all + (at === 2 ? 1 : 0), pct = Math.floor(100 * met / parts);
-  return { at, ready, say, pct, bad, title: at === 4 ? 'All 4 steps done' : 'Step ' + (at + 1) + ' of 4: ' + (at === 3 ? last : STEPS[at]), steps: STEPS.map((name, i) => [i === 3 ? last : name, i < at ? 'ok' : i > at ? '' : bad ? 'bad' : 'now', i < at ? 'Done' : i > at ? 'To do' : no ? 'Declined' : r.state === 'failed' ? 'Not finished' : i === 0 ? got + ' of ' + must.length : i === 2 ? all + ' of ' + r.checks.length : 'Waiting']) };
+  const must = needed(r), got = must.filter(c => c.status === 'ok').length, ready = must.length > 0 && got === must.length, all = r.checks.filter(c => c.status === 'ok').length, no = refused(r);
+  const over = ended(r), done = r.state === 'completed', desk = r.state !== 'setup', bad = r.state === 'failed' || r.state === 'overdue' || no, close = noPolicy && !r.decision;
+  // Each stage: name, passed, words while it is on, words after it.
+  const list = [['Started', true, '', 'Done']];
+  if (r.fromSetup !== false) list.push(['ESP', desk || got > 0, 'Running', 'Done']);
+  if (must.length) list.push(['Apps', desk || ready, got + ' of ' + must.length, got + ' of ' + must.length]);
+  // Many companies skip account setup. That is only sure once the desktop is there. A setup from before Touchdown kept this has no such stage.
+  if (r.account) list.push(['Account setup', desk || r.account === 'done', 'Running', 'Done']); else if (r.account === '' && r.fromSetup !== false) list.push(['Account setup', desk || ready || !must.length, 'Waiting', desk ? 'Skipped' : '', 'skip']);
+  list.push(['Desktop', desk, 'Waiting', 'Done']);
+  if (r.checks.length) list.push(['Verification', done, all + ' of ' + r.checks.length, 'Done']);
+  if (!close) list.push(['Policy', over, no ? 'Declined' : 'Waiting', 'Accepted']);
+  list.push(['Complete', over, 'Close the window', 'Done']);
+  const at = list.findIndex(x => !x[1]), on = at < 0 ? null : { name: list[at][0], text: list[at][2] };
+  const left = (desk ? r.checks : must).filter(c => c.status !== 'ok').map(c => c.name + (c.status === 'late' ? ' (late)' : '') + (c.required ? '' : ' (optional)')), still = left.length ? ' Still open: ' + left.join(', ') + '.' : '';
+  const say = over ? (r.decision ? 'Everything is done, and the policy is accepted.' : 'Everything is done.') : no ? 'The person said no to the policy.' : done ? 'Apps and sign-ins are done. ' + (close ? 'The window is not closed yet.' : 'The policy still needs an answer.')
+    : desk ? all + ' of ' + r.checks.length + ' done.' + still : ready ? 'Device setup is done. Next, the person reaches the desktop.' : got + ' of ' + must.length + ' apps installed.' + still;
+  return { ready, say, bad, on, pct: at < 0 ? 100 : Math.min(99, Math.floor(100 * (at + share(on.text)) / list.length)), stages: list.map((x, i) => at < 0 || i < at ? [x[0], x[4] || 'ok', x[3]] : i > at ? [x[0], '', ''] : [x[0], bad ? 'bad' : 'now', x[2]]) };
 }
 // </journey>
 // The bar never goes back, also when an app is checked again.
@@ -285,30 +302,32 @@ async function download(id) {
   } catch { say('Could not get the log. Try again'); }
 }
 function row(r) {
-  const k = kind(r), li = keyed(el('li', 'run ' + k), r.runId), must = needed(r), j = journey(r), ready = j.ready;
-  const a = el('div'); a.append(el('div', 'name', r.user || (r.state === 'setup' ? 'Nobody signed in yet' : 'Unknown person')), el('div', 'sub', [r.device, r.serial].filter(Boolean).join(', ')));
-  const b = el('div');
-  b.append(el('div', 'state', { setup: ready ? 'Going to the desktop' : 'Setting up the computer', active: 'Person is setting up', policy: noPolicy ? 'Window not closed yet' : 'Waiting for the policy', declined: 'Policy declined', replaced: 'Replaced', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
-  const t = k === 'replaced' ? 'Set up again ' + when(replaced.get(r.runId).startedUtc) : k === 'quiet' ? 'Last heard from ' + span(now() - Date.parse(r.lastSeenUtc)) + ' ago'
-    : r.finishedUtc && ended(r) ? 'Took ' + span(Date.parse(r.finishedUtc) - Date.parse(r.startedUtc)) : span(now() - Date.parse(r.startedUtc)) + ' so far';
-  b.append(el('div', 'sub', t), el('div', 'sub', 'Started ' + when(r.startedUtc)));
-  if (r.decision) {
-    const d = r.decision, no = d.type === 'declined', p = el('div', 'said ' + (no ? 'declined' : 'accepted'), (no ? 'Policy declined ' : 'Policy accepted ') + when(d.timeUtc) + (no && d.timesDeclined > 1 ? ', ' + d.timesDeclined + ' times' : ''));
-    if (records && /^TD-\d{6}-[0-9A-F]{20}$/.test(d.recordId)) { const link = el('a', '', 'Record'); link.href = 'record/' + d.recordId; link.target = '_blank'; link.rel = 'noopener'; p.append(' ', link); }
-    b.append(p);
-  }
-  const c = el('div'), steps = el('ol', 'steps');
-  for (const [name, cls, text] of j.steps) { const s = el('li', cls); s.append(el('b', '', name), text); steps.append(s); }
-  const pct = j.at === 4 ? 100 : Math.min(99, forward(r.runId, j.pct)), top = el('div', 'step'), bar = el('div', 'way' + (j.bad ? ' bad' : j.at === 4 ? ' ok' : '')), full = el('i');
-  top.append(el('b', '', pct + '%'), el('span', '', j.title)); full.style.width = pct + '%'; bar.append(full);
-  bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Whole setup'); bar.setAttribute('aria-valuemin', 0); bar.setAttribute('aria-valuemax', 100); bar.setAttribute('aria-valuenow', pct);
-  c.append(top, bar, steps, el('div', 'sub', k === 'replaced' ? 'This is how far the older setup got.' : j.say));
-  const shown = r.runId === openRun, more = el('button', 'more', shown ? 'Hide details' : 'Show details');
-  more.type = 'button'; more.dataset.run = r.runId; more.setAttribute('aria-expanded', shown);
+  const k = kind(r), li = keyed(el('li', 'run ' + k), r.runId), must = needed(r), j = journey(r), ready = j.ready, on = j.on, info = r.about || {}, shown = r.runId === openRun;
+  const a = el('div'); a.append(el('div', 'name', r.device || 'No name yet'), el('div', 'sub', r.serial));
+  const who = el('div'); who.append(el('div', '', r.user || (r.state === 'setup' ? 'Nobody signed in yet' : 'Unknown person')), el('div', 'sub', [info.manufacturer, info.model].filter(Boolean).join(' ')));
+  const b = el('div', 'wide'); b.append(el('span', 'pill', { setup: r.account === 'running' ? 'Account setup' : ready ? 'Going to the desktop' : 'Device setup', active: 'Person is setting up', policy: noPolicy ? 'Window not closed yet' : 'Waiting for the policy', declined: 'Policy declined', replaced: 'Replaced', quiet: 'Gone quiet', paused: 'Window closed', overdue: 'Taking too long', completed: 'Finished', failed: 'Not finished' }[k]));
+  if (k === 'replaced') b.append(el('div', 'sub', 'Set up again ' + when(replaced.get(r.runId).startedUtc))); else if (k === 'quiet') b.append(el('div', 'sub', 'Last heard from ' + span(now() - Date.parse(r.lastSeenUtc)) + ' ago'));
+  const pct = on ? Math.min(99, forward(r.runId, j.pct)) : 100, look = !on ? ' ok' : j.bad ? ' bad' : ['quiet', 'replaced'].includes(k) ? ' still' : '';
+  const pipe = () => { const p = el('div', 'pipe' + look), i = el('i'); i.style.width = pct + '%'; p.append(i); p.setAttribute('role', 'progressbar'); p.setAttribute('aria-label', 'Whole setup'); p.setAttribute('aria-valuemin', 0); p.setAttribute('aria-valuemax', 100); p.setAttribute('aria-valuenow', pct); return p; };
+  const go = el('div', 'wide'), line = el('div', 'go'), at = on ? on.name + (on.text ? ', ' + on.text.toLowerCase() : '') : 'Complete';
+  line.append(shown ? el('div', 'sub', at) : pipe(), el('b', '', pct + '%')); go.append(line); if (!shown) go.append(el('div', 'sub', at));
+  const end = r.finishedUtc && ended(r) ? Date.parse(r.finishedUtc) : ['quiet', 'replaced', 'failed'].includes(k) ? Date.parse(r.lastSeenUtc) : now();
+  const more = el('button', 'open', shown ? '\u25B4' : '\u25BE'); more.type = 'button'; more.dataset.run = r.runId; more.setAttribute('aria-label', (shown ? 'Hide' : 'Show') + ' details of ' + r.device); more.setAttribute('aria-expanded', shown);
   more.onclick = () => { openRun = shown ? '' : r.runId; draw(); if (openRun) load(); };
-  const s = saves.get(r.runId) || {}, save = el('button', 'more', s.text || 'Download log'); save.type = 'button'; save.dataset.save = r.runId; save.setAttribute('aria-disabled', !!s.busy); save.onclick = () => download(r.runId);
-  c.append(more, save); li.append(a, b, c);
+  // A click anywhere on the row opens it. Not one in the details, or at the end of selecting text.
+  li.onclick = e => { if (!e.target.closest('.flow,.extra,.whole,.log,.cut,a,button') && !String(getSelection())) more.onclick(); };
+  li.append(a, who, ...(sites ? [el('div', r.site ? '' : 'sub', r.site || 'No site')] : []), b, go, el('div', 'num', span(end - Date.parse(r.startedUtc))), el('div', 'sub began', when(r.startedUtc)), more);
   if (shown) {
+    const flow = el('div', 'flow'), track = el('ol', 'track'), extra = el('div', 'extra'); track.style.setProperty('--n', j.stages.length);
+    for (const [name, cls, text] of j.stages) { const t = el('li', cls); t.append(el('b', '', name), text || '\u00a0'); track.append(t); }
+    flow.append(pipe(), track); extra.append(el('div', 'sub', k === 'replaced' ? 'This is how far the older setup got.' : j.say));
+    if (r.decision) {
+      const d = r.decision, no = d.type === 'declined', p = el('div', 'said ' + (no ? 'declined' : 'accepted'), (no ? 'Policy declined ' : 'Policy accepted ') + when(d.timeUtc) + (no && d.timesDeclined > 1 ? ', ' + d.timesDeclined + ' times' : ''));
+      if (records && /^TD-\d{6}-[0-9A-F]{20}$/.test(d.recordId)) { const link = el('a', '', 'Record'); link.href = 'record/' + d.recordId; link.target = '_blank'; link.rel = 'noopener'; p.append(' ', link); }
+      extra.append(p);
+    }
+    const s = saves.get(r.runId) || {}, save = el('button', 'more', s.text || 'Download log'); save.type = 'button'; save.dataset.save = r.runId; save.setAttribute('aria-disabled', !!s.busy); save.onclick = () => download(r.runId);
+    extra.append(save);
     // One log, newest first, in two parts. The desktop part goes on top once someone has signed in.
     const log = el('ul', 'log'), n = must.filter(x => x.status === 'ok').length, later = r.checks.filter(x => x.setup === false);
     log.tabIndex = 0; log.setAttribute('aria-label', 'Live log, newest first');
@@ -318,7 +337,7 @@ function row(r) {
         : el('span', ended(r) ? 'good' : '', r.state === 'setup' ? 'Not started' : r.state === 'completed' ? (ended(r) ? 'Finished' : noPolicy && !r.decision ? 'Window not closed yet' : 'Policy still open') : later.length ? later.filter(x => x.status === 'ok').length + ' of ' + later.length + ' done' : 'In progress'));
       log.append(h, ...(!lines ? [el('li', 'sub', 'Loading')] : lines.length ? lines.map(e => logLine(e, r)) : [el('li', 'sub', show !== 'all' && r.log.some(e => e.phase === phase) ? 'Nothing here with this filter' : phase === 'setup' ? 'No log lines yet' : 'Starts when the person signs in')]));
     }
-    li.append(whole(r), log);
+    li.append(flow, extra, whole(r), log);
     if (r.log && r.logTotal > r.log.length) li.append(el('div', 'sub cut', 'Showing ' + r.log.length + ' of ' + r.logTotal + ' lines. Download the log to see all of them.'));
   }
   return li;
@@ -342,16 +361,28 @@ function fill(box, fresh) {
   list.forEach((n, i) => { const at = box.childNodes[i]; if (at !== n) box.insertBefore(n, at || null); });
 }
 
+let sites = false;                    // some computer has a site, so sites are shown
 function draw() {
-  replaced = findReplaced(runs);
-  const q = $('find').value.trim().toLowerCase(), hits = runs.filter(r => !q || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(q));
+  const here = new Set(runs.map(r => r.runId)), all = [...runs, ...older.filter(r => !here.has(r.runId))], days = +$('days').value; replaced = findReplaced(all);
+  sites = all.some(r => r.site); $('page').classList.toggle('sites', sites); $('site').hidden = !sites;
+  if (sites) {          // "-" stands for no site, "" for all of them
+    const want = $('site').value, names = [...new Set(all.map(r => r.site || '-'))].sort((x, y) => (x === '-') - (y === '-') || x.localeCompare(y)); if (want && !names.includes(want)) names.push(want);
+    fill($('site'), [['', 'All sites'], ...names.map(x => [x, x === '-' ? 'No site' : x])].map(([v, t]) => { const o = el('option', '', t); o.setAttribute('value', v); return o; })); $('site').value = want;
+  }
+  fill($('cols'), ['Computer', 'Person', ...(sites ? ['Site'] : []), 'Status', 'Progress', 'Time', 'Started'].map(t => el('span', '', t)));
+  const spot = sites ? $('site').value : '', part = all.filter(r => inPeriod(r, days) && (!spot || (r.site || '-') === spot));
+  const q = $('find').value.trim().toLowerCase(), hits = part.filter(r => !q || [r.user, r.device, r.serial].join(' ').toLowerCase().includes(q));
+  const real = part.filter(r => groupOf(r) !== 'old'), over = real.filter(r => ended(r) && r.finishedUtc), mins = over.map(r => Date.parse(r.finishedUtc) - Date.parse(r.startedUtc)).filter(m => m >= 0).sort((x, y) => x - y);
+  fill($('nums'), !lastGood ? [] : [[real.length, real.length === 1 ? ' computer' : ' computers'], [over.length, ' finished'], ...(mins.length ? [[span(mins[mins.length >> 1]), ' is the typical time']] : [])].map(([v, t]) => { const d = el('div'); d.append(el('b', '', String(v)), t); return d; }));
+  // A link in a message shows its computer under the tab it is in.
+  if (asked && !jumped) { const r = all.find(x => x.runId === asked), g = r && groupOf(r); if (g) tab = g === 'old' ? 'done' : g; }
   // The counts follow the search, so they show which tab has the match.
   for (const b of $('tabs').children) {
-    const t = b.dataset.t, n = hits.filter(r => inTab(r, t)).length;
-    b.textContent = TABS[t][0] + (lastGood ? ' (' + n + ')' : ''); b.className = t === 'help' && n ? 'some' : ''; b.setAttribute('aria-pressed', t === tab);
+    const t = b.dataset.t, n = hits.filter(r => inTab(r, t, q)).length;
+    b.textContent = TABS[t][0] + (lastGood ? ' ' + n : ''); b.className = t === 'help' && n ? 'some' : ''; b.setAttribute('aria-pressed', t === tab);
   }
   // A computer whose details are open stays in view when it moves to another tab, so nobody loses the log they are reading.
-  const list = hits.filter(r => inTab(r, tab) || r.runId === openRun), cut = ['done', 'all'].includes(tab) && !q && !allDone && list.length > FEW;
+  const list = all.filter(r => r.runId === openRun || hits.includes(r) && inTab(r, tab, q)), cut = tab === 'done' && !q && !allDone && list.length > FEW;
   const out = list.filter((r, i) => !cut || i < FEW || r.runId === openRun).map(row);
   if (cut) { const li = keyed(el('li', 'rest'), 'rest'), b = el('button', 'more', 'Show all ' + list.length); b.type = 'button'; b.onclick = () => { allDone = true; draw(); }; li.append(b); out.push(li); }
   // Until the first answer is in, the page says Loading and no tab claims to be empty.
@@ -406,7 +437,20 @@ function say(text, bad) {
   $('fresh').className = bad ? 'bad' : '';
   if ($('fresh').textContent !== text) $('fresh').textContent = text;
 }
-const sayLive = () => say(instant() ? 'Live. Updates appear instantly.' : pushOn ? 'Updates every 3 seconds. Instant updates are not connected right now.' : 'Live. Updates every 3 seconds.');
+// Nothing to say while it works. A lost connection still shows here.
+const sayLive = () => say('');
+
+// The last 7 days come with every answer. Older computers are asked for only when somebody picks 30 days, and again every 5 minutes.
+async function loadOlder() {
+  if (+$('days').value <= 7 || Date.now() - olderAt < 300000) return;
+  olderAt = Date.now();
+  try {
+    const r = await fetch('live/older', { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error();
+    older = (await r.json()).runs; olderNo = '';
+  } catch { olderAt = Date.now() - 270000; olderNo = 'Could not get the computers from more than 7 days ago. Trying again.'; }      // in 30 seconds
+  notes(); draw();
+}
+const notes = () => { const lost = lastGood && asked && ![...runs, ...older].some(r => r.runId === asked), text = [lost && 'The computer in this link is not here any more.', +$('days').value > 7 && olderNo].filter(Boolean).join(' '); $('gone').hidden = !text; $('gone').textContent = text; return lost; };
 
 async function load() {
   clearTimeout(timer); const mine = ++turn, began = Date.now(), wasLinked = linked;
@@ -427,9 +471,8 @@ async function load() {
     pushOn = !!d.push;
     if (!pushOn) unlink(); else if (!sock && !joining && !retryTimer && !document.hidden) join();
     sayLive();
-    const lost = asked && !runs.some(r => r.runId === asked), w = d.trouble || {};
+    const lost = notes(), w = d.trouble || {}; loadOlder();
     const stuck = [w.history && w.history + ' set(s) of log lines could not be saved', w.notify && w.notify + ' message(s) could not be sent'].filter(Boolean);
-    $('gone').hidden = !lost; $('gone').textContent = lost ? 'The computer in this link is not here. This page shows the last 7 days.' : '';
     $('trouble').hidden = !stuck.length; $('trouble').textContent = stuck.length ? 'Needs attention: ' + stuck.join(', and ') + '. They are kept for up to 7 days. Tell whoever looks after the relay. Checked ' + when(w.checkedUtc) + '.' : '';
     draw();
     if (asked && !lost && !jumped) { jumped = true; const at = [...document.querySelectorAll('[data-run]')].find(x => x.dataset.run === asked); if (at) at.closest('.run').scrollIntoView(); }
@@ -518,8 +561,8 @@ async function whoAmI() {
     records = me.role === 'admin'; $('toBuilder').hidden = me.role !== 'admin'; draw();
   } catch { }
 }
-$('find').oninput = draw;
-for (const t in TABS) { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.onclick = () => { tab = t; openRun = ''; asked = ''; allDone = false; $('gone').hidden = true; draw(); }; $('tabs').append(b); }
+$('find').oninput = $('site').onchange = draw; $('days').onchange = () => { notes(); draw(); loadOlder(); };
+for (const t in TABS) { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.onclick = () => { tab = t; openRun = ''; asked = ''; allDone = false; notes(); draw(); }; $('tabs').append(b); }
 draw(); load(); whoAmI();
 </script>
 </body>

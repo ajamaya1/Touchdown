@@ -267,10 +267,10 @@ console.log('good');
 '@
         Assert-Equal ("$code`n$checks" | & $node -) 'good'
     }
-    It 'puts every computer under one tab, and all of them under Last 7 days' -Skip:(-not $node) {
+    It 'puts every computer under one tab, and never hides one that is still being set up' -Skip:(-not $node) {
         $html = Get-Content "$root\LiveView\Page\index.html" -Raw
         Assert-True ($html -match "fetch\('live'[^\r\n]*AbortSignal\.timeout") 'a request that never ends must not stop the page'
-        $code = [regex]::Match($html, '(?s)const ended = r.*?const inTab = [^\r\n]*').Value; Assert-True ([bool]$code)
+        $code = [regex]::Match($html, '(?s)const ended = r.*?const inPeriod = [^\r\n]*').Value; Assert-True ([bool]$code)
         $ask = @"
 const QUIET_MIN = 10, now = () => Date.now();
 $code
@@ -278,10 +278,12 @@ const r = (state, min, status, more) => groupOf({ state, lastSeenUtc: new Date(D
 const said = type => ({ closed: true, decision: { type } });
 console.log([r('active', 1), r('setup', 1), r('paused', 60), r('paused', 1500), r('active', 30), r('setup', 30), r('active', 1, 'late'), r('overdue', 1), r('failed', 1), r('completed', 900, 'ok', said('accepted')), Object.keys(TABS).join('+')].join(' '));
 const open1 = { state: 'active', lastSeenUtc: new Date().toISOString(), checks: [{ status: 'ok' }] }; console.log(Object.keys(TABS).filter(t => inTab(open1, t)).join('+'));
+const ago = d => new Date(Date.now() - d * 864e5).toISOString(), P = (state, days, more) => [1, 7, 30].map(n => +inPeriod({ state, startedUtc: ago(20), lastSeenUtc: ago(days), checks: [], ...more }, n)).join(''); console.log([P('active', 0), P('paused', .9), P('failed', 3), P('completed', 9, { closed: true })].join(' '));
+replaced = new Map([['9', {}]]); const gone = { runId: '9', state: 'failed', checks: [] }; console.log(Object.keys(TABS).filter(t => inTab(gone, t)).join('+') + '|' + Object.keys(TABS).filter(t => inTab(gone, t, 'pc')).join('+')); replaced = new Map();
 console.log([r('completed', 1), r('completed', 30), r('completed', 900, 'ok', { closed: true }), r('completed', 1, 'ok', said('declined'))].join(' '));
 "@
-        $said = @($ask | & $node -); Assert-Equal $said[0] 'now now now help help help help help help done now+help+done+all'
-        Assert-Equal $said[1] 'now+all'; Assert-Equal $said[2] 'now help done help' 'apps done is not finished while the policy is open'
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'now now now help help help help help help done now+help+done'
+        Assert-Equal $said[1] 'now'; Assert-Equal $said[2] '111 111 011 001'; Assert-Equal $said[3] '|done' 'an older setup of the same computer only shows in a search'; Assert-Equal $said[4] 'now help done help' 'apps done is not finished while the policy is open'
     }
     It 'shows the whole way, so device setup never looks like the end' -Skip:(-not $node) {
         $html = Get-Content "$root\LiveView\Page\index.html" -Raw
@@ -290,12 +292,27 @@ console.log([r('completed', 1), r('completed', 30), r('completed', 900, 'ok', { 
 const QUIET_MIN = 10, now = () => Date.now();
 $code
 const item = (status, setup) => ({ name: 'x', required: true, setup, status }), apps = n => [0, 1, 2, 3].map(i => item(i < n ? 'ok' : 'waiting', true));
-const j = (state, checks, more) => { const x = journey({ state, lastSeenUtc: new Date().toISOString(), checks, ...more }); return x.at + ' ' + x.pct + '%:' + x.steps.map(s => s[2]).join('/'); }, me = item('waiting', false), did = item('ok', false);
-console.log([j('setup', [...apps(2), me]), j('setup', [...apps(4), me]), j('active', [...apps(4), me]), j('completed', [...apps(4), did]), j('completed', [...apps(4), did], { decision: { type: 'declined' } }), j('completed', [...apps(4), did], { decision: { type: 'accepted' } })].join(' | '));
-noPolicy = true; const w = more => { const x = journey({ state: 'completed', lastSeenUtc: new Date().toISOString(), checks: apps(4), ...more }); return [x.title, x.say, x.steps[3][0]].join('/'); }; console.log([w(), w({ closed: true }), w({ decision: { type: 'declined' } })].join(' | '));
+const j = (state, checks, more) => { const x = journey({ state, lastSeenUtc: new Date().toISOString(), checks, ...more }); return x.pct + '%:' + x.stages.map(s => s[0] + (s[1] && ' ' + s[1]) + (s[2] && ' ' + s[2])).join('/'); }, me = item('waiting', false), did = item('ok', false);
+console.log([j('setup', [...apps(2), me]), j('setup', [...apps(4), me]), j('active', [...apps(4), me]), j('completed', [...apps(4), did]), j('completed', [...apps(4), did], { decision: { type: 'declined' } }), j('completed', [...apps(4), did], { decision: { type: 'accepted' } })].join('\n'));
+console.log([j('setup', apps(4), { account: '' }), j('setup', apps(4), { account: 'running' }), j('active', apps(4), { account: 'done' }), j('active', apps(4), { account: '' }), j('active', apps(4), { fromSetup: false, account: '' }), j('overdue', [...apps(4), me])].join('\n'));
+noPolicy = true; const w = more => { const x = journey({ state: 'completed', lastSeenUtc: new Date().toISOString(), checks: apps(4), ...more }); return [x.pct, x.say, x.stages.map(s => s[0]).slice(-2).join('+')].join('/'); }; console.log([w(), w({ closed: true }), w({ decision: { type: 'declined' } })].join(' | '));
 "@
-        $said = @($ask | & $node -); Assert-Equal $said[1] 'Step 4 of 4: Close the window/Apps and sign-ins are done. The window is not closed yet./Close the window | All 4 steps done/Everything is done./Close the window | Step 4 of 4: Policy/The person said no to the policy./Policy'
-        Assert-Equal $said[0] '0 37%:2 of 4/To do/To do/To do | 1 62%:Done/Waiting/To do/To do | 2 75%:Done/Done/4 of 5/To do | 3 87%:Done/Done/Done/Waiting | 3 87%:Done/Done/Done/Declined | 4 100%:Done/Done/Done/Done'
+        $said = @($ask | & $node -)
+        # The stages of a setup from before account setup was kept, so that stage is not there.
+        Assert-Equal $said[0] '35%:Started ok Done/ESP ok Done/Apps now 2 of 4/Desktop/Verification/Policy/Complete'
+        Assert-Equal $said[1] '50%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop now Waiting/Verification/Policy/Complete'
+        Assert-Equal $said[2] '68%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification now 4 of 5/Policy/Complete'
+        Assert-Equal $said[3] '78%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification ok Done/Policy now Waiting/Complete'
+        Assert-Equal $said[4] '78%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification ok Done/Policy bad Declined/Complete'
+        Assert-Equal $said[5] '100%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification ok Done/Policy ok Accepted/Complete ok Done'
+        # Account setup shows only what is known: skipped is sure once the desktop is there.
+        Assert-Equal $said[6] '56%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Account setup skip/Desktop now Waiting/Verification/Policy/Complete'
+        Assert-Equal $said[7] '43%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Account setup now Running/Desktop/Verification/Policy/Complete'
+        Assert-Equal $said[8] '74%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Account setup ok Done/Desktop ok Done/Verification now 4 of 4/Policy/Complete'
+        Assert-Equal $said[9] '74%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Account setup skip Skipped/Desktop ok Done/Verification now 4 of 4/Policy/Complete'
+        Assert-Equal $said[10] '65%:Started ok Done/Apps ok 4 of 4/Desktop ok Done/Verification now 4 of 4/Policy/Complete'
+        Assert-Equal $said[11] '68%:Started ok Done/ESP ok Done/Apps ok 4 of 4/Desktop ok Done/Verification bad 4 of 5/Policy/Complete'
+        Assert-Equal $said[12] '91/Apps and sign-ins are done. The window is not closed yet./Verification+Complete | 100/Everything is done./Verification+Complete | 78/The person said no to the policy./Policy+Complete'
     }
     It 'loads nothing from another site' { Assert-True ((Get-Content "$root\LiveView\Page\index.html" -Raw) -notmatch '(?i)<script[^>]+src|<link|https?://') }
 }
