@@ -20,7 +20,7 @@ Production uses classic Autopilot with group tags. Testing happens in the test t
 - Window: one page with every step in view (the person's steps, then apps, then the policy). On Windows 11 the wallpaper shows through softly (`brand.glass`). A red row says why an app failed when Intune's logs say so.
 - Policy: typed or behind a link. Accept, or decline with a reason. `touchdown.json` ships with `mustAnswer` and `signOutOnDecline` both on (the owner asked for it). `touchdown.starter.json`, which Setup uses, has no policy. An online checklist can turn either on only when the built-in one has it on.
 - Checklist: changed online in Settings, or with `Azure\Set-TouchdownChecklist.ps1`. The built-in copy limits what an online one may do. `linkSites` is never put online.
-- Alerts: seven kinds, plus the daily summary. Teams and Slack only through a pasted link. Set up in Setup, Settings or with `Azure\Add-TouchdownAlerts.ps1`. Instant updates on Live (SignalR) are optional and off by default.
+- Alerts: nine kinds, plus the daily summary. Teams and Slack only through a pasted link. Set up in Setup, Settings or with `Azure\Add-TouchdownAlerts.ps1`. Instant updates on Live (SignalR) are optional and off by default.
 - Lines that start with "Touchdown had a problem with" or "Touchdown stopped by surprise" are about Touchdown itself, never a failed app.
 - The build takes the comments out of Touchdown's own scripts before signing, because of Intune's 200 KB limit. The full scripts are in `Client`.
 - Only works on brand-new computers (`newDevicesOnly`). As a Windows app it must be required, and the Enrollment Status Page must wait for it.

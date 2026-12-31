@@ -211,7 +211,7 @@ Describe 'The page sorts out crossed messages' {
     $node = (Get-Command node -ErrorAction SilentlyContinue).Source; $html = Get-Content "$root\LiveView\Page\index.html" -Raw; $kit = Get-Content "$root\LiveView\Shared\td.js" -Raw
     # Named parts of the page, with the shared parts in front, as text for node.
     function Get-TdPageCode([string[]]$Part) {
-        $line = @{ needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
+        $line = @{ model = '(?s)function model\(r\) \{.*?\r?\n\}'; needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
         $out = foreach ($p in $Part) { $rx = if ($line[$p]) { $line[$p] } else { "(?s)// <$p>.*?// </$p>" }; $m = [regex]::Match($html, $rx); Assert-True $m.Success "the page has no part $p"; $m.Value }
         $kit + "`nconst { el, STATUS } = td; let sites = false, byNumber = new Map(), noPolicy = false, records = true;`n" + ($out -join "`n") + "`n"
     }
@@ -293,6 +293,10 @@ console.log(one({ runId: '1', status: 'progress', state: 'completed', decision: 
         $said = @($ask | & $node -); Assert-Equal $said[0] 'now now now help help help help help help done now+help+done'
         Assert-Equal $said[1] 'now'; Assert-Equal $said[2] '111 111 011 001'; Assert-Equal $said[3] '|done' 'an older setup of the same computer only shows in a search'; Assert-Equal $said[4] 'now help done help' 'apps done is not finished while the policy is open'
         Assert-Equal $said[5] 'ready now | quiet'; Assert-Equal $said[6] 'declined'
+    }
+    It 'says the maker of a computer once' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode model) + "`nconsole.log([['HP', 'HP EliteBook 840'], ['HP Inc.', 'HP EliteBook'], ['HP', 'HPE Server'], ['Dell Inc.', 'Latitude 5450'], ['LENOVO', 'ThinkPad T14'], ['HP', ''], ['', 'Book 5']].map(([manufacturer, model_]) => model({ about: { manufacturer, model: model_ } })).join('|'));"
+        Assert-Equal ($ask | & $node -) 'HP EliteBook 840|HP EliteBook|HP HPE Server|Dell Latitude 5450|Lenovo ThinkPad T14|HP|Book 5'
     }
     It 'shows the whole way, so device setup never looks like the end' -Skip:(-not $node) {
         $ask = (Get-TdPageCode needed, older, tabs, journey) + @'

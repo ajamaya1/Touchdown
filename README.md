@@ -2,7 +2,7 @@
 
 When someone gets a new computer and reaches the desktop, a small window shows what is left to do. Steps turn green as they finish. A company policy can be the last step.
 
-IT sees every setup on a web page while it happens, starting during Windows Autopilot. Alerts go to Teams, Slack or email when a setup starts, finishes, takes too long, does not finish or goes quiet, and when a policy is answered.
+IT sees every setup on a web page while it happens, starting during Windows Autopilot. Alerts go to Teams, Slack or email when a setup starts, is done with pre-provisioning, resumes after it, finishes, takes too long, does not finish or goes quiet, and when a policy is answered.
 
 Everything runs in your own Microsoft tenant and your own Azure subscription. The people who make Touchdown have no access to it and receive no data.
 
@@ -137,11 +137,12 @@ Open `/wall` on the screen, or choose **Wall display** on another page.
 
 ## Alerts
 
-There are seven: **Setup started**, **Ready to work**, **Taking too long**, **Setup did not finish**, **Gone quiet**, **Policy accepted** and **Policy declined**. Each alert place gets the ones you choose.
+There are nine: **Setup started**, **Pre-provisioning done**, **Setup resumed**, **Ready to work**, **Taking too long**, **Setup did not finish**, **Gone quiet**, **Policy accepted** and **Policy declined**. Each alert place gets the ones you choose.
 
 - **Teams and Slack:** in **Settings**, under **Alerts**. You paste a link that you make in the channel, and send a test. Setup can add the first Teams channel too. Touchdown gets no permissions in Teams or Slack.
 - **Email:** run `.\Azure\Add-TouchdownAlerts.ps1` and answer the questions. You need to be an Exchange Administrator. Touchdown can only send from the one mailbox you choose.
 - **The daily summary:** one email at 7 AM with every setup of the day before, and the same rows as a file for Excel. Run the same script, choose email, then the daily summary. It has names and computer details in it, so think about who gets it.
+- **Pre-provisioning done** means that Autopilot set up a computer before anyone signed in. Press Reseal, then hand it over. **Setup resumed** follows when that computer is switched on again. A place you already have gets them after you turn them on in **Settings**, under **Alerts**.
 - **Gone quiet** means that a computer stopped reporting during setup. A new place gets it when you choose every alert or problems. For a place from before 1.2.0, turn it on in **Settings**, under **Alerts**.
 
 More in [alerts](Docs/ARCHITECTURE.md#62-alerts) and [the daily summary](Docs/ARCHITECTURE.md#the-daily-summary).

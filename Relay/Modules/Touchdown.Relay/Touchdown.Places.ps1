@@ -160,21 +160,22 @@ function New-TdSampleRun {
     <# A made-up computer at the moment of one alert, the way the relay would have it. Nobody and nothing in it is real. #>
     param([Parameter(Mandatory)][string]$Type)
     $at = { param([int]$Minute) [DateTime]::new(2026, 1, 15, 15, 0, 0).AddMinutes($Minute).ToString('yyyy-MM-ddTHH:mm:ssZ') }
-    $early = $Type -eq 'started'; $done = $Type -in 'completed', 'accepted', 'declined'
-    $check = { param($Id, $Name, $Group, $Setup, $State) [ordered]@{ id = $Id; name = $Name; required = $true; setup = $Setup; group = $Group; status = $(if ($early) { 'waiting' } elseif ($done) { 'ok' } elseif ($Type -eq 'quiet' -and $State -eq 'late') { 'waiting' } else { $State }); timeUtc = '' } }
+    $early = $Type -eq 'started'; $ahead = $Type -in 'provisioned', 'continued'; $nobody = $early -or $ahead; $done = $Type -in 'completed', 'accepted', 'declined'
+    $check = { param($Id, $Name, $Group, $Setup, $State) [ordered]@{ id = $Id; name = $Name; required = $true; setup = $Setup; group = $Group; status = $(if ($early) { 'waiting' } elseif ($done -or ($ahead -and $Setup)) { 'ok' } elseif ($ahead) { 'waiting' } elseif ($Type -eq 'quiet' -and $State -eq 'late') { 'waiting' } else { $State }); timeUtc = '' } }
     $log = [Collections.Generic.List[object]]::new(); $line = { param($Minute, $Text, $What = 'info') $log.Add([ordered]@{ seq = $log.Count + 1; timeUtc = (& $at $Minute); type = $What; itemId = ''; status = ''; detail = $Text; phase = 'setup' }) }
     & $line 0 '' 'setup'
     if (-not $early) {
         & $line 6 'Company Portal version 11.2 is on the computer.'; & $line 9 "Script 'Set the time zone' finished: Success."; & $line 12 "Script 'Add printers' finished: Success."
-        & $line 20 'Microsoft 365 is installing.'; if ($done) { & $line 31 'Microsoft 365 finished installing.' } elseif ($Type -eq 'failed') { & $line 31 'Microsoft 365 FAILED to install (state 5000, error 1603).' }
+        & $line 20 'Microsoft 365 is installing.'; if ($done -or $ahead) { & $line 31 'Microsoft 365 finished installing.' } elseif ($Type -eq 'failed') { & $line 31 'Microsoft 365 FAILED to install (state 5000, error 1603).' }
         & $line 36 'Health: processor 12%, memory 48% used, 182 GB disk free, network 240 Mbps down and 35 Mbps up'
     }
     [pscustomobject]@{
         PartitionKey = '00000000-0000-0000-0000-000000000001'; RowKey = '00000000-0000-0000-0000-000000000002'; DeviceName = 'CONTOSO-PC-01'; Serial = 'SAMPLE-1234'
-        User = $(if ($early) { '' } else { 'pat@contoso.com' }); OsBuild = '26200.1'; AppVersion = ''; State = $(if ($early) { 'setup' } elseif ($done) { 'completed' } else { $Type })
-        StartedUtc = (& $at 0); SetupUtc = (& $at 0); SignedInUtc = $(if ($early) { '' } else { & $at 35 }); LastSeenUtc = (& $at $(if ($early) { 0 } elseif ($Type -eq 'quiet') { 36 } else { 47 })); FinishedUtc = $(if ($Type -eq 'completed') { & $at 48 } else { '' })
+        User = $(if ($nobody) { '' } else { 'pat@contoso.com' }); OsBuild = '26200.1'; AppVersion = ''; State = $(if ($nobody) { 'setup' } elseif ($done) { 'completed' } else { $Type })
+        ProvisionedUtc = $(if ($ahead) { & $at 48 } else { '' }); AwayMinutes = $(if ($Type -eq 'continued') { 18 } else { 0 })
+        StartedUtc = (& $at 0); SetupUtc = (& $at 0); SignedInUtc = $(if ($nobody) { '' } else { & $at 35 }); LastSeenUtc = (& $at $(if ($early) { 0 } elseif ($Type -eq 'quiet') { 36 } else { 47 })); FinishedUtc = $(if ($Type -eq 'completed') { & $at 48 } else { '' })
         AcceptedUtc = $(if ($Type -eq 'completed') { & $at 47 } else { '' }); Decision = $(if ($Type -eq 'completed') { 'accepted' } else { '' }); PolicyName = 'Computer use policy'; RecordId = $(if ($Type -eq 'completed') { 'TD-202601-00000000000000000000' } else { '' }); DeclineCount = 0
-        AboutJson = '{"email":"pat@contoso.com","deviceType":"Laptop","manufacturer":"Contoso","model":"Book 5","windows":"Windows 11 Pro 25H2","build":"26200.1","groupTag":"Office"}'
+        AboutJson = '{"email":"' + $(if (-not $ahead) { 'pat@contoso.com' }) + '","deviceType":"Laptop","manufacturer":"Contoso","model":"Book 5","windows":"Windows 11 Pro 25H2","build":"26200.1","groupTag":"Office"}'
         SecurityJson = $(if ($early) { '{}' } else { '{"TPM":"on","Secure Boot":"on","BitLocker":"on"}' })
         ChecksJson = (ConvertTo-Json @((& $check portal 'Company Portal' app $true ok), (& $check office 'Microsoft 365' app $true late), (& $check defender 'Microsoft Defender' security $true ok), (& $check onedrive 'OneDrive' person $false late)) -Compress)
         SetupLogJson = (ConvertTo-Json $log.ToArray() -Compress); LogJson = '[]'
@@ -185,7 +186,7 @@ function Get-TdSample {
     <# One made-up message of each type, with and without details, made by the same code as the real ones. #>
     $out = [ordered]@{}; $site = Get-TdSetting WEBSITE_HOSTNAME ''
     foreach ($type in $script:MessageTypes) {
-        $time = if ($type -eq 'quiet') { '2026-01-15T16:10:00Z' } else { '2026-01-15T15:48:00Z' }
+        $time = if ($type -in 'quiet', 'continued') { '2026-01-15T16:10:00Z' } else { '2026-01-15T15:48:00Z' }
         $run = New-TdSampleRun $type; $answer = $type -in 'accepted', 'declined'
         $policy = if ($answer) { [pscustomobject]@{ name = 'Computer use policy'; decidedUtc = $time; reason = $(if ($type -eq 'declined') { 'I would like to ask a question first.' } else { '' }); timesDeclined = [int]($type -eq 'declined') } }
         $say = @{ Run = $run; Type = $type; TimeUtc = $time; Wording = (Get-TdWording $type); LiveUrl = $(if ($site) { "https://$site" } else { '' }) }

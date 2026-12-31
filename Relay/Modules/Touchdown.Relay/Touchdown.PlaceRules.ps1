@@ -6,7 +6,7 @@
   Only rules: nothing here asks Azure for anything. What is wrong is said in words that never repeat what was sent,
   because a link works like a password.
 #>
-$script:PlaceTypes  = 'started', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined', 'daily'
+$script:PlaceTypes  = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined', 'daily'
 $script:PlaceGroups = 'applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer'      # "Needs attention" is not here, so it can never be hidden
 $script:PlaceFields = 'id', 'name', 'kind', 'types', 'details', 'hide', 'mention', 'from', 'to'
 $script:PlaceId     = '\A[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\z'

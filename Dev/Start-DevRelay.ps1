@@ -36,7 +36,7 @@ $pki = New-TestIntunePki
         [void](New-Item -ItemType Directory (Split-Path $f) -Force); [IO.File]::WriteAllText($f, $Content); Write-Host "  saved: $Name"; $true
     }
     function script:Get-TdWebhook {
-        [pscustomobject]@{ name = 'dev'; kind = 'teams'; types = 'started', 'completed', 'overdue', 'failed', 'accepted', 'declined' }
+        [pscustomobject]@{ name = 'dev'; kind = 'teams'; types = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'accepted', 'declined' }
         [pscustomobject]@{ name = 'dev-hr'; kind = 'slack'; types = 'accepted', 'declined'; details = $false }
     }
     function script:Add-TdQueueMessage {

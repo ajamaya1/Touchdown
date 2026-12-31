@@ -44,9 +44,9 @@ if ($do -eq 'test') {
 } else {
     $at = Get-TdHourText $set.TOUCHDOWN_REPORT_HOUR
     $what = Read-TdChoice 'Which alerts?' @(
-        @{ Text = 'Everything: start, finish, problems and policy answers'; Types = 'started', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined' }
-        @{ Text = 'Start and finish'; Types = 'started', 'completed' }, @{ Text = 'Only problems'; Types = 'overdue', 'failed', 'quiet' }
-        @{ Text = 'Start, finish and problems'; Types = 'started', 'completed', 'overdue', 'failed', 'quiet' }
+        @{ Text = 'Everything: start, finish, problems and policy answers'; Types = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined' }
+        @{ Text = 'Start and finish'; Types = 'started', 'provisioned', 'continued', 'completed' }, @{ Text = 'Only problems'; Types = 'overdue', 'failed', 'quiet' }
+        @{ Text = 'Start, finish and problems'; Types = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet' }
         @{ Text = 'Policy answers, without technical details (for HR)'; Types = 'accepted', 'declined' }
         if ($do -eq 'email') { @{ Text = "A daily summary at $at of all setups of the day before"; Types = , 'daily' } }) { $_.Text }
     $entry = [ordered]@{ name = ''; kind = ''; types = @($what.Types); details = $what.Types -contains 'failed' -or $what.Types -contains 'started' }

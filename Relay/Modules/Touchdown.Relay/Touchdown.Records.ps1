@@ -262,7 +262,7 @@ function ConvertTo-TdRecordHtml {
         $said['Fingerprint of the policy (SHA-256)'] = if ($p.sha256) { $p.sha256 } else { 'Not available' }
     } else { $said['Decided'] = & $time $r.eventUtc; $said['Policy details'] = 'Not sent. This computer may have an older Touchdown.' }
     $said['Note'] = $r.detail
-    $said['Computer name'] = $r.deviceName; $said['Serial number'] = $r.serial; $said['Type'] = $r.deviceType; $said['Model'] = "$($r.manufacturer) $($r.model)".Trim()
+    $said['Computer name'] = $r.deviceName; $said['Serial number'] = $r.serial; $said['Type'] = $r.deviceType; $said['Model'] = Get-TdModelName $r.manufacturer $r.model
     $said['Windows'] = "$($r.windows) $($r.build)".Trim(); $said['Touchdown version'] = $r.touchdownVersion; $said['Setup ID'] = "$($r.runId), event $($r.eventNumber)"
     $who = [ordered]@{ 'Name from the computer' = $u.claimedByComputer; 'Primary user in Intune' = $(if ($u.primaryUserInIntune) { $u.primaryUserInIntune } else { 'None' }); 'Do they match?' = $u.note }
     $relay = [ordered]@{

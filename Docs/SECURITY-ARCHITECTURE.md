@@ -207,7 +207,7 @@ The computer itself does not send its location or internet address. The relay do
 
 | Place | Holds | Kept |
 |---|---|---|
-| Working storage, table `Runs` | Status, recent log lines, and a few times and app results for Metrics | 30 days after the last report. Unfinished setups: 365 days, also when only the policy is still open or declined |
+| Working storage, table `Runs` | Status, recent log lines, a few times and app results for Metrics, how far Autopilot pre-provisioning is, and how long the computer was off after it | 30 days after the last report. Unfinished setups: 365 days, also when only the policy is still open or declined |
 | Working storage, queues | Items on their way | Until handled. Items that failed 8 times: up to 7 days |
 | Records storage, `policy-records` | One data file and one printable page for each answer, and policy documents | Protected for 365 days by default. **Nothing deletes them after that** |
 | Records storage, `touchdown-config` | The checklist and older copies (with the object ID of who published), the built-in checklist and uploaded policy documents | Until you delete them |

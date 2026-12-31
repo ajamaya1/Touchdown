@@ -77,7 +77,9 @@ This starts the cost, about $13 a month. If a step shows an error, stop there.
 
 **Pages and alerts**
 
-- [ ] The seven alerts look right in Teams, Slack, email and on a phone
+- [ ] The nine alerts look right in Teams, Slack, email and on a phone
+- [ ] "Pre-provisioning done" goes out once, around the green screen of a pre-provisioned computer, and not in a normal Autopilot
+- [ ] "Setup resumed" goes out once when that computer is switched on again, with the right time it was off
 - [ ] "Gone quiet" goes out once for a computer that is switched off, and not for one in its box
 - [ ] The daily summary arrives at 7 AM, once
 - [ ] Wall display on a real screen for some days: how long the sign-in lasts

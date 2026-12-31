@@ -53,7 +53,7 @@ $script:QuietAlertMinutes = 30                # longer than the 10 minutes on th
 $script:QuietAlertDays = 3                    # a setup that went silent longer ago than this gets no alert any more
 $script:TrustedCa     = $null
 # Every column of a run except its logs, which are by far the largest part.
-$script:SmallColumns  = 'PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,AcceptedUtc,LastSeenUtc,SetupUtc,SignedInUtc,DeclinedUtc,DeclineCount,Decision,RecordId,PolicyName,AboutJson,SecurityJson,Account,StatsJson,NowJson,BeganUtc,EndedUtc,LastSeq,NewsSeq,HistorySeq,MessageSeq,StartSeq,DoneSeq,Quiet,ClaimedUtc,ChecksJson,FirstSeenUtc,ChangedUtc,ChangeTimes,QuietAlert,QuietAlertUtc,GroupTag,ImagedAt,LookedUtc'
+$script:SmallColumns  = 'PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,AcceptedUtc,LastSeenUtc,SetupUtc,SignedInUtc,DeclinedUtc,DeclineCount,Decision,RecordId,PolicyName,AboutJson,SecurityJson,Account,StatsJson,NowJson,BeganUtc,EndedUtc,LastSeq,NewsSeq,HistorySeq,MessageSeq,StartSeq,DoneSeq,Provisioned,ProvisionedSeq,ProvisionedUtc,ContinuedSeq,AwayMinutes,Quiet,ClaimedUtc,ChecksJson,FirstSeenUtc,ChangedUtc,ChangeTimes,QuietAlert,QuietAlertUtc,GroupTag,ImagedAt,LookedUtc'
 
 . (Join-Path $PSScriptRoot 'Touchdown.Records.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.PlaceRules.ps1')
@@ -394,6 +394,9 @@ function Update-TdRun {
     $historySeq = [int]((Get-TdProp $Previous 'HistorySeq') ?? $lastSeq); $messageSeq = [int]((Get-TdProp $Previous 'MessageSeq') ?? $lastSeq)
     $newsSeq = Get-TdNewsSeq $Previous
     $startSeq = [int](Get-TdProp $Previous 'StartSeq'); $doneSeq = [int](Get-TdProp $Previous 'DoneSeq')      # which events the start and finish messages belong to. See Get-TdMessageType
+    # The same for pre-provisioning, and which of its two lines came already. A run from before this has neither, so an old line never sends an alert.
+    $provisioned = [string](Get-TdProp $Previous 'Provisioned'); $provisionedSeq = [int](Get-TdProp $Previous 'ProvisionedSeq'); $provisionedUtc = [string](ConvertTo-TdUtc (Get-TdProp $Previous 'ProvisionedUtc'))
+    $continuedSeq = [int](Get-TdProp $Previous 'ContinuedSeq'); $awayMinutes = [int](Get-TdProp $Previous 'AwayMinutes')          # when it went on after that, and how long it was switched off
     $new = @($Report.Events | Where-Object { $_.Seq -gt $lastSeq })
     foreach ($e in $new) {
         $lastSeq = $e.Seq; if (-not (Test-TdHealthLine $e)) { $newsSeq = $e.Seq }
@@ -408,6 +411,14 @@ function Update-TdRun {
         if ($e.Type -in 'accepted', 'declined' -and -not $settled) { $decision = $e.Type; $policyName = Limit-TdText (Get-TdProp $e.Policy 'name') 120; $record = Get-TdRecordId -DeviceId $DeviceId -RunId $Report.RunId -Seq $e.Seq -TimeUtc $e.TimeUtc }
         if ($e.Type -in 'setup', 'started' -and -not $startSeq -and -not $signedIn) { $startSeq = $e.Seq }
         if ($e.Type -eq 'done' -and $state -eq 'completed' -and -not $doneSeq) { $doneSeq = $e.Seq }
+        # Only while nobody signed in, and only a real info line: an event this relay does not know has a status. In a normal Autopilot the computer knows its person from the start.
+        if ($e.Type -eq 'info' -and -not $e.Status -and -not $desk -and -not $signedIn -and -not $provisionedSeq) {
+            $provisioned = if ($Report.User -or $about['email']) { 'person' } else { Step-TdProvisioned $provisioned $e.Detail }
+            if ($provisioned -eq 'done') { $provisionedSeq = $e.Seq; $provisionedUtc = $e.TimeUtc }
+        }
+        elseif ($provisionedSeq -and -not $continuedSeq -and ($e.Type -eq 'started' -or ($e.Type -eq 'info' -and -not $e.Status -and $e.Detail -clike 'The computer restarted at *'))) {
+            $continuedSeq = $e.Seq; $awayMinutes = Get-TdAwayMinutes -Line (@(if ($Previous) { Read-TdLogColumn $Previous 'SetupLogJson' }) + $setupLog + $log) -From $provisionedSeq -To $e.Seq
+        }
         if ($e.Type -eq 'setup' -and -not $setupUtc) { $setupUtc = $e.TimeUtc }
         if ($e.Type -eq 'started' -and -not $signedIn) { $signedIn = $e.TimeUtc }
         switch ($e.Type) {
@@ -436,7 +447,7 @@ function Update-TdRun {
         SetupUtc = $setupUtc; SignedInUtc = $signedIn; DeclinedUtc = $declined; DeclineCount = $declines; Decision = $decision; RecordId = $record; PolicyName = $policyName; AboutJson = (ConvertTo-Json $about -Compress); SecurityJson = (ConvertTo-Json $security -Compress)
         Account = $account; StatsJson = (ConvertTo-TdStats $stats); NowJson = (ConvertTo-Json (Get-TdRunNow -Stats $stats -State $state -Check $checks.Values) -Compress -Depth 4); BeganUtc = $began; EndedUtc = $endedAt
         QuietAlert = [string](Get-TdProp $Previous 'QuietAlert'); QuietAlertUtc = [string](ConvertTo-TdUtc (Get-TdProp $Previous 'QuietAlertUtc'))
-        LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; StartSeq = $startSeq; DoneSeq = $doneSeq; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
+        LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; StartSeq = $startSeq; DoneSeq = $doneSeq; Provisioned = $provisioned; ProvisionedSeq = $provisionedSeq; ProvisionedUtc = $provisionedUtc; ContinuedSeq = $continuedSeq; AwayMinutes = $awayMinutes; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
     }
     # For the daily summary, by the relay's own clock: when it first heard of this run, and when the state or the policy answer last changed. Empty for runs from before this.
     $old = { param($n) [string](Get-TdProp $Previous $n) }; $calm = { param($s) if ($s -eq 'paused') { 'active' } else { $s } }      # closing the window is no news
@@ -892,7 +903,7 @@ function Get-TdPageHeader {
 function Get-TdMessageRun {
     <# The run as it goes in a queued message. The log does not fit, and the relay's own marks are nobody's business there. #>
     param([Parameter(Mandatory)]$Run)
-    $Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NowJson, BeganUtc, EndedUtc, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Quiet, QuietAlert, QuietAlertUtc, ClaimedUtc, ChangeTimes, GroupTag, ImagedAt, LookedUtc, ETag
+    $Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NowJson, BeganUtc, EndedUtc, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Provisioned, ProvisionedSeq, ContinuedSeq, Quiet, QuietAlert, QuietAlertUtc, ClaimedUtc, ChangeTimes, GroupTag, ImagedAt, LookedUtc, ETag
 }
 
 function Invoke-TdIngest {

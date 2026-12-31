@@ -286,9 +286,9 @@ function older(was, live) {
 }
 
 // ---- alerts: which place hears what, and what the message shows
-const ALERTS = [['started', 'Setup started'], ['completed', 'Ready to work'], ['overdue', 'Taking too long'], ['failed', 'Setup did not finish'], ['quiet', 'Gone quiet'], ['accepted', 'Policy accepted'], ['declined', 'Policy declined']];
+const ALERTS = [['started', 'Setup started'], ['provisioned', 'Pre-provisioning done'], ['continued', 'Setup resumed'], ['completed', 'Ready to work'], ['overdue', 'Taking too long'], ['failed', 'Setup did not finish'], ['quiet', 'Gone quiet'], ['accepted', 'Policy accepted'], ['declined', 'Policy declined']];
 const DAILY = ['daily', 'Daily summary'];          // only for email
-const SETS = [['all', 'Every alert', ALERTS.map(a => a[0])], ['ends', 'Start and finish', ['started', 'completed']], ['bad', 'Only problems', ['overdue', 'failed', 'quiet']], ['work', 'Start, finish and problems', ['started', 'completed', 'overdue', 'failed', 'quiet']], ['hr', 'Policy answers without technical details (HR)', ['accepted', 'declined']]];
+const SETS = [['all', 'Every alert', ALERTS.map(a => a[0])], ['ends', 'Start and finish', ['started', 'provisioned', 'continued', 'completed']], ['bad', 'Only problems', ['overdue', 'failed', 'quiet']], ['work', 'Start, finish and problems', ['started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet']], ['hr', 'Policy answers without technical details (HR)', ['accepted', 'declined']]];
 // The groups in a message. The names on the left are the ones in "hide". "Overview" and "Needs attention" are not here, because they always stay.
 const GROUPS = [['applications', 'Apps', 'Which apps are installed.'], ['afterSignIn', 'After sign-in', 'What the person does themselves, like OneDrive.'], ['scripts', 'Scripts', 'How many scripts finished.'], ['security', 'Security', 'Encryption and other protection.'], ['policy', 'Policy', 'The answer, when, and the record number.'], ['timing', 'Timing', 'How long each part took.'], ['computer', 'Computer', 'Windows version and group tag.']];
 const TECH = ['scripts', 'security', 'computer'];          // never there without technical details
@@ -297,8 +297,12 @@ const PLACE = { most: 20, name: 60, mention: 10, to: 20, link: 2000 };
 const MAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const mails = t => [...new Set(String(t ?? '').split(/[\s,;]+/).filter(Boolean))];
 const setOf = p => SETS.find(s => same([...p.types].sort(), [...s[2]].sort()) && (s[0] !== 'hr' || !p.details))?.[0] || 'own';
-// Places from before "Gone quiet" do not get it until someone switches it on, so that is said.
-const getsText = p => { const s = SETS.find(x => x[0] === setOf(p)), old = !s && !p.types.includes('quiet') && SETS.find(x => x[0] === setOf({ types: [...p.types, 'quiet'], details: true })); return (s ? s[1] : old ? old[1] + ', but not Gone quiet' : [...ALERTS, DAILY].filter(a => p.types.includes(a[0])).map(a => a[1]).join(', ')) + (p.details || s?.[0] === 'hr' ? '' : ', without technical details'); };
+// Places from before "Pre-provisioning done", "Setup resumed" or "Gone quiet" do not get them until someone switches them on, so that is said.
+const NEW_ALERTS = [['provisioned', 'continued'], ['quiet'], ['provisioned', 'continued', 'quiet']];
+const getsText = p => {
+  const s = SETS.find(x => x[0] === setOf(p)), without = !s && NEW_ALERTS.find(n => !n.some(t => p.types.includes(t)) && setOf({ types: [...p.types, ...n], details: true }) !== 'own'), old = without && SETS.find(x => x[0] === setOf({ types: [...p.types, ...without], details: true }));
+  return (s ? s[1] : old ? old[1] + ', but not ' + ALERTS.filter(a => without.includes(a[0])).map(a => a[1]).join(', ').replace(/, (?=[^,]*$)/, ' or ') : [...ALERTS, DAILY].filter(a => p.types.includes(a[0])).map(a => a[1]).join(', ')) + (p.details || s?.[0] === 'hr' ? '' : ', without technical details');
+};
 // A place the way the boxes on the page have it, and back. The people are one line of text while someone types.
 const toEdit = p => ({ id: String(p.id ?? ''), kind: p.kind, name: String(p.name ?? ''), types: Array.isArray(p.types) ? [...p.types] : [], details: p.details !== false, hide: Array.isArray(p.hide) ? [...p.hide] : [], who: ((p.kind === 'email' ? p.to : p.mention) || []).join(', '), ...(p.kind === 'email' ? { from: p.from } : {}) });
 const toPlace = e => ({ ...(e.id ? { id: e.id } : {}), name: e.name.trim(), kind: e.kind, types: e.types, details: e.details, hide: e.hide, ...(e.kind === 'teams' ? { mention: mails(e.who) } : e.kind === 'email' ? { from: e.from, to: mails(e.who) } : {}) });
@@ -871,7 +875,7 @@ function placeEdit() {
     const s = SETS.find(x => x[0] === v), hr = setOf(E) === 'hr'; pickEach = !s; if (s) { E.types = [...s[2]]; if (s[0] === 'hr') E.details = false; else if (hr) E.details = true; } refusedPlace = refusedPlace.filter(w => w[1] !== 'alSet');
     if (s && !E.types.includes(alertType)) alertType = E.types[0]; show();
   });
-  const TYPE_NOTES = { quiet: 'A computer that stopped reporting before its setup was finished.', daily: 'One email a day with everything from the day before.' };
+  const TYPE_NOTES = { provisioned: 'Autopilot set up a computer before anyone signed in, and it can be resealed.', continued: 'A computer from pre-provisioning was switched on again.', quiet: 'A computer that stopped reporting before its setup was finished.', daily: 'One email a day with everything from the day before.' };
   const types = set === 'own' ? [...ALERTS, ...(mail ? [DAILY] : [])].map(([k, t]) => named(td.toggle(t, E.types.includes(k), on => { E.types = [...ALERTS, DAILY].map(a => a[0]).filter(x => x === k ? on : E.types.includes(x)); if (on && k !== 'daily') alertType = k; refusedPlace = refusedPlace.filter(w => w[1] !== 'alSet'); show(); }, TYPE_NOTES[k]), 'at-' + k)) : null;
   const groups = GROUPS.filter(g => E.details || !TECH.includes(g[0])).map(([k, t, n]) => named(td.toggle(t, !E.hide.includes(k), on => {          // shows an alert that has this group, so the change can be seen
     E.hide = GROUPS.map(g => g[0]).filter(x => x === k ? !on : E.hide.includes(x)); const has = x => shown(alerts.samples[x] || {}, { ...E, hide: [] })?.Groups.some(g => g.Key === k); if (!has(alertType)) alertType = ALERTS.map(a => a[0]).find(x => E.types.includes(x) && has(x)) || alertType; show();

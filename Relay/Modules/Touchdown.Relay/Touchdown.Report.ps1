@@ -134,7 +134,7 @@ function Test-TdReportRun {
 function Get-TdReportRun {
     <# The runs of one day, without their logs. Reads every page. #>
     param([Parameter(Mandatory)][string]$FromUtc, [Parameter(Mandatory)][string]$ToUtc)
-    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson'
+    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson'
     $next = ''
     do {
         $h = @{}; $page = Invoke-RestMethod -Uri ($base + $next) -Headers (Get-TdStorageHeader) -ResponseHeadersVariable h -TimeoutSec 20
@@ -180,9 +180,9 @@ function ConvertTo-TdReportRow {
     [pscustomobject][ordered]@{
         RunId = [string]$Run.RowKey; Group = $group; Result = $result
         Person = $(if ($user) { $user } else { 'Nobody signed in yet' }); Computer = [string](Get-TdProp $Run 'DeviceName')
-        Serial = [string]$(if ($Details) { [string](Get-TdProp $Run 'Serial') }); Model = [string]$(if ($Details) { "$(Get-TdProp $a 'manufacturer') $(Get-TdProp $a 'model')".Trim() })
+        Serial = [string]$(if ($Details) { [string](Get-TdProp $Run 'Serial') }); Model = [string]$(if ($Details) { Get-TdModelName (Get-TdProp $a 'manufacturer') (Get-TdProp $a 'model') })
         Windows = [string]$(if ($Details) { (@([string](Get-TdProp $a 'windows'), $(if ($build) { "build $build" })) | Where-Object { $_ }) -join ', ' })
-        StartedUtc = $start; FinishedUtc = $end; Took = (Get-TdSpan $start $end); LastSeenUtc = (& $utc 'LastSeenUtc')
+        StartedUtc = $start; FinishedUtc = $end; Took = (Get-TdSpan $start $end ([int](Get-TdProp $Run 'AwayMinutes'))); LastSeenUtc = (& $utc 'LastSeenUtc')
         Open = [string]$(if ($group -ne 'finished') { @($checks | Where-Object { $_.required -and $_.status -ne 'ok' } | ForEach-Object { $_.name }) -join ', ' })
         Answer = $answer; AnsweredUtc = [string]$(if ($answer) { & $utc $(if ($answer -eq 'accepted') { 'AcceptedUtc' } else { 'DeclinedUtc' }) }); Policy = [string](Get-TdProp $Run 'PolicyName')
         RecordId = $id; RecordFile = [string]$(if ($path) { "$script:RecordContainer/$path.html" }); Failed = @($Failure | Where-Object { $_ })

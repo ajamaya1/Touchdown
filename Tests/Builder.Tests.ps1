@@ -4,13 +4,13 @@ $root = Split-Path $PSScriptRoot
 Set-StrictMode -Off
 $node = (Get-Command node -ErrorAction SilentlyContinue).Source
 $page = [IO.File]::ReadAllText("$root\LiveView\Builder\index.html"); $board = [IO.File]::ReadAllText("$root\LiveView\Page\index.html")
-# The seven alerts as the pretend server has them. They were made by the real Get-TdMessage from a made-up run.
+# The nine alerts as the pretend server has them. They were made by the real Get-TdMessage from a made-up run.
 $sampleText = [IO.File]::ReadAllText("$root\Dev\sample-alerts.json"); $sample = $sampleText | ConvertFrom-Json -DateKind String
 $hideNames = 'applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer'
 
 Describe 'Made-up alerts and news' {
-    It 'has a made-up example of all seven, with a name on every group' {
-        Assert-Equal ($sample.PSObject.Properties.Name -join ' ') 'started completed overdue failed quiet accepted declined'
+    It 'has a made-up example of all nine, with a name on every group' {
+        Assert-Equal ($sample.PSObject.Properties.Name -join ' ') 'started provisioned continued completed overdue failed quiet accepted declined'
         foreach ($t in $sample.PSObject.Properties) { foreach ($v in 'full', 'plain') { foreach ($g in $t.Value.$v.Groups) { Assert-True ($g.Key -cin 'overview', 'attention' -or $g.Key -cin $hideNames) "$($t.Name) $($g.Title)" } } }
         foreach ($m in [regex]::Matches($sampleText, '[\w.-]+@[\w.-]+|https://[\w.-]+')) { Assert-True ($m.Value -match 'contoso\.example$|^https://intune\.microsoft\.com$') $m.Value }
     }
@@ -50,7 +50,7 @@ Describe 'Pretend server' {
             Assert-Equal (& $ask '/api/builder/access' @{ access = $b.access; etag = 'old' }).StatusCode 409; Assert-Equal (& $ask '/api/builder/access' @{ access = $b.access; etag = $b.accessEtag }).StatusCode 200
             Assert-True ((& $ask '/live').Content -match 'TD-2026.*my manager')
             $v = $b.versions[0]; Assert-True $v.current; Assert-Equal (& $ask "/api/builder/version?name=$($v.name)").StatusCode 200
-            $a = '/api/builder/alerts'; $l = (& $ask $a).Content | ConvertFrom-Json; Assert-Equal @($l.places).Count 3; Assert-True $l.ready; Assert-Equal @($l.samples.PSObject.Properties).Count 7
+            $a = '/api/builder/alerts'; $l = (& $ask $a).Content | ConvertFrom-Json; Assert-Equal @($l.places).Count 3; Assert-True $l.ready; Assert-Equal @($l.samples.PSObject.Properties).Count 9
             $new = @{ name = 'New'; kind = 'slack'; types = @('failed'); details = $true; hide = @() }; $link = 'https://hooks.slack.com/services/T000/B000/made-up'
             Assert-Equal (& $ask $a @{ place = $new; link = $link; etag = $l.etag } @{ Origin = $at }).StatusCode 403; Assert-Equal (& $ask $a @{ place = $new; link = $link; etag = 'old' }).StatusCode 409
             foreach ($bad in 'http://hooks.slack.com/services/x', 'https://evil.example/services/x', '') { $w = & $ask $a @{ place = $new; link = $bad; etag = $l.etag }; Assert-Equal $w.StatusCode 400; Assert-True ($w.Content -notmatch 'evil') }

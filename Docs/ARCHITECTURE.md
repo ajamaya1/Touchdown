@@ -33,7 +33,7 @@ When someone gets a new work computer, Windows sets it up over the internet and 
 
 **For the person,** Touchdown shows a small checklist window at the desktop. Each item turns green when it is done. Some items need the person, such as signing in to OneDrive, and have a button. A company policy can be one of the steps. The person checks a box and accepts it, or declines it if you allow that.
 
-**For IT,** a web page shows every setup heard from in the last 7 days and looks for news every 3 seconds. Teams, Slack or email can get an alert when a setup starts, finishes, takes too long, does not finish or goes quiet, and when a policy is accepted or declined. A searchable history is kept for a year by default. Each policy answer also gets its own printable record.
+**For IT,** a web page shows every setup heard from in the last 7 days and looks for news every 3 seconds. Teams, Slack or email can get an alert when a setup starts, is done with pre-provisioning, resumes after it, finishes, takes too long, does not finish or goes quiet, and when a policy is accepted or declined. A searchable history is kept for a year by default. Each policy answer also gets its own printable record.
 
 There are four parts:
 
@@ -608,19 +608,39 @@ The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Sites.ps1`.
 | Type | Title | When it goes out |
 |---|---|---|
 | `started` | Setup started | With the first `setup` event, during Autopilot. At the desktop when there was none |
+| `provisioned` | Pre-provisioning done | During Autopilot pre-provisioning, when all the apps are there and Intune is finished with the setup screens. Nobody has signed in yet |
+| `continued` | Setup resumed | When a computer from pre-provisioning starts again, or at the latest when its person reaches the desktop |
 | `completed` | Ready to work | With `done`, when the person finishes or closes the window |
 | `overdue` | Taking too long | Right away |
 | `failed` | Setup did not finish | Right away |
 | `quiet` | Gone quiet | When the relay did not hear from the computer for 30 minutes, or for a day after the person closed the window |
 | `accepted`, `declined` | Policy accepted, Policy declined | Right away |
 
-Each alert place picks its types. `declined` and `quiet` must be asked for. New places get `quiet` with every choice that has problems in it. For a place from before 1.2.0, an admin turns it on in Settings.
+Each alert place picks its types. `provisioned`, `continued`, `declined` and `quiet` must be asked for. New places get `provisioned` and `continued` with every choice that has start and finish in it, and `quiet` with every choice that has problems in it. A place that was saved before one of these existed does not get it until an admin turns it on in Settings.
 
 The list of places is in `alerts.json`, in the container `touchdown-access`, and is remembered for 5 minutes. A link is read from Key Vault for every alert, so a new one works right away. If the list or a link cannot be read, the report is still accepted and the alerts wait in the queue.
 
+**Pre-provisioning done.** This is for the technician part of Autopilot, which ends with the green screen and the button Reseal. The computer already sends the two lines the relay needs, so version 1.1.9 on the computer is enough:
+
+- `All 4 of 4 apps are installed. Device setup is done.`
+- `Intune says the setup screens are finished.`
+
+The alert goes out with the last of the two, once for each setup. They can come in any order and in different reports. None goes out when:
+
+- the setup has a person. In a normal Autopilot the computer knows who signed in from the start, and sends the name with every report,
+- someone has signed in at the desktop, or Intune says that it installs the apps for the person,
+- only one of the two lines came, for example because an app is missing,
+- the first of the two came before the relay was updated.
+
+A computer cannot ask for this alert by name. The row of the setup keeps `apps`, `screens`, `done` or `person` in `Provisioned`, and the number of the line that sent the alert in `ProvisionedSeq`. Self-deploying mode has no person either, so there the alert goes out too, although there is nothing to reseal.
+
+**Setup resumed.** After Reseal the computer is off, often for days. The alert goes out once, with the first of these two after `ProvisionedSeq`: the line `The computer restarted at ...`, or the event `started`. A setup without `Pre-provisioning done` never sends it. When both come in one report, both alerts go out, in that order. A computer that is restarted before it is resealed uses up this alert.
+
+The row keeps `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`: the longest time without a line between the two alerts. That time is taken off the duration in later alerts and in the daily summary.
+
 **Gone quiet.** Only the relay's own timer can ask for it, never a computer. It looks every 15 minutes, for up to 50 setups at a time. Each setup gets this alert once. None goes out for:
 
-- a computer that has all its apps and waits for its person,
+- a computer that has all its apps and waits for its person, such as a pre-provisioned one in its box,
 - a setup that was replaced,
 - a setup that has been quiet for more than 3 days,
 - any setup in the first turn after the relay itself was away.
@@ -633,19 +653,21 @@ The row of the setup keeps `asked`, `sending`, `sent` or `skipped` in `QuietAler
 
 **Setups from before `alerts.json`** have the whole list in one secret, `touchdown-webhooks`. The relay uses it until `alerts.json` exists, and never after that. The same rules count for those links. `Deploy-TouchdownRelay.ps1` moves the list once: first the links, then the file. If one place cannot be moved, nothing is moved, and the script says which place and why. The old secret stays where it is.
 
-**What an alert looks like.** All seven have the same short layout: a title that says what happened to which computer, the model and serial number, then one "Label: value" line for each thing that helps somebody act, and the links **Open in Intune**, **Open the live view** and **Open the record**.
+**What an alert looks like.** All nine have the same short layout: a title that says what happened to which computer, the model and serial number, then one "Label: value" line for each thing that helps somebody act, and the links **Open in Intune**, **Open the live view** and **Open the record**.
 
 | Alert | Lines |
 |---|---|
 | Ready to work | Started, Duration, Apps, After sign-in, Scripts, Security and Policy. Each line says how many went well, like "Apps: 3 of 3 installed", and names only what failed or is still open. The person is in the policy line, or has a line of their own |
 | Setup started | Person and Started |
+| Pre-provisioning done | Started, Duration, Apps, Scripts, Security, and Next: press Reseal, then hand the computer over |
+| Setup resumed | Person when known, Pre-provisioned (when that was done), and Switched off for |
 | Taking too long, Setup did not finish | Person, Started, Duration, why the first 3 apps failed, What to do, the lines of "Ready to work" from Apps to Security, Last activity, Windows, and Log on the computer |
 | Gone quiet | Person, Started, Last heard from, What to do, the same lines from Apps to Security, and Last activity |
 | Policy accepted, Policy declined | Person, Policy, Answered and Record. For a decline also Reason, Times declined and What to do |
 
 - A line without content is left out.
 - "Check the name" appears when the person is not the primary user in Intune. That is normal on a shared computer.
-- A place can hide lines: apps, after sign-in, scripts, security, policy, timing or computer. Lines with something wrong always stay, and so do the title, the person, "Last heard from" and "What to do".
+- A place can hide lines: apps, after sign-in, scripts, security, policy, timing or computer. Lines with something wrong always stay, and so do the title, the person, "Last heard from", "What to do" and "Next".
 - Log lines are not in an alert. They are on Live.
 
 **Which line an item is in.** The relay uses `group` (`app`, `person` or `security`) when a report has it for an item. Computers do not send it yet. Until then, an item with the word "security" in its name counts as security, an item that device setup waits for is an app, and so is one that reports a version or says it is not installed. The rest are steps after sign-in.
@@ -699,7 +721,7 @@ If that becomes too slow, the fix is an index: a small table with one row per re
 | Resource group | `rg-touchdown` by default | Holds everything below |
 | Storage account | `touchdown<suffix>` | Live status and queues. The relay also uses it to run. Storage keys and public blobs are off. |
 | Storage account | `touchdownlive<suffix>` | What the web app needs to run. Holds no setups and no records. Storage keys and public blobs are off. |
-| Table | `Runs` | One row per setup: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished setups stay 365 days. That includes setups where everything is done but the policy is still open or declined, or the window was never closed. A few small rows for the daily limits, the daily summary and the health of Touchdown (`relay/trouble`) are never removed. Two small columns are for the pages: `Account` (empty, `running` or `done`: the account part of Windows' setup screen) and `StatsJson` (when each part began and ended, which items were ever late, whether the setup was ever overdue or failed, and for up to 40 apps the install time and whether it failed). They go when the setup goes. |
+| Table | `Runs` | One row per setup: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished setups stay 365 days. That includes setups where everything is done but the policy is still open or declined, or the window was never closed. A few small rows for the daily limits, the daily summary and the health of Touchdown (`relay/trouble`) are never removed. Five small columns, `Provisioned`, `ProvisionedSeq`, `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`, are for the alerts "Pre-provisioning done" and "Setup resumed". Two are for the pages: `Account` (empty, `running` or `done`: the account part of Windows' setup screen) and `StatsJson` (when each part began and ended, which items were ever late, whether the setup was ever overdue or failed, and for up to 40 apps the install time and whether it failed). They go when the setup goes. |
 | Queue | `touchdown-history` | Events waiting for Log Analytics |
 | Queue | `touchdown-notify` | Alerts waiting for Teams, Slack or email |
 | Queue | `touchdown-test` | Tests asked for in Settings |

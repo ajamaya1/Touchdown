@@ -117,7 +117,7 @@ Describe 'The rules for a link' {
 Describe 'The Alerts tab' {
     It 'gives an admin the places and a preview, and never a link' {
         Set-Start; $a = Send-Page BuilderAlerts; Assert-Equal $a.StatusCode 200; Assert-Equal ($a.Json.places.id -join ',') 'teams-it,slack-desk,mail'; Assert-Equal $a.Json.ready $true; Assert-Equal $a.Json.old $false; Assert-True ([bool]$a.Json.etag); Assert-True ($a.Body -notmatch 'TOPSECRET')
-        Assert-Equal (($a.Json.samples.PSObject.Properties.Name | Sort-Object) -join ',') 'accepted,completed,declined,failed,overdue,quiet,started'
+        Assert-Equal (($a.Json.samples.PSObject.Properties.Name | Sort-Object) -join ',') 'accepted,completed,continued,declined,failed,overdue,provisioned,quiet,started'
         $m = $a.Json.samples.failed.full; Assert-True ([bool]($m.Title -and $m.Lines -and $m.Links.'Open the live view' -and $m.Tone)); Assert-True ('attention' -in $m.Groups.Key) ; Assert-True (@($m.Groups | Where-Object { -not $_.Key }).Count -eq 0)
         $seen = @($a.Json.samples.PSObject.Properties.Value.full.Groups.Key | Select-Object -Unique); foreach ($k in 'applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer') { Assert-True ($k -in $seen) "a preview without $k cannot show what hiding it does" }
         Assert-True (($a.Json.samples | ConvertTo-Json -Depth 12) -notmatch '@(?!contoso\.com)')
@@ -159,6 +159,11 @@ Describe 'Saving a place' {
         $w = @((Get-Var Asked) -match '^Put '); Assert-True ($w[0] -match '/history/alerts-' -and $w[1] -match '/touchdown-access/alerts\.json$') 'the copy comes first'
     }
     It 'does not take a link as the name' { Set-Start; $a = Send-Page BuilderAlertSave @{ place = (New-Place @{ id = ''; name = 'https://hooks.slack.com/services/TOPSECRET' }); link = $teams; etag = (Get-Tag) }; Assert-Equal $a.StatusCode 400; Assert-True ($a.Body -match 'cannot be a link' -and "$($a.Body)$script:Log" -notmatch 'TOPSECRET') }
+    It 'takes the alert for pre-provisioning, and does not add it to a place that names its own' {
+        Set-Start; $a = Send-Page BuilderAlertSave @{ place = (New-Place @{ types = @('failed', 'provisioned') }); etag = (Get-Tag) }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal ($a.Json.places[0].types -join ',') 'provisioned,failed'
+        Assert-Equal (& $mod { param($p) $h = [pscustomobject]$p; Test-TdHookWants $h provisioned } (New-Place)) $false; Assert-Equal (& $mod { Test-TdHookWants ([pscustomobject]@{ events = @('started', 'completed', 'failed') }) provisioned }) $false
+        $s = (Send-Page BuilderAlerts).Json.samples.provisioned.full; Assert-Equal $s.Title 'Pre-provisioning done: CONTOSO-PC-01'; Assert-True (($s | ConvertTo-Json -Depth 8) -notmatch 'Person|pat@|After sign-in|failed|yet')
+    }
     It 'takes the quiet alert, and does not add it to a place that names its own' {
         Set-Start; $a = Send-Page BuilderAlertSave @{ place = (New-Place @{ types = @('failed', 'quiet') }); etag = (Get-Tag) }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal ($a.Json.places[0].types -join ',') 'failed,quiet'
         Assert-Equal (@(& $mod { param($p) $h = [pscustomobject]$p; Test-TdHookWants $h quiet } (New-Place))) $false; Assert-Equal (& $mod { Test-TdHookWants ([pscustomobject]@{ events = @('started', 'completed', 'failed') }) quiet }) $false
@@ -310,7 +315,7 @@ Describe 'How a record and an email look' {
     It 'uses the shared colors, also in an email' {
         $tokens = '#15181c', '#565e67', '#e0e3e7', '#1a5fd0', '#17754a', '#855300', '#b3261e'; $h = & $mod { param($r) ConvertTo-TdRecordHtml $r } $record
         foreach ($c in [regex]::Matches($h, '#[0-9a-f]{6}').Value) { Assert-True ($c -in $tokens) "record $c" }
-        foreach ($x in @('started', '#1a5fd0'), @('completed', '#17754a'), @('failed', '#b3261e'), @('quiet', '#855300'), @('declined', '#855300')) {
+        foreach ($x in @('started', '#1a5fd0'), @('provisioned', '#17754a'), @('continued', '#1a5fd0'), @('completed', '#17754a'), @('failed', '#b3261e'), @('quiet', '#855300'), @('declined', '#855300')) {
             $b = & $mod { param($t) $r = New-TdSampleRun $t; $m = Get-TdMessage -Run $r -Type $t -TimeUtc '2026-01-15T16:10:00Z' -LiveUrl 'https://live.example'; $m.Note = 'n'; (ConvertTo-TdEmailBody $m @('it@x.com')).message.body.content } $x[0]
             Assert-True ($b -match "font-size:18px;font-weight:600;color:$($x[1])") "$($x[0]) $b"; Assert-True ($b.Contains('font:14px/1.45') -and $b.Contains('color:#1a5fd0;margin-right')); foreach ($c in [regex]::Matches($b, '#[0-9a-f]{6}').Value) { Assert-True ($c -in $tokens) "$($x[0]) $c" }
         }

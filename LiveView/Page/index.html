@@ -193,7 +193,7 @@ const site = r => sites ? r.site || 'No site' : '';
 // Dell Inc. + Latitude 5450 is Dell Latitude 5450. LENOVO is Lenovo, HP stays HP.
 function model(r) {
   const a = r.about || {}, name = (a.model || '').trim(), maker = (a.manufacturer || '').trim().replace(/[, ]+(inc|corp|corporation|co|ltd|limited|gmbh)\b.*$/i, '').replace(/^[A-Z]{4,}$/, w => w[0] + w.slice(1).toLowerCase());
-  return !name || name.toLowerCase().startsWith(maker.toLowerCase()) ? name || maker : maker + ' ' + name;
+  return !name || !maker || (name.toLowerCase().startsWith(maker.toLowerCase()) && !/^[\w-]/.test(name.slice(maker.length))) ? name || maker : maker + ' ' + name;
 }
 // The word on the pill: the stage while it goes on, the status otherwise.
 const word = r => r.status !== 'progress' ? '' : r.stage === 'Finished' ? 'Window not closed yet' : r.stage;

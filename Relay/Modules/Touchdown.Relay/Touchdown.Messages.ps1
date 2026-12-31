@@ -8,9 +8,9 @@
   A new kind of channel (a ticket system) needs its own step 3, a line in Send-TdNotification,
   and its name in ConvertFrom-TdWebhookList and Touchdown.PlaceRules.ps1.
 #>
-$script:MessageTypes = 'started', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined'
+$script:MessageTypes = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined'
 # What people call each alert. The titles start with it.
-$script:TypeNames = [ordered]@{ started = 'Setup started'; completed = 'Ready to work'; overdue = 'Taking too long'; failed = 'Setup did not finish'; quiet = 'Gone quiet'; accepted = 'Policy accepted'; declined = 'Policy declined'; daily = 'Daily summary' }
+$script:TypeNames = [ordered]@{ started = 'Setup started'; provisioned = 'Pre-provisioning done'; continued = 'Setup resumed'; completed = 'Ready to work'; overdue = 'Taking too long'; failed = 'Setup did not finish'; quiet = 'Gone quiet'; accepted = 'Policy accepted'; declined = 'Policy declined'; daily = 'Daily summary' }
 $script:MaxWaitHours = 144                    # how long an alert may wait because Teams or Slack is busy. A queue keeps a message for at most 7 days
 # What some common codes mean, and what to try.
 $script:ErrorHelp = @{
@@ -31,11 +31,29 @@ $script:ErrorHelp = @{
 # ---------------------------------------------------------------- who gets what
 function Get-TdMessageType {
     <# Which message an event sends, or nothing. "Started" goes out when Touchdown lands on the computer, during Autopilot, or at the desktop when it was
-       installed later than that. "Completed" goes out when everything is done and the person has finished or closed the window. Each goes out once. #>
+       installed later than that. "Completed" goes out when everything is done and the person has finished or closed the window. "Provisioned" goes out when Autopilot
+       has set up a computer that has no person yet. See Step-TdProvisioned. "Continued" goes out when such a computer starts again, or at the latest when its person signs in. Each goes out once. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Event)
     if ($Event.Seq -eq $Run.StartSeq) { return 'started' }
     if ($Event.Seq -eq $Run.DoneSeq) { return 'completed' }
-    if ($Event.Type -in $script:MessageTypes -and $Event.Type -notin 'started', 'completed', 'quiet') { $Event.Type }          # quiet comes from the relay's own watch, never from a computer
+    if ($Event.Seq -eq (Get-TdProp $Run 'ProvisionedSeq')) { return 'provisioned' }
+    if ($Event.Seq -eq (Get-TdProp $Run 'ContinuedSeq')) { return 'continued' }
+    if ($Event.Type -in $script:MessageTypes -and $Event.Type -notin 'started', 'provisioned', 'continued', 'completed', 'quiet') { $Event.Type }          # quiet comes from the relay's own watch, never from a computer
+}
+
+function Step-TdProvisioned {
+    <# How far pre-provisioning is, after one more line from the computer. Two lines say that it is done, and they come in any order: all the apps are there, and Intune is finished with the setup screens.
+       '' nothing yet, 'apps' or 'screens' one of the two, 'done' both, 'person' somebody is setting this computer up, so it is not pre-provisioning. The last two never change any more.
+       The lines come from Touchdown.SetupLog.ps1 on the computer. #>
+    param([string]$Step, [string]$Text)
+    if ($Step -in 'done', 'person') { return $Step }
+    switch -CaseSensitive -Regex (Remove-TdLogSource $Text) {
+        '^All \d+ of \d+ apps are installed\. Device setup is done\.\z' { return $(if ($Step -eq 'screens') { 'done' } else { 'apps' }) }
+        '^Intune says the setup screens are finished\.\z'               { return $(if ($Step -eq 'apps') { 'done' } else { 'screens' }) }
+        '^Intune is installing the apps for the computer\.\z'           { return $(if ($Step -eq 'screens') { '' } else { $Step }) }          # the screens are back
+        '^Intune is installing the apps for the person\.\z'             { return 'person' }
+    }
+    $Step
 }
 
 function ConvertFrom-TdWebhookList {
@@ -129,6 +147,24 @@ function Read-TdSecurity {
     $out
 }
 
+function Get-TdAwayMinutes {
+    <# How long a pre-provisioned computer was switched off: the longest time without a line, from the one that said it was done until the one it came back with.
+       Between Reseal and the button there are still some lines, and Windows can write a few before Touchdown says that it restarted. A computer that is on says something every few minutes. #>
+    param([object[]]$Line, [int]$From, [int]$To)
+    $most = 0; $was = $null
+    foreach ($l in @($Line | Where-Object { $_ -and [int]$_.seq -ge $From -and [int]$_.seq -le $To } | Sort-Object { [int]$_.seq })) {
+        $at = [DateTimeOffset]$l.timeUtc; if ($null -ne $was) { $most = [Math]::Max($most, ($at - $was).TotalMinutes) }; $was = $at
+    }
+    [int]$most
+}
+
+function Get-TdModelName {
+    <# "Contoso" and "Book 5" is "Contoso Book 5". Many models have the maker in front already: "HP" and "HP EliteBook 840" is "HP EliteBook 840", also when the maker is "HP Inc.". The live page does the same in model(). #>
+    param([string]$Maker, [string]$Model)
+    $Maker = $Maker.Trim(); $Model = $Model.Trim(); $short = $Maker -replace '[, ]+(inc|corp|corporation|co|ltd|limited|gmbh)\b.*$'
+    if ($short -and $Model -match "^$([regex]::Escape($short))(?![\w-])") { $Model } else { "$Maker $Model".Trim() }
+}
+
 function Get-TdBareName { param([string]$Name) ($Name -replace ' *\([^()]*\) *\z', '').Trim() }      # "Company Portal (whole computer)" is Company Portal
 
 function New-TdMessageInfo {
@@ -200,9 +236,10 @@ function New-TdMessageInfo {
 
 # ---------------------------------------------------------------- the words
 function Get-TdSpan {
-    param([string]$From, [string]$To)
+    <# Less: minutes that do not count, because the computer was switched off in its box. #>
+    param([string]$From, [string]$To, [int]$Less)
     if (-not $From -or -not $To) { return '' }
-    $m = [int][Math]::Max(0, ([DateTimeOffset]$To - [DateTimeOffset]$From).TotalMinutes); if (-not $m) { return 'less than 1 min' }
+    $m = [int][Math]::Max(0, ([DateTimeOffset]$To - [DateTimeOffset]$From).TotalMinutes - $Less); if (-not $m) { return 'less than 1 min' }
     if ($m -ge 1440) { '{0} d {1} h' -f [Math]::Floor($m / 1440), [Math]::Floor(($m % 1440) / 60) } elseif ($m -ge 60) { '{0} h {1} min' -f [Math]::Floor($m / 60), ($m % 60) } else { "$m min" }
 }
 
@@ -304,12 +341,12 @@ function Get-TdMessage {
     $user  = if ($Run.User) { $Run.User } elseif ($email) { $email } else { 'Nobody signed in yet' }
     $person = if ($email -and $email -ne $user) { "$user, $email" } else { $user }
     $by    = if ($Run.User -or $email) { " by $user" } else { '' }
-    $model = "$(& $get 'manufacturer') $(& $get 'model')".Trim()
+    $model = Get-TdModelName (& $get 'manufacturer') (& $get 'model')
     $build = if (& $get 'build') { & $get 'build' } else { [string](Get-TdProp $Run 'OsBuild') }
     $windows = (@((& $get 'windows'), $(if ($build) { "build $build" })) | Where-Object { $_ }) -join ', '
     $checks = @($Info.checks | Where-Object { $_ }); $openNames = @($checks | Where-Object { $_.required -and $_.status -ne 'ok' } | ForEach-Object { $_.name })
-    $signed = [string](Get-TdProp $Run 'SignedInUtc'); $took = Get-TdSpan $Run.StartedUtc $when
-    $decision = $Type -in 'accepted', 'declined'; $stuck = $Type -in 'overdue', 'failed'; $full = $Type -in 'completed', 'overdue', 'failed', 'quiet'; $p = $Info.policy
+    $signed = [string](Get-TdProp $Run 'SignedInUtc'); $away = [int](Get-TdProp $Run 'AwayMinutes'); $took = Get-TdSpan $Run.StartedUtc $when $(if ($Type -notin 'started', 'provisioned') { $away })
+    $decision = $Type -in 'accepted', 'declined'; $stuck = $Type -in 'overdue', 'failed'; $full = $Type -in 'provisioned', 'completed', 'overdue', 'failed', 'quiet'; $ahead = $Type -eq 'provisioned'; $again = $Type -eq 'continued'; $p = $Info.policy
 
     # Apps that did not install, the newest first.
     $problems = @(); if ($Details) { $problems = @(Get-TdOpenProblem $Info); [array]::Reverse($problems) }
@@ -329,6 +366,7 @@ function Get-TdMessage {
     $apps = @(); $steps = @(); $tools = @(); $wrong = @(); $matched = @()
     foreach ($c in $checks) {
         $group = Get-TdItemGroup $c; if ($group -eq 'security' -and -not $Details) { $group = 'app' }
+        if ($ahead -and $group -eq 'person') { continue }          # nobody can have done those yet
         $e = & $row $c.name ($c.status -eq 'ok')
         if (-not $e.Done) {
             $problem = $problems | Where-Object { (Get-TdBareName $_.item) -eq (Get-TdBareName $c.name) } | Select-Object -First 1
@@ -388,10 +426,14 @@ function Get-TdMessage {
         $seen = [string](Get-TdProp $Run 'LastSeenUtc'); if (-not $seen) { $seen = $TimeUtc }; $until = if ([DateTimeOffset]$TimeUtc -gt [DateTimeOffset]$seen) { $TimeUtc } else { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
         $edition = (& $get 'windows') -replace '^Windows (?=\S)', ''
         $groups = @(
-            & $line overview 'Person' $person
+            if (-not $ahead -and -not ($again -and -not $by)) { & $line overview 'Person' $person }
             if ($PersonDiffers -and $by) { & $line attention 'Check the name' "$warn not the primary user in Intune. This is normal on a shared computer." }
-            if (-not $decision) { & $line overview 'Started' (& $short $Run.StartedUtc) }
-            if ($stuck) { & $line timing 'Duration' $took }
+            if ($again) {
+                & $line overview 'Pre-provisioned' $($t = [string](Get-TdProp $Run 'ProvisionedUtc'); if ($t) { & $short $t })
+                if ($away) { & $line timing 'Switched off for' (Get-TdSpan ([DateTimeOffset]$TimeUtc).AddMinutes(-$away).ToString('o') $TimeUtc) }
+            }
+            elseif (-not $decision) { & $line overview 'Started' (& $short $Run.StartedUtc) }
+            if ($stuck -or $ahead) { & $line timing 'Duration' $took }
             if ($Type -eq 'quiet') { & $line attention 'Last heard from' "$(& $short $seen), $(Get-TdSpan $seen $until) ago" }
             if ($decision) {
                 & $line policy 'Policy' $(if ($p -and $p.name) { $p.name })
@@ -403,12 +445,13 @@ function Get-TdMessage {
                 & $line policy 'Record' $record; & $line policy 'Note' $note
             }
             # Why, for the first few. The parts below count all of them.
-            $why = @($wrong | Where-Object { $_.Problem -or $_.Text })
+            $why = @(if (-not $ahead) { $wrong | Where-Object { $_.Problem -or $_.Text } })
             foreach ($w in $why | Select-Object -First 3) { & $line attention $w.Name $(if ($w.Problem) { "$no $(Get-TdProblemText $w.Problem)$(if ([int]$w.Problem.tries -gt 1) { ", $($w.Problem.tries) tries" })" } else { "$wait $(if ($w.Text -cmatch '^[A-Z][a-z]*\b') { $w.Text.Substring(0, 1).ToLowerInvariant() + $w.Text.Substring(1) } else { $w.Text })" }) }
             if ($why.Count -gt 3) { & $line attention "And $($why.Count - 3) more" 'see the live view' }
             & $line attention 'What to do' $do
             if ($full) { New-TdShortGroup -Apps $apps -Steps $steps -Tools $tools -Wrong $wrong -More $more -Scripts $scripts -Safe $safe }
-            if ($full -and $Details) { & $line attention 'Last activity' (Limit-TdText $Info.last 250) }
+            if ($ahead) { & $line attention 'Next' 'Press Reseal, then hand the computer over.' }
+            elseif ($full -and $Details) { & $line attention 'Last activity' (Limit-TdText $Info.last 250) }
             if ($stuck -and $Details) {
                 & $line attention 'Note' $note
                 & $line computer 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition })
@@ -429,7 +472,7 @@ function Get-TdMessage {
         Title = $title; Device = [string]$Run.DeviceName
         Body  = ConvertTo-TdFilled ([string](Get-TdProp $Wording 'Body')) $value
         Lines = $lines; Who = $who; Groups = $groups; Log = @(); Note = $(if ($Type -eq 'completed' -and $note) { $note } else { '' }); Links = $links
-        Tone  = $(switch ($Type) { { $_ -in 'completed', 'accepted' } { 'good' } 'started' { 'accent' } 'failed' { 'attention' } default { 'warning' } })
+        Tone  = $(switch ($Type) { { $_ -in 'provisioned', 'completed', 'accepted' } { 'good' } { $_ -in 'started', 'continued' } { 'accent' } 'failed' { 'attention' } default { 'warning' } })
     }
 }
 

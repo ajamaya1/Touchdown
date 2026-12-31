@@ -34,7 +34,7 @@ function builtIn() {
   c.messages = { failed: { title: '{user} needs help', body: '{device}: {error}' } }; c.startTasks = ['Contoso Printers']; c.intuneNames = { [id(77)]: 'Printer script' };
   return c;
 }
-const SAMPLES = JSON.parse(readFileSync(new URL('Dev/sample-alerts.json', root), 'utf8')), KINDS = ['started', 'completed', 'overdue', 'failed', 'accepted', 'declined', 'quiet'];          // made by the real Get-TdMessage from a made-up run
+const SAMPLES = JSON.parse(readFileSync(new URL('Dev/sample-alerts.json', root), 'utf8')), KINDS = ['started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'accepted', 'declined', 'quiet'];          // made by the real Get-TdMessage from a made-up run
 function places(kind = 'some') {
   const place = (id, name, kind, types, more) => ({ id, name, kind, types, details: true, hide: [], ...(kind === 'teams' ? { mention: [] } : {}), ...more });
   alerts = { places: [place('teams-it-alerts', 'IT alerts', 'teams', [...KINDS], { mention: ['alex.kim@contoso.example'] }), place('slack-hr', 'HR <b>policy</b>', 'slack', ['accepted', 'declined'], { details: false }), place('email-morning', 'Morning email', 'email', ['daily'], { from: 'touchdown@contoso.example', to: ['it@contoso.example', 'helpdesk@contoso.example'] })] };

@@ -66,6 +66,188 @@
       "Tone": "accent"
     }
   },
+  "provisioned": {
+    "full": {
+      "Title": "Pre-provisioning done: LT-4F7K2M3",
+      "Device": "LT-4F7K2M3",
+      "Body": "",
+      "Lines": [
+        "Contoso Laptop 14, serial 4F7K2M3"
+      ],
+      "Who": "",
+      "Groups": [
+        {
+          "Title": "",
+          "Key": "overview",
+          "Rows": {
+            "Started": "Dec 18, 9:18 AM"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "timing",
+          "Rows": {
+            "Duration": "31 min"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "applications",
+          "Rows": {
+            "Apps": "✅ 3 of 3 installed"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "scripts",
+          "Rows": {
+            "Scripts": "✅ 2 of 2"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "security",
+          "Rows": {
+            "Security": "✅ TPM, Secure Boot and BitLocker on"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Next": "Press Reseal, then hand the computer over."
+          },
+          "More": 0
+        }
+      ],
+      "Log": [],
+      "Note": "",
+      "Links": {
+        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
+        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+      },
+      "Tone": "good"
+    },
+    "plain": {
+      "Title": "Pre-provisioning done: LT-4F7K2M3",
+      "Device": "LT-4F7K2M3",
+      "Body": "",
+      "Lines": [],
+      "Who": "",
+      "Groups": [
+        {
+          "Title": "",
+          "Key": "overview",
+          "Rows": {
+            "Started": "Dec 18, 9:18 AM"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "timing",
+          "Rows": {
+            "Duration": "31 min"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "applications",
+          "Rows": {
+            "Apps": "✅ 2 of 2 installed"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Next": "Press Reseal, then hand the computer over."
+          },
+          "More": 0
+        }
+      ],
+      "Log": [],
+      "Note": "",
+      "Links": {
+        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+      },
+      "Tone": "good"
+    }
+  },
+  "continued": {
+    "full": {
+      "Title": "Setup resumed: LT-4F7K2M3",
+      "Device": "LT-4F7K2M3",
+      "Body": "",
+      "Lines": [
+        "Contoso Laptop 14, serial 4F7K2M3"
+      ],
+      "Who": "",
+      "Groups": [
+        {
+          "Title": "",
+          "Key": "overview",
+          "Rows": {
+            "Pre-provisioned": "Dec 18, 9:49 AM"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "timing",
+          "Rows": {
+            "Switched off for": "2 d 22 h"
+          },
+          "More": 0
+        }
+      ],
+      "Log": [],
+      "Note": "",
+      "Links": {
+        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
+        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+      },
+      "Tone": "accent"
+    },
+    "plain": {
+      "Title": "Setup resumed: LT-4F7K2M3",
+      "Device": "LT-4F7K2M3",
+      "Body": "",
+      "Lines": [],
+      "Who": "",
+      "Groups": [
+        {
+          "Title": "",
+          "Key": "overview",
+          "Rows": {
+            "Pre-provisioned": "Dec 18, 9:49 AM"
+          },
+          "More": 0
+        },
+        {
+          "Title": "",
+          "Key": "timing",
+          "Rows": {
+            "Switched off for": "2 d 22 h"
+          },
+          "More": 0
+        }
+      ],
+      "Log": [],
+      "Note": "",
+      "Links": {
+        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+      },
+      "Tone": "accent"
+    }
+  },
   "completed": {
     "full": {
       "Title": "Ready to work: LT-4F7K2M3",

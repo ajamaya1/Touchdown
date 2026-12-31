@@ -11,7 +11,7 @@
   Add:     Set-TouchdownWebhook.ps1 -VaultName touchdown-ab12 -Name it-team -Kind teams
   Only some messages:  ... -Name service-desk -Kind slack -Types failed, overdue
   Alert people by name in Teams:  ... -Name it-team -Kind teams -Mention sam@contoso.com
-  started comes during Autopilot. completed comes when the person has finished or closed the window.
+  started comes during Autopilot. provisioned comes when pre-provisioning is done and nobody signed in yet, and continued when that computer is switched on again. completed comes when the person has finished or closed the window.
   For HR, no technical details:  ... -Name hr -Kind teams -Types accepted, declined -HideDetails
   A reason for declining can be private, so a channel only gets declined when you ask for it.
   Email:   ... -Name it-mail -Kind email -From touchdown@contoso.com -To servicedesk@contoso.com
@@ -31,7 +31,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Set')][ValidateSet('teams', 'slack', 'email')][string]$Kind,
     [Parameter(ParameterSetName = 'Set')][string]$From, [Parameter(ParameterSetName = 'Set')][string[]]$To,          # only for email
     [Parameter(ParameterSetName = 'Set')][string[]]$Mention,          # only for Teams
-    [Parameter(ParameterSetName = 'Set')][Alias('Events')][ValidateSet('started', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined', 'daily')][string[]]$Types = @('started', 'completed', 'overdue', 'failed', 'quiet', 'accepted'),
+    [Parameter(ParameterSetName = 'Set')][Alias('Events')][ValidateSet('started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined', 'daily')][string[]]$Types = @('started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted'),
     [Parameter(ParameterSetName = 'Set')][switch]$HideDetails,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove,
     [Parameter(Mandatory, ParameterSetName = 'Test')][switch]$Test,

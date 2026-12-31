@@ -669,6 +669,108 @@ Describe 'How an alert is laid out' {
     }
     [void](Get-Sent); & $mod { Set-Item function:script:Get-TdWebhook $script:HookBefore }
 }
+Describe 'Pre-provisioning' {
+    $apps = 'All 4 of 4 apps are installed. Device setup is done.'; $screens = 'Intune says the setup screens are finished. (Log: C:\ProgramData\Example (1).log)'
+    $say = { param($Seq, $Text, $Time = '2026-12-19T15:23:00Z') @{ seq = $Seq; type = 'info'; timeUtc = $Time; itemId = ''; status = ''; detail = $Text } }
+    # The about part as a computer sends it in pre-provisioning: everything but a person.
+    $box = $about + @{}; $box.email = ''; $first = Ev 1 setup '' '2026-12-19T15:00:00Z'; $first.about = $box
+    # Sends each report to a new run, or to the run given. Says which alerts went out, with the number of the last report they came with.
+    $send = { param([object[]]$Reports, $User = '', $Run = [guid]::NewGuid().ToString())
+        $n = 0; $out = foreach ($r in $Reports) { $n++; $a = Send-Report @($r) $Run @{ user = $User; startedUtc = '2026-12-19T15:00:00Z' }; if ($a.StatusCode -ne 200) { "HTTP $($a.StatusCode)" }; (Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object { $script:LastAlert = $_.Message; "$n $($_.Message.Type)" } }
+        @($out) -join ',' }
+    & $mod { $script:HookBefore = ${function:script:Get-TdWebhook}; function script:Get-TdWebhook { [pscustomobject]@{ name = 'all'; kind = 'teams'; types = $script:MessageTypes } } }
+    It 'sends the alert with the last of the two lines, in any order, in one report or in two' {
+        foreach ($two in @($apps, $screens), @($screens, $apps)) {
+            Reset-Fake; Assert-Equal (& $send @(, @($first, (& $say 2 $two[0]), (& $say 3 $two[1] '2026-12-19T15:24:00Z')))) '1 started,1 provisioned'; Assert-Equal $script:LastAlert.TimeUtc '2026-12-19T15:24:00Z'
+            Reset-Fake; Assert-Equal (& $send @($first, (& $say 2 $two[0]), @(), (& $say 3 $two[1]))) '1 started,4 provisioned' 'also with a report without news in between'
+        }
+    }
+    It 'sends it once, also when the same report or the same line comes again' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); $all = @($first, (& $say 2 $apps), (& $say 3 $screens))
+        Assert-Equal (& $send @($all, $all, (& $say 4 $screens), (& $say 5 $apps)) '' $id) '1 started,1 provisioned'; $r = Get-Row $id; Assert-Equal "$($r.Provisioned) $($r.ProvisionedSeq)" 'done 3'
+        # The status was saved, but the queue did not get it: then the same report brings it once more.
+        $r.MessageSeq = 1; Assert-Equal (& $send @($all, $all) '' $id) '1 provisioned'
+    }
+    It 'sends nothing when one of the two did not come' {
+        Reset-Fake; Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $apps))) '1 started'; Assert-Equal (& $send @($first, (& $say 2 $screens), (& $say 3 $screens))) '1 started'
+        Assert-Equal (& $send @($first, (& $say 2 $screens), (& $say 3 'Intune is installing the apps for the computer.'), (& $say 4 $apps))) '1 started' 'the screens came back'
+        Assert-Equal (& $send @($first, (& $say 2 $screens), (& $say 3 'Intune is installing the apps for the computer.'), (& $say 4 $apps), (& $say 5 $screens))) '1 started,5 provisioned'
+    }
+    It 'sends nothing in a normal Autopilot, where the person is known' {
+        Reset-Fake; $two = (& $say 2 $apps), (& $say 3 $screens); Assert-Equal (& $send @($first, $two) 'jdoe@x.com') '1 started'
+        $known = Ev 1 setup; $known.about = $about; Assert-Equal (& $send @($known, $two)) '1 started' 'only the email is known'
+        Assert-Equal (& $send @($first, (& $say 2 'Intune is installing the apps for the person.'), (& $say 3 $apps), (& $say 4 $screens))) '1 started' 'Intune has a person'
+        $id = [guid]::NewGuid().ToString(); [void](& $send @($first, (& $say 2 $apps)) '' $id); Assert-Equal (& $send @((& $say 3 $screens), (& $say 4 $screens)) 'jdoe@x.com' $id) '' 'somebody came in between'
+    }
+    It 'sends nothing after someone signed in' {
+        Reset-Fake; Assert-Equal (& $send @($first, (& $say 2 $apps), (Ev 3 started), (& $say 4 $screens))) '1 started'; Assert-Equal (& $send @((Ev 1 started), (& $say 2 $apps), (& $say 3 $screens))) '1 started'
+    }
+    It 'never sends an old alert for a run from before this' {
+        Reset-Fake; $strip = { param($Id) $r = Get-Row $Id; foreach ($n in 'Provisioned', 'ProvisionedSeq') { $r.PSObject.Properties.Remove($n) } }
+        $id = [guid]::NewGuid().ToString(); $all = @($first, (& $say 2 $apps), (& $say 3 $screens)); [void](& $send @(, $all) '' $id); & $strip $id
+        Assert-Equal (& $send @(@(), $all, (& $say 4 'Chrome is installing.')) '' $id) ''; Assert-Equal (Get-Row $id).ProvisionedSeq 0
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (& $say 2 $apps))) '' $id); & $strip $id; Assert-Equal (& $send @(, (& $say 3 $screens)) '' $id) '' 'the first line came before the update'
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, $first) '' $id); & $strip $id; Assert-Equal (& $send @((& $say 2 $apps), (& $say 3 $screens)) '' $id) '2 provisioned' 'both came after it'
+    }
+    It 'is not for a computer to ask for' {
+        Reset-Fake; $ask = Ev 2 provisioned; $ask.detail = $apps; $ask2 = Ev 3 provisioned; $ask2.detail = $screens
+        Assert-Equal (& $send @($first, $ask, $ask2)) '1 started'; Assert-True (-not (Get-TdMessageType ([pscustomobject]@{ StartSeq = 0; DoneSeq = 0 }) ([pscustomobject]@{ Seq = 2; Type = 'provisioned' })))
+    }
+    It 'says what is done and what to do next, in Teams, Slack and email' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); $ok = Ev 2 check ok '2026-12-19T15:10:00Z'; $list = @{ id = 'a'; name = 'Item A'; required = $true }, @{ id = 'od'; name = 'OneDrive'; required = $true; setup = $false; group = 'person' }
+        [void](Send-Report @($first, $ok, (& $say 3 "Script 'Printers' finished: Success."), (& $say 4 'Secure Boot is on.'), (& $say 5 $apps), (& $say 6 $screens '2026-12-19T15:24:00Z')) $id @{ user = ''; items = $list })
+        $i = @((Get-Sent) | Where-Object { $_.Message.Type -eq 'provisioned' })[0].Message; Assert-Equal @($i.Run.PSObject.Properties.Name | Where-Object { $_ -in 'Provisioned', 'ProvisionedSeq', 'ContinuedSeq' }).Count 0; $m = Get-TdMessage -Run $i.Run -Type provisioned -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail
+        Assert-Equal $m.Title 'Pre-provisioning done: LDRY-1'; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1'; Assert-Equal $m.Tone 'good'; Assert-Equal $m.Links.Count 2
+        $want = "Started: Dec 19, 9:00 AM|Duration: 24 min|Apps: $yes 1 of 1 installed|Scripts: $yes 1 of 1|Security: $yes Secure Boot on|Next: Press Reseal, then hand the computer over."; Assert-Equal ((Get-Lines $m) -join '|') $want
+        $card = (ConvertTo-TdTeamsBody $m).attachments[0].content; Assert-Equal $card.body[0].color 'good'; Assert-Equal (@($card.body | Select-Object -Skip 2 | ForEach-Object { $_.text -replace '\*\*' }) -join '|') $want
+        Assert-True ((ConvertTo-TdSlackBody $m | ConvertTo-Json -Depth 20).Contains('Next: Press Reseal, then hand the computer over.')); Assert-True ((ConvertTo-TdEmailBody $m @('it@x.com')).message.body.content.Contains('Press Reseal, then hand the computer over.'))
+        $hr = Get-TdMessage -Run $i.Run -Type provisioned -TimeUtc $i.TimeUtc -Info $i.Info -Details $false; Assert-True (($hr | ConvertTo-Json -Depth 8) -notmatch 'SN1|Book 5|Scripts|Security')
+    }
+    It 'says when it goes on after that, with the time it was switched off' {
+        # What a real laptop sent.
+        $off = & $say 4 'A restart or shutdown was asked for by CloudExperienceHostBroker.exe. (Log: Event Viewer System)' '2026-12-19T18:26:22Z'; $boot = 'The computer restarted at 12:42 (computer time).'; $id = [guid]::NewGuid().ToString(); Reset-Fake
+        $real = @($first, @((& $say 2 $apps '2026-12-19T18:23:51Z'), (& $say 3 $screens '2026-12-19T18:24:22Z')), $off, @((& $say 5 'Windows update started: Example.' '2026-12-19T18:43:01Z'), (& $say 6 $boot '2026-12-19T18:43:07Z')), (& $say 7 $boot '2026-12-19T18:50:00Z'), (Ev 8 started '' '2026-12-19T19:00:00Z'))
+        Assert-Equal (& $send $real '' $id) '1 started,2 provisioned,4 continued'; $i = $script:LastAlert; Assert-Equal (Get-Row $id).ContinuedSeq 6; Assert-Equal (Get-Row $id).ProvisionedUtc '2026-12-19T18:24:22Z'
+        $m = Get-TdMessage -Run $i.Run -Type continued -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail; Assert-Equal $m.Title 'Setup resumed: LDRY-1'; Assert-Equal $m.Tone 'accent'; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1'
+        $want = 'Pre-provisioned: Dec 19, 12:24 PM|Switched off for: 17 min'; Assert-Equal ((Get-Lines $m) -join '|') $want 'nobody is known, so there is no person'
+        Assert-Equal (@((ConvertTo-TdTeamsBody $m).attachments[0].content.body | Select-Object -Skip 2 | ForEach-Object { $_.text -replace '\*\*' }) -join '|') $want; Assert-True ((ConvertTo-TdSlackBody $m | ConvertTo-Json -Depth 20).Contains('Switched off for: 17 min')); Assert-True ((ConvertTo-TdEmailBody $m @('it@x.com')).message.body.content.Contains('17 min'))
+        $i.Run.User = 'jdoe@x.com'; Assert-Equal @(Get-Lines (Get-TdMessage -Run $i.Run -Type continued -TimeUtc $i.TimeUtc -Info $i.Info))[0] 'Person: jdoe@x.com'
+    }
+    It 'sends both in order when they come in one report, and each with its own times' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); $all = @($first, (& $say 2 $apps '2026-12-19T15:20:00Z'), (& $say 3 $screens '2026-12-19T15:24:00Z'), (& $say 4 'The computer restarted at 08:00 (computer time).' '2026-12-22T14:00:00Z'), (Ev 5 started '' '2026-12-22T14:20:00Z'), (Ev 6 check ok '2026-12-22T14:30:00Z'), (Ev 7 completed '' '2026-12-22T14:30:00Z'), (Ev 8 done '' '2026-12-22T14:31:00Z'))
+        [void](Send-Report $all $id @{ user = '' }); $s = @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object Message); Assert-Equal ($s.Type -join ',') 'started,provisioned,continued,completed'
+        $l = foreach ($x in $s) { (Get-Lines (Get-TdMessage -Run $x.Run -Type $x.Type -TimeUtc $x.TimeUtc -Info $x.Info)) -join '|' }
+        Assert-True ($l[1] -match 'Duration: 24 min') $l[1]; Assert-True ($l[2] -match 'Pre-provisioned: Dec 19, 9:24 AM\|Switched off for: 2 d 22 h') $l[2]; Assert-True ($l[3] -match 'Duration: 54 min') "the days in the box do not count: $($l[3])"
+        [void](Send-Report $all $id @{ user = '' }); Assert-Equal @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify').Count 0
+    }
+    It 'goes on at the desktop when the line about the restart never came' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $screens '2026-12-19T15:24:00Z')) '' $id) '1 started,3 provisioned'
+        Assert-Equal (& $send @((& $say 4 'Health: processor 5%'), (Ev 5 started '' '2026-12-19T17:24:00Z'), (& $say 6 'The computer restarted at 08:00 (computer time).')) 'jdoe@x.com' $id) '2 continued'
+        Assert-Equal ((Get-Lines (Get-TdMessage -Run $script:LastAlert.Run -Type continued -TimeUtc $script:LastAlert.TimeUtc -Info $script:LastAlert.Info)) -join '|') 'Person: jdoe@x.com|Pre-provisioned: Dec 19, 9:24 AM|Switched off for: 2 h 1 min'
+    }
+    It 'never says that a setup goes on when there was no pre-provisioning' {
+        Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $screens), (& $say 4 $boot), (Ev 5 started)) 'jdoe@x.com') '1 started'
+        Assert-Equal (& $send @($first, (& $say 2 $boot), (& $say 3 $apps), (& $say 4 $boot), (Ev 5 started))) '1 started' 'a restart in the middle of setup'
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (& $say 2 $apps), (& $say 3 $screens))) '' $id); $r = Get-Row $id; foreach ($n in 'Provisioned', 'ProvisionedSeq', 'ProvisionedUtc', 'ContinuedSeq', 'AwayMinutes') { $r.PSObject.Properties.Remove($n) }
+        Assert-Equal (& $send @((& $say 4 $boot), (Ev 5 started)) '' $id) '' 'a run from before this'
+        $ask = Ev 4 continued; $ask.detail = $boot; Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $screens), $ask)) '1 started,3 provisioned' 'a computer cannot ask for it'
+        Assert-True (-not (Get-TdMessageType ([pscustomobject]@{ StartSeq = 0; DoneSeq = 0 }) ([pscustomobject]@{ Seq = 2; Type = 'continued' })))
+    }
+    It 'keeps what it remembers in the small read too' {
+        $c = & $mod { $script:SmallColumns -split ',' }; foreach ($n in 'Provisioned', 'ProvisionedSeq', 'ProvisionedUtc', 'ContinuedSeq', 'AwayMinutes') { Assert-True ($n -in $c) $n }
+    }
+    & $mod { Set-Item function:script:Get-TdWebhook $script:HookBefore }
+}
+Describe 'The name of a model' {
+    It 'says the maker once' {
+        foreach ($x in @('HP', 'HP EliteBook 840', 'HP EliteBook 840'), @('hp', 'HP EliteBook', 'HP EliteBook'), @('HP Inc.', 'HP EliteBook', 'HP EliteBook'), @('HP', 'HPE Server', 'HP HPE Server'), @('Contoso', 'Book 5', 'Contoso Book 5'), @('Contoso', 'Contoso', 'Contoso'), @('Contoso', '', 'Contoso'), @('', 'Book 5', 'Book 5'), @('', '', ''), @('A+ (B)', 'A+ (B) One', 'A+ (B) One')) { Assert-Equal (& $mod { param($a, $b) Get-TdModelName $a $b } $x[0] $x[1]) $x[2] "$($x[0]) + $($x[1])" }
+    }
+    It 'is used in alerts, records and the daily summary' {
+        $r = [pscustomobject]@{ DeviceName = 'PC'; Serial = 'S'; User = ''; StartedUtc = '2026-12-19T15:00:00Z'; ChecksJson = '[]'; AboutJson = '{"manufacturer":"HP","model":"HP EliteBook 840"}' }
+        Assert-Equal (Get-TdMessage -Run $r -Type started -TimeUtc '2026-12-19T15:00:00Z').Lines[0] 'HP EliteBook 840, serial S'
+        foreach ($f in 'Messages', 'Records', 'Report') { Assert-True ([IO.File]::ReadAllText("$root\Relay\Modules\Touchdown.Relay\Touchdown.$f.ps1").Contains('Get-TdModelName ')) $f }
+    }
+}
 Describe 'Size limits' {
     $encoded = { param($m) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($m | ConvertTo-Json -Depth 6 -Compress))).Length + 60 }       # 60 for the wrapper around it
     It 'keeps a message small after a log of more than 1000 lines, with the worst text a computer can send' {
@@ -1030,6 +1132,13 @@ Describe 'A computer that went silent' {
         foreach ($c in @(45, @{ State = 'setup' }), @(1500, @{ State = 'paused' }), @(45, @{ State = 'overdue' })) { [void](& $start $c[0] $c[1]); Assert-Equal (& $watch) 1 "$($c[0]) $($c[1].State)" }
         # Set up again since: the older setup is silent for a good reason.
         $id = & $start; $new = [guid]::NewGuid().ToString(); Set-TableRow $id @{ FirstSeenUtc = (& $at 90) }; [void](Send-Report (Ev 1 setup) $new); Assert-Equal (& $watch) 0; [void](Get-Sent)
+    }
+    It 'says nothing about a pre-provisioned computer in its box' {
+        $line = { param($Seq, $Min, $Text) @{ seq = $Seq; type = 'info'; timeUtc = (& $at $Min); itemId = ''; status = ''; detail = $Text } }
+        $sent = @((Ev 1 setup), (Ev 2 check ok), (& $line 3 1504 'All 4 of 4 apps are installed. Device setup is done.'), (& $line 4 1503 'Intune says the setup screens are finished.'), (& $line 5 1501 'A restart or shutdown was asked for by CloudExperienceHostBroker.exe.'))
+        foreach ($min in 45, 1500, 4000) { [void](& $start $min @{} $sent); Assert-Equal (& $watch) 0 "$min minutes" }
+        # One that still waits for an app is not done, and then silence is news.
+        [void](& $start 45 @{} ($sent | Where-Object { $_.seq -notin 2, 3 })); Assert-Equal (& $watch) 1; [void](Get-Sent)
     }
     It 'waits a turn after the relay itself was away, because then every computer looks silent' {
         [void](& $start); & $mod { param($s) Edit-TdTrouble { param($t) $t.TurnUtc = $s } } (& $at 60); & $mod { $script:CountWas = ${function:script:Get-TdQueueCount}; function script:Get-TdQueueCount { 0 }; Update-TdTrouble; Set-Item function:script:Get-TdQueueCount $script:CountWas }

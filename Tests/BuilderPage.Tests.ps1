@@ -230,7 +230,7 @@ Describe 'Settings page: people' {
     }
 }
 
-# The seven alerts as the pretend server has them. They were made by the real Get-TdMessage from a made-up run.
+# The nine alerts as the pretend server has them. They were made by the real Get-TdMessage from a made-up run.
 Import-Module "$root\Relay\Modules\Touchdown.Relay" -Force
 $sampleText = [IO.File]::ReadAllText("$root\Dev\sample-alerts.json"); $sample = $sampleText | ConvertFrom-Json -DateKind String
 $alertCode = Get-Part 'alerts'
@@ -274,8 +274,13 @@ return [[e(), ''], [e({ id: '' }), ''], [e({ id: '' }), ok], [e(), 'x'], [e({ na
         $script = [IO.File]::ReadAllText("$root\Azure\Add-TouchdownAlerts.ps1"); $sets = Invoke-Rule 'return SETS' | ConvertFrom-Json
         if ($script -cmatch "Types = [^}]*'quiet'") { foreach ($s in $sets) { Assert-True ($script.Contains("Types = '$($s[2] -join "', '")'")) "$($s[1])" } }          # the script learns about Gone quiet in its own change
     }
-    It 'has a made-up example of all seven, with a name on every group' {
-        Assert-Equal ($sample.PSObject.Properties.Name -join ' ') 'started completed overdue failed quiet accepted declined'
+    It 'says which newer alerts a place from before does not get yet' -Skip:(-not $node) {
+        $code = "return [['started', 'completed'], ['overdue', 'failed'], ['started', 'completed', 'overdue', 'failed'], ['started', 'completed', 'overdue', 'failed', 'quiet'], ['started', 'provisioned', 'continued', 'completed', 'overdue', 'failed'], ['started', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined'], ['started', 'provisioned', 'continued', 'completed'], ['failed']].map(types => getsText({ types, details: true }))"
+        $want = 'Start and finish, but not Pre-provisioning done or Setup resumed', 'Only problems, but not Gone quiet', 'Start, finish and problems, but not Pre-provisioning done, Setup resumed or Gone quiet', 'Start, finish and problems, but not Pre-provisioning done or Setup resumed', 'Start, finish and problems, but not Gone quiet', 'Every alert, but not Pre-provisioning done or Setup resumed', 'Start and finish', 'Setup did not finish'
+        Assert-Equal ((Invoke-Rule $code | ConvertFrom-Json) -join '|') ($want -join '|')
+    }
+    It 'has a made-up example of all nine, with a name on every group' {
+        Assert-Equal ($sample.PSObject.Properties.Name -join ' ') 'started provisioned continued completed overdue failed quiet accepted declined'
         foreach ($t in $sample.PSObject.Properties) { foreach ($v in 'full', 'plain') { foreach ($g in $t.Value.$v.Groups) { Assert-True ($g.Key -cin 'overview', 'attention' -or $g.Key -cin $hideNames) "$($t.Name) $($g.Title)" } } }
         foreach ($m in [regex]::Matches($sampleText, '[\w.-]+@[\w.-]+|https://[\w.-]+')) { Assert-True ($m.Value -match 'contoso\.example$|^https://intune\.microsoft\.com$') $m.Value }
     }
@@ -283,7 +288,7 @@ return [[e(), ''], [e({ id: '' }), ''], [e({ id: '' }), ok], [e(), 'x'], [e({ na
         # Every piece of text in a drawing, in order. A bold word and what is behind it are one piece.
         $code = "const texts = x => typeof x !== 'object' ? [String(x)] : x.k.some(y => typeof y !== 'object') ? [x.k.map(y => texts(y).join('')).join('')] : x.k.flatMap(texts), draw = x => texts(x).map(s => s.replaceAll('\u00a0', ' ').trim()).filter(Boolean);
             const all = $sampleText, out = []; for (const t in all) for (const details of [true, false]) for (const hide of [[], ['timing', 'applications'], ['$($hideNames -join "','")']]) { const m = shown(all[t], { details, hide }); out.push({ t, details, hide, teams: draw(drawTeams(m, ['alex.kim@contoso.example'])), slack: draw(drawSlack(m)), email: draw(drawMail(m)) }); } return out"
-        $drawn = Invoke-Rule $code | ConvertFrom-Json; Assert-Equal @($drawn).Count 42
+        $drawn = Invoke-Rule $code | ConvertFrom-Json; Assert-Equal @($drawn).Count 54
         foreach ($d in $drawn) {
             $m = ConvertTo-Message $sample.($d.t).$(if ($d.details) { 'full' } else { 'plain' }) $d.hide; $about = "$($d.t), details $($d.details), without $($d.hide)"
             $said = [Collections.Generic.List[string]]::new()
