@@ -19,9 +19,9 @@ $wanted = @(
     @('live', $mainStore, 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'), @('live', $mainStore, '76199698-9eea-4c19-bc75-cec21354c6b6')
     @('live', $vaultAt, 'id-link'), @('live', "$mainStore/queueServices/default/queues/touchdown-test", 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a'), @('live', $config, 'id-config'), @('relay', $config, '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1')
     @('relay', $records, 'id-record'), @('live', $records, '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'), @('deployer', $config, 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'), @('relay', $vaultAt, '4633458b-17de-408a-b874-0445c86b69e6')
-    @('deployer', $vaultAt, 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'), @('relay', "$rg/providers/Microsoft.Insights/dataCollectionRules/touchdown-events", '3913510d-42f4-4e42-8a64-420c390055eb')
+    @('deployer', $vaultAt, 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'), @('relay', "$rg/providers/Microsoft.Insights/dataCollectionRules/touchdown-events", '3913510d-42f4-4e42-8a64-420c390055eb'), @('relay', "$rg/providers/Microsoft.OperationalInsights/workspaces/touchdown-logs", 'id-place')
     @('relay', $signal, 'id-send'), @('live', $signal, 'id-ticket'))
-$roleNames = @{ "Touchdown alert link writer $sfx" = 'id-link'; "Touchdown checklist writer $sfx" = 'id-config'; "Touchdown record writer $sfx" = 'id-record'; "Touchdown send updates ($sfx)" = 'id-send'; "Touchdown listen tickets ($sfx)" = 'id-ticket' }
+$roleNames = @{ "Touchdown alert link writer $sfx" = 'id-link'; "Touchdown checklist writer $sfx" = 'id-config'; "Touchdown record writer $sfx" = 'id-record'; "Touchdown place lookup $sfx" = 'id-place'; "Touchdown send updates ($sfx)" = 'id-send'; "Touchdown listen tickets ($sfx)" = 'id-ticket' }
 
 function New-Right { param($Who, $Place, $Role, $Condition) $n = [guid]::NewGuid(); @{ id = "$Place/providers/Microsoft.Authorization/roleAssignments/$n"; name = "$n"; properties = @{ scope = $Place; roleDefinitionId = "$sub/providers/Microsoft.Authorization/roleDefinitions/$Role"; principalId = $Who; principalType = $(if ($Who -eq $me) { 'User' } else { 'ServicePrincipal' }); condition = $Condition } } }
 function New-Cert {
@@ -84,29 +84,29 @@ Describe 'The Intune certificates on a second run' {
 Describe 'Role assignments on a second run' {
     $go = { param([switch]$Live) $t = Get-Template; $r = Set-TdRoleAssignment -Template $t -Group $rg -Suffix $sfx -Deployer $me -LiveUpdates:$Live; [pscustomobject]@{ R = $r; T = $t; Left = @($t.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments') } }
     It 'changes nothing about the names on a first run, and writes out the lists' {
-        Set-Azure -Empty; $x = & $go -Live; Assert-Equal "$($x.R.There) $($x.R.Added) $($x.R.Old)" '0 17 0'
+        Set-Azure -Empty; $x = & $go -Live; Assert-Equal "$($x.R.There) $($x.R.Added) $($x.R.Old)" '0 18 0'
         foreach ($l in $x.Left) { Assert-True ($l.name -like '`[guid(resourceGroup().id, *') $l.name; Assert-True (-not $l.copy); Assert-True (($l | ConvertTo-Json -Depth 20) -notmatch 'copyIndex') $l.name }
         Assert-True ("[guid(resourceGroup().id, variables('relay'), variables('roleBlobOwner'))]" -in $x.Left.name); Assert-True ("[guid(resourceGroup().id, 'signalr-send', 'assignment')]" -in $x.Left.name); Assert-True ("[guid(resourceGroup().id, 'deployer-config', parameters('deployerObjectId'))]" -in $x.Left.name)
-        $before = @((Get-Template).resources | Where-Object type -ne 'Microsoft.Authorization/roleAssignments'); Assert-Equal @($x.T.resources).Count ($before.Count + 17) 'everything else stays'
+        $before = @((Get-Template).resources | Where-Object type -ne 'Microsoft.Authorization/roleAssignments'); Assert-Equal @($x.T.resources).Count ($before.Count + 18) 'everything else stays'
     }
     It 'knows for each one who, where and which role' {
         foreach ($r in $wanted) {
             Set-Azure; $script:Rights.Clear(); $script:Rights.Add((New-Right @{ relay = $relayId; live = $liveId; deployer = $me }[$r[0]] $r[1] $r[2])); $x = & $go -Live
-            Assert-Equal "$($x.R.There) $($x.R.Added)" '1 16' ($r -join ' ')
+            Assert-Equal "$($x.R.There) $($x.R.Added)" '1 17' ($r -join ' ')
         }
     }
-    It 'leaves out the ones that are there, whatever their name' { Set-Azure; $x = & $go; Assert-Equal "$($x.R.There) $($x.R.Added) $($x.R.Old)" '15 0 0' }
+    It 'leaves out the ones that are there, whatever their name' { Set-Azure; $x = & $go; Assert-Equal "$($x.R.There) $($x.R.Added) $($x.R.Old)" '16 0 0' }
     It 'does not take another one for the same' {
         foreach ($change in { $args[0].properties.principalId = $goneId }, { $args[0].properties.scope = $rg }, { $args[0].properties.roleDefinitionId = "$sub/providers/Microsoft.Authorization/roleDefinitions/other" }, { $args[0].properties.condition = 'only on Mondays' }) {
-            Set-Azure; & $change $script:Rights[5]; $x = & $go; Assert-Equal "$($x.R.There) $($x.R.Added)" '14 1' "$change"
+            Set-Azure; & $change $script:Rights[5]; $x = & $go; Assert-Equal "$($x.R.There) $($x.R.Added)" '15 1' "$change"
         }
     }
     It 'gives a new name when an app was made again, and says what is left over' {
-        Set-Azure; $script:Az.Remove("$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx"); $x = & $go; Assert-Equal "$($x.R.There) $($x.R.Added) $($x.R.Old) $($x.R.OldRelay)" '8 7 7 True'
-        foreach ($l in $x.Left) { $id = [guid]::Empty; Assert-True ([guid]::TryParse($l.name, [ref]$id)) $l.name; Assert-True ($l.properties.principalId -match "variables\('relay'\)") }; Assert-Equal @($x.Left.name | Select-Object -Unique).Count 7
-        Set-Azure; $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-live-$sfx"].identity.principalId = $goneId; $x = & $go; Assert-Equal "$($x.R.There) $($x.R.Added) $($x.R.Old) $($x.R.OldRelay)" '9 6 6 False'
+        Set-Azure; $script:Az.Remove("$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx"); $x = & $go; Assert-Equal "$($x.R.There) $($x.R.Added) $($x.R.Old) $($x.R.OldRelay)" '8 8 8 True'
+        foreach ($l in $x.Left) { $id = [guid]::Empty; Assert-True ([guid]::TryParse($l.name, [ref]$id)) $l.name; Assert-True ($l.properties.principalId -match "variables\('relay'\)") }; Assert-Equal @($x.Left.name | Select-Object -Unique).Count 8
+        Set-Azure; $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-live-$sfx"].identity.principalId = $goneId; $x = & $go; Assert-Equal "$($x.R.There) $($x.R.Added) $($x.R.Old) $($x.R.OldRelay)" '10 6 6 False'
     }
-    It 'gives the next person who runs it their own two' { Set-Azure; $t = Get-Template; $r = Set-TdRoleAssignment -Template $t -Group $rg -Suffix $sfx -Deployer $other; Assert-Equal "$($r.There) $($r.Added) $($r.Old)" '13 2 0'; Assert-Equal @($t.resources | Where-Object { $_.type -like '*roleAssignments' -and $_.name -match 'deployerObjectId' }).Count 2 }
+    It 'gives the next person who runs it their own two' { Set-Azure; $t = Get-Template; $r = Set-TdRoleAssignment -Template $t -Group $rg -Suffix $sfx -Deployer $other; Assert-Equal "$($r.There) $($r.Added) $($r.Old)" '14 2 0'; Assert-Equal @($t.resources | Where-Object { $_.type -like '*roleAssignments' -and $_.name -match 'deployerObjectId' }).Count 2 }
     It 'stops when it may not look' { Set-Azure; $script:Codes['GET */roleAssignments'] = 403; Assert-Throws { & $go } '*403*' }
 }
 Describe 'The region' {
@@ -196,29 +196,46 @@ Describe 'The whole deploy script, with a pretend Azure' {
         $script:Graph.Add("$Method $($Uri -replace '^https://graph.microsoft.com/v1.0/')")
         if ($Uri -like '*/me?*') { return [pscustomobject]@{ id = $me; userPrincipalName = 'sam@contoso.com' } }
         if ($Uri -like '*/applications?*') { return [pscustomobject]@{ value = @($script:App | Where-Object { $_ }) } }
-        if ($Uri -like '*servicePrincipals?*00000003-0000*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'graph'; appRoles = @([pscustomobject]@{ id = 'read'; value = 'DeviceManagementManagedDevices.Read.All'; allowedMemberTypes = @('Application') }) }) } }
+        if ($Uri -like '*servicePrincipals?*00000003-0000*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'graph'; appRoles = @(foreach ($r in $script:Permits.Keys) { [pscustomobject]@{ id = $r; value = $script:Permits[$r]; allowedMemberTypes = @('Application') } }) }) } }
+        if ($Uri -like '*appRoleAssignments*' -and $Method -eq 'GET') { return [pscustomobject]@{ value = @($script:Given | ForEach-Object { [pscustomobject]@{ appRoleId = $_ } }) } }
+        if ($Uri -like '*appRoleAssignments*' -and $Method -eq 'POST') { $new = ($Body | ConvertFrom-Json).appRoleId; if ($new -eq $script:NotAllowed) { throw 'Forbidden' }; $script:Allowed += $new }
         if ($Uri -like '*servicePrincipals?*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'sp'; appRoleAssignmentRequired = $true }) } }
-        if ($Uri -like '*appRoleAssignments*' -and $Method -eq 'GET') { return [pscustomobject]@{ value = @([pscustomobject]@{ appRoleId = 'read' }) } }
         [pscustomobject]@{ id = 'app'; appId = 'app-id' }
     }
+    $script:Permits = @{ read = 'DeviceManagementManagedDevices.Read.All'; tags = 'DeviceManagementServiceConfig.Read.All'; write = 'DeviceManagementServiceConfig.ReadWrite.All' }; $script:Given = 'read', 'tags'; $script:NotAllowed = ''; $script:Allowed = @()
     $deploy = Get-Script 'Deploy-TouchdownRelay.ps1'
     $run = { param([hashtable]$More = @{}) $a = @{ TenantId = $company; SubscriptionId = $subId; IntuneCaPath = $script:pemFile } + $More; $script:Said = (& { try { & $deploy @a } catch { "THROWN $($_.Exception.Message)" } } *>&1 | Out-String -Width 4000); $script:Said }
     $sent = { $script:Bodies["PUT $rg/providers/Microsoft.Resources/deployments/touchdown"].properties }
     $wrote = { @($script:Calls | Where-Object { $_ -match '^(PUT|PATCH|DELETE) |/register$' }).Count + @($script:Graph | Where-Object { $_ -notlike 'GET *' }).Count }
     It 'builds everything the first time' {
         Set-Azure -Empty; Reset-SignIn; $t = & $run; Assert-True ($t -match 'RelayUrl' -and $t -notmatch 'THROWN|WARNING') $t; $d = & $sent
-        Assert-Equal $d.parameters.location.value 'southcentralus'; Assert-Equal @($d.template.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments').Count 15; foreach ($k in 'workspaceSettings', 'storageSettings', 'planSku') { Assert-Equal ([bool]$d.parameters.$k) $false $k }
+        Assert-Equal $d.parameters.location.value 'southcentralus'; Assert-Equal @($d.template.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments').Count 16; foreach ($k in 'workspaceSettings', 'storageSettings', 'planSku') { Assert-Equal ([bool]$d.parameters.$k) $false $k }
         Assert-Equal $script:Bodies["PUT $rg"].location 'southcentralus'
     }
     It 'keeps what is there the second time, and adds no role assignment' {
         Set-Azure; Reset-SignIn; $script:App = New-TdSignInBody -App $null -Address "https://touchdown-live-$sfx.azurewebsites.net/.auth/login/aad/callback" | ConvertTo-Json -Depth 5 | ConvertFrom-Json; $script:App | Add-Member id 'app'; $script:App | Add-Member appId 'app-id'
         $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx/config/appsettings/list"] = @{ properties = @{ TOUCHDOWN_TIMEZONE = 'Europe/Paris'; TOUCHDOWN_INTUNE_CA = (ConvertTo-Saved (New-Cert 'Intune old').ExportCertificatePem()) } }
         $script:Az["$rg/providers/Microsoft.Web/serverfarms/touchdown-plan"] = @{ sku = @{ name = 'B2'; capacity = 1 } }
-        $t = & $run; Assert-True ($t -match 'RelayUrl' -and $t -notmatch 'THROWN|WARNING') $t; Assert-True ($t -match 'They stay:\s+CN=Intune old' -and $t -match 'Server: B2' -and $t -match 'Region: westeurope' -and $t -match '15 are there already, 0 to add') $t
+        $t = & $run; Assert-True ($t -match 'RelayUrl' -and $t -notmatch 'THROWN|WARNING') $t; Assert-True ($t -match 'They stay:\s+CN=Intune old' -and $t -match 'Server: B2' -and $t -match 'Region: westeurope' -and $t -match '16 are there already, 0 to add') $t
         $d = & $sent; Assert-Equal "$($d.parameters.location.value) $($d.parameters.planSku.value) $($d.parameters.timeZone.value)" 'westeurope B2 Europe/Paris'
         $c = Read-Pem ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($d.parameters.intuneCa.value))); Assert-Equal $c 'CN=Intune new,CN=Intune old'
         Assert-Equal @($script:Calls -like '*/register').Count 0; Assert-Equal @($script:Graph -like 'PATCH *').Count 0; Assert-Equal @($d.template.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments').Count 0
         $t = & $run @{ OnlyFileCertificates = $true }; Assert-True ($t -match 'After this it does not.*\s+CN=Intune old') $t; Assert-Equal (Read-Pem ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((& $sent).parameters.intuneCa.value)))) 'CN=Intune new'
+    }
+    It 'gives the relay the two rights to read Intune, only when missing, and goes on without the second' {
+        $try = { param($Has, $No = '') Set-Azure; Reset-SignIn; $script:Given = $Has; $script:NotAllowed = $No; $script:Allowed = @(); & $run }
+        try {
+            $t = & $try @(); Assert-Equal ($script:Allowed -join ',') 'read,tags'; Assert-True ($t -notmatch 'may not read group tags') $t; [void](& $try @('read')); Assert-Equal ($script:Allowed -join ',') 'tags'; [void](& $try @('read', 'tags')); Assert-Equal $script:Allowed.Count 0
+            $t = & $try @('read') 'tags'; Assert-True ($t -match 'The relay may not read group tags yet.*Forbidden' -and $t -match 'RelayUrl' -and $t -notmatch 'THROWN') $t
+            $t = & $try @() 'read'; Assert-True ($t -match 'THROWN Forbidden') $t
+        } finally { $script:Given = 'read', 'tags'; $script:NotAllowed = '' }
+    }
+    It 'looks up places unless it is turned off, and then it stays off' {
+        $at = "$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx/config/appsettings/list"; $plan = Get-Template; Assert-Equal $plan.parameters.imagedAt.defaultValue $true
+        foreach ($c in @('', @{}, $true), @('on', @{}, $true), @('off', @{}, $false), @('', @{ ImagedAt = $false }, $false), @('off', @{ ImagedAt = $true }, $true)) {
+            Set-Azure; Reset-SignIn; $script:Az[$at] = @{ properties = @{ TOUCHDOWN_LOCATION = $c[0] } }; $t = & $run $c[1]; $p = (& $sent).parameters.imagedAt
+            Assert-Equal ($null -eq $p) $c[2] "$($c[0]) $($c[1].Values)"; if (-not $c[2]) { Assert-Equal $p.value $false }; Assert-True ($t -match "Approximate place of each setup: $(if ($c[2]) { 'on' } else { 'off' })\.") $t
+        }
     }
     It 'changes nothing when it stops' {
         Set-Azure; Reset-SignIn; $t = & $run @{ Location = 'eastus' }; Assert-True ($t -match 'THROWN.*westeurope already') $t; Assert-Equal (& $wrote) 0
@@ -231,7 +248,7 @@ Describe 'The whole deploy script, with a pretend Azure' {
         $puts = @($script:Calls -like 'PUT /*'); Assert-Equal ($puts -join ',') "PUT $rg,PUT $vaultAt,PUT $rg/providers/Microsoft.Resources/deployments/touchdown"
     }
     It 'only looks with -CheckOnly' { Set-Azure; Reset-SignIn; $script:Az["$rg/resources"].value = @(); $script:Deleted = @(@{ name = "touchdown-$sfx"; properties = @{ location = 'westeurope' } }); $t = & $run @{ CheckOnly = $true }; Assert-True ($t -match 'A real run asks' -and $t -match 'Azure says: Succeeded') $t; Assert-Equal (& $wrote) 0 }
-    It 'tells about the email when the relay was made again' { Set-Azure; Reset-SignIn; $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx"].identity.principalId = $goneId; $t = & $run; Assert-True ($t -match '7 old role assignment\(s\).*Identity not found.*Add-TouchdownAlerts.ps1 again') $t }
+    It 'tells about the email when the relay was made again' { Set-Azure; Reset-SignIn; $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx"].identity.principalId = $goneId; $t = & $run; Assert-True ($t -match '8 old role assignment\(s\).*Identity not found.*Add-TouchdownAlerts.ps1 again') $t }
     It 'names both Entra roles, and does not say the resource group is always enough' { $h = ((Get-Content "$root\Azure\Deploy-TouchdownRelay.ps1" -Raw) -split '#>')[0]; foreach ($w in 'Privileged Role Administrator', 'Cloud Application Administrator', 'Global Administrator', 'Owner on the subscription') { Assert-True ($h -match $w) $w } }
     Remove-Item $script:pemFile
 }

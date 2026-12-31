@@ -506,11 +506,12 @@ A local administrator controls everything on their own computer, so boundary 1 d
 
 1. Compares it with the saved run and keeps only events with a new number.
 2. Saves a policy record for each policy answer.
-3. Saves the run in the `Runs` table, but only if nobody else changed it in the meantime.
-4. Puts the new events in the history queue.
-5. Puts one message per matching channel in the notify queue.
-6. Saves a mark of how far the queues got.
-7. If instant updates are on, tells the open live pages. If that fails, nothing else is held up.
+3. Looks up the group tag and the approximate place, when they are not known yet. If that fails, the report goes on without them.
+4. Saves the run in the `Runs` table, but only if nobody else changed it in the meantime.
+5. Puts the new events in the history queue.
+6. Puts one message per matching channel in the notify queue.
+7. Saves a mark of how far the queues got.
+8. If instant updates are on, tells the open live pages. If that fails, nothing else is held up.
 
 If it stops halfway, the computer sends the report again and the relay carries on from the mark. Something can be repeated, but should not be lost.
 
@@ -519,6 +520,21 @@ If it stops halfway, the computer sends the report again and the relay carries o
 - **TestAlert function** (`Relay\TestAlert`) does the same for a test from the Alerts tab. It never tries again: a late or double test only confuses.
 - **Watch function** (`Relay\Watch`) counts what is in the two `-poison` queues, so the live page can show a note. Then it removes up to 100 old runs.
 - **Report function** (`Relay\Report`) queues the daily summary when it is due. See [the daily summary](#the-daily-summary).
+
+#### Site and "Imaged at"
+
+The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Sites.ps1`.
+
+| What | Where it comes from | Tried again |
+|---|---|---|
+| Group tag | The Autopilot devices in Intune, by the serial number Intune has. Only an exact serial number counts. Two computers with the same number and different tags: no tag | Every 5 minutes at most, for 24 hours |
+| Approximate place | The public internet address of the report, looked up by Azure in the `touchdown-logs` workspace | Every 5 minutes at most, for the first hour |
+
+- **The site** is the group tag. Without a tag it is the approximate place. It is worked out when the page asks, so a tag that is found later still wins. The group tag that a computer says about itself is shown with its details, but never decides the site.
+- **An answer is final.** A laptop that is taken home keeps the place where its setup began. Changing a group tag in Intune counts for the next setup.
+- **How the place is found.** The relay asks its log workspace `geo_info_from_ip_address`. Microsoft uses MaxMind GeoLite2 data for that. No other company sees the address. Addresses inside a network are not asked.
+- **It never holds up a report for long.** One look-up gets 3 seconds. If the relay is not allowed to look something up, it writes one warning and rests for 10 minutes.
+- **In the `Runs` table:** `GroupTag`, `ImagedAt` and `LookedUtc`. Not in messages, policy records, the daily summary or the history.
 
 ### 6.2 Messages
 
@@ -628,8 +644,8 @@ If that becomes too slow, the fix is an index: a small table with one row per re
 | Sign-in settings | On the live page app | Sends people to Microsoft sign-in |
 | Publishing policies | On both apps | Turn off user name and password uploads |
 | Diagnostic settings | `to-logs`, on both apps | Send app logs to `touchdown-logs` |
-| Role assignments | 15, or 17 with SignalR | The access listed in [section 8](#8-who-can-access-what) |
-| Custom roles | 3, or 5 with SignalR | Rights smaller than Azure's own roles offer, such as "add a record, but not change it" or "save a link, but not read it" |
+| Role assignments | 16, or 18 with SignalR | The access listed in [section 8](#8-who-can-access-what) |
+| Custom roles | 4, or 6 with SignalR | Rights smaller than Azure's own roles offer, such as "add a record, but not change it" or "save a link, but not read it" |
 
 In Microsoft Entra, not in the resource group:
 
@@ -639,6 +655,7 @@ In Microsoft Entra, not in the resource group:
 | Its enterprise application | The list of people who can open the page |
 | Two managed identities | How the apps sign in to other services without passwords |
 | Graph permission `DeviceManagementManagedDevices.Read.All`, on the relay's identity | Lets the relay look up devices in Intune |
+| Graph permission `DeviceManagementServiceConfig.Read.All`, on the relay's identity | Lets the relay read group tags |
 
 ### 6.5 Encryption
 
@@ -706,7 +723,7 @@ The page has three tabs, each with a count: In progress, Needs attention and Fin
 
 The counter at the top is for the last 1, 7 or 30 days. A computer that is still being set up is always shown, whatever period is picked. The first 7 days come with every answer. Older computers are asked for at `/live/older`, only when someone picks 30 days, and again every 5 minutes. The typical time is the middle one of all finished setups, so one very slow computer does not change it much. The Metrics page shows the average instead, so the two numbers differ.
 
-The page can also show and filter by site. It does so only when the relay sends a site for a computer. The relay does not do that yet.
+The page can also show and filter by [site](#site-and-imaged-at). It does so when at least one computer has one. An opened computer shows "Imaged at (approximate)".
 
 The page says nothing about its connection while it works. When the connection is lost, it says so at the top, with the time of the last update.
 
@@ -762,7 +779,7 @@ An app's install time includes its download and every try.
 
 Runs from before this was kept still count. They have a total time, and sometimes the last two stages, but no other stages and no app times.
 
-The page can show sites when a run has a `Site`. Nothing fills that yet, so everything about sites is hidden.
+Sites are the same as on the live page. When no computer has one, everything about sites is hidden.
 
 ### The builder page
 
@@ -839,6 +856,8 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | The daily summary cannot be sent | See [the daily summary](#the-daily-summary). Reports and other messages are not affected. | That email, after a little over 2 hours. `Send-TouchdownReport.ps1` can send it later. |
 | A channel was removed | Its waiting messages are dropped, with a warning in the app log | Those messages |
 | SignalR is down | The page still asks for data itself | Nothing |
+| Group tags cannot be read | The site is the approximate place. A warning in the log. A new permission can take a day to start working, because Azure keeps the old sign-in for a while | Nothing |
+| The place cannot be looked up | Computers without a tag have no site. Everything else works | Nothing |
 | The live page is down | Nothing else is affected | Nothing |
 | The numbers cannot be read | The Metrics page says so and shows nothing, never the numbers of another period. The live page goes on |
 

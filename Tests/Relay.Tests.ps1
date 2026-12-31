@@ -12,6 +12,7 @@ $mod = Get-Module Touchdown.Relay
     function script:Get-TdDevice { param($DeviceId) if ($script:Ours) { [pscustomobject]@{ deviceName = 'LDRY-1'; serialNumber = 'SN1' } } }
     function script:Get-TdRun { param($DeviceId, $RunId) $script:Db["$DeviceId$RunId"] }
     function script:Save-TdRun { param($Run) $script:Db["$($Run.PartitionKey)$($Run.RowKey)"] = $Run }
+    function script:Get-TdGroupTag { param($Device) }              # never the real Graph. See Sites.Tests.ps1
     function script:Get-TdWebhook { [pscustomobject]@{ name = 'it'; kind = 'teams'; events = 'started', 'completed', 'failed' }; [pscustomobject]@{ name = 'desk'; kind = 'slack'; events = , 'failed' } }
     # A pretend Azure: blobs in a table, web posts in a list. Nothing leaves this computer.
     $script:Blobs = @{}; $script:Web = [Collections.Generic.List[object]]::new(); $script:PutAnswer = 0; $script:Usage = @{}; $script:Down = $false

@@ -5,7 +5,7 @@ param($Request, $TriggerMetadata)
 Import-Module Touchdown.Relay
 
 try {
-    $r = Invoke-TdIngest -CertificateHeader $Request.Headers['x-arr-clientcert'] -Body $Request.RawBody -TrustedCa (Get-TdTrustedCa)
+    $r = Invoke-TdIngest -CertificateHeader $Request.Headers['x-arr-clientcert'] -Body $Request.RawBody -TrustedCa (Get-TdTrustedCa) -ForwardedFor $Request.Headers['x-forwarded-for']
 } catch {
     Write-Error -ErrorAction Continue "Report failed: $($_.Exception.Message)"
     $r = [pscustomobject]@{ StatusCode = 503; Body = @{ message = 'Try again later.' } }

@@ -61,7 +61,7 @@ function Get-TdDeploySetting {
         storageSettings = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix"; recordsSettings = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix"
         timeZone = [string]$app.TOUCHDOWN_TIMEZONE; runDays = $app.TOUCHDOWN_RUN_DAYS -as [int]; recordRetentionDays = [int]$rule.immutabilityPeriodSinceCreationInDays
         retentionDays = [int]$table.retentionInDays; totalRetentionDays = [int]$table.totalRetentionInDays
-        reportHour = [string]$app.TOUCHDOWN_REPORT_HOUR; reportWhenQuiet = [string]$app.TOUCHDOWN_REPORT_QUIET -eq 'true'
+        reportHour = [string]$app.TOUCHDOWN_REPORT_HOUR; reportWhenQuiet = [string]$app.TOUCHDOWN_REPORT_QUIET -eq 'true'; imagedAtOff = [string]$app.TOUCHDOWN_LOCATION -eq 'off'
         liveUpdates = [bool]$app.TOUCHDOWN_SIGNALR; liveUpdatesSku = [string]$(if ($push.Code -eq 200) { $push.Data.sku.name }); liveUpdatesUnits = [int]$(if ($push.Code -eq 200) { $push.Data.sku.capacity })
     }
 }
@@ -86,6 +86,7 @@ function Select-TdDeploySetting {
     if ($Given.RunDays) { $out.runDays = [int]$Given.RunDays } elseif ($Now.runDays -ge 7 -and $Now.runDays -le 3650) { $out.runDays = $Now.runDays }      # left out otherwise, and the template has the default
     if ($Given.ContainsKey('ReportHour')) { $out.reportHour = [int]$Given.ReportHour } elseif ($Now.reportHour -match '\A([01]?[0-9]|2[0-3])\z') { $out.reportHour = [int]$Now.reportHour }      # 0 is midnight, so it counts
     if ($(if ($Given.ContainsKey('ReportWhenQuiet')) { $Given.ReportWhenQuiet } else { $Now.reportWhenQuiet })) { $out.reportWhenQuiet = $true }
+    if ($(if ($Given.ContainsKey('ImagedAt')) { -not $Given.ImagedAt } else { $Now.imagedAtOff })) { $out.imagedAt = $false }          # on unless somebody turned it off
     # Instant updates stay on once they are on. -LiveUpdates:$false turns them off.
     if ($(if ($Given.ContainsKey('LiveUpdates')) { $Given.LiveUpdates } else { $Now.liveUpdates })) {
         $out.liveUpdates = $true; $out.liveUpdatesSku = $(if ($Given.LiveUpdatesSku) { $Given.LiveUpdatesSku } elseif ($Now.liveUpdatesSku) { $Now.liveUpdatesSku } else { 'Free_F1' })

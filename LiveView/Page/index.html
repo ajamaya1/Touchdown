@@ -244,6 +244,7 @@ function whole(r) {
   const a = r.about || {}, make = [a.manufacturer, a.model].filter(Boolean).join(' '), win = [a.windows, a.build && 'build ' + a.build].filter(Boolean).join(', ');
   if (a.email) add('Email', a.email); if (a.deviceType) add('Type', a.deviceType); if (make || x.facts.Computer) add('Computer', make || x.facts.Computer);
   if (win || x.facts.Windows) add('Windows', win || x.facts.Windows); if (x.facts.Memory) add('Memory', x.facts.Memory);
+  if (r.imagedAt) add('Imaged at (approximate)', r.imagedAt);
   if (a.groupTag) add('Group tag', a.groupTag); if (a.touchdownVersion) add('Touchdown version', a.touchdownVersion);
   if (x.prep === 'FAILED') add('Preparing the computer', 'Failed');
   add('Restarts seen', String(x.restarts));

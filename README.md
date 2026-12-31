@@ -252,6 +252,12 @@ The policy is the `accept` part of `touchdown.json`. Type the wording there, or 
 
 ## Good to know
 
+**Site and "Imaged at".** The live page shows a site for each computer: its Autopilot group tag. A computer without a tag gets the approximate place where it was set up, like "Austin, Texas". You do not have to set up anything. Open a computer to see "Imaged at (approximate)".
+
+- The place comes from the internet address, so it is a guess. It can be a town nearby, or only the country.
+- On a VPN it shows where the VPN is. For someone at home it shows the area they live in. Tell your staff about that.
+- To switch it off, run `Deploy-TouchdownRelay.ps1` with `-ImagedAt:$false`. It stays off on later runs until you use `-ImagedAt`. Places that were saved before stay until their setups are removed from the table.
+
 - **What a green check proves.** The checks run as the person, so someone determined could fake a green tick on their own laptop. The certificate proves which device it is. The user name and the results are what the laptop reports. Treat it as a setup record, not a security control.
 - **Cost.** The relay needs the Azure Basic plan, because the cheaper plan does not support device certificates. Expect around 13 dollars a month plus pennies for storage. Check the Azure price calculator for your region.
 - **Before the desktop.** The window starts at the desktop. The live view already shows device setup before that, if Touchdown is installed during Autopilot.

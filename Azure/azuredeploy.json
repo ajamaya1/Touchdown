@@ -14,6 +14,7 @@
     "runDays": { "type": "int", "defaultValue": 30, "minValue": 7, "maxValue": 3650, "metadata": { "description": "A run is removed from the live page's table when it was not heard from for this many days. Policy records and the log are not touched." } },
     "reportHour": { "type": "int", "defaultValue": 7, "minValue": 0, "maxValue": 23, "metadata": { "description": "The hour of the daily summary, in the time zone above. Only email places that ask for it get one." } },
     "reportWhenQuiet": { "type": "bool", "defaultValue": false, "metadata": { "description": "Also send the daily summary when there were no setups" } },
+    "imagedAt": { "type": "bool", "defaultValue": true, "metadata": { "description": "Look up the approximate place a computer was set up, from its internet address. Azure does this itself, in the log workspace" } },
     "planSku": { "type": "string", "defaultValue": "B1" },
     "planCapacity": { "type": "int", "defaultValue": 1, "metadata": { "description": "How many servers" } },
     "workspaceSettings": { "type": "object", "defaultValue": { "sku": { "name": "PerGB2018" }, "retentionInDays": 30 }, "metadata": { "description": "The log workspace. Azure sets back what a template leaves out, so the deploy script gives what is there now." } },
@@ -70,6 +71,9 @@
     "reportSettings": [
       { "name": "TOUCHDOWN_REPORT_HOUR", "value": "[string(parameters('reportHour'))]" },
       { "name": "TOUCHDOWN_REPORT_QUIET", "value": "[if(parameters('reportWhenQuiet'), 'true', 'false')]" }
+    ],
+    "placeSettings": [
+      { "name": "TOUCHDOWN_LOCATION", "value": "[if(parameters('imagedAt'), 'on', 'off')]" }
     ],
     "commonSettings": [
       { "name": "AzureWebJobsStorage__accountName", "value": "[variables('storage')]" },
@@ -151,14 +155,14 @@
       "identity": { "type": "SystemAssigned" },
       "dependsOn": [
         "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]",
-        "[resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr'))]"
+        "[resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr'))]", "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace'))]"
       ],
       "properties": {
         "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]",
         "httpsOnly": true, "clientCertEnabled": true, "clientCertMode": "Required",
         "siteConfig": {
           "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "http20Enabled": false, "minTlsVersion": "1.2", "ftpsState": "Disabled",
-          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId)), variables('reportSettings'), variables('signalrSettings'))]"
+          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'TOUCHDOWN_TIMEZONE', 'value', parameters('timeZone')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId), createObject('name', 'TOUCHDOWN_WORKSPACE', 'value', reference(resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace')), '2022-10-01').customerId)), variables('placeSettings'), variables('reportSettings'), variables('signalrSettings'))]"
         }
       }
     },
@@ -242,6 +246,23 @@
         "description": "Save a Teams or Slack link in Key Vault. Cannot read, list or delete one.",
         "permissions": [ { "actions": [], "notActions": [], "notDataActions": [], "dataActions": [ "Microsoft.KeyVault/vaults/secrets/setSecret/action" ] } ],
         "assignableScopes": [ "[resourceGroup().id]" ]
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleDefinitions", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, 'place-lookup')]",
+      "properties": {
+        "roleName": "[concat('Touchdown place lookup ', parameters('suffix'))]", "type": "CustomRole",
+        "description": "Run a query in the log workspace, to look up the place of an internet address. Gives no right to read a table.",
+        "permissions": [ { "actions": [ "Microsoft.OperationalInsights/workspaces/query/read" ], "notActions": [], "notDataActions": [], "dataActions": [] } ],
+        "assignableScopes": [ "[resourceGroup().id]" ]
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01", "name": "[guid(resourceGroup().id, 'relay-place')]", "scope": "[concat('Microsoft.OperationalInsights/workspaces/', variables('workspace'))]",
+      "dependsOn": [ "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace'))]", "[resourceId('Microsoft.Web/sites', variables('relay'))]", "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'place-lookup'))]" ],
+      "properties": {
+        "roleDefinitionId": "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'place-lookup'))]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('relay')), '2023-12-01', 'Full').identity.principalId]", "principalType": "ServicePrincipal"
       }
     },
     {

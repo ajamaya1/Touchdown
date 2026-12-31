@@ -30,6 +30,7 @@ param(
     [ValidateRange(7, 3650)][int]$RunDays,                   # a run goes off the live page's table when it was not heard from for this long. Left out: what is there now, or 30 the first time
     [ValidateRange(0, 23)][int]$ReportHour,                  # the hour of the daily summary, in the time zone above. Left out: what is there now, or 7 the first time
     [switch]$ReportWhenQuiet,                                # also send it when there were no setups. Left out: what is there now. -ReportWhenQuiet:$false turns it off
+    [switch]$ImagedAt,                                       # look up the approximate place a computer was set up, from its internet address. Left out: what is there now, or on the first time. -ImagedAt:$false turns it off
     [switch]$LiveUpdates,
     [ValidateSet('Free_F1', 'Standard_S1')][string]$LiveUpdatesSku,      # Standard costs money. Left out: what is there now, or free
     [switch]$OnlyFileCertificates,
@@ -64,6 +65,7 @@ $live   = "touchdown-live-$suffix"
 Step 'Reading what is there now'
 $given = @{}; foreach ($k in 'TimeZone', 'RecordRetentionDays', 'RunDays', 'ReportHour', 'LiveUpdatesSku') { if ($PSBoundParameters.ContainsKey($k)) { $given[$k] = $PSBoundParameters[$k] } }
 if ($PSBoundParameters.ContainsKey('ReportWhenQuiet')) { $given.ReportWhenQuiet = [bool]$ReportWhenQuiet }
+if ($PSBoundParameters.ContainsKey('ImagedAt')) { $given.ImagedAt = [bool]$ImagedAt }
 if ($PSBoundParameters.ContainsKey('LiveUpdates')) { $given.LiveUpdates = [bool]$LiveUpdates }
 $place = @(Get-TdPlace -Group $rg -Suffix $suffix); $gone = $null
 if ("touchdown-$suffix" -notin $place.Name) { $gone = Get-TdDeletedVault -Subscription $sub -Name "touchdown-$suffix"; if ($gone) { $place += [pscustomobject]@{ Name = "$($gone.name) (deleted)"; Region = ("$($gone.properties.location)" -replace '\s').ToLowerInvariant() } } }
@@ -71,6 +73,7 @@ $Location = Select-TdRegion -There $place -Given $Location; Write-Host "  Region
 $there = Get-TdDeploySetting -Group $rg -Suffix $suffix
 $keep = Select-TdDeploySetting -Now $there -Given $given -ShortenRecordRetention:$ShortenRecordRetention
 Write-Host "  Time zone: $($keep.timeZone). Policy records are protected for $($keep.recordRetentionDays) days."
+Write-Host "  Approximate place of each setup: $(if ($keep.ContainsKey('imagedAt')) { 'off' } else { 'on. -ImagedAt:$false turns it off' })."
 $kept = @(Get-TdKeptText $keep); if ($kept.Count) { Write-Host '  Stays as it is now:'; $kept | ForEach-Object { Write-Host "    $_" } }
 
 $ca = Join-TdIntuneCa -Pem $pem -Saved $there.intuneCa -OnlyFile:$OnlyFileCertificates; $pem = $ca.Pem
@@ -143,10 +146,16 @@ $out = $d.outputs
 
 Step 'Letting the relay look up devices in Intune (read only)'
 $graphSp = (Invoke-MgGraphRequest GET "$g/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'" -OutputType PSObject).value[0]
-$role = $graphSp.appRoles | Where-Object { $_.value -eq 'DeviceManagementManagedDevices.Read.All' -and $_.allowedMemberTypes -contains 'Application' }
 $relaySp = $out.relayPrincipalId.value
-$have = (Invoke-MgGraphRequest GET "$g/servicePrincipals/$relaySp/appRoleAssignments" -OutputType PSObject).value | Where-Object appRoleId -eq $role.id
-if (-not $have) { Invoke-MgGraphRequest POST "$g/servicePrincipals/$relaySp/appRoleAssignments" -Body (@{ principalId = $relaySp; resourceId = $graphSp.id; appRoleId = $role.id } | ConvertTo-Json) -ContentType 'application/json' | Out-Null }
+$have = @((Invoke-MgGraphRequest GET "$g/servicePrincipals/$relaySp/appRoleAssignments" -OutputType PSObject).value.appRoleId)
+$allow = {
+    param($name)
+    $role = $graphSp.appRoles | Where-Object { $_.value -eq $name -and $_.allowedMemberTypes -contains 'Application' }
+    if (-not $role) { throw "Microsoft Graph has no permission called $name." }
+    if ($role.id -notin $have) { Invoke-MgGraphRequest POST "$g/servicePrincipals/$relaySp/appRoleAssignments" -Body (@{ principalId = $relaySp; resourceId = $graphSp.id; appRoleId = $role.id } | ConvertTo-Json) -ContentType 'application/json' | Out-Null }
+}
+& $allow 'DeviceManagementManagedDevices.Read.All'
+try { & $allow 'DeviceManagementServiceConfig.Read.All' } catch { Write-Warning "The relay may not read group tags yet, so sites come from the approximate place only. Everything else works. Run this script again later. $($_.Exception.Message)" }
 
 # Before the code, so that the new page never runs without a list.
 Step 'Choosing who is an admin'

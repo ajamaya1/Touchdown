@@ -13,7 +13,8 @@
   Touchdown.Records.ps1 has the checklist and the policy records, Touchdown.Messages.ps1 the messages,
   Touchdown.Places.ps1 the places alerts go to and Touchdown.PlaceRules.ps1 the rules for them,
   Touchdown.Builder.ps1 who may do what on the live page, and the page that changes the checklist,
-  Touchdown.Metrics.ps1 the numbers for the Metrics page.
+  Touchdown.Metrics.ps1 the numbers for the Metrics page,
+  Touchdown.Sites.ps1 the group tag and the approximate place of a setup.
 
   The relay signs in to everything with its managed identity. No keys in code or settings.
 #>
@@ -55,6 +56,7 @@ $script:TrustedCa     = $null
 . (Join-Path $PSScriptRoot 'Touchdown.Places.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Report.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Metrics.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.Sites.ps1')
 
 # ---------------------------------------------------------------- plumbing
 function Get-TdSetting {
@@ -674,7 +676,7 @@ function Get-TdPageHeader {
 
 # ---------------------------------------------------------------- the entry points
 function Invoke-TdIngest {
-    param([string]$CertificateHeader, [string]$Body, [Parameter(Mandatory)]$TrustedCa)
+    param([string]$CertificateHeader, [string]$Body, [Parameter(Mandatory)]$TrustedCa, [string]$ForwardedFor)
     $answer = { param($code, $text, $seq = 0) [pscustomobject]@{ StatusCode = $code; Body = @{ message = $text; lastSeq = $seq } } }
 
     $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -738,6 +740,7 @@ function Invoke-TdIngest {
 
     $work = $due.Count -or $loud.Count; $tag = ''
     if (-not $full) {
+        Add-TdRunSite -Run $u.Run -Previous $before -Device $who.Device -ForwardedFor $ForwardedFor -NowUtc $now
         if ($work) { $u.Run.ClaimedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
         try { $tag = Save-TdRun $u.Run -ETag ([string](Get-TdProp $before 'ETag')) -New:(-not $before) }
         catch {
@@ -754,7 +757,7 @@ function Invoke-TdIngest {
         $rows = @(if ($full) { $due | Where-Object Type -in 'accepted', 'declined' } else { $due })
         if ($rows.Count) { Add-TdHistoryMessage -Row @(ConvertTo-TdHistoryRow -Run $u.Run -Events $rows -NowUtc $now) }
         if ($due.Count) { $u.Run.HistorySeq = $due[-1].Seq }
-        $small = $u.Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Quiet, ClaimedUtc, ChangeTimes      # the log does not fit in a queue message
+        $small = $u.Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Quiet, ClaimedUtc, ChangeTimes, GroupTag, ImagedAt, LookedUtc      # the log does not fit in a queue message
         # Who gets what, then the count, then the messages.
         $plan = @(foreach ($e in $loud) {
             $type = Get-TdMessageType $u.Run $e
@@ -806,7 +809,7 @@ function Invoke-TdConfig {
 function Get-TdLiveRow {
     <# Everything the live view shows: runs heard from in the last N days, without their logs. The relay's own clock decides, because a new computer's clock can be far off.
        NotIn: leaves out the ones heard from in the last so many days. #>
-    param([ValidateRange(1, 30)][int]$Days = 7, [int]$NotIn, [string]$Select = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account')
+    param([ValidateRange(1, 30)][int]$Days = 7, [int]$NotIn, [string]$Select = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account,GroupTag,ImagedAt')
     $at = { param($Ago) [DateTime]::UtcNow.AddDays(-$Ago).ToString('yyyy-MM-ddTHH:mm:ssZ') }; $filter = "LastSeenUtc ge '$(& $at $Days)'"; if ($NotIn) { $filter += " and LastSeenUtc lt '$(& $at $NotIn)'" }
     $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString($filter) + '&' + $Select
     $next = ''
@@ -899,6 +902,7 @@ function ConvertTo-TdLiveRun {
         $out.firstSeenUtc = [string](ConvertTo-TdUtc (Get-TdProp $r 'FirstSeenUtc')); $out.fromSetup = [bool](Get-TdProp $r 'SetupUtc')
         $part = Get-TdProp $r 'Account'; if ($null -ne $part) { $out.account = [string]$part }      # running, done, or empty: nothing heard of it. Left out for a row from before this was kept
         $about = Get-TdProp $r 'AboutJson'; $out.about = if ($about) { $about | ConvertFrom-Json -DateKind String }
+        $site = Get-TdSite $r; if ($site) { $out.site = $site }; $place = [string](Get-TdProp $r 'ImagedAt'); if ($place) { $out.imagedAt = $place }
         if ($LogRunId -and $_.RowKey -eq $LogRunId) {
             $seen = $false
             $lines = @(Read-TdLogColumn $r 'SetupLogJson') + @(Read-TdLogColumn $r 'LogJson')

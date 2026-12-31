@@ -170,7 +170,7 @@ Describe 'What counts' {
             Assert-Equal ((& $mod { param($r) Find-TdReplaced $r } $rows | ForEach-Object { $_ } | Sort-Object { $_ } -Culture '') -join ',') (($page -split ',' | Sort-Object { $_ } -Culture '') -join ','); Assert-True ($page.Length -gt 10)
         }
     }
-    It 'uses the site when a row has one' { $a = New-OldRow @{ Site = 'Austin' }; $m = Get-Sums @($a, (New-OldRow)); Assert-Equal ($m.sites -join ',') 'Austin'; Assert-Equal (($m.setups.site | Sort-Object) -join ',') '-1,0' }
+    It 'goes by group tag, then by the place, then has no site' { $m = Get-Sums @((New-OldRow @{ GroupTag = 'Austin'; ImagedAt = 'Dallas, Texas' }), (New-OldRow @{ GroupTag = ''; ImagedAt = 'Denver, Colorado' }), (New-OldRow)); Assert-Equal (($m.sites | Sort-Object) -join ';') 'Austin;Denver, Colorado'; Assert-Equal (($m.setups.site | Sort-Object) -join ',') '-1,0,1' }
     It 'leaves out one row that cannot be read, and shows the rest' { Assert-Equal (Get-Sums @((New-OldRow @{ ChecksJson = '{broken' }), (New-OldRow)) 3>$null).setups.Count 1 }
 }
 Describe 'The numbers online' {
@@ -222,7 +222,7 @@ Describe 'The page' {
     It 'has a script a browser can read' -Skip:(-not $node) { $code = [regex]::Match($html, '(?s)<script>(.*)</script>').Groups[1].Value; Assert-True ($code.Length -gt 1000); $said = @($code | & $node --check - 2>&1); Assert-Equal $LASTEXITCODE 0 "$said" }
     It 'adds up, says how many computers an average rests on, and shows hostile names as text' -Skip:(-not $node) {
         $evil = '<img src=x onerror=alert(1)>'
-        $rows = @((Send-Run (Rep $whole)), (New-OldRow @{ Site = $evil; StartedUtc = (Ago 160); AboutJson = (@{ manufacturer = $evil; model = $evil } | ConvertTo-Json) }), (New-OldRow @{ Site = 'Austin'; StartedUtc = (Ago 100) }), (Send-Run (Rep @(@(0, 'setup'), @(1, 'info', "$evil FAILED to install."), @(2, 'failed')))))
+        $rows = @((Send-Run (Rep $whole)), (New-OldRow @{ GroupTag = $evil; StartedUtc = (Ago 160); AboutJson = (@{ manufacturer = $evil; model = $evil } | ConvertTo-Json) }), (New-OldRow @{ GroupTag = 'Austin'; StartedUtc = (Ago 100) }), (Send-Run (Rep @(@(0, 'setup'), @(1, 'info', "$evil FAILED to install."), @(2, 'failed')))))
         $run = { param($Data, $Site = '')
             # A pretend page, just big enough to draw on. Text and tags are kept apart, so a tag made from data would show.
             $code = [regex]::Match($html, '(?s)<script>(.*)</script>').Groups[1].Value

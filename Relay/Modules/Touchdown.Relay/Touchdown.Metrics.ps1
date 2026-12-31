@@ -179,7 +179,7 @@ function ConvertTo-TdMetric {
     $when = if ($done -and $end -and $end -le $seen -and (-not $first -or [DateTimeOffset]$end -ge ([DateTimeOffset]$first).AddHours(-1))) { $end } else { $seen }
     $aj = & $get 'AboutJson'; $about = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     [pscustomobject]@{
-        When = [DateTimeOffset]$when; Site = Limit-TdText (Get-TdProp $Run 'Site') 60; Maker = Limit-TdText (Get-TdProp $about 'manufacturer') 60; Model = Limit-TdText (Get-TdProp $about 'model') 80
+        When = [DateTimeOffset]$when; Site = Get-TdSite $Run; Maker = Limit-TdText (Get-TdProp $about 'manufacturer') 60; Model = Limit-TdText (Get-TdProp $about 'model') 80
         Done = $done; Minutes = $total; Stage = $stage; Answer = $(if ($answer -eq 'accepted') { 'a' } elseif ($answer -eq 'declined') { 'd' } elseif ($done -and $HasPolicy) { 'n' } else { '' })
         Issues = @($issues | Select-Object -Unique)
         Apps = @(foreach ($n in $stats.apps.Keys) { $a = $stats.apps[$n]; if ($null -ne $a.s -or $a.f) { [pscustomobject]@{ Name = $n; Minutes = $(if ($null -ne $a.s) { [Math]::Round($a.s / 60, 1) }); Failed = $a.f } } })
@@ -190,7 +190,7 @@ function ConvertTo-TdMetric {
 function Get-TdMetricRow {
     <# Only the small columns. The filter goes by the relay's own clock. #>
     param([Parameter(Mandatory)][int]$Days)
-    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,Site'
+    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt'
 }
 
 function New-TdMetrics {

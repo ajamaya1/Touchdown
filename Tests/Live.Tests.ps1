@@ -11,6 +11,7 @@ $pki = New-TestIntunePki; $mod = Get-Module Touchdown.Relay
     function script:Get-TdRun { param($DeviceId, $RunId) $script:Db["$DeviceId$RunId"] }
     function script:Save-TdRun { param($Run) $script:Db["$($Run.PartitionKey)$($Run.RowKey)"] = $Run }
     function script:Get-TdWebhook { }
+    function script:Get-TdGroupTag { param($Device) }              # never the real Graph. See Sites.Tests.ps1
     function script:Get-TdUsage { param($DeviceId) }
     function script:Save-TdUsage { param($Usage) }
     function script:Add-TdQueueMessage { param($Queue, $Message) }

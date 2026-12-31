@@ -19,7 +19,7 @@ Touchdown shows a checklist to a person on a new Windows computer, and reports t
 
 - Computers prove who they are with the certificate Intune gave them. The relay also looks each one up in your Intune. There is no password, key or webhook address on a computer.
 - The Azure parts sign in to each other with managed identities. Storage keys and SignalR keys are switched off.
-- The only application permission in Microsoft Graph is read-only: `DeviceManagementManagedDevices.Read.All`.
+- Both application permissions in Microsoft Graph are read-only: `DeviceManagementManagedDevices.Read.All` and `DeviceManagementServiceConfig.Read.All`.
 - The relay can add policy records, but has no right to change or delete one.
 - Only people you add can open the live page. There are two roles, admin and viewer. The app checks the role itself for every request.
 
@@ -100,11 +100,13 @@ Good to know:
 | Identity | Can | Cannot |
 |---|---|---|
 | Relay (managed identity) | Graph: read Intune devices, `DeviceManagementManagedDevices.Read.All` | Change anything in Intune or Entra |
+| | Graph: read the Intune service settings, `DeviceManagementServiceConfig.Read.All`. Touchdown only uses it for the group tag of Autopilot devices. The permission is wider: it can also read Autopilot profiles, enrollment settings, Apple and Google connection settings and terms and conditions, for the whole company | Change any of it |
 | | Working storage: Blob Data Owner, Queue Data Contributor, Table Data Contributor | |
 | | `touchdown-config`: read | Change the checklist |
 | | `policy-records`: read and add, through a custom role | Change or delete a record |
 | | Key Vault: read secrets | Change secrets |
 | | Log Analytics: send to one data collection rule | Read the history |
+| | Log Analytics workspace: run a query, through a custom role with one action (`workspaces/query/read`) | Read a table, by what Microsoft writes about this action. Not tried in a real Azure yet |
 | | SignalR, if used: send, through a custom role | Manage SignalR |
 | | Exchange, if email is used: `Application Mail.Send`, limited to one mailbox | Send from any other mailbox |
 | Live page (managed identity) | Working storage: Blob Data Owner, Table Data Reader | Change the run status, read queues |
@@ -167,7 +169,18 @@ The Graph approvals attach to Microsoft's shared PowerShell app and stay until s
 | About the computer | Name, serial number, make, model, Windows version, group tag, security state such as BitLocker and Secure Boot |
 | About the setup | Installed programs, app and script results, errors, whether OneDrive is signed in, backing up and syncing, health readings, times, when each part of the setup began and ended, install time for each app |
 
-**Left out on purpose:** what scripts print, values in install commands, location, internet address, Wi-Fi and VPN names, and names of local accounts. Values in install commands become `***`. Other log lines go through a filter for passwords, keys and tokens (`Hide-TdSecret`). A filter like this lowers the risk, but cannot promise to catch every secret.
+**Left out on purpose:** what scripts print, values in install commands, Wi-Fi and VPN names, and names of local accounts. Values in install commands become `***`. Other log lines go through a filter for passwords, keys and tokens (`Hide-TdSecret`). A filter like this lowers the risk, but cannot promise to catch every secret.
+
+The computer itself does not send its location or internet address. The relay does see the address a report comes from. It uses it once to look up an approximate place, and keeps only the place.
+
+### The approximate place
+
+- It can be a city. For someone who sets up a computer at home, that is the area they live in. Together with their name this is personal data. Mention it to staff, and check if your works council or privacy team has to agree.
+- Admins and viewers of the live page both see it.
+- It is a guess from MaxMind GeoLite2 data, through Microsoft. A VPN, a mobile network or a proxy shows another place. Do not use it to prove where somebody was.
+- Touchdown never saves the internet address, and never writes it in a log line, an error or an answer. The relay remembers it in memory for up to 12 hours, so an office is looked up only once.
+- **One place outside Touchdown:** if an admin turned on query auditing for the workspace (table `LAQueryLogs`), Azure writes down each query, and the address is in it. Azure's own web server logs, if somebody turns them on for the relay, have it too.
+- Off for the whole company: `-ImagedAt:$false`, which sets `TOUCHDOWN_LOCATION` to `off`. Places that were saved before stay until their setups are removed (30 days without a report, unless you changed that).
 
 ### Where it is and for how long
 
@@ -230,6 +243,9 @@ Whether this is enough as legal evidence is a question for a lawyer.
 | A person without admin rights fakes their own progress | None. The checks run as them | They can fool the checklist, not another person's run |
 | A person writes a note as someone else | The file's owner decides who it is | Local administrators can |
 | A stolen device certificate | Only SYSTEM and administrators can use the key. Removing the device from Intune stops it within about 10 minutes | Until it is removed, it can report as that computer |
+| A computer makes up its address to appear somewhere else | Only the last entry of `X-Forwarded-For` counts, and Azure should write that one. Not tried in a real Azure yet | A VPN shows another place |
+| Text in that header changes the query | It has to be an internet address, and is written out again before it goes into the query | |
+| A computer chooses its own site | The group tag comes from Intune, not from the computer | Someone with admin rights on it could copy another serial number. The site is information, not a security control |
 | A flood from one computer | Each day: 5,000 events, 200 saved runs, 30 messages, 40 policy records | Many computers at once could still fill the small server. There is no firewall or flood protection in front of it |
 | Harmful text in a name or log line | Cleaned by the relay, encoded in pages and messages | |
 | Someone changes the checklist | Only admins on the access list, and people with a write role on `touchdown-config`. Computers refuse new programs, tasks and scripts. The one before is kept | An admin account that is taken over can change wording, button texts, pictures, links and the policy on every new computer. For example, it could swap the words on Accept and Decline. The record keeps what was really chosen, not the button text. See gap 11 |
@@ -276,6 +292,7 @@ These are true of the code today.
 | 20 | The log says that an admin changed a place, not which one or what | You see who and when, but have to compare `alerts.json` yourself. There are no older versions of it | Turn on blob versioning for the records account |
 | 21 | After the move, the old secret `touchdown-webhooks` still has the old links | Someone who may read secrets can still find a link that was removed on the page | When alerts work, delete that secret, and delete old workflows in Teams and webhooks in Slack |
 | 22 | A removed link is written over, not erased. The earlier version stays in Key Vault | The link works until it is deleted in Teams or Slack | Always delete the workflow or webhook too |
+| 23 | The approximate place of a setup is on by default, also after an update of an older setup | It shows the home area of someone who sets up a computer at home, to admins and viewers | Decide before you run the deployment. `-ImagedAt:$false` turns it off |
 
 ## 10. Monitoring and incidents
 
@@ -310,7 +327,7 @@ These are true of the code today.
 |---|---|
 | The relay refuses callers without a certificate | Open `https://<relay>/events` in a browser. Azure should refuse it |
 | Client certificate is required | Azure portal, relay app, Configuration: client certificate mode is "Require" |
-| The relay's only Graph permission is read-only | Entra, Enterprise applications, the relay's managed identity, Permissions |
+| The relay's two Graph permissions are read-only | Entra, Enterprise applications, the relay's managed identity, Permissions |
 | It can send from one mailbox only | Exchange PowerShell: `Test-ServicePrincipalAuthorization -Identity <relay object ID> -Resource <mailbox>`. Try the alert mailbox, then another one |
 | Storage keys are off | Both storage accounts, Configuration: storage account key access is disabled |
 | The relay cannot change records | Records storage, `policy-records`, Access control: the role is `Touchdown record writer`, with read and add only |
