@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 $script:Tokens      = @{}
 $script:DeviceCache = @{}
 $script:HookCache   = $null
+$script:StyleCache  = $null
 
 $script:MaxBodyChars  = 60000
 $script:MaxEvents     = 25
@@ -308,7 +309,30 @@ function Get-TdMessage {
     }
     if ($open.Count -and $Type -in 'overdue', 'failed') { $facts['Still open'] = $open -join ', ' }
     if ($Detail) { $facts['Note'] = $Detail }
+    # Wording made in Tools\Message-Builder.html, if any, replaces the title and picks the facts.
+    $own = Get-TdMessageStyle $Type
+    if ($own -and $own.title) {
+        $title = Limit-TdText (([string]$own.title).Replace('{device}', [string]$Run.DeviceName).Replace('{user}', [string]$Run.User).Replace('{serial}', [string]$Run.Serial)) 200
+    }
+    if ($own -and $null -ne $own.facts) {
+        $keep = [ordered]@{}
+        foreach ($k in @($own.facts)) { if ($facts.Contains([string]$k)) { $keep[[string]$k] = $facts[[string]$k] } }
+        $facts = $keep
+    }
     [pscustomobject]@{ Title = $title; Facts = $facts; Tone = $(switch ($Type) { { $_ -in 'completed', 'accepted' } { 'good' } 'started' { 'accent' } default { 'warning' } }) }
+}
+
+function Get-TdMessageStyle {
+    <# Reads the TOUCHDOWN_MESSAGES app setting: {"started":{"title":"...","facts":["User","Device"]}, ...}. Bad JSON is ignored. #>
+    param([Parameter(Mandatory)][string]$Type)
+    $raw = Get-TdSetting TOUCHDOWN_MESSAGES ''
+    if (-not $raw) { return }
+    if ($script:StyleCache -and $script:StyleCache.Raw -eq $raw) { $all = $script:StyleCache.All }
+    else {
+        try { $all = $raw | ConvertFrom-Json -AsHashtable } catch { Write-Warning 'TOUCHDOWN_MESSAGES is not valid JSON. Using the built-in wording.'; $all = @{} }
+        $script:StyleCache = @{ Raw = $raw; All = $all }
+    }
+    if ($all -is [hashtable] -and $all[$Type] -is [hashtable]) { [pscustomobject]$all[$Type] }
 }
 
 function ConvertTo-TdTeamsBody {

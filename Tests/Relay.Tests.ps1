@@ -65,6 +65,16 @@ Describe 'Messages' {
         $m = Get-TdMessage $run 'accepted' 'Opened the policy at 2026-12-19 16:58 UTC. Agreed: I agree' '2026-12-19T17:00:00Z'
         Assert-True ($m.Title -match 'Policy accepted: PC'); Assert-Equal $m.Tone 'good'; Assert-True (-not $m.Facts.Contains('Took')); Assert-True ($m.Facts['Note'] -match 'Opened the policy')
     }
+    It 'uses the wording made in the message builder' {
+        $run = [pscustomobject]@{ DeviceName = 'PC'; Serial = 'S'; User = 'u@x'; StartedUtc = '2026-12-19T15:00:00Z'; ChecksJson = '[]' }
+        $env:TOUCHDOWN_MESSAGES = '{"completed":{"title":"Ready: {device} for {user}","facts":["Device","Took","Nope"]}}'
+        try {
+            $m = Get-TdMessage $run 'completed' '' '2026-12-19T15:30:00Z'
+            Assert-Equal $m.Title 'Ready: PC for u@x'; Assert-Equal (@($m.Facts.Keys) -join ',') 'Device,Took'
+            Assert-True ((Get-TdMessage $run 'started' '' '2026-12-19T15:30:00Z').Title -match 'Touchdown started: PC')
+            $env:TOUCHDOWN_MESSAGES = '{bad'; Assert-True ((Get-TdMessage $run 'completed' '' '2026-12-19T15:30:00Z').Title -match 'Touchdown complete: PC')
+        } finally { Remove-Item env:TOUCHDOWN_MESSAGES }
+    }
     It 'skips webhook entries that are not https' { Assert-Equal @(ConvertFrom-TdWebhookList '[{"name":"a","kind":"teams","url":"http://x"},{"name":"b","kind":"slack","url":"https://x"}]').Count 1 }
 }
 Describe 'Packager' {

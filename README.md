@@ -48,6 +48,7 @@ Do these in order.
    .\Azure\Set-TouchdownWebhook.ps1 -VaultName <name> -Name it-team -Kind teams
    ```
    Send a test with `-Name it-team -Test`. For failures only, add `-Events failed`.
+   To change the words in the messages, or to plan several channels, open `Tools\Message-Builder.html` in a browser. It shows how each message will look in Teams and Slack and gives you the commands to copy.
 4. **Edit the checklist and build.** Make sure the items match what you really install.
    ```powershell
    .\Build-TouchdownPackage.ps1 -Edit -RelayUrl https://touchdown-relay-xxxx.azurewebsites.net -Upload -TenantId <test tenant>

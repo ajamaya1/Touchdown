@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Touchdown message builder</title>
+<!-- Works offline. Nothing leaves this page: webhook addresses are never typed here. -->
+<style>
+  :root { --ink:#1b1f24; --soft:#5b6470; --line:#dde2e8; --bg:#f4f6f8; --card:#fff; --teal:#0e6b6b; --teal-soft:#e3f1f1;
+          --good:#1a7f37; --warn:#b35900; --accent:#0b5cad; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:18px 28px; }
+  header h1 { margin:0; font-size:20px; } header p { margin:4px 0 0; color:var(--soft); }
+  main { display:grid; grid-template-columns:minmax(340px, 1fr) minmax(380px, 1.1fr); gap:24px; padding:24px 28px; max-width:1300px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-bottom:24px; }
+  h2 { font-size:16px; margin:0 0 4px; } .hint { color:var(--soft); font-size:13px; margin:0 0 14px; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+  .tabs button { border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 12px; cursor:pointer; font:inherit; font-size:13px; }
+  .tabs button[aria-selected=true] { background:var(--teal); border-color:var(--teal); color:#fff; }
+  .tabs button.changed::after { content:" •"; }
+  label.field { display:block; font-weight:600; font-size:13px; margin:0 0 6px; }
+  input[type=text], select { width:100%; font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:6px; }
+  .chips { margin:6px 0 16px; display:flex; gap:6px; flex-wrap:wrap; }
+  .chips button { font:inherit; font-size:12px; border:1px dashed var(--teal); color:var(--teal); background:var(--teal-soft); border-radius:6px; padding:2px 8px; cursor:pointer; }
+  .facts { list-style:none; padding:0; margin:0 0 8px; border:1px solid var(--line); border-radius:8px; }
+  .facts li { display:flex; align-items:center; gap:10px; padding:7px 10px; border-top:1px solid var(--line); }
+  .facts li:first-child { border-top:0; } .facts li.off { color:var(--soft); }
+  .facts .why { margin-left:auto; font-size:12px; color:var(--soft); }
+  .facts .move { border:0; background:none; cursor:pointer; font-size:14px; color:var(--soft); padding:0 4px; }
+  .row { display:flex; gap:8px; align-items:center; } .row > * { flex:1; }
+  .btn { font:inherit; font-size:13px; border:1px solid var(--teal); background:var(--teal); color:#fff; border-radius:6px; padding:7px 12px; cursor:pointer; }
+  .btn.plain { background:#fff; color:var(--teal); } .btn:disabled { opacity:.5; cursor:default; }
+  pre { background:#0f1720; color:#d8e1ea; border-radius:8px; padding:12px; font:12px/1.5 Consolas, monospace; white-space:pre-wrap; word-break:break-all; margin:8px 0; max-height:260px; overflow:auto; }
+  .bar { display:flex; gap:8px; justify-content:flex-end; }
+  .samples { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; }
+  .samples label { font-size:12px; color:var(--soft); }
+  /* Teams look */
+  .teams { border:1px solid #e1dfdd; border-radius:6px; background:#fff; padding:14px 16px; font-family:"Segoe UI", sans-serif; }
+  .teams .who { font-size:12px; color:#616161; margin-bottom:8px; }
+  .teams .title { font-weight:600; font-size:16px; margin-bottom:10px; }
+  .teams .title.good { color:#1a7f37; } .teams .title.warning { color:#b35900; } .teams .title.accent { color:#0b5cad; }
+  .teams table { border-collapse:collapse; font-size:14px; } .teams td { padding:2px 14px 2px 0; vertical-align:top; } .teams td:first-child { font-weight:600; white-space:nowrap; }
+  /* Slack look */
+  .slack { border:1px solid #e1e1e1; border-radius:6px; background:#fff; padding:12px 14px; font-family:Lato, "Segoe UI", sans-serif; display:flex; gap:10px; }
+  .slack .pic { width:36px; height:36px; border-radius:6px; background:var(--teal); color:#fff; display:grid; place-items:center; font-weight:700; flex:none; }
+  .slack .name { font-weight:900; font-size:15px; } .slack .name span { font-weight:400; color:#616061; font-size:12px; margin-left:6px; }
+  .slack .head { font-weight:900; font-size:18px; margin:6px 0 8px; }
+  .slack .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px 16px; font-size:15px; }
+  .slack .grid div { white-space:pre-line; }
+  .channel { display:grid; grid-template-columns:1.3fr .9fr 2fr auto; gap:8px; align-items:center; margin-bottom:8px; }
+  .channel .evs { display:flex; gap:10px; font-size:13px; flex-wrap:wrap; }
+  .small { font-size:12px; color:var(--soft); }
+  .toast { position:fixed; bottom:20px; right:20px; background:#1b1f24; color:#fff; padding:8px 14px; border-radius:6px; opacity:0; transition:opacity .2s; }
+  .toast.show { opacity:1; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Touchdown message builder</h1>
+  <p>Pick the words for each Teams or Slack message, see how it will look, then copy the settings. Webhook addresses are never typed on this page. They stay in Key Vault.</p>
+</header>
+<main>
+<div>
+  <section>
+    <h2>1. The message</h2>
+    <p class="hint">Choose a message, change its title, and pick which lines it shows.</p>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <label class="field" for="title">Title</label>
+    <input type="text" id="title" maxlength="200">
+    <div class="chips"><span class="small">Add:</span>
+      <button data-put="{device}">computer name</button><button data-put="{user}">person</button><button data-put="{serial}">serial</button>
+      <button data-put="✅">✅</button><button data-put="⚠️">⚠️</button><button data-put="🛫">🛫</button><button data-put="🛬">🛬</button>
+    </div>
+    <label class="field">Lines in the message</label>
+    <ul class="facts" id="facts"></ul>
+    <div class="bar"><button class="btn plain" id="reset">Back to the standard wording</button></div>
+  </section>
+
+  <section>
+    <h2>2. Who gets what</h2>
+    <p class="hint">One row per Teams or Slack channel. Make the webhook in Teams (Workflows) or Slack first, then run the command it gives you. It asks for the address hidden and saves it in Key Vault.</p>
+    <div id="channels"></div>
+    <button class="btn plain" id="addChannel">Add a channel</button>
+  </section>
+
+  <section>
+    <h2>3. Sample details for the preview</h2>
+    <div class="samples" id="samples"></div>
+  </section>
+</div>
+
+<div>
+  <section>
+    <h2>How it will look</h2>
+    <p class="hint">Teams</p>
+    <div class="teams" id="teamsView"></div>
+    <p class="hint" style="margin-top:16px">Slack</p>
+    <div class="slack" id="slackView"></div>
+  </section>
+
+  <section>
+    <h2>Copy the settings</h2>
+    <p class="hint">The relay reads your wording from the <b>TOUCHDOWN_MESSAGES</b> setting. Changing it needs no new version: the relay restarts by itself.</p>
+    <div class="row"><input type="text" id="app" placeholder="Relay name, for example touchdown-relay-ab12"><input type="text" id="rg" placeholder="Resource group"></div>
+    <pre id="settingCmd"></pre>
+    <div class="bar"><button class="btn plain" data-copy="settingJson">Copy only the wording</button><button class="btn" data-copy="settingCmd">Copy command</button></div>
+    <pre id="settingJson" hidden></pre>
+  </section>
+
+  <section>
+    <h2>Channel commands</h2>
+    <p class="hint">Run these in PowerShell 7 from the Touchdown folder. Each one asks for its webhook address hidden.</p>
+    <div class="row"><input type="text" id="vault" placeholder="Key Vault name, for example touchdown-ab12"></div>
+    <pre id="channelCmd"></pre>
+    <div class="bar"><button class="btn" data-copy="channelCmd">Copy commands</button></div>
+  </section>
+
+  <section>
+    <h2>Send this message as a test</h2>
+    <p class="hint">Copies a PowerShell command that sends the message above, exactly as the relay would. It asks for a webhook address hidden, so the address never lands in this page or your history.</p>
+    <div class="row"><select id="testKind"><option value="teams">Teams</option><option value="slack">Slack</option></select><button class="btn" id="copyTest">Copy test command</button></div>
+  </section>
+
+  <section>
+    <h2>Load wording you saved before</h2>
+    <p class="hint">Paste the TOUCHDOWN_MESSAGES value from the relay to keep editing it.</p>
+    <div class="row"><input type="text" id="loadText" placeholder='{"completed":{"title":"..."}}'><button class="btn plain" id="load" style="flex:none">Load</button></div>
+  </section>
+</div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+// Must match Get-TdMessage in Relay\Modules\Touchdown.Relay\Touchdown.Relay.psm1.
+const EVENTS = [
+  { id:'started',   name:'Started',          tone:'accent',  title:'🛫 Touchdown started: {device}' },
+  { id:'completed', name:'Finished',         tone:'good',    title:'🛬 Touchdown complete: {device}' },
+  { id:'accepted',  name:'Policy accepted',  tone:'good',    title:'✅ Policy accepted: {device}' },
+  { id:'overdue',   name:'Taking too long',  tone:'warning', title:'⚠️ Touchdown is taking too long: {device}' },
+  { id:'failed',    name:"Didn't finish",    tone:'warning', title:'⚠️ Touchdown incomplete: {device}' },
+];
+const FACTS = ['User','Device','Serial','Time','Took','Checks','Still open','Note'];
+// When the relay has each line at all.
+const HAS = {
+  User:()=>true, Device:()=>true, Serial:()=>true, Time:()=>true,
+  Took:e=>!['started','accepted'].includes(e), Checks:e=>!['started','accepted'].includes(e),
+  'Still open':e=>['overdue','failed'].includes(e), Note:()=>true,
+};
+const WHY = { Took:'not on Started or Policy accepted', Checks:'not on Started or Policy accepted', 'Still open':'only when something is unfinished', Note:'only when there is a note' };
+const SAMPLE_KEYS = { device:'Computer name', user:'Person', serial:'Serial', time:'Time', took:'Took', checks:'Checks', open:'Still open', note:'Note' };
+const SAMPLE = { device:'KEEB-06152', user:'jdoe@contoso.com', serial:'8843-7000-2550-7282', time:'Dec 30, 2026 5:48 PM', took:'43 min', checks:'6 of 7 done', open:'Microsoft 365', note:'Opened the policy at 2026-12-30 23:47 UTC. Agreed: I have read and agree to the computer use policy.' };
+const EVENT_IDS = ['started','completed','failed'];   // what a channel can sign up for (Set-TouchdownWebhook.ps1)
+const EVENT_NAMES = { started:'Started', completed:'Finished + policy', failed:"Didn't finish / too long" };
+
+const store = JSON.parse(localStorage.getItem('td-builder') || '{}');
+let style = store.style || {};             // only events that differ from the standard
+let channels = store.channels || [{ name:'it-team', kind:'teams', events:['started','completed','failed'] }];
+let sample = Object.assign({}, SAMPLE, store.sample || {});
+let cur = 'completed';
+const $ = id => document.getElementById(id);
+['app','rg','vault'].forEach(k => { $(k).value = store[k] || ''; $(k).oninput = () => { save(); render(); }; });
+
+function std(id) { const e = EVENTS.find(x => x.id === id); return { title:e.title, facts:FACTS.slice() }; }
+function get(id) { const s = style[id] || {}; const d = std(id); return { title: s.title ?? d.title, facts: s.facts ?? d.facts }; }
+function set(id, v) {
+  const d = std(id), s = {};
+  if (v.title !== d.title) s.title = v.title;
+  if (v.facts.join('|') !== d.facts.join('|')) s.facts = v.facts;
+  if (Object.keys(s).length) style[id] = s; else delete style[id];
+  save(); render();
+}
+function save() { localStorage.setItem('td-builder', JSON.stringify({ style, channels, sample, app:$('app').value, rg:$('rg').value, vault:$('vault').value })); }
+
+function factValue(k) {
+  return { User:sample.user, Device:sample.device, Serial:sample.serial, Time:sample.time, Took:sample.took, Checks:sample.checks, 'Still open':sample.open, Note:sample.note }[k];
+}
+function message(id) {
+  const v = get(id), e = EVENTS.find(x => x.id === id);
+  const title = v.title.replaceAll('{device}', sample.device).replaceAll('{user}', sample.user).replaceAll('{serial}', sample.serial).slice(0, 200);
+  const facts = v.facts.filter(k => HAS[k](id) && !(k === 'Note' && id !== 'accepted' && id !== 'failed' && id !== 'overdue')).map(k => [k, factValue(k)]);
+  return { title, facts, tone:e.tone };
+}
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+
+function render() {
+  $('tabs').innerHTML = EVENTS.map(e => `<button role="tab" aria-selected="${e.id===cur}" class="${style[e.id]?'changed':''}" data-ev="${e.id}">${e.name}</button>`).join('');
+  const v = get(cur);
+  if (document.activeElement !== $('title')) $('title').value = v.title;
+  const order = v.facts.concat(FACTS.filter(f => !v.facts.includes(f)));
+  $('facts').innerHTML = order.map(f => {
+    const on = v.facts.includes(f), has = HAS[f](cur);
+    return `<li class="${on && has ? '' : 'off'}"><input type="checkbox" data-fact="${f}" ${on?'checked':''} id="f-${f}"><label for="f-${f}">${f}</label>
+      ${has ? (WHY[f] && f==='Note' ? `<span class="why">${WHY[f]}</span>` : '<span class="why"></span>') : `<span class="why">${WHY[f]}</span>`}
+      ${on ? `<button class="move" data-up="${f}" title="Move up" aria-label="Move ${f} up">▲</button><button class="move" data-down="${f}" title="Move down" aria-label="Move ${f} down">▼</button>` : ''}</li>`;
+  }).join('');
+
+  const m = message(cur);
+  $('teamsView').innerHTML = `<div class="who">Workflows · Touchdown</div><div class="title ${m.tone}">${esc(m.title)}</div>
+    <table>${m.facts.map(([k,val]) => `<tr><td>${esc(k)}</td><td>${esc(val)}</td></tr>`).join('')}</table>`;
+  $('slackView').innerHTML = `<div class="pic">T</div><div><div class="name">Touchdown<span>APP 5:48 PM</span></div>
+    <div class="head">${esc(m.title.slice(0,150))}</div><div class="grid">${m.facts.map(([k,val]) => `<div><b>${esc(k)}</b>\n${esc(val)}</div>`).join('')}</div></div>`;
+
+  const json = JSON.stringify(style);
+  $('settingJson').textContent = json;
+  const app = $('app').value || '<relay name>', rg = $('rg').value || '<resource group>';
+  $('settingCmd').textContent = Object.keys(style).length
+    ? `Update-AzFunctionAppSetting -Name '${app}' -ResourceGroupName '${rg}' -AppSetting @{ TOUCHDOWN_MESSAGES = '${json.replaceAll("'", "''")}' }`
+    : `# Every message uses the standard wording. To go back to it later:\nRemove-AzFunctionAppSetting -Name '${app}' -ResourceGroupName '${rg}' -AppSettingName TOUCHDOWN_MESSAGES`;
+
+  $('channels').innerHTML = channels.map((c, i) => `<div class="channel">
+    <input type="text" value="${esc(c.name)}" data-ch="${i}" data-k="name" aria-label="Channel name" placeholder="name">
+    <select data-ch="${i}" data-k="kind" aria-label="Teams or Slack"><option value="teams" ${c.kind==='teams'?'selected':''}>Teams</option><option value="slack" ${c.kind==='slack'?'selected':''}>Slack</option></select>
+    <div class="evs">${EVENT_IDS.map(e => `<label><input type="checkbox" data-ch="${i}" data-ev2="${e}" ${c.events.includes(e)?'checked':''}> ${EVENT_NAMES[e]}</label>`).join('')}</div>
+    <button class="btn plain" data-del="${i}" aria-label="Remove channel">✕</button></div>`).join('');
+  const vault = $('vault').value || '<vault name>';
+  const bad = channels.filter(c => !/^[a-z0-9-]{2,40}$/.test(c.name) || !c.events.length);
+  $('channelCmd').textContent = bad.length
+    ? '# Fix first: names use small letters, numbers and dashes (2 to 40), and each channel needs at least one message type.'
+    : channels.map(c => `.\\Azure\\Set-TouchdownWebhook.ps1 -VaultName ${vault} -Name ${c.name} -Kind ${c.kind} -Events ${c.events.join(',')}`).join('\n')
+      + `\n# Then send each one a test:\n` + channels.map(c => `.\\Azure\\Set-TouchdownWebhook.ps1 -VaultName ${vault} -Name ${c.name} -Test`).join('\n');
+
+  $('samples').innerHTML = Object.entries(SAMPLE_KEYS).map(([k, n]) => `<label>${n}<input type="text" data-sample="${k}" value="${esc(sample[k])}"></label>`).join('');
+}
+
+// Same JSON as ConvertTo-TdTeamsBody / ConvertTo-TdSlackBody.
+function body(kind) {
+  const m = message(cur);
+  if (kind === 'slack') {
+    const e = t => String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+    return { text:e(m.title), blocks:[ { type:'header', text:{ type:'plain_text', text:m.title.slice(0,150), emoji:true } },
+      { type:'section', fields:m.facts.map(([k,v]) => ({ type:'plain_text', text:`${k}\n${v}`, emoji:false })) } ] };
+  }
+  const e = t => String(t).replace(/([\\*_\[\]~`#<>])/g, '\\$1');
+  return { type:'message', attachments:[ { contentType:'application/vnd.microsoft.card.adaptive', content:{
+    $schema:'http://adaptivecards.io/schemas/adaptive-card.json', type:'AdaptiveCard', version:'1.4',
+    body:[ { type:'TextBlock', text:e(m.title), weight:'Bolder', size:'Medium', wrap:true, color:m.tone },
+           { type:'FactSet', facts:m.facts.map(([k,v]) => ({ title:k, value:e(v) })) } ] } } ] };
+}
+
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1600); }
+async function copy(text, what) { try { await navigator.clipboard.writeText(text); toast(what + ' copied'); } catch { prompt('Copy this:', text); } }
+
+document.addEventListener('click', ev => {
+  const t = ev.target;
+  if (t.dataset.ev) { cur = t.dataset.ev; render(); }
+  else if (t.dataset.put) { const i = $('title'); const p = i.selectionStart ?? i.value.length; i.value = i.value.slice(0,p) + t.dataset.put + i.value.slice(i.selectionEnd ?? p); i.focus(); set(cur, { ...get(cur), title:i.value }); }
+  else if (t.dataset.up || t.dataset.down) {
+    const v = get(cur), f = t.dataset.up || t.dataset.down, i = v.facts.indexOf(f), j = i + (t.dataset.up ? -1 : 1);
+    if (j >= 0 && j < v.facts.length) { [v.facts[i], v.facts[j]] = [v.facts[j], v.facts[i]]; set(cur, v); }
+  }
+  else if (t.dataset.del) { channels.splice(+t.dataset.del, 1); save(); render(); }
+  else if (t.dataset.copy) copy($(t.dataset.copy).textContent, t.textContent.replace('Copy ', ''));
+  else if (t.id === 'reset') { delete style[cur]; save(); render(); }
+  else if (t.id === 'addChannel') { channels.push({ name:'service-desk', kind:'slack', events:['failed'] }); save(); render(); }
+  else if (t.id === 'copyTest') {
+    const json = JSON.stringify(body($('testKind').value)).replaceAll("'", "''");
+    copy(`$u = Read-Host 'Paste the webhook address (hidden)' -AsSecureString\nInvoke-RestMethod -Method Post -Uri (ConvertFrom-SecureString $u -AsPlainText) -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes('${json}')) | Out-Null; 'Sent. Check the channel.'`, 'Test command');
+  }
+  else if (t.id === 'load') {
+    try { const o = JSON.parse($('loadText').value); if (typeof o !== 'object' || Array.isArray(o)) throw 0; style = {};
+      for (const e of EVENTS) if (o[e.id]) set(e.id, { title:o[e.id].title ?? std(e.id).title, facts:(o[e.id].facts ?? FACTS).filter(f => FACTS.includes(f)) });
+      toast('Loaded'); render(); } catch { toast("That isn't valid wording JSON"); }
+  }
+});
+document.addEventListener('input', ev => {
+  const t = ev.target;
+  if (t.id === 'title') set(cur, { ...get(cur), title:t.value });
+  else if (t.dataset.sample) { sample[t.dataset.sample] = t.value; save(); render(); t.focus(); }
+  else if (t.dataset.ch && t.dataset.k === 'name') { channels[+t.dataset.ch].name = t.value.toLowerCase(); save(); render(); const el = document.querySelector(`[data-ch="${t.dataset.ch}"][data-k="name"]`); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+});
+document.addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.dataset.fact) { const v = get(cur); v.facts = t.checked ? v.facts.concat(t.dataset.fact) : v.facts.filter(f => f !== t.dataset.fact); set(cur, v); }
+  else if (t.dataset.ch && t.dataset.k === 'kind') { channels[+t.dataset.ch].kind = t.value; save(); render(); }
+  else if (t.dataset.ev2) { const c = channels[+t.dataset.ch]; c.events = t.checked ? [...new Set(c.events.concat(t.dataset.ev2))] : c.events.filter(e => e !== t.dataset.ev2); save(); render(); }
+});
+render();
+</script>
+</body>
+</html>
