@@ -33,6 +33,14 @@ Describe 'Getting the relay ready' {
         Reset-Warm; Assert-Equal (Send-Warm) '200 OK'; Assert-True ($Said -match 'Ready for reports after \d+ s\.$') $Said; $n = & $mod { $script:Asked.Count }; Assert-True ($n -gt 5)
         Assert-Equal (Send-Warm) '200 OK'; Assert-Equal (& $mod { $script:Asked.Count }) $n
     }
+    It 'says which version the code is, from the file in the package and not from the setting' {
+        $f = "$root\Relay\Modules\Touchdown.Relay\VERSION"; if (Test-Path $f) { throw 'this file belongs in the package only' }; $was = $env:TOUCHDOWN_VERSION; $env:TOUCHDOWN_VERSION = '9.9.9'
+        try {
+            [IO.File]::WriteAllText($f, "1.2.3`n"); Reset-Warm; Assert-Equal (Send-Warm) '200 OK' 'the version is never in the answer'; Assert-True ($Said -match '^Running Touchdown 1\.2\.3\. Ready for reports after \d+ s\.$') $Said
+            [IO.File]::WriteAllText($f, '<b>'); Assert-Equal (Get-TdCodeText) $null
+        } finally { Remove-Item $f -ErrorAction SilentlyContinue; $env:TOUCHDOWN_VERSION = $was }
+        Assert-Equal (Get-TdCodeText) $null; Assert-True ((Get-Content "$root\Relay\Watch\run.ps1" -Raw) -match 'Get-TdCodeText') 'and every 15 minutes'
+    }
     It 'answers 200 as well when nothing can be reached, and says what was not prepared' { Reset-Warm; & $mod { $script:Down = $true }; Assert-Equal (Send-Warm) '200 OK'; Assert-True ($Said -match 'Not prepared: the token for Graph \(no answer\); the table') $Said; Assert-True ($Said -notmatch 'made-up report|certificate check') $Said }
     It 'uses one set of tokens for every copy of the module in the process' {
         Reset-Warm; [void](& $mod { Get-TdToken 'https://storage.azure.com/' })

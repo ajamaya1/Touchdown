@@ -421,12 +421,14 @@ Describe 'The whole deploy script, with a pretend Azure' {
         . $start; $t = & $say $set; Assert-True ($t -match 'Running now: 9.9.9' -and $t -match 'RelayUrl' -and $t -notmatch 'THROWN|WARNING') $t; Assert-Equal @($script:Calls -like '*zipdeploy*').Count 2; Assert-Equal @($script:Calls -like 'PUT */deployments/*').Count 0
         foreach ($a in 'relay', 'live') { $b = $script:Bodies["PUT $rg/providers/Microsoft.Web/sites/touchdown-$a-$sfx/config/appsettings"].properties; Assert-Equal "$($b.TOUCHDOWN_VERSION) $($b.OTHER)" "$v stays" }; Assert-Equal @($script:Graph | Where-Object { $_ -notlike 'GET /me*' }).Count 0
         Assert-Equal ($script:Uploads -join ',') 'live,relay'; Assert-True ($t -match 'Both answer, with the new code') $t
-        # The copy of the upload is not enough: the changed version setting starts one more.
-        . $start; $script:OnLog = { param($a) if ($a -in $script:Uploads -and -not $script:Logs[$a]) { $script:Logs[$a] = "2026-12-30T09:00:00Z Creating container.`n2026-12-30T09:00:10Z Site is running with deployment version: old`n2026-12-30T09:00:11Z Site started.`n"; $c = $script:Clock; $script:Clock = $c.AddSeconds(-19); Add-Copy $a 'new'; $script:Clock = $c } }; $t = & $say $set; Assert-True ($t -match 'THROWN The live view did not start.*old version is still there') $t; $script:OnLog = $null
+        # The setting first: it starts a copy too, and after the upload that would be one more.
+        $c = @($script:Calls -match 'PUT .*/config/appsettings$|zipdeploy'); Assert-Equal (@($c | ForEach-Object { if ($_ -like 'PUT*') { 'set' } else { 'code' } }) -join ',') 'set,code,set,code'
         . $start; $script:Web['/live'] = 404; $t = & $say $set; Assert-True ($t -match 'THROWN The live view did not start') $t; Assert-Equal ($script:Uploads -join ',') 'live'
         # A pair from before /live was a page: its relay goes first.
         $old = "$script:Kept\old"; Copy-Item $p $old -Recurse; $z = [IO.Compression.ZipFile]::Open("$old\LiveView.zip", 'Update'); @($z.Entries | Where-Object { $_.FullName -match '^Board[\\/]' }) | ForEach-Object { $_.Delete() }; $z.Dispose()
         $j = Get-Content "$old\package.json" -Raw | ConvertFrom-Json; $j.files.'LiveView.zip' = (Get-FileHash "$old\LiveView.zip").Hash; [IO.File]::WriteAllText("$old\package.json", ($j | ConvertTo-Json)); . $start; $o = $set.Clone(); $o.Package = $old; $t = & $say $o; Assert-Equal ($script:Uploads -join ',') 'relay,live' $t; Assert-True ($t -match "LiveView\s+: https://touchdown-live-$sfx\.azurewebsites\.net/board") $t
+        # The relay keeps its newer code, which links to /live. Then the older pages must not go up.
+        . $start; $script:OnLog = { param($a) $script:Logs[$a] = "2026-12-30T06:00:00.1Z Creating container.`n2026-12-30T06:02:00.1Z Site is running with deployment version: old`n2026-12-30T06:02:00.2Z Site started.`n" }; $t = & $say $o; Assert-Equal ($script:Uploads -join ',') 'relay'; Assert-True ($t -match 'THROWN The new copy of touchdown-relay-\w+ did not start.*live view did not get the code') $t
         . $start; $t = & $say ($set + @{ CheckOnly = $true }); Assert-True ($t -match 'package is good') $t; Assert-Equal (& $wrote) 0; $t = & $say ($set + @{ TimeZone = 'UTC' }); Assert-True ($t -match 'THROWN.*cannot be used with -TimeZone') $t
         [IO.File]::AppendAllText("$p\Relay.zip", 'x'); $t = & $say $set; Assert-True ($t -match 'THROWN Relay.zip.*was changed. Nothing was changed') $t; Assert-Equal @($script:Calls -like '*zipdeploy*').Count 0
         Assert-True (Test-Path $old) 'a folder it did not make stays'
@@ -491,7 +493,7 @@ Describe 'The whole deploy script, with a pretend Azure' {
     $late = { param($App) $script:OnLog = { param($a) if (-not $script:Logs[$a]) { $script:Logs[$a] = "2026-12-30T06:00:00.1Z Creating container.`n2026-12-30T06:02:00.1Z Site is running with deployment version: old`n2026-12-30T06:02:00.2Z Site started.`n" }; if ($a -in $script:Uploads -and $a -ne $script:Late -and $script:Logs[$a] -notmatch 'version: new') { Add-Copy $a 'new' } }; $script:Late = $App }
     It 'says that both run the new code, and gives the relay its code only after the new pages started' {
         Set-Azure; Reset-SignIn; $t = & $run; Assert-True ($t -match 'Both answer, with the new code\.' -and $t -match 'Done' -and $t -notmatch 'could not be confirmed|old version') $t
-        $c = @($script:Calls); $log = @(0..($c.Count - 1) | Where-Object { $c[$_] -like 'POST *touchdown-live-*/containerlogs' }); $send = @(0..($c.Count - 1) | Where-Object { $c[$_] -like '*touchdown-relay-*/api/zipdeploy*' })[0]; Assert-True ($log[-1] -lt $send -and $log.Count -ge 2) "$log $send"
+        $c = @($script:Calls); $log = @(0..($c.Count - 1) | Where-Object { $c[$_] -like 'POST *touchdown-live-*/containerlogs' }); $send = @(0..($c.Count - 1) | Where-Object { $c[$_] -like '*touchdown-relay-*/api/zipdeploy*' })[0]; Assert-True (@($log | Where-Object { $_ -lt $send }).Count -ge 2) "$log $send"
     }
     It 'stops before the relay when only the old pages answer' {
         Set-Azure; Reset-SignIn; . $late 'live'; $t = & $run; Assert-Equal ($script:Uploads -join ',') 'live'; Assert-True ($t -match 'THROWN The live view did not start with its new code.*new copy did not start within 12 minutes, so the old version is still there.*relay did not get new code' -and $t -notmatch 'Both answer') $t
@@ -526,7 +528,7 @@ Describe 'Entra, with the Azure sign-in only' {
 }
 Describe 'The new copy of an app after an upload' {
     $at = "$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx"; $day = { param($s) [DateTimeOffset]::Parse("2026-12-30T$($s)Z").UtcDateTime }
-    $up = { param($Was = 'aaa', $From = '10:53:30', $To = '10:53:50', [switch]$Again) [pscustomobject]@{ From = & $day $From; To = & $day $To; Was = $Was; Again = [bool]$Again } }
+    $up = { param($Was = 'aaa', $From = '10:53:30', $To = '10:53:50') [pscustomobject]@{ From = & $day $From; To = & $day $To; Was = $Was } }
     # One copy: when it was made, when it was ready, and the code in it.
     $copy = { param($Made, $Ready, $Code) "2026-12-30T$Made.1234567Z Creating container.`n" + $(if ($Code) { "2026-12-30T$Ready.1000000Z Site is running with deployment version: $Code`n" }) + "2026-12-30T$Ready.2000000Z Site started.`n" }
     $broken = "2026-12-30T10:57:30.1Z Container has finished running with exit code: 134.`n2026-12-30T10:57:30.2Z Site startup probe failed after 229.05 seconds.`n2026-12-30T10:57:31.2Z Failed to start site. Revert by stopping site.`n"
@@ -542,8 +544,7 @@ Describe 'The new copy of an app after an upload' {
     }
     It 'does not take a copy with the old code for the new one' {
         $early = & $copy '10:52:00' '10:54:09' 'aaa'; Assert-Equal (Get-TdCopyState $early (& $up)) '' 'made by the build, ready after the upload'; Assert-Equal (Get-TdCopyState (& $copy '10:54:00' '10:56:00' 'aaa') (& $up)) 'same'
-        Assert-Equal (Get-TdCopyState (& $copy '10:52:00' '10:54:09' 'bbb') (& $up)) 'new' 'it took the new code while it started'; Assert-Equal (Get-TdCopyState (& $copy '10:54:00' '10:54:09' 'bbb') (& $up 'aaa' '10:55:00' '10:55:00' -Again)) ''; Assert-Equal (Get-TdCopyState (& $copy '10:54:40' '10:55:09' 'bbb') (& $up 'aaa' '10:55:00' '10:55:00' -Again)) '' 'that one is started again'
-        Assert-Equal (Get-TdCopyState (& $copy '10:55:01' '10:56:09' 'bbb') (& $up 'aaa' '10:55:00' '10:55:00' -Again)) 'new'
+        Assert-Equal (Get-TdCopyState (& $copy '10:52:00' '10:54:09' 'bbb') (& $up)) 'new' 'it took the new code while it started'
     }
     It 'goes by the time when the log does not name the code, and never by a repeated line' {
         Assert-Equal (Get-TdCopyState (& $copy '10:53:51' '10:56:00') (& $up)) 'new'; Assert-Equal (Get-TdCopyState (& $copy '10:53:40' '10:56:00') (& $up)) 'same'; Assert-Equal (Get-TdCopyState (& $copy '10:53:20' '10:56:00') (& $up)) ''
@@ -552,15 +553,25 @@ Describe 'The new copy of an app after an upload' {
     }
     It 'stays calm when Azure breaks off a start and tries again, and says it once' {
         $made = "2026-12-30T10:53:45.1Z Creating container.`n"; Assert-Equal (& $wait @($made, ($made + $broken), ($made + $broken), ($made + $broken + (& $copy '10:59:39' '11:00:49' 'bbb'))) (& $up)) 'new'; Assert-Equal @($script:Said -match 'broke off a start.*tries again by itself').Count 1
-        Assert-Equal (& $wait @($broken.Replace('T10:', 'T09:')) (& $up)) 'old'; Assert-Equal @($script:Said -match 'broke off').Count 0 'one from before the upload is not ours'
-        Assert-Equal (& $wait @("2026-12-30T10:58:00.1Z State: Stopping, LastErrorDetails: Site startup probe failed after 229 seconds. exit code 134`n") (& $up)) 'old'; Assert-Equal @($script:Said -match 'broke off').Count 0
+        Assert-Equal (& $wait @((& $copy '06:00:00' '06:02:00' 'aaa') + $broken.Replace('T10:', 'T09:')) (& $up)) 'old'; Assert-Equal @($script:Said -match 'broke off').Count 0 'one from before the upload is not ours'
+        Assert-Equal (& $wait @((& $copy '06:00:00' '06:02:00' 'aaa') + "2026-12-30T10:58:00.1Z State: Stopping, LastErrorDetails: Site startup probe failed after 229 seconds. exit code 134`n") (& $up)) 'old'; Assert-Equal @($script:Said -match 'broke off').Count 0
     }
     It 'says old only when the log can be read and there was an old version, after 12 minutes' {
         $old = & $copy '06:00:00' '06:02:00' 'aaa'; Assert-Equal (& $wait @($old) (& $up)) 'old'; Assert-Equal $script:Slept 710; Assert-Equal (& $wait @($old) (& $up) @{ First = $true }) 'unknown'; Assert-Equal (& $wait @(& $copy '10:54:00' '10:56:00' 'aaa') (& $up)) 'unknown'
     }
+    It 'never stops an update because Azure changed its words' {
+        $old = (& $copy '06:00:00' '06:02:00' 'aaa') + (& $copy '10:59:39' '11:00:49' 'bbb')
+        foreach ($log in $old.Replace('Creating container', 'Making a container').Replace('Site is running with', 'Now on').Replace('Site started', 'The site is up'), ($old -replace '(?m)^(?=2026)', '[platform] '), "2026-12-30T10:58:00.1Z INFORMATION: something the app says`n", 'x') { Assert-Equal (& $wait @($log) (& $up)) 'unknown' $log; Assert-Equal $script:Slept 290 }
+        Assert-Equal (& $wait @($old.Replace('Site started', 'The site is up')) (& $up)) 'unknown' 'only some of the words'; Assert-Equal (& $wait @($old.Replace('Creating container', 'Making a container')) (& $up)) 'new'; Assert-Equal (& $wait @($old.Replace('Site is running with', 'Now on')) (& $up)) 'new'
+    }
+    It 'sees a start that Azure broke off after the new copy had started' {
+        $good = (& $copy '10:53:45' '10:55:00' 'bbb'); $test = { param($Log) $script:One = $Log; function Get-TdContainerLog { if ($script:One -eq 'no') { throw 'no' }; $script:One }; Test-TdLaterBreak $at (& $up) }
+        Assert-Equal (& $test ($good + $broken)) $true; Assert-Equal (& $test $good) $false; Assert-Equal (& $test ($good + $broken + (& $copy '10:59:39' '11:00:49' 'bbb'))) $false 'it came up after that'; Assert-Equal (& $test 'no') $false
+        function Wait-TdAnswer { }; function Get-TdContainerLog { $script:One }; $script:One = $good + $broken; $t = @(Show-TdAnswer $at -State @{ $at = 'new' } -Upload @{ $at = (& $up) } *>&1); Assert-Equal $t[-1] $false; Assert-True ("$t" -match 'did not stay up.*Azure broke off a start' -and "$t" -notmatch 'Both answer') "$t"
+    }
     It 'does not wait for ever for a log that is away' {
         Assert-Equal (& $wait @(404) (& $up)) 'unknown'; Assert-Equal $script:Slept 290; Assert-Equal (& $wait @(403) (& $up)) 'unknown'; Assert-Equal $script:Slept 0 'no right to read it'; Assert-Equal (& $wait @((@(404) * 20) + (& $copy '10:54:00' '10:56:00' 'bbb')) (& $up)) 'new'
-        Assert-Equal (& $wait @('x') ([pscustomobject]@{ From = $null; To = $null; Was = ''; Again = $false })) 'unknown'; Assert-Equal $script:Look 0 'no time from Azure'
+        Assert-Equal (& $wait @('x') ([pscustomobject]@{ From = $null; To = $null; Was = '' })) 'unknown'; Assert-Equal $script:Look 0 'no time from Azure'
     }
     It 'takes the time from Azure, and not from this computer' {
         Set-Azure; Assert-Equal (Get-TdAzureTime $at) $script:Clock; $script:NoDate = $true; Assert-Equal (Get-TdAzureTime $at) $null
@@ -585,7 +596,7 @@ Describe 'The upload' {
         try {
             foreach ($n in 'LiveView\host.json', 'LiveView\Shared\td.css', 'LiveView\Shared\td.js', 'LiveView\Wall\function.json', 'LiveView\Wall\index.html', 'LiveView\WallData\function.json', 'Relay\host.json', 'Relay\Watch\function.json', 'Relay\Modules\Touchdown.Relay\a.psm1', 'Client\Touchdown.Checks.ps1', 'Client\Touchdown.Config.ps1', 'Client\touchdown.schema.json') { & $put $n }
             New-TdStage -Root $r -App LiveView -To "$r\a"; foreach ($n in 'Shared\td.css', 'Shared\td.js', 'Wall\index.html', 'WallData\function.json', 'Modules\Touchdown.Relay\a.psm1', 'Modules\Touchdown.Relay\Client\touchdown.schema.json') { Assert-True (Test-Path "$r\a\$n") $n }; Assert-True (-not (Get-ChildItem "$r\a" -Recurse -Filter touchdown.starter.json))
-            & $put 'touchdown.starter.json'; New-TdStage -Root $r -App LiveView -To "$r\b"; Assert-True (Test-Path "$r\b\Modules\Touchdown.Relay\Client\touchdown.starter.json") 'where the page looks for it'; New-TdStage -Root $r -App Relay -To "$r\c"; Assert-True (-not (Get-ChildItem "$r\c" -Recurse -Filter touchdown.starter.json) -and (Test-Path "$r\c\Watch\function.json"))
+            & $put 'touchdown.starter.json'; New-TdStage -Root $r -App LiveView -To "$r\b"; Assert-True (Test-Path "$r\b\Modules\Touchdown.Relay\Client\touchdown.starter.json") 'where the page looks for it'; New-TdStage -Root $r -App Relay -To "$r\c"; [IO.File]::WriteAllText("$r\VERSION", '1.2.3'); foreach ($app in 'Relay', 'LiveView') { New-TdStage -Root $r -App $app -To "$r\v$app"; Assert-Equal (Get-Content "$r\v$app\Modules\Touchdown.Relay\VERSION") '1.2.3' $app }; Assert-True (-not (Get-ChildItem "$r\c" -Recurse -Filter touchdown.starter.json) -and (Test-Path "$r\c\Watch\function.json"))
             function Invoke-Arm { [pscustomobject]@{ Code = 200; Data = $null } }; Assert-Equal (@(Wait-TdFunctionList -Site 's' -Folder "$r\b" -Tries 1) -join ',') 'Wall,WallData' 'not Shared, and not Modules'
         } finally { Remove-Item $r -Recurse -Force -ErrorAction SilentlyContinue }
     }

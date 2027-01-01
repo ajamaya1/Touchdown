@@ -5,6 +5,13 @@
   Nothing is written anywhere, and every part may fail: the first report then does it, as before.
 #>
 
+function Get-TdCodeText {
+    <# One line for the log: which version this code is. From the file VERSION that is uploaded with it, and not from the setting TOUCHDOWN_VERSION: Azure has that one before the code.
+       Setup's check looks for this line, so keep the words the same as in Get-TdRunningVersion (Azure\Touchdown.Health.ps1). Nothing when the package has no such file. #>
+    $v = try { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION')).Trim() } catch { '' }
+    if ($v -match '\A\d{1,4}\.\d{1,4}\.\d{1,4}\z') { "Running Touchdown $v." }
+}
+
 function Initialize-TdRelay {
     <# Uses once what every report needs. Returns what did not work, for the log. #>
     $try = { param($What, [scriptblock]$Do) try { [void](& $Do) } catch { "$What ($($_.Exception.Message))" } }

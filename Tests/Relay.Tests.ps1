@@ -861,6 +861,7 @@ Describe 'Pre-provisioning' {
         $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $win 2 done '2026-12-19T15:30:00Z'), (Ev 3 started '' '2026-12-19T15:50:00Z')) '' $id) '1 started,2 provisioned,3 continued' 'no Reseal at all'; Assert-Equal (Get-Row $id).AwayMinutes 20 'then the old estimate'
     }
     It 'reads the reason of a red screen the same with and without an error code' {
+        Assert-Equal (& $mod { ConvertTo-TdPreText (Get-TdPreWhy 'Windows says pre-provisioning FAILED (red screen): error 0x80070020, after 1 min 27 s. (Log: x)') }) 'Error 0x80070020, after 1 min' 'only a code'
         foreach ($code in '', ' (error 0x80070020)') {
             $why = "preparing the computer failed at enrolling in Intune$code, after 1 min 27 s"; $line = "Windows says pre-provisioning FAILED (red screen): $why. (Log: Event Viewer Microsoft-Windows-Shell-Core/Operational, event 62407)"; $id = [guid]::NewGuid().ToString()
             Reset-Fake; Assert-Equal (& $send @(@($first, (& $win 2 started '2026-12-19T14:55:00Z')), (& $win 3 failed '2026-12-19T14:56:27Z' $line)) '' $id) '1 started,2 failed'; $i = $script:LastAlert
@@ -1586,7 +1587,7 @@ Describe 'A computer that went silent' {
 }
 Describe 'Cheap reports' {
     It 'does not log every look at a queue, but keeps what goes wrong there and what the relay itself says' {
-        $l = (Get-Content "$root\Relay\host.json" -Raw | ConvertFrom-Json).logging.logLevel; Assert-Equal $l.Azure 'Warning'; Assert-Equal $l.default 'Information'
+        $l = (Get-Content "$root\Relay\host.json" -Raw | ConvertFrom-Json).logging.logLevel; Assert-Equal $l.Azure 'Warning'; Assert-Equal $l.'Azure.Identity' 'Information'; Assert-Equal $l.default 'Information'
     }
     It 'lets the queues take only a part of what may run side by side' {
         $q = (Get-Content "$root\Relay\host.json" -Raw | ConvertFrom-Json).extensions.queues; $n = @(Get-ChildItem "$root\Relay" -Recurse -Filter function.json | Where-Object { (Get-Content $_.FullName -Raw) -match '"queueTrigger"' }).Count

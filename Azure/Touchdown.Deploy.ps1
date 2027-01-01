@@ -340,7 +340,7 @@ function Wait-TdFunctionList {
 }
 
 function Send-TdCode {
-    <# Uploads one package to an app. A new app needs a minute before it takes one. Gives back what Wait-TdNewCopy needs to know a new copy: when this upload began and ended, by Azure's clock, and which code ran before. Again: the app was told to start once more after it, so only a copy made after From counts. #>
+    <# Uploads one package to an app. A new app needs a minute before it takes one. Gives back what Wait-TdNewCopy needs to know a new copy: when this upload began and ended, by Azure's clock, and which code ran before. #>
     param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Zip, [int]$Tries = 6, [int]$Seconds = 20)
     $uri = "https://$(($Site -split '/')[-1]).scm.azurewebsites.net/api/zipdeploy?isAsync=false"
     $was = try { [string]@(Get-TdCopyLine (Get-TdContainerLog $Site) | Where-Object Code | Sort-Object At -Stable)[-1].Code } catch { '' }
@@ -351,7 +351,7 @@ function Send-TdCode {
     }
     $to = Get-TdAzureTime $Site
     [void](Invoke-Arm POST "$Site/syncfunctiontriggers?api-version=2023-12-01" -Allow 400, 409, 502, 503)
-    [pscustomobject]@{ From = $from; To = $to; Was = $was; Again = $false }
+    [pscustomobject]@{ From = $from; To = $to; Was = $was }
 }
 
 function Get-TdAzureTime {
@@ -380,7 +380,7 @@ function Get-TdCopyState {
         if ($x.Made) { if ($x.At -ge $Upload.From) { $made = $x.At }; continue }
         if ($x.Code) { $code = $x.Code; if (-not $was -and $x.At -lt $Upload.From) { $was = $code }; continue }
         if ($x.Started -and $x.At -ge $Upload.From) {
-            if ($code -and $was) { if ($code -cne $was -and ($made -or -not $Upload.Again)) { return 'new' } } elseif ($made -and $made -ge $Upload.To) { return 'new' }
+            if ($code -and $was) { if ($code -cne $was) { return 'new' } } elseif ($made -and $made -ge $Upload.To) { return 'new' }
             if ($made) { $out = 'same' }
         }
         $code = ''
@@ -390,21 +390,22 @@ function Get-TdCopyState {
 
 function Wait-TdNewCopy {
     <# After an upload: waits until the copy of the app with the new code has started. Until then Azure lets the old copy answer, so an answer proves nothing.
-       Gives back 'new', 'old' (the time is over, and the log shows no new copy) or 'unknown' (the log cannot tell). First: a first installation has no old version, so it never says 'old'.
-       Azure's log can be away for some minutes after an upload. When it cannot be read for 5 minutes in a row, this stops waiting for it. #>
+       Gives back 'new', 'old' (the time is over, and the log shows no new copy) or 'unknown' (the log cannot tell). It only says 'old' when it saw a "Site started." of some copy: without one, Azure may have changed its words, and then an update must go on. First: a first installation has no old version, so it never says 'old'.
+       Azure's log can be away for some minutes after an upload. When it cannot be read, or has no line this knows, for 5 minutes in a row, this stops waiting for it. #>
     param([Parameter(Mandatory)][string]$Site, $Upload, [switch]$First, [double]$Minutes = 12, [double]$BlindMinutes = 5, [int]$Seconds = 10)
     $name = ($Site -split '/')[-1]; if (-not $Upload.From -or -not $Upload.To) { return 'unknown' }
-    $end = [DateTime]::UtcNow.AddMinutes($Minutes); $step = [Math]::Max(1, $Seconds); $max = [Math]::Ceiling($Minutes * 60 / $step); $blindMax = [Math]::Ceiling($BlindMinutes * 60 / $step); $blind = 0; $said = $false
+    $end = [DateTime]::UtcNow.AddMinutes($Minutes); $step = [Math]::Max(1, $Seconds); $max = [Math]::Ceiling($Minutes * 60 / $step); $blindMax = [Math]::Ceiling($BlindMinutes * 60 / $step); $blind = 0; $said = $false; $seen = $false
     Write-Host "  Waiting until the new copy of $name has started. On a small server that can take up to 10 minutes."
     for ($n = 1; ; $n++) {
         $log = try { Get-TdContainerLog $Site } catch { if ($_.Exception.Message -match 'HTTP 403') { return 'unknown' }; '' }
-        if ($log) { $blind = 0 } elseif (++$blind -ge $blindMax) { return 'unknown' }
+        $lines = @(Get-TdCopyLine $log); if ($lines.Started -contains $true) { $seen = $true }
+        if ($lines.Count) { $blind = 0 } elseif (++$blind -ge $blindMax) { return 'unknown' }
         $state = Get-TdCopyState $log $Upload; if ($state -eq 'new') { return 'new' }
         if ($log -and -not $said -and @(Get-TdBrokenStart $log $Upload.From).Count) { $said = $true; Write-Host "  Azure broke off a start of $name and tries again by itself. That happens on a small server. Still waiting." }
         if ($n -ge $max -or [DateTime]::UtcNow -ge $end) { break }
         Start-Sleep $Seconds
     }
-    if ($First -or $state -eq 'same' -or $blind) { 'unknown' } else { 'old' }
+    if ($First -or $state -eq 'same' -or $blind -or -not $seen) { 'unknown' } else { 'old' }
 }
 
 function Test-TdAnswer {
@@ -447,6 +448,15 @@ function Assert-TdNewPage {
     throw "The live view did not start with its new code ($why). So the relay did not get new code. Computers can go on reporting to it, and alerts go on. Restart $name in the Azure portal, wait 5 minutes, then run this again."
 }
 
+function Test-TdLaterBreak {
+    <# Did Azure break off a start after the last copy that started? Then the new copy fell over after all, although it said "Site started." #>
+    param([Parameter(Mandatory)][string]$Site, $Upload)
+    try {
+        $log = Get-TdContainerLog $Site; $last = @(Get-TdCopyLine $log | Where-Object Started | Sort-Object At)[-1]; if (-not $last -or $last.At -lt $Upload.From) { return $false }
+        [bool]@(Get-TdBrokenStart $log $last.At).Count
+    } catch { $false }
+}
+
 function Get-TdUnsureText { param([Parameter(Mandatory)][string]$Name) "It could not be confirmed that the new code runs in $Name, because Azure's log does not say it. The code is uploaded, and the old version can go on answering for some minutes." }
 
 function Show-TdAnswer {
@@ -463,6 +473,12 @@ function Show-TdAnswer {
     if ($old.Count) {
         Write-Host "`nBuilt, but the new code does not run everywhere yet" -ForegroundColor Cyan
         Write-Warning "$($old -join ' and ') still answers with the old version, because its new copy did not start in time. Nothing is lost: computers can go on reporting, and Azure goes on trying. Look in the Azure portal at that app, under Log stream. When it does not say `"Site started.`" within 15 minutes, restart the app there. Then run this again to finish."
+        return $false
+    }
+    $broke = @(foreach ($s in $Site) { if ($State[$s] -eq 'new' -and (Test-TdLaterBreak $s $Upload[$s])) { ($s -split '/')[-1] } })
+    if ($broke.Count) {
+        Write-Host "`nBuilt, but a new copy did not stay up" -ForegroundColor Cyan
+        Write-Warning "$($broke -join ' and ') started with the new code, but after that Azure broke off a start. Azure tries again by itself. Wait 15 minutes, then start Setup and choose Check if everything works. Computers keep their reports until the relay answers."
         return $false
     }
     if ($unsure.Count) { Write-Host '  Both answer.'; Write-Warning (Get-TdUnsureText ($unsure -join ' and ')) } else { Write-Host "  Both answer$(if ($State.Count) { ', with the new code' })." }
@@ -540,12 +556,12 @@ function Read-TdPackage {
 }
 
 function Set-TdAppSetting {
-    <# Changes one app setting and leaves the others as they are. -PassThru: $true when something changed, because Azure then starts a new copy of the app. #>
-    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Value, [switch]$PassThru)
+    <# Changes one app setting and leaves the others as they are. #>
+    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Value)
     $now = (Invoke-Arm POST "$Site/config/appsettings/list?api-version=2023-12-01").Data.properties; $all = @{}; foreach ($p in $now.PSObject.Properties) { $all[$p.Name] = $p.Value }
     if (-not $all.Count) { throw "Azure did not give the settings of $(($Site -split '/')[-1]), so nothing was changed there." }      # writing now would empty the list
     if ($all[$Name] -ceq $Value) { return }
-    $all[$Name] = $Value; [void](Invoke-Arm PUT "$Site/config/appsettings?api-version=2023-12-01" @{ properties = $all }); if ($PassThru) { $true }
+    $all[$Name] = $Value; [void](Invoke-Arm PUT "$Site/config/appsettings?api-version=2023-12-01" @{ properties = $all })
 }
 
 # ---------------------------------------------------------------- what goes into a package
@@ -556,6 +572,7 @@ function New-TdStage {
     [void](New-Item -ItemType Directory $To -Force)
     Copy-Item "$Root\$App\*" $To -Recurse
     if (-not (Test-Path -LiteralPath "$To\Modules")) { Copy-Item "$Root\Relay\Modules" $To -Recurse }
+    if (Test-Path -LiteralPath "$Root\VERSION") { Copy-Item -LiteralPath "$Root\VERSION" "$To\Modules\Touchdown.Relay" }          # so the running code knows its own version, see Get-TdCodeText
     if ($App -ne 'LiveView') { return }
     Copy-TdClientRule -Client "$Root\Client" -Module "$To\Modules\Touchdown.Relay"
 }

@@ -130,8 +130,12 @@ function Get-TdHealth {
     & $try 'The open pages for TVs' { Get-TdOpenHealth "touchdown-live-$sfx.azurewebsites.net" ((& $settings).TOUCHDOWN_TV -eq 'on') }
     & $try 'The version' {
         $set = & $settings; $now = [string]$set.TOUCHDOWN_VERSION; $here = Get-TdRelease $Root
-        if (-not $here) { New-TdFinding WARN "This folder does not say which version it is. Azure has $(if ($now) { $now } else { 'an older one' })." 'Unpack the whole ZIP again.' }
-        elseif ($now -eq $here) { New-TdFinding OK "Touchdown $now. This folder has the same." }
+        # The setting is there before the code. So after an update that stopped halfway only the running code knows.
+        $runs = try { Get-TdRunningVersion $Relay } catch { '' }
+        if ($runs -and $now -and $runs -ne $now) { New-TdFinding WARN "Azure is set to Touchdown $now, but the relay runs $runs. An update stopped halfway." "Start Setup again and choose Update or Repair. In the first 20 minutes after an update, check again first." }
+        elseif (-not $here) { New-TdFinding WARN "This folder does not say which version it is. Azure has $(if ($now) { $now } else { 'an older one' })." 'Unpack the whole ZIP again.' }
+        elseif ($now -eq $here -and $runs) { New-TdFinding OK "The relay runs Touchdown $now. This folder has the same." }
+        elseif ($now -eq $here) { New-TdFinding WARN "Azure is set to Touchdown $now, the same as this folder. It could not be confirmed that the relay runs it." 'Normal in the first 20 minutes after an update or a restart: check again later. If it stays, start Setup again and choose Update or Repair.' }
         elseif ($now -and (Test-TdHigherVersion $now $here)) { New-TdFinding WARN "Azure has Touchdown $now, and this folder has the older $here." 'Use the newest folder.' }
         else { New-TdFinding WARN "Azure has $(if ($now) { "Touchdown $now" } else { 'an older Touchdown' }), and this folder has $here." "Start Setup again and choose Update to $here." }
     }
@@ -203,6 +207,17 @@ function Get-TdBrokenStart {
         if (($at - $last).TotalMinutes -gt 1 -and $at -ge $SinceUtc) { $at }
         $last = $at
     }
+}
+
+function Get-TdRunningVersion {
+    <# The version the relay's own code says it is, from its newest line in the log (Get-TdCodeText in the relay writes it at a start and every 15 minutes). Nothing when it cannot be told: an older relay does not say it, and a line from before the last start says nothing about now. #>
+    param([Parameter(Mandatory)]$Relay)
+    # Only a line that begins with these words: what a computer sends can be further on in a line.
+    $r = @(Invoke-TdLogQuery $Relay.Group "FunctionAppLogs | where _ResourceId endswith '/$($Relay.Name)' and Message matches regex @'^([A-Z]+: )?Running Touchdown [0-9]' | top 1 by TimeGenerated desc | project TimeGenerated, Message")
+    if (-not $r.Count -or "$($r[0].Message)" -notmatch '\A(?:[A-Z]+: )?Running Touchdown (\d+\.\d+\.\d+)\.') { return }; $v = $Matches[1]
+    $last = @(Get-TdCopyLine (Get-TdContainerLog $Relay.Id) | Where-Object Started | Sort-Object At)[-1]
+    if ($last -and $last.At -gt ([DateTime]$r[0].TimeGenerated).ToUniversalTime().AddMinutes(3)) { return }          # the relay says it just before Azure writes "Site started."
+    $v
 }
 
 function Get-TdStartHealth {

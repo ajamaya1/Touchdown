@@ -11,7 +11,7 @@ if ($mine) {
     try {
         Import-Module Touchdown.Relay
         $bad = @(Initialize-TdRelay)
-        Write-Host "Ready for reports after $([int]$clock.Elapsed.TotalSeconds) s.$(if ($bad.Count) { " Not prepared: $($bad -join '; ')." })"
+        Write-Host ("$(Get-TdCodeText) Ready for reports after $([int]$clock.Elapsed.TotalSeconds) s.$(if ($bad.Count) { " Not prepared: $($bad -join '; ')." })".Trim())
     } catch { Write-Warning "The relay could not prepare itself: $($_.Exception.Message)" }
     finally { $ready.Set() }
 } else { [void]$ready.Wait(20000) }

@@ -61,6 +61,16 @@ Describe 'Health' {
         Reset-Fake -Installed; $script:LeftRights = @(& $left 30); Assert-Finding 'left 1 right behind' 'WARN' 'Update or Repair'; Assert-True ((Get-TdHealthText $script:All 'x') -match 'sam@contoso'); Assert-Equal @((Get-TdHealthText $script:All 'x' -NoNames) -match 'sam@').Count 0; $script:LeftRights = @(& $left 1); Assert-Finding 'No script left access' 'OK'
     }
     It 'says which stronger protection of the records is off' { Reset-Fake -Installed; $script:RecordLocks = @('touchdown-records'); $f = Get-Finding 'records cannot be changed'; Assert-Equal $f.Mark 'OK'; Assert-True ($f.Text -match 'not locked' -and $f.Text -notmatch 'delete lock') $f.Text }
+    It 'compares the setting with the version the running relay says it is' {
+        $say = { param($Text, $Minutes = 5) @{ TimeGenerated = [DateTime]::UtcNow.AddMinutes(-$Minutes).ToString('o'); Message = $Text } }
+        Reset-Fake -Installed -Version $fakeRel; Assert-Finding "The relay runs Touchdown $fakeRelX\. This folder has the same" 'OK'
+        foreach ($m in 'INFORMATION: Running Touchdown 1.2.0. Ready for reports after 12 s.', 'Running Touchdown 1.2.0.') { $script:Runs = & $say $m; Assert-Finding "Azure is set to Touchdown $fakeRelX, but the relay runs 1\.2\.0\. An update stopped halfway" 'WARN' 'Update or Repair' }
+        # No line, like an older relay; a line that is not ours; and one from before the last start.
+        foreach ($r in @{}, (& $say 'Refused: x. Issuer: Running Touchdown 1.2.0.'), (& $say 'Running Touchdown 1.2.0-x')) { $script:Runs = $r; Assert-Finding 'It could not be confirmed that the relay runs it' 'WARN' 'first 20 minutes' }
+        $start = { param($Minutes) "$([DateTime]::UtcNow.AddMinutes(-$Minutes).ToString('yyyy-MM-ddTHH:mm:ss')).1234567Z Site started." }
+        foreach ($v in '1.2.0', $fakeRel) { $script:Runs = & $say "Running Touchdown $v." 30; $script:StartLog.relay = & $start 10; Assert-Finding 'could not be confirmed that the relay runs it' 'WARN'; $script:StartLog.relay = & $start 29; Assert-True (@(Get-TdHealth -Relay (Get-TdRelayApp) -Root $root | Where-Object Text -match 'could not be confirmed that the relay').Count -eq 0) 'the relay says it just before Azure does' }
+        Assert-Equal $script:Writes.Count 0
+    }
     It 'warns about another version, both ways' { Reset-Fake -Installed -Version '1.1.9'; Assert-Finding "Azure has Touchdown 1\.1\.9, and this folder has $fakeRelX" 'WARN' "Update to $fakeRelX"; Reset-Fake -Installed -Version '99.0.0'; Assert-Finding "the older $fakeRelX" 'WARN'; Reset-Fake -Installed -Version ''; Assert-Finding 'an older Touchdown' 'WARN' }
     It 'counts the days of the certificates' {
         $set = { param($Pem) $script:Settings.TOUCHDOWN_INTUNE_CA = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Pem)) }

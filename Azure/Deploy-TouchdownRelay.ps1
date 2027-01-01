@@ -107,12 +107,16 @@ if ($Package) {
     try {
         foreach ($s in $order) {
             $name = ($s -split '/')[-1]; $stage = Join-Path $work $name; Expand-Archive -LiteralPath $sites[$s] $stage
-            $ups[$s] = Send-TdCode -Site $s -Zip $sites[$s]; $at = Get-TdAzureTime $s
-            if (Set-TdAppSetting -Site $s -Name 'TOUCHDOWN_VERSION' -Value $pair.Version -PassThru) { $ups[$s].From = $ups[$s].To = $at; $ups[$s].Again = $true }          # this starts one more copy, and that is the one to wait for
+            Set-TdAppSetting -Site $s -Name 'TOUCHDOWN_VERSION' -Value $pair.Version          # before the code: it starts a copy too, and after the upload that would be one more
+            $ups[$s] = Send-TdCode -Site $s -Zip $sites[$s]
             $missing = @(Wait-TdFunctionList -Site $s -Folder $stage)
             if ($newPage -and $name -eq $live) { $states[$s] = Assert-TdNewPage $s $missing -Upload $ups[$s] }
             elseif ($missing.Count) { $states[$s] = 'unknown'; Write-Warning "The code for $name is uploaded, but Azure does not list these functions yet: $($missing -join ', '). Restart $name in the Azure portal, wait a minute, then look under Functions." }
-            else { $states[$s] = Wait-TdNewCopy $s $ups[$s] }          # one after the other: two apps that start at once can be too much for a small server
+            else {
+                $states[$s] = Wait-TdNewCopy $s $ups[$s]
+                # An older pair: the relay goes first, and the one that still runs links to /live, which the older pages do not know.
+                if ($states[$s] -eq 'old' -and -not $newPage -and $s -ne $order[-1]) { throw "The new copy of $name did not start within 12 minutes, so the version from before still answers. So the live view did not get the code of version $($pair.Version). Nothing is lost, and Azure goes on trying. Restart $name in the Azure portal, wait 5 minutes, then run this again." }
+            }          # one after the other: two apps that start at once can be too much for a small server
             Write-Host "  $name"
         }
     } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }

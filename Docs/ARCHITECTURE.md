@@ -127,7 +127,7 @@ The History and Notify functions are part of the relay app. They are drawn on th
 | Relay | `History` | Moves events from the history queue to Log Analytics |
 | Relay | `Notify` | Sends the alerts in the alert queue. It looks for new ones at least every 2 seconds (`maxPollingInterval` in `host.json`), so an alert leaves right after the report that caused it. Each of the three queues runs at most 3 messages at a time (`batchSize` 2 plus `newBatchThreshold` 1), so a slow Teams cannot hold up the reports |
 | Relay | `TestAlert` | Sends the test an admin asks for in Settings. It takes only the ID of a place and a time from the queue, and drops anything older than 10 minutes |
-| Relay | `Watch` | Every 15 minutes: checks the health of Touchdown itself, queues an alert for each setup that went quiet, and removes old setups |
+| Relay | `Watch` | Every 15 minutes: says in the log which version runs, checks the health of Touchdown itself, queues an alert for each setup that went quiet, and removes old setups |
 | Relay | `Report` | Every 15 minutes: checks whether a daily summary is due, and puts it in the alert queue |
 | Web app | `Page` | Live, at `/live` |
 | Web app | `Board`, `Home` | `/board`, the address Live had before, and `/` both go to `/live` and keep what comes after the `?`. So links in older alerts keep working |
@@ -718,21 +718,26 @@ Nothing else is touched. Someone who has **Storage Blob Data Reader** on `policy
 
 **The list of functions.** After an upload, the script waits until every function is listed. It asks Azure and the app itself, because Azure's own list can stay behind. Folders without `function.json`, such as `LiveView\Shared`, are uploaded but not expected in the list.
 
-**The pages first, then the relay.** Alerts of the new relay link to `/live?run=`, which only the new pages know. So the script uploads the web app first. It waits until Azure lists every new function, the new copy of the app has started, `/live` answers with the sign-in, and Azure says the app runs. It waits 12 minutes at most for the list and 12 minutes for the rest. This also keeps the two apps from starting their new code at the same time, which can be too much for a small server. If it does not happen, the script stops before the relay and says so. The old relay then goes on, and its links to `/board` work with old and new pages. With `-Package`, a pair from before `/live` was the page goes the other way around.
+**The pages first, then the relay.** Alerts of the new relay link to `/live?run=`, which only the new pages know. So the script uploads the web app first. It waits until Azure lists every new function, the new copy of the app has started, `/live` answers with the sign-in, and Azure says the app runs. It waits 12 minutes at most for the list and 12 minutes for the rest. This also keeps the two apps from starting their new code at the same time, which can be too much for a small server. Only the uploads go one after the other. Before them the build can change settings of both apps, and then Azure starts both again at once. If it does not happen, the script stops before the relay and says so. The old relay then goes on, and its links to `/board` work with old and new pages. With `-Package`, a pair from before `/live` was the page goes the other way around.
 
 **The new copy, not the old one.** While a new copy of an app starts, Azure lets the old one answer. So an answer does not prove that the new code runs. After each upload the script reads Azure's own log of that app (`Get-TdContainerLog`) and waits for "Site started." of a copy with the new code. It goes by the deployment version in that log and by when the copy was made, because a changed setting also starts a copy, and that one can still have the old code. Times are compared with Azure's clock, from its answers, and not with the clock of this computer.
 
 - **Azure breaks off a start:** it tries again by itself. The script says so once and goes on waiting.
+- **Azure breaks off a start after the new copy had started:** the script looks once more at the end, says that the new copy did not stay up, and does not say "Done".
 - **No new copy after 12 minutes:** the script says that the old version still answers. For the live view it stops before the relay. For the relay it leaves the old lists alone, does not say "Done", and asks you to run it again.
-- **The log cannot be read**, which happens for some minutes after an update, or does not say enough: the script waits until the apps answer, as before, and warns that it could not be confirmed that the new code runs. It stops waiting for the log after 5 minutes without one. A first installation never stops because of the log.
+- **The log cannot be read**, which happens for some minutes after an update, or has no line the script knows, or does not say enough: the script waits until the apps answer, as before, and warns that it could not be confirmed that the new code runs. It stops waiting for the log after 5 minutes without one. It only says that the old version still answers when it saw a "Site started." in the log. So no update stops because Microsoft changed the words. A first installation never stops because of the log.
 
-`-Package` does the same. There the script changes the version setting after the upload, which starts one more copy, so it waits for that one. That the deployment version changes with every upload is what we saw, not something Microsoft promises.
+`-Package` does the same. It changes the version setting before the upload, so no other copy has to start after it. When it puts back a pair from before `/live`, it stops before the pages if the relay still runs its newer code. One new copy of an app is enough for the script: with more than one server behind the plan, the others can follow a little later.
+
+**How long it can take.** Mostly some minutes for each app. At worst, each app can take 12 minutes for the list of functions, and 12 minutes for the new copy and its answer. With the build before it and the last look, that can be about an hour.
+
+That the deployment version changes with every upload is what we saw, not something Microsoft promises.
 
 **When it says it is done.** At the end the script waits until both apps really answer, for 12 minutes at most. If they do not, it says "Built, but not everything answers yet" and what to do. "Both answer, with the new code" means that Azure's log showed the new copy of both. With Wall display on a TV turned on, it then checks from outside that only those three addresses are open. When that check fails or cannot be done, the script switches the TVs off again by itself and says so. It also does that when it stops halfway.
 
 **Which sign-in app is yours.** Once the web app has one, the script finds it by its client ID. Before that it goes by the name `Touchdown live view`, and stops when two apps have that name, when that app has a secret or a certificate, or when it has a reply address that belongs to no Touchdown you can see. `-SignInAppId` says which one is right.
 
-**Versions.** `VERSION` holds the number of the release. Both apps know it as `TOUCHDOWN_VERSION`. Each upload is kept in `Output\Deployed\<version>_<date>_<time>`, and `-Package` puts one back. The last three stay, and always the newest one of another version, so that repairing a few times does not push out the way back. Setup gives the script for Intune the version of the release. When only the checklist is different, the last number goes up by one. `builtin.json` remembers which release its script was made from (`x-ms-meta-release`).
+**Versions.** `VERSION` holds the number of the release. Both apps know it as `TOUCHDOWN_VERSION`. Azure has that setting before the new code, so after an update that stopped halfway it can be ahead. So the file also goes into the package, and the relay writes "Running Touchdown 1.3.1." in its log, at a start and every 15 minutes. `-Check` reads that line and warns when it differs from the setting. It says "could not be confirmed" when there is no line from after the last start, as with an older relay or in the first minutes. It looks at the relay only, not at the pages. No answer to a computer has the version in it. Each upload is kept in `Output\Deployed\<version>_<date>_<time>`, and `-Package` puts one back. The last three stay, and always the newest one of another version, so that repairing a few times does not push out the way back. Setup gives the script for Intune the version of the release. When only the checklist is different, the last number goes up by one. `builtin.json` remembers which release its script was made from (`x-ms-meta-release`).
 
 ### 6.1 What the relay does with a report
 
@@ -750,7 +755,7 @@ If it stops halfway, the computer sends the report again and the relay carries o
 - **History function** (`Relay\History`) writes the events to Log Analytics.
 - **Notify function** (`Relay\Notify`) looks up the alert place, reads its link from Key Vault, sends the alert, and records in the history that it was sent.
 - **TestAlert function** (`Relay\TestAlert`) does the same for a test from Settings. It never tries again: a late or double test only confuses.
-- **Watch function** (`Relay\Watch`) does three things. When one fails, the others still go on.
+- **Watch function** (`Relay\Watch`) writes the running version in the log and then does three things. When one fails, the others still go on.
   1. It fills the row `relay/trouble`: what is in the two `-poison` queues, when the last report came in, how many reports were refused since the last turn and why, how many alerts were dropped in the last day, and when the first trusted Intune certificate ends. Reports fill part of this row too, at most once a minute. `/live/data` sends it as `trouble`, and the version of Touchdown as `version`.
   2. It looks for setups that went quiet. See [alerts](#62-alerts).
   3. It removes up to 100 old setups. One whose last mark was never saved goes after twice the time.
@@ -981,7 +986,7 @@ If that becomes too slow, the fix is an index: a small table with one row per re
 | Function app | `touchdown-live-<suffix>` | The web app. Microsoft sign-in required. |
 | Sign-in settings | On the web app | Sends people to Microsoft sign-in |
 | Publishing policies | On both apps | Turn off user name and password uploads |
-| Diagnostic settings | `to-logs`, on both apps | Send app logs to `touchdown-logs`. The relay leaves out what Azure's own storage library says about every look at a queue (`"Azure": "Warning"` in `Relay/host.json`). That was about 95 of every 100 MB, and Azure charges for logs by size. Its warnings and errors stay in. |
+| Diagnostic settings | `to-logs`, on both apps | Send app logs to `touchdown-logs`. The relay leaves out what Azure's own storage library says about every look at a queue (`"Azure": "Warning"` in `Relay/host.json`). That was about 95 of every 100 MB, and Azure charges for logs by size. Its warnings and errors stay in. What the sign-in library says (`"Azure.Identity": "Information"`) stays too, so a token that could not be renewed can be found. To get the other lines back for a while, for support: add the setting `AzureFunctionsJobHost__logging__logLevel__Azure` with the value `Information` to the relay, and take it away afterwards. Each time the relay starts again. A deployment takes it away too |
 | Role assignments | 16, or 18 with SignalR | The access listed in [section 8](#8-who-can-access-what). None is for a person |
 | Alert rules (optional) | `touchdown-relay-quiet`, `touchdown-relay-refused`, `touchdown-alerts-unsent` | The email about trouble with Touchdown itself. Only with `-TroubleEmail` |
 | Action group (optional) | `touchdown-trouble` | Who gets that email |
@@ -1004,7 +1009,7 @@ App settings both apps get, among others:
 | Setting | Value | Why |
 |---|---|---|
 | `TOUCHDOWN_TIMEZONE` | The time zone you chose | Both apps show and count days the same way |
-| `TOUCHDOWN_VERSION` | The version of the code | Shown on the pages and by `-Check` |
+| `TOUCHDOWN_VERSION` | The version of the last deployment | Shown on the pages. `-Check` compares it with what the relay says it runs, see [Versions](#6-in-azure) |
 | `FUNCTIONS_REQUEST_BODY_SIZE_LIMIT` | 1,048,576 bytes (1 MB) | Azure's own limit is about 210 MB. The largest real request is about 300 KB |
 | `WEBSITES_CONTAINER_START_TIME_LIMIT` | 600 seconds, for both apps | How long Azure waits for a start before it breaks it off and tries again. Azure's own limit is 230, and 1,800 is the most. On B1 both apps start on one processor: good starts took 14 to 189 seconds, and three of the relay were broken off at 230. It stays under the 12 minutes that the deploy script waits for a new copy |
 | `WEBSITE_WARMUP_PATH` | `/warm`, only for the relay | The address Azure asks for during a start, see [Getting ready](#getting-ready) |
@@ -1339,6 +1344,7 @@ For the Azure side, start with `.\Start-TouchdownSetup.ps1 -Check`. It shows OK,
 | The deployment says that an app still answers with the old version | That app in the Azure portal, under Log stream: "Site started." | Wait 15 minutes. If it does not say that, restart the app. Then run the deployment again to finish |
 | The deployment could not confirm that the new code runs | The same place | Wait a few minutes, then run Setup with `-Check` |
 | `-Check` says that Azure broke off a start | That app in the Azure portal, under Log stream: "Site startup probe failed" | Nothing when it was once, or before an update. If it goes on, give `touchdown-plan` a larger size, such as B2 with two processors |
+| `-Check` says that the relay runs another version than Azure is set to | The time of the last update | An update stopped halfway. Choose Update or Repair in Setup |
 | `-Check` says that Azure answers, but Touchdown in the app is not running | That app in the Azure portal, under Overview and Log stream | Restart the app and wait 5 minutes. If it stays, choose Update or Repair in Setup |
 | One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Waiting reports are kept and sent first. |
 | Do not disturb stays on | `%LOCALAPPDATA%\AutopilotDND\Disable-DND-Once.log` | The log has each try. It stops after 3 sign-ins. |

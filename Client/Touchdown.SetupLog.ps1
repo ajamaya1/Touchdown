@@ -108,7 +108,9 @@ $script:ShellNames   = [ordered]@{      # what a name means. Only these whole na
     # Not seen in a log yet. These names are in the setup pages of Windows 11 itself (C:\Windows\SystemApps, CloudExperienceHost).
     '^CommercialOOBE_WhiteGlove_TechnicianFlow_FailedDueTo\w+$' = 'failed'
     '^CommercialOOBE_(ESPDevicePreparation_DeviceEnrollment_WhiteGlove\w+Error|ESPDeviceSetup_\w+Installation_Failed)$' = 'whycode'
+    '^CommercialOOBE_ESPDevicePreparation_PolicyProvidersInstallation_(Failed|TimedOut)$' = 'whycode'
 }
+$script:ShellCodes   = [ordered]@{ 'DeviceEnrollment_' = 'MdmEnrollment'; 'PolicyProviders' = 'EspProviderInstallation'; '_Policies' = 'SecurityPolicies'; 'NetworkProfiles' = 'NetworkConnections'; 'Applications' = 'Apps'; 'Certificates' = 'Certificates' }      # which step such a code is about
 $script:ShellSteps   = @{ Apps = 'the apps'; Certificates = 'the certificates'; NetworkConnections = 'the network profiles'; SecurityPolicies = 'the security policies'
     TpmAttestation = 'the check of the security chip'; Aadj = 'joining Microsoft Entra ID'; MdmEnrollment = 'enrolling in Intune'; EspProviderInstallation = 'preparing device management' }
 $script:ShellHold    = 0        # when to look again for a red screen of which Windows has not said everything yet, on $script:Clock. 0: nothing to wait for
@@ -813,11 +815,13 @@ function Read-TdShellEvent {
 function Get-TdShellReason {
     <# Why pre-provisioning failed, in plain words, from what was collected in Seen (why:...). Starts with a colon or a space, and can be empty. #>
     param([hashtable]$Seen)
-    $code = if ($Seen['why:code']) { " (error $($Seen['why:code']))" }          # right behind the step it belongs to
-    $steps = @(([string]$Seen['why:steps']) -split ',' | Where-Object { $_ } | ForEach-Object { if ($script:ShellSteps[$_]) { $script:ShellSteps[$_] } else { $_ } }); $took = [int]$Seen['why:took']
-    $say = if ($Seen['why:part']) { "$($Seen['why:part']) failed$(if ($steps.Count) { " at $($steps -join ' and ')" })$code$(if ($Seen['why:count']) { ", $($Seen['why:count'])" })" } elseif ($Seen['why:text']) { "$($Seen['why:text'])$code" }
+    # Each code right behind its own step. Without a step only when there is one code, so it is clear which one.
+    $one = @($Seen.Keys -like 'why:code:*' | ForEach-Object { $Seen[$_] } | Select-Object -Unique); $one = if ($one.Count -eq 1) { [string]$one[0] }; $code = if ($one) { " (error $one)" }
+    $in = @(([string]$Seen['why:steps']) -split ',' | Where-Object { $_ }); $in = @($in | Where-Object { $_ -ne 'Apps' }) + @($in -eq 'Apps')          # the apps last: the relay takes "failed at the apps" for the only step, and the count behind it is about them
+    $steps = @($in | ForEach-Object { "$(if ($script:ShellSteps[$_]) { $script:ShellSteps[$_] } else { $_ })$(if ($Seen["why:code:$_"]) { " (error $($Seen["why:code:$_"]))" })" }); $took = [int]$Seen['why:took']
+    $say = if ($Seen['why:part']) { "$($Seen['why:part']) failed$(if ($steps.Count) { " at $($steps -join ' and ')" } else { $code })$(if ($Seen['why:count']) { ", $($Seen['why:count'])" })" } elseif ($Seen['why:text']) { "$($Seen['why:text'])$(if ($Seen['why:code:text']) { " (error $($Seen['why:code:text']))" })" } elseif ($one) { "error $one" }
     $time = if ($took) { "after $([Math]::Floor($took / 60)) min $($took % 60) s" }
-    "$(if ($say) { ": $say$(if ($time) { ", $time" })" } else { "$code$(if ($time) { " $time" })" })"
+    "$(if ($say) { ": $say$(if ($time) { ", $time" })" } elseif ($time) { " $time" })"
 }
 
 function Get-TdShellFact {
@@ -841,7 +845,9 @@ function Get-TdShellFact {
     $fail = { param($How) $Seen['why:fail'] = "$($e.RecordId) $($e.TimeUtc.Ticks) $How"; $Seen['why:own'] = & $own $e.Name $v }          # how: part (the red screen is still to come) or screen
     $red = { $id, $ticks, $null = $Seen['why:fail'] -split ' '; & $add "win:pre:failed:$id" "Windows says pre-provisioning FAILED (red screen)$(Get-TdShellReason $Seen)." (New-Object DateTime ([long]$ticks), ([DateTimeKind]::Utc)) (New-TdEventRaw ([pscustomobject]@{ Id = 62407; RecordId = [long]$id; ProviderName = 'Microsoft-Windows-Shell-Core'; TimeUtc = (New-Object DateTime ([long]$ticks), ([DateTimeKind]::Utc)) }) $Seen['why:own']); $Seen['shellstate'] = 'failed'; $Seen['wasred'] = 'yes'; . $forget }
     foreach ($e in $new.Events) {
-        $what = Get-TdShellWhat $e.Name; if (-not $what) { continue }; $v = Get-TdShellValue $e.Value; $part = if ($v.Part) { $script:ScreenParts[$v.Part] }
+        $what = Get-TdShellWhat $e.Name; if (-not $what) { continue }
+        if ($what -eq 'started') { $id = "$($e.RecordId) $($e.TimeUtc.Ticks)"; if ($Seen['shellstart'] -eq $id) { continue }; $Seen['shellstart'] = $id }          # the same start read twice is not a new try
+        $v = Get-TdShellValue $e.Value; $part = if ($v.Part) { $script:ScreenParts[$v.Part] }
         if ($Seen['why:fail'] -and ($what -eq 'started' -or ($what -eq 'part' -and $Seen['why:fail'] -like '* screen'))) { . $red }          # the next try began already
         $state = [string]$Seen['shellstate']; $over = $state -in 'done', 'failed', 'resealed'
         if ($what -eq 'started' -or ($what -eq 'part' -and $state -eq 'failed')) {
@@ -853,10 +859,10 @@ function Get-TdShellFact {
                 if ($what -eq 'started') { $Seen['shellstate'] = 'started'; & $add "win:pre:started:$($e.RecordId)" 'Pre-provisioning started.' }
                 else { $Seen['shellstate'] = 'again'; & $add "win:pre:again:$($e.RecordId)" 'The setup screen started again after the red screen.' }
             }
-            if ($what -eq 'started') { continue }
+            if ($what -eq 'started') { . $forget; continue }          # also when the try before ended without a red screen
         }
         if ($what -like 'part*') {
-            if ($what -eq 'partdone') { $Seen.Remove('why:code') }          # it went on after that error, so the red screen is not about it
+            if ($what -eq 'partdone' -and -not $Seen['why:part']) { foreach ($k in @($Seen.Keys -match '^why:(code|steps|count)')) { $Seen.Remove($k) } }          # it went on after that, so the red screen is not about it
             # The end has the same key as the one from the registry, so it is said once.
             if ($part -and $what -eq 'part') { & $add "screenstart:$($v.Part)" "Setup screen, ${part}: started." }
             elseif ($part) { $Seen.Remove("oldscreen:$($v.Part).Status"); & $add "screen:$($v.Part).Status" "Setup screen, ${part}: $(if ($what -eq 'partdone') { 'finished' } else { 'FAILED' })." }
@@ -866,7 +872,7 @@ function Get-TdShellFact {
         }
         if ($what -like 'why*') {
             if ($over) { continue }
-            if ($what -eq 'whycode') { if ($v.Code -and -not $Seen['why:part']) { $Seen['why:code'] = $v.Code } }          # the line names the first part that failed, so a code of a later part is not for it
+            if ($what -eq 'whycode') { if ($v.Code -and -not $Seen['why:part']) { $k = @($script:ShellCodes.Keys | Where-Object { $e.Name -match $_ })[0]; $Seen["why:code:$(if ($k) { $script:ShellCodes[$k] })"] = $v.Code } }          # the line names the first part that failed, so a code of a later part is not for it
             elseif ($what -eq 'whystep') { if ($v.Message -match '\.(\w+)Subcategory; state = failed$' -and ",$($Seen['why:steps'])," -notlike "*,$($Matches[1]),*") { $Seen['why:steps'] = "$($Seen['why:steps']),$($Matches[1])".Trim(',') } }
             elseif ($e.Name -match 'Monitoring ([a-z ]+) from .+ Expected (\d+) .+ only (\d+)' -and (-not $Seen['why:count'] -or $Matches[1] -eq 'apps')) { $Seen['why:count'] = "$($Matches[3]) of $($Matches[2]) $(if ($Matches[1] -eq 'apps') { 'installed' } else { 'done' })" }
             continue
@@ -879,7 +885,7 @@ function Get-TdShellFact {
         if ($what -eq 'error') { if ($e.Value -notmatch 'failure page because') { continue }; $what = 'failed' }          # the same name is used for trouble with something small
         if ($what -eq 'failed') {
             if ($over) { continue }
-            if ($e.Name -like '*_FailedDueTo*') { $Seen['why:text'] = $v.Message; if ($v.Code -and -not $Seen['why:part']) { $Seen['why:code'] = $v.Code } }
+            if ($e.Name -like '*_FailedDueTo*') { $Seen['why:text'] = $v.Message; if ($v.Code -and -not $Seen['why:part']) { $Seen['why:code:text'] = $v.Code } }
             if ($Seen['why:fail'] -notlike '* screen') { . $fail 'screen' }; continue
         }
         if ($state -eq $what -or ($what -eq 'done' -and $state -eq 'resealed')) { continue }
