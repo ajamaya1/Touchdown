@@ -1,6 +1,6 @@
 # Touchdown architecture
 
-This describes Touchdown 1.6.0 **as it works today**, traced from the code. It is tested with made-up data. What only a real run can prove is listed in [TASKS.md](../TASKS.md).
+This describes Touchdown 1.7.0 **as it works today**, traced from the code. It is tested with made-up data. What only a real run can prove is listed in [TASKS.md](../TASKS.md).
 
 For an IT security review, start with [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md).
 
@@ -156,6 +156,7 @@ The History and Notify functions are part of the relay app. They are drawn on th
 | Web app | `BuilderAlertRemove` | Removes one place, at `/api/builder/alerts/remove` |
 | Web app | `BuilderAlertTest` | Asks the relay for a test, at `/api/builder/alerts/test`. One a minute for each place, 10 an hour in all. With `about: report` it asks for the report instead |
 | Web app | `BuilderReport` | Makes the report as a file for the admin who asks, at `/api/builder/report`. Nothing is sent or kept |
+| Web app | `BuilderApps` | Looks up the Windows apps in Intune, at `POST /api/builder/apps`. Only works when somebody turned it on. See [apps from Intune](#apps-from-intune) |
 
 ---
 
@@ -1033,6 +1034,7 @@ In Microsoft Entra, not in the resource group:
 | Two managed identities | How the apps sign in to other services without passwords |
 | Graph permission `DeviceManagementManagedDevices.Read.All`, on the relay's identity | Lets the relay look up computers in Intune |
 | Graph permission `DeviceManagementServiceConfig.Read.All`, on the relay's identity | Lets the relay read group tags |
+| Graph permission `DeviceManagementApps.Read.All`, on the web app's identity. Off by default | Lets the Configurator look up apps in Intune |
 
 App settings both apps get, among others:
 
@@ -1283,7 +1285,7 @@ Setups from before this was kept still count. They have a total time, and someti
 | Everything | `/builder#all` | The list of all parts. Each one opens in place |
 | Company | `#look` | Logo, logo for dark mode, taskbar icon, company name, color, light or dark, and the see-through window |
 | Words and help | `#words` | The headings, the help line, the help desk link, and every small word in the window |
-| Apps | `#apps` | What installs on its own: the order (drag, arrow keys, or Move up and Move down), names, help texts, required or optional, and time limits. Add an app by typing its exact name, or switch one off |
+| Apps | `#apps` | What installs on its own: the order (drag, arrow keys, or Move up and Move down), names, help texts, required or optional, and time limits. Add apps [from Intune](#apps-from-intune), or type the exact name of one. Switch one off |
 | Sign-ins | `#signins` | The same for what people do themselves, with the words on the button and the OneDrive backup check. Both are in one list in the checklist. What has a button is a sign-in |
 | Policy | `#policy` | On or off, a link or written text, and the rules for accepting and declining. A text file is read in the browser and put in the box. PDF and Word files are not taken |
 | Timing | `#timing` | When the window opens, who sees it, how often it checks, and when a setup takes too long |
@@ -1291,6 +1293,46 @@ Setups from before this was kept still count. They have a total time, and someti
 | People | `#people` | Who is an admin and who is a viewer |
 | History | `#history` | Go back to an earlier version of the checklist |
 | Review and publish | `#review` | The list of changes, and what to fix first |
+
+#### Apps from Intune
+
+**Add another app** shows the Windows apps in your Intune, when that is turned on. An admin searches, picks some, sees what Touchdown will look for, and adds them. Nothing is published by that. Typing an app in yourself always works.
+
+It is off until somebody turns it on in Setup or with `-AppSearch`. The identity of the web app then gets one right, `DeviceManagementApps.Read.All`. [What else that right opens](SECURITY-ARCHITECTURE.md#looking-up-apps-in-intune).
+
+The page asks `POST /api/builder/apps` (`Touchdown.Apps.ps1`). Like every change in the Configurator, it is only for admins and only from Touchdown's own page. It is a POST for that second check, and it changes nothing.
+
+| The page sends | It gets |
+|---|---|
+| `{}`, or `{"again":true}` for a new list | Name, publisher, type, and assigned or not, for each Windows app |
+| `{"id":"<app>"}` | The check for that app, and if Intune requires it for someone |
+| `{"icons":["<app>", ...]}`, 10 at most | The pictures. Only PNG and JPEG, up to 200 KB and 2,048 pixels on a side |
+
+**What is filled in.** Touchdown never guesses a check. It uses what Intune itself looks for:
+
+| In Intune | In Touchdown |
+|---|---|
+| One rule for a file, a product code or a registry value | The same check, with the version when Intune asks for that version or newer |
+| A registry value that looks like a license key | The same check, and the page shows the value. The admin has to say that is fine, because every new computer gets it |
+| A registry value longer than 200 characters | The admin types the name |
+| Exactly one version | That version or newer. The admin has to say that is fine |
+| More than one rule | Touchdown can check one thing, so the admin chooses which |
+| A script, or a rule Touchdown has no check for, such as a date | The admin types the name |
+| A line-of-business app | The product code of an MSI, or the package name |
+| A Microsoft Store app | Intune does not say how to find it, so the admin types the name |
+| Microsoft 365 Apps and Edge | Touchdown's own check. The admin has to say that is fine |
+
+A check in the registry or in a folder that SYSTEM cannot see turns green after the person signs in, and the page says so. An app counts as required when it is assigned as required to anyone. **Setup waits for this** then starts as on.
+
+**Limits.** 2,000 apps and 20 pages, 8 MB for an answer, 40 seconds for the list and 15 for one app. All admins share the list for 5 minutes. Only one request at a time gets it from Intune, and the others wait 10 seconds at most. When Intune asks to wait, Touchdown does not ask again before that time.
+
+| The page says | Why |
+|---|---|
+| Touchdown may not read your apps yet | The right is not there, or Azure has not passed it on. That can take some hours |
+| Intune is busy | Intune asked to wait, and the page says how long |
+| The list of apps is not ready yet | Somebody else asked for it just before, and it takes longer than 10 seconds |
+| Intune did not answer | No answer, or not in time |
+| No app matches | Nothing with these words. Apps for phones and Macs and web links are left out |
 
 **Publishing.**
 
@@ -1336,7 +1378,7 @@ The page cannot add a mailbox for alerts, or change the words of the alerts, the
 | Administrator on the computer | Everything on that computer, including faking reports from it | Report as another computer |
 | The sender (SYSTEM) | Everything on that computer. Get the online checklist from the relay. | Read anything else from Azure |
 | Relay identity | Blobs, queues and tables in its own storage account; read the online checklist, the access list and the alert places; add and read policy records; read secrets; send to Log Analytics; read Intune devices; send email from the one alert mailbox, if you set that up | Change or delete policy records, change the checklist or who is an admin, change anything in Intune, send from any other mailbox |
-| Web app identity | Read the table `Runs`; read policy records; read, add and change files in `touchdown-config` and `touchdown-access`; save secrets in Key Vault; add messages to the queue `touchdown-test`; everything in its own storage account, which it needs to run | Anything else in the relay's storage; read, list or delete secrets; delete files in the records account; Intune; change tables or records |
+| Web app identity | Read the table `Runs`; read policy records; read, add and change files in `touchdown-config` and `touchdown-access`; save secrets in Key Vault; add messages to the queue `touchdown-test`; everything in its own storage account, which it needs to run; read the apps in Intune, only when that is turned on | Anything else in the relay's storage; read, list or delete secrets; delete files in the records account; anything else in Intune; change tables or records |
 | A TV that was added | See what an admin chose for it: computers by name or serial number, or counters, of all sites or of one | See a person, an email address, a policy answer, a log or a location. Anything else |
 | Viewers | Open Live, Metrics and Digital signage, export lists and logs | Open policy records, see reasons, open the Configurator, change anything |
 | Admins | The same, add, extend and remove TVs, open policy records, change the online checklist, the access list and where alerts go, and send a test | Change the relay address, add a program or task the built-in checklist does not have, change records, see a saved link, add a mailbox |
@@ -1439,6 +1481,7 @@ For the Azure side, start with `.\Start-TouchdownSetup.ps1 -Check`. It shows OK,
 | The build says a setting is still an example address | The setting it names, like `brand.ticketUrl` | Replace the address with CHANGE-ME in it in `touchdown.json` |
 | Published, but computers keep the old look | The Touchdown version on the computer | An older Touchdown refuses a checklist with a setting it does not know. Replace the script in Intune with the newest one |
 | The Configurator refuses every button that opens a program | Is `builtin.json` in `touchdown-config`? | Run Setup and choose "Make the script for Intune again". Or run `Set-TouchdownChecklist.ps1` once |
+| The Configurator says Touchdown may not read your apps yet | Did somebody turn on "Look up apps in Intune"? `-Check` says so | Turn it on in Setup. After that, wait: Azure can keep the old answer for up to a day. Typing an app in works |
 | Times say UTC | The time zone in the settings of the relay is not known | Run `Deploy-TouchdownRelay.ps1` with `-TimeZone` |
 | The deployment says a place cannot be moved | One of your alerts has a link or a setting the new list does not take | Nothing was changed, and alerts still work. Repair or remove that place with `Set-TouchdownWebhook.ps1`, then run it again |
 | The deployment warns that Azure does not list a function. It waited 12 minutes for that | That app in the Azure portal, under Functions | Restart the app and wait a minute |
@@ -1517,6 +1560,7 @@ All scripts need PowerShell 7.5 or newer, unless it says something else. Those t
 | `Dev\Show-Window.ps1` | Shows the window with pretend progress. Needs Windows PowerShell 5.1. `-Stage` holds one moment (`start`, `working`, `attention`, `stuck`, `done`, `policy` or `decline`), `-Theme Dark` is dark mode, `-Glass On -Wallpaper Stripes` shows the see-through look over a busy wallpaper, and `-Glass Off` the plain one |
 | `Dev\Start-DevBuilder.mjs` | A pretend web app for trying all pages on your own computer. Run `node Dev\Start-DevBuilder.mjs` and open `http://127.0.0.1:8797/cases`. It lists every page with every case, such as 40 computers, nothing yet, an error or a viewer. Everything is made up and kept in memory, and nothing is sent to Teams or Slack |
 | `Dev\design` | Tools for the look of the pages: `contrast.mjs`, `glass.mjs`, `parts.html`, the mock-ups, and `shoot.mjs`, which takes pictures of the pages (`node Dev/design/shoot.mjs <folder> <address>`) |
+| `Dev\sample-apps.mjs` | The made-up apps of the pretend web app. `?apps=` picks what Intune says |
 | `Dev\sample-alerts.json` | The example alerts for the pretend web app, made by the relay's own code from a made-up setup. `Dev\New-AlertSample.ps1` makes it again |
 | `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder. Open `http://localhost:8787/live`. See [a pretend setup](#a-pretend-setup) |
 | `Dev\Start-DevSignalR.ps1` | A pretend SignalR for the one above, started with `-LiveUpdates` |
@@ -1546,7 +1590,7 @@ All scripts need PowerShell 7.5 or newer, unless it says something else. Those t
 
 ### Deploying with more options
 
-Setup runs `Azure\Deploy-TouchdownRelay.ps1` for you. With `-Update` it also changes digital signage on a TV, the own address and the email about trouble: it shows what Azure has now, says what will be different, and passes `-WallTv`, `-CustomDomain` or `-TroubleEmail` on. At the end it reads from Azure what really came of it. Run that script yourself for the choices Setup does not ask about:
+Setup runs `Azure\Deploy-TouchdownRelay.ps1` for you. With `-Update` it also changes digital signage on a TV, the own address, the email about trouble and looking up apps in Intune: it shows what is there now, says what will be different, and passes `-WallTv`, `-CustomDomain`, `-TroubleEmail` or `-AppSearch` on. At the end it reads from Azure what really came of it. Run that script yourself for the choices Setup does not ask about:
 
 ```powershell
 .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <tenant> -SubscriptionId <id> -IntuneCaPath .\intune-ca.pem
@@ -1564,6 +1608,7 @@ You can run it again at any time. What you leave out stays the way it is now, an
 | `-ReportHour`, `-ReportWhenQuiet` | When the daily summary goes out, and whether it also comes when there were no setups |
 | `-ImagedAt:$false` | Turns the approximate location off. It stays off until you use `-ImagedAt`. Locations that were saved before stay until their setups are removed |
 | `-WallTv` | Turns Digital signage on a TV on. Three addresses then open without a Microsoft sign-in. Off on a first run, and an update keeps what is there. `-WallTv:$false` closes them again. TVs that were added come back with the next `-WallTv`, if their time is not over |
+| `-AppSearch` | Lets admins [look up apps in Intune](#apps-from-intune) in the Configurator. Gives the web app the right `DeviceManagementApps.Read.All`. Needs Privileged Role Administrator. Off on a first run, and an update keeps what is there. `-AppSearch:$false` takes the right away |
 | `-CustomDomain touchdown.contoso.example` | An own name for the pages. See below. `-CustomDomain off` takes it away |
 | `-SignInAppId <client ID>` | Which sign-in app in Entra is yours. Only when the script says it is not sure |
 | `-RecordsLock` | A delete lock on the container with policy records. Off by default. `-RecordsLock:$false` takes it away. See [stronger protection](SECURITY-ARCHITECTURE.md#stronger-protection-for-policy-records) |

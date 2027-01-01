@@ -89,7 +89,7 @@ function Send-Change {
     Invoke-Function $Name $h -Body $(if ($Sent -is [string]) { $Sent } else { $Sent | ConvertTo-Json -Depth 30 })
 }
 function Get-Role { param($Headers = (New-SignIn)) $a = Invoke-Function Me $Headers; if ($a.StatusCode -eq 200) { $a.Json.role } else { [int]$a.StatusCode } }
-$all = @(@('Me', 'get'), @('Live', 'get'), @('Record', 'get'), @('Negotiate', 'post'), @('Page', 'get'), @('Wall', 'get'), @('Builder', 'get'), @('BuilderData', 'get'), @('BuilderVersion', 'get'), @('BuilderPublish', 'post'), @('BuilderAccess', 'post'), @('BuilderAlerts', 'get'), @('BuilderAlertSave', 'post'), @('BuilderAlertRemove', 'post'), @('BuilderAlertTest', 'post'), @('BuilderReport', 'post'))
+$all = @(@('Me', 'get'), @('Live', 'get'), @('Record', 'get'), @('Negotiate', 'post'), @('Page', 'get'), @('Wall', 'get'), @('Builder', 'get'), @('BuilderData', 'get'), @('BuilderVersion', 'get'), @('BuilderPublish', 'post'), @('BuilderAccess', 'post'), @('BuilderAlerts', 'get'), @('BuilderAlertSave', 'post'), @('BuilderAlertRemove', 'post'), @('BuilderAlertTest', 'post'), @('BuilderReport', 'post'), @('BuilderApps', 'post'))
 
 try {
 Describe 'Who gets in' {
@@ -304,7 +304,7 @@ Describe 'What a viewer never sees' {
         Assert-Equal ([regex]::Matches($script:Log, "AUDIT \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ $sam record $record").Count) 1; Assert-True ($script:Log -notmatch 'contoso')
         $a = Invoke-Function Record -Params @{ id = "x`nAUDIT fake" }; Assert-Equal $a.StatusCode 404; Assert-True ($script:Log -notmatch 'AUDIT')
     }
-    It 'refuses a viewer on every builder address' { Reset-Azure; foreach ($f in 'BuilderData', 'BuilderVersion', 'BuilderPublish', 'BuilderAccess', 'BuilderAlerts', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest', 'BuilderReport') { Assert-Equal (Send-Change $f '{}' $viewer).StatusCode 403 $f } }
+    It 'refuses a viewer on every builder address' { Reset-Azure; foreach ($f in 'BuilderData', 'BuilderVersion', 'BuilderPublish', 'BuilderAccess', 'BuilderAlerts', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest', 'BuilderReport', 'BuilderApps') { Assert-Equal (Send-Change $f '{}' $viewer).StatusCode 403 $f } }
 }
 Describe 'The pages' {
     # The real run.ps1 files with small stand-ins for the pages and the two shared files.
@@ -355,7 +355,7 @@ Describe 'The pages' {
         $a = Invoke-Function Builder -From $site; Assert-Equal $a.StatusCode 200; Assert-True ($a.Headers['Content-Security-Policy'] -match "default-src 'none'.*connect-src 'self';.*; img-src data: blob:$")
     }
     It 'has the addresses from the plan' {
-        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; BuilderReport = 'post api/builder/report'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; Settings = 'get settings'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
+        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; BuilderReport = 'post api/builder/report'; BuilderApps = 'post api/builder/apps'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; Settings = 'get settings'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
         foreach ($n in $want.Keys) { $b = (Get-Content "$root\LiveView\$n\function.json" -Raw | ConvertFrom-Json).bindings[0]; Assert-Equal "$($b.methods) $($b.route)" $want[$n] }
         Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvExtend', 'WallTvPeople', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
     }
@@ -438,7 +438,7 @@ Describe 'The builder reads' {
 Describe 'A change must come from our own page' {
     It 'refuses every change that misses one of the three marks, or is too big' {
         Reset-Azure; $sent = @{ checklist = ($good | ConvertFrom-Json); etag = 'x' }
-        foreach ($f in 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest', 'BuilderReport') {
+        foreach ($f in 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest', 'BuilderReport', 'BuilderApps') {
             foreach ($g in @{ origin = '' }, @{ origin = 'null' }, @{ origin = 'https://evil.example' }, @{ origin = 'http://touchdown-live-ab12.azurewebsites.net' }, @{ origin = 'https://touchdown-live-ab12.azurewebsites.net.evil.example' }, @{ 'x-touchdown' = '' }, @{ 'x-touchdown' = '1,1' }, @{ 'content-type' = '' }, @{ 'content-type' = 'text/plain' }, @{ 'content-type' = 'application/jsonx' }, @{ 'content-type' = 'text/plain;application/json' }) {
                 $h = $page.Clone(); foreach ($k in $g.Keys) { $h[$k] = $g[$k] }; $a = Send-Change $f $sent -Guard $h; Assert-Equal $a.StatusCode 403 "$f $($g.Keys) $($g.Values)"; Assert-True ($script:Log -match "AUDIT \S+ $sam \w+ refused 403") $script:Log
             }

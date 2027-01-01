@@ -454,6 +454,7 @@
     "liveName": { "type": "string", "value": "[variables('live')]" },
     "recordsName": { "type": "string", "value": "[variables('records')]" },
     "vaultName": { "type": "string", "value": "[variables('vault')]" },
+    "livePrincipalId": { "type": "string", "value": "[reference(resourceId('Microsoft.Web/sites', variables('live')), '2023-12-01', 'Full').identity.principalId]" },
     "relayPrincipalId": { "type": "string", "value": "[reference(resourceId('Microsoft.Web/sites', variables('relay')), '2023-12-01', 'Full').identity.principalId]" },
     "oldRights": { "type": "array", "value": [ "[guid(resourceGroup().id, 'deployer-config', parameters('deployerObjectId'))]", "[guid(resourceGroup().id, 'deployer-secrets', parameters('deployerObjectId'))]" ] }
   }

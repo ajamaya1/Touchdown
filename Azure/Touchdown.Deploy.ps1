@@ -935,6 +935,36 @@ function Find-TdSignInApp {
 
 # ---------------------------------------------------------------- what the apps may do in Microsoft Graph
 $script:RelayGraph = 'DeviceManagementManagedDevices.Read.All', 'DeviceManagementServiceConfig.Read.All'
+$script:LiveGraph = 'DeviceManagementApps.Read.All'          # only when an admin chose to look up apps in Intune from the Configurator. The live view has no other right
+function Get-TdAppSearchRight {
+    <# The assignments that let the live view read apps in Intune. Nothing when it is off. #>
+    param([Parameter(Mandatory)][string]$LiveId, [Parameter(Mandatory)]$Graph, [object[]]$Have = @((Invoke-TdGraph GET "/servicePrincipals/$LiveId/appRoleAssignments").value))
+    $role = @($Graph.appRoles | Where-Object value -eq $script:LiveGraph)[0]; if (-not $role) { return }
+    $Have | Where-Object { $_ -and $_.resourceId -eq $Graph.id -and $_.appRoleId -eq $role.id }
+}
+
+function Test-TdAppSearch {
+    <# May the live view read apps in Intune? $null when Azure or Entra does not say. Changes nothing. #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
+    try {
+        $id = [string](Invoke-Arm GET "$Group/providers/Microsoft.Web/sites/touchdown-live-${Suffix}?api-version=2023-12-01").Data.identity.principalId; if (-not $id) { return $null }
+        $graph = @((Invoke-TdGraph GET "/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'").value)[0]; [bool]@(Get-TdAppSearchRight $id $graph).Count
+    } catch { $null }
+}
+
+function Set-TdAppSearch {
+    <# Gives the live view the one right to read apps in Intune, or takes it away. Gives back what it did: given, there, taken or none. Every other right stays as it is. #>
+    param([Parameter(Mandatory)][string]$LiveId, [Parameter(Mandatory)]$Graph, [Parameter(Mandatory)][bool]$On)
+    $now = @(Get-TdAppSearchRight $LiveId $Graph); $need = 'Privileged Role Administrator'
+    if (-not $On) {
+        foreach ($a in $now) { [void](Invoke-TdGraph DELETE "/servicePrincipals/$LiveId/appRoleAssignments/$($a.id)" -Allow 404 -Need $need) }
+        return $(if ($now.Count) { 'taken' } else { 'none' })
+    }
+    if ($now.Count) { return 'there' }
+    $role = @($Graph.appRoles | Where-Object { $_.value -eq $script:LiveGraph -and $_.allowedMemberTypes -contains 'Application' })[0]; if (-not $role) { throw "Microsoft Graph has no permission called $script:LiveGraph." }
+    [void](Invoke-TdGraph POST "/servicePrincipals/$LiveId/appRoleAssignments" @{ principalId = $LiveId; resourceId = $Graph.id; appRoleId = $role.id } -Need $need); 'given'
+}
+
 function Get-TdExtraRight {
     <# Names of the rights an app has in Entra beyond the ones Touchdown gives. Have: its appRoleAssignments. Graph: the service principal of Microsoft Graph, with its appRoles. #>
     param([object[]]$Have, [Parameter(Mandatory)]$Graph, [string[]]$Allowed = @())

@@ -10,7 +10,7 @@
   You sign in once, with Azure. These are the roles that account needs:
     Azure  Owner on the resource group. If there is no group yet, or a service has to be switched on: Owner on the subscription.
     Entra  Privileged Role Administrator, to let the relay read devices in Intune, and Cloud Application Administrator, for the
-           sign-in of the live view. Global Administrator has both. PIM: switch them on first.
+           sign-in of the live view. Global Administrator has both. -AppSearch needs the first one too. PIM: switch them on first.
 
   Your own account gets access to the files and the alert links only while this runs. It keeps no right.
 
@@ -25,6 +25,9 @@
   -OnlyFileCertificates  trust only the certificates in -IntuneCaPath. Left out: the ones the relay trusts already stay too
   -WallTv      digital signage on a TV, with an 8-digit code instead of a Microsoft sign-in. Three addresses open for everybody then: /tv, /tv-code and /tv-data.
                After the build this checks that nothing else is open. If that is not certain, it switches the TVs off again and says so
+  -AppSearch   let admins look up your apps in Intune in the Configurator, so they do not have to type them in. Off by default.
+               It gives the live view one right in Microsoft Graph: DeviceManagementApps.Read.All. That reads every app in Intune with its settings, app policies and who it is assigned to,
+               and can change nothing. Left out: what is there now. -AppSearch:$false takes the right away again
   -SignInAppId   the client ID of the sign-in app in Entra. Only needed when this script says it is not sure which app is yours
   -RecordsLock   also put a delete lock on the container with policy records. Off by default: Touchdown cannot be removed while it is there. -RecordsLock:$false takes it off
   -CustomDomain  an own name for the live view, like touchdown.contoso.example, with a free certificate. It shows the two DNS records you need, and goes on when they are there.
@@ -48,6 +51,7 @@ param(
     [switch]$ReportWhenQuiet,                                # also send it when there were no setups. Left out: what is there now. -ReportWhenQuiet:$false turns it off
     [switch]$ImagedAt,                                       # look up the approximate location where a computer was set up, from its internet address. Left out: what is there now, or on the first time. -ImagedAt:$false turns it off
     [switch]$WallTv,                                         # digital signage on a TV with an 8-digit code, without a Microsoft sign-in. Left out: what is there now, or off. It opens three addresses without a sign-in. -WallTv:$false turns it off
+    [switch]$AppSearch,                                      # look up apps in Intune from the Configurator. Left out: what is there now, or off. -AppSearch:$false turns it off
     [switch]$RecordsLock,                                    # left out: what is there now, or off
     [string]$CustomDomain,                                   # left out: what is there now, or none
     [guid]$SignInAppId,
@@ -267,6 +271,22 @@ $allow = {
 }
 & $allow 'DeviceManagementManagedDevices.Read.All'
 try { & $allow 'DeviceManagementServiceConfig.Read.All' } catch { Write-Warning "The relay cannot read group tags yet, so sites come from the approximate location only. Everything else works. Run this script again later. $($_.Exception.Message)" }
+
+Step 'Looking up apps in Intune from the Configurator (read only)'
+$liveSp = [string]$out.livePrincipalId.value
+try {
+    $odd = @(Get-TdExtraRight -Have @((Invoke-TdGraph GET "/servicePrincipals/$liveSp/appRoleAssignments").value) -Graph $graphSp -Allowed $script:LiveGraph); if ($odd.Count) { Write-Warning "The live view may do more in Entra than Touchdown gives it: $($odd -join ', '). Touchdown does not need that. Take it away in Entra: Enterprise applications, $live, Permissions." }
+    if ($PSBoundParameters.ContainsKey('AppSearch')) {
+        switch (Set-TdAppSearch -LiveId $liveSp -Graph $graphSp -On ([bool]$AppSearch)) {
+            'given' { Write-Host "  On. The live view got one right: $script:LiveGraph. It can take some hours before it works." }
+            'there' { Write-Host '  On. The live view had the right already.' }
+            'taken' { Write-Host '  Off. The right is taken away. Azure can let the live view use it for up to a day more.' }
+            'none'  { Write-Host '  Off. The live view did not have the right.' }
+        }
+    }
+    else { Write-Host "  $(if (@(Get-TdAppSearchRight $liveSp $graphSp).Count) { 'On. It stays on. -AppSearch:$false turns it off.' } else { 'Off. -AppSearch turns it on.' })" }
+}
+catch { Write-Warning "$(if (-not $PSBoundParameters.ContainsKey('AppSearch')) { 'Entra does not say if the live view may look up apps in Intune. That stays as it is.' } elseif ($AppSearch) { 'The live view may not look up apps in Intune yet. Typing an app in works.' } else { 'The right to look up apps in Intune is NOT taken away.' }) Everything else goes on. $($_.Exception.Message)" }
 
 # Before the code, so that the new page never runs without a list.
 Step 'Choosing who is an admin'

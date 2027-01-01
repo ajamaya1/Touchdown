@@ -4,7 +4,7 @@ For an IT security review. It describes the code in this repository, and says wh
 
 | | |
 |---|---|
-| Version described | 1.6.0 |
+| Version described | 1.7.0 |
 | Status | Version 1.3.1 was tested in one real Azure, with a real laptop. What is new since then is tested with made-up data only. Not in production |
 | Where it runs | Your own Azure subscription and Microsoft tenant. The people who make Touchdown have no access and receive no data |
 | Outside review | No penetration test or outside code review is on record |
@@ -19,7 +19,7 @@ Touchdown shows a checklist to a person on a new Windows computer, and reports t
 
 - Computers prove who they are with the certificate Intune gave them. The relay also looks each one up in your Intune. There is no password, key or alert link on a computer.
 - The Azure parts sign in to each other with managed identities. Storage keys and SignalR keys are switched off.
-- Both application permissions in Microsoft Graph are read-only: `DeviceManagementManagedDevices.Read.All` and `DeviceManagementServiceConfig.Read.All`.
+- Every application permission in Microsoft Graph is read-only. The relay has `DeviceManagementManagedDevices.Read.All` and `DeviceManagementServiceConfig.Read.All`. The web app has none, unless you turn on looking up apps (`-AppSearch`, off by default): then it has `DeviceManagementApps.Read.All`. See [looking up apps in Intune](#looking-up-apps-in-intune).
 - The relay can add policy records, but has no right to change or delete one.
 - Every page asks for a Microsoft sign-in. Only when you turn on Digital signage on a TV (`-WallTv`, off by default), three addresses open without one: `/tv`, `/tv-code` and `/tv-data`. They give the status of computers, and only to a TV that an admin gave a code. Names of people are not in it, unless an admin turns them on for that one TV. See [digital signage on a TV](#digital-signage-on-a-tv).
 - Only people you add can open the other pages. There are two roles, admin and viewer. The app checks the role itself for every request.
@@ -64,6 +64,7 @@ flowchart LR
     S -->|"2. HTTPS and device certificate"| R
     R -->|"checklist"| S
     R -->|"3. is this computer ours?"| INT["Intune, through Graph"]
+    L -.->|"7. apps, off by default"| INT
     R -->|"4. alerts"| OUT["Teams, Slack or email"]
     IT["IT staff"] -->|"5. Microsoft sign-in"| L
     SR -.->|"changes only"| IT
@@ -77,6 +78,7 @@ flowchart LR
 | 4. Relay to alert places | Text that came from a computer | Cleaned of hidden characters, shortened, and encoded for Teams, Slack or email |
 | 5. Browser to the pages | The browser | Microsoft Entra sign-in with assignment required. The pages put data in as text, never as HTML. A content security policy limits where it can connect |
 | 6. TV to digital signage | Everything, also headers that say who is signed in | A code that works once, then a cookie of its own. It only opens what an admin chose for that TV, until a day the admin chose |
+| 7. Web app to Intune (off by default) | What Intune says about an app: names, pictures, rules | Managed identity, read-only. Names are shown as text. Pictures must be PNG or JPEG and small, never SVG. Rules become one of Touchdown's own checks, or nothing |
 
 A local administrator controls everything on their own computer, so boundary 1 does not hold against them.
 
@@ -110,7 +112,8 @@ Good to know:
 | | Graph: read the Intune service settings, `DeviceManagementServiceConfig.Read.All`. Touchdown only uses it for the group tag of Autopilot devices. The permission is wider: it can also read Autopilot profiles, enrollment settings, Apple and Google connection settings and terms and conditions, for the whole company | Change any of it |
 | | Azure: the roles in the table below | Change the checklist, the access list or the alert places. Change or delete a policy record. Change a secret. Read the history |
 | | Exchange, if email is used: `Application Mail.Send`, limited to one mailbox | Send from any other mailbox |
-| Web app (managed identity) | Azure: the roles in the table below | Read the relay's files or queues. Change the status of a setup. Add, change or delete a policy record. Delete a file next to the checklist. Read, list or delete a secret. Anything in Intune |
+| Web app (managed identity) | Azure: the roles in the table below | Read the relay's files or queues. Change the status of a setup. Add, change or delete a policy record. Delete a file next to the checklist. Read, list or delete a secret. Anything in Intune, unless the line below is turned on |
+| | Only with `-AppSearch`, off by default. Graph: read apps in Intune, `DeviceManagementApps.Read.All`. The permission is wider than what Touchdown uses. See [looking up apps in Intune](#looking-up-apps-in-intune) | Change or install anything. Read computers, people or other settings in Intune |
 | Sender on each computer | SYSTEM on that computer | Read anything from Azure except the checklist |
 | Window on each computer | What the person can do, without admin rights | Open the logs, the private folder or the certificate's key |
 
@@ -209,6 +212,22 @@ Approvals that a version before 1.2.0 gave to Microsoft Graph PowerShell stay un
 - Changes that are not published are kept in the admin's browser (local storage): the checklist with its links, wording and pictures. No list of people, no alert places, no webhook links and no sign-in details. They are offered again for 60 days. On a shared computer, publish or discard the changes before signing out.
 - An alert link that an admin pastes in the Configurator is only in a hidden box and in the one request that saves it. It is not in local storage, the address, the list of changes, a message on the page or the browser's console. The box is emptied after saving, canceling or leaving the section. It is not a password box, so browsers do not offer to keep the link. The Show button shows it on that screen until then.
 - Multifactor sign-in is not enforced by Touchdown. Use Conditional Access.
+
+### Looking up apps in Intune
+
+**Off by default.** Setup asks about it, and `-AppSearch` turns it on. Admins can then pick apps in the Configurator, so they do not have to type them in. Everything else in Touchdown works without it.
+
+**The right.** The identity of the web app gets `DeviceManagementApps.Read.All`, and nothing else. It cannot change or install anything. Setup gives it only to that identity, sees when it is there already, and takes it away when you turn this off. Giving and taking needs Privileged Role Administrator or Global Administrator. Azure can keep an older answer for up to a day, both ways.
+
+**What that right also opens.** Microsoft has no smaller one. It reads every app with its settings and install commands, app configurations, app protection policies, which groups get an app, and on which computers and for whom it is installed, for the whole company. Install commands and scripts sometimes have a password or a license key in them. Somebody who breaks into the web app could read all of that. Before you turn this on, take secrets out of install commands.
+
+**What Touchdown does with it.** It reads the Windows apps, and for an app that an admin picks also its detection rules and whether it is required for anyone. To the page go only the name, publisher, type, picture, assigned or not, required or not, and the check. Scripts, install commands and groups never leave the server, and are not in the log. A registry value that a rule compares with is part of the check: after publishing it is on every new computer. If it looks like a license key, the page shows it and the admin has to agree.
+
+The log has a line for each new look at the list and for each app that is looked up: when, the object ID of the admin, and the ID of the app.
+
+**Who sees it.** Every admin of the Configurator sees the names of all Windows apps, also somebody who may not see them in Intune. Scope tags do not count here. Viewers see nothing of it: the server checks the role again for each question.
+
+**Limits.** The address takes only requests from Touchdown's own page. Pages, size and time are limited, and a request to wait from Intune is respected. The list is kept in memory for 5 minutes and is not saved.
 
 ### The upload address of both apps
 
@@ -468,6 +487,7 @@ These are true of the code today. **Open** means that something can still be don
 | The relay refuses callers without a certificate | Open `https://<relay>/events` in a browser. Azure should refuse it |
 | Client certificate is required | Azure portal, relay app, Configuration: client certificate mode is "Require". Setup's `-Check` looks at this too |
 | The relay's two Graph permissions are read-only | Entra, Enterprise applications, the relay's managed identity, Permissions |
+| The web app has no right in Graph, or only the one for apps | The same place, for the web app's managed identity: nothing, or only `DeviceManagementApps.Read.All`. Setup's `-Check` looks at this too |
 | It can send from one mailbox only | Exchange PowerShell: `Test-ServicePrincipalAuthorization -Identity <relay object ID> -Resource <mailbox>`. Try the alert mailbox, then another one |
 | Storage keys are off | All three storage accounts, Configuration: storage account key access is disabled |
 | The relay cannot change records | Records storage, `policy-records`, Access control: the role is `Touchdown record writer`, with read and add only |
@@ -491,7 +511,7 @@ Everything the template builds is in `Azure\azuredeploy.json`.
 ## 13. Questions for the review
 
 1. How many days must policy records be protected, and may the rule be locked?
-2. Who should be an admin? They can read policy records and change what every new computer shows.
+2. Who should be an admin? They can read policy records and change what every new computer shows. With `-AppSearch` they also see the names of all Windows apps in Intune.
 3. Is a year the right time for history, and what is the rule for people who leave?
 4. Must the Azure parts be closed off from the internet?
 5. Will you sign the scripts, and with which code signing certificate?

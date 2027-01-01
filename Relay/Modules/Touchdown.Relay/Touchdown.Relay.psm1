@@ -66,6 +66,7 @@ $script:SmallColumns  = 'PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppV
 . (Join-Path $PSScriptRoot 'Touchdown.PlaceRules.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Messages.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Builder.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.Apps.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Places.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Report.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.ReportFile.ps1')

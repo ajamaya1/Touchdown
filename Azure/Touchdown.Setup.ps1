@@ -222,6 +222,7 @@ function Get-TdPlanText {
     "  Relay address: $(([uri]$S.Made.RelayUrl).Host). Leave it out of SSL inspection in your web filter."
     '  It stays the same, unless you start Setup again with another subscription or group.'
     ''; 'In Entra'
+    if ($S.AppSearch) { & $n "touchdown-live-$x" 'may read the apps in Intune, with their settings and who they are for. Read only' }
     & $n 'Touchdown live view' 'the sign-in for the live view. Only people you add get in. You are the first.'
     '  The relay may read devices and Autopilot group tags in Intune. Read only. This permission stays.'
     ''; 'For you'; '  Your account can change the checklist and the alert links while Setup runs. That access is taken away at the end.'
@@ -391,22 +392,26 @@ function Read-TdEmail {
 }
 
 function Read-TdExtra {
-    <# The two things a first run can add. What is there already is not asked. #>
+    <# The three things a first run can add. What is there already is not asked. #>
     param([Parameter(Mandatory)]$S)
     $now = if ($S.There.Count) { Get-TdDeploySetting -Group $S.Group -Suffix $S.Suffix } else { @{} }
     if (-not $now.troubleEmail) { Read-TdTroubleEmail $S }
-    if ($now.wallTvOn) { return }
-    Write-Host "`n$script:TvText"
-    $S.WallTv = Read-TdYes 'Turn that on? Enter is no'
+    if (-not $now.wallTvOn) { Write-Host "`n$script:TvText"; $S.WallTv = Read-TdYes 'Turn that on? Enter is no' }
+    if ($S.There.Count -and (Test-TdAppSearch $S.Group $S.Suffix)) { return }
+    Write-Host "`n$script:AppText"
+    $S.AppSearch = Read-TdYes 'Turn looking up apps on? Enter is no'
 }
+$script:AppText = 'Look up apps in Intune: admins can pick apps from Intune in the Configurator, so they do not have to type them in. For that the live view gets one right in Microsoft Graph, DeviceManagementApps.Read.All. It reads every app in your Intune, with its settings and install commands, app policies and who it is assigned to. It can change nothing. Without it, everything else works.'
 $script:TvText = 'Digital signage: a TV on the wall can show your computers and how far their setup is, no names of people unless an admin turns them on for that TV, with an 8-digit code, but then three addresses of the live view (/tv, /tv-code and /tv-data) open for everybody, without a Microsoft sign-in.'
 
 function Get-TdOptionText {
-    <# The three things an admin can change with an update, as they are in Azure. #>
+    <# The four things an admin can change with an update, as they are in Azure. #>
     param([Parameter(Mandatory)][hashtable]$Set)
-    [ordered]@{ WallTv = $(if ($Set.wallTvOn) { 'on' } else { 'off' }); CustomDomain = $(if ($Set.liveHost) { $Set.liveHost } else { 'none' }); TroubleEmail = $(if ($Set.troubleEmail) { $Set.troubleEmail } else { 'none' }) }
+    [ordered]@{ WallTv = $(if ($Set.wallTvOn) { 'on' } else { 'off' }); CustomDomain = $(if ($Set.liveHost) { $Set.liveHost } else { 'none' }); TroubleEmail = $(if ($Set.troubleEmail) { $Set.troubleEmail } else { 'none' }); AppSearch = $(if ($null -eq $Set.appSearch) { 'not known' } elseif ($Set.appSearch) { 'on' } else { 'off' }) }
 }
-$script:OptionName = [ordered]@{ WallTv = 'Digital signage on a TV'; CustomDomain = 'Own address of the live view'; TroubleEmail = 'Email when Touchdown has a problem' }
+# Azure knows most of them. Who may read apps in Intune is in Entra.
+function Get-TdOptionNow { param([Parameter(Mandatory)]$S) $set = Get-TdDeploySetting -Group $S.Group -Suffix $S.Suffix; $set.appSearch = Test-TdAppSearch $S.Group $S.Suffix; $set }
+$script:OptionName = [ordered]@{ WallTv = 'Digital signage on a TV'; CustomDomain = 'Own address of the live view'; TroubleEmail = 'Email when Touchdown has a problem'; AppSearch = 'Look up apps in Intune' }
 
 function Read-TdChange {
     <# What should be different after this update? Enter goes on, and then only the code is new. Fills S.Change, with the switches of Deploy-TouchdownRelay.ps1. Changes nothing in Azure. #>
@@ -428,6 +433,11 @@ function Read-TdChange {
                 if ($said -and $said -ne $Set.troubleEmail) { $S.Change.TroubleEmail = $said }
             }
             'CustomDomain' { Read-TdOwnAddress $S ([string]$Set.liveHost) }
+            'AppSearch' {
+                if ($null -eq $Set.appSearch) { Write-TdCheck (New-TdCheck WARN 'Entra does not say if this is on, so Setup leaves it as it is.') }
+                elseif ($Set.appSearch) { if (Read-TdYes 'Turn it off? Setup then takes the right to read apps in Intune away. Your checklist stays as it is') { $S.Change.AppSearch = $false } }
+                else { Write-Host "`n$script:AppText"; Write-Host 'You need to be Privileged Role Administrator or Global Administrator for this.'; if (Read-TdYes 'Turn that on? Enter is no') { $S.Change.AppSearch = $true } }
+            }
         }
     }
 }
@@ -475,7 +485,7 @@ function Invoke-TdBuild {
     $file = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid()).pem"; $log = [Collections.Generic.List[string]]::new(); $warn = [Collections.Generic.List[string]]::new(); $at = @{ N = -1 }; $made = $null
     $open  = { param($i) Write-Host "  $($i + 1) of 6  $($steps[$i][0].PadRight(46)) " -NoNewline; $at.N = $i }
     $done  = { Write-Host 'done' -ForegroundColor Green }
-    $go    = @{ TenantId = $S.Tenant; SubscriptionId = $S.SubId; IntuneCaPath = $file; ResourceGroup = $S.GroupName }; if (-not $Update) { $go.Location = $S.Region; $go.TimeZone = $S.Zone }; if ($S.TroubleEmail) { $go.TroubleEmail = $S.TroubleEmail }; if ($S.WallTv) { $go.WallTv = $true }; foreach ($k in $S.Change.Keys) { $go[$k] = $S.Change[$k] }          # left out: the build keeps what is there
+    $go    = @{ TenantId = $S.Tenant; SubscriptionId = $S.SubId; IntuneCaPath = $file; ResourceGroup = $S.GroupName }; if (-not $Update) { $go.Location = $S.Region; $go.TimeZone = $S.Zone }; if ($S.TroubleEmail) { $go.TroubleEmail = $S.TroubleEmail }; if ($S.WallTv) { $go.WallTv = $true }; if ($S.AppSearch) { $go.AppSearch = $true }; foreach ($k in $S.Change.Keys) { $go[$k] = $S.Change[$k] }          # left out: the build keeps what is there
     $S.Changed = $true
     try {
         [IO.File]::WriteAllText($file, $S.Pem)
@@ -833,7 +843,7 @@ function Start-TdUpdate {
     if ($S.Now -and (Test-TdHigherVersion $S.Now $S.Release)) { Stop-TdOlder $S }
     $S.There = @(Get-TdPlace -Group $S.Group -Suffix $S.Suffix); $S.GroupThere = $true
     Test-TdBeforeBuild $S -Update
-    $set = Get-TdDeploySetting -Group $S.Group -Suffix $S.Suffix; if ($S.Yes) { Assert-TdNoQuestion $S $set }
+    $set = Get-TdOptionNow $S; if ($S.Yes) { Assert-TdNoQuestion $S $set }
     $keep = @(Get-TdKeptText (Select-TdDeploySetting -Now $set)); $opt = Get-TdOptionText $set
     if (-not $S.Yes) { Read-TdChange $S $set }
     Write-TdTitle $(if ($same) { "Repair Touchdown $($S.Release)" } else { "Update Touchdown$from to $($S.Release)" })
@@ -845,6 +855,7 @@ function Start-TdUpdate {
     foreach ($k in $opt.Keys) { if ($S.Change.ContainsKey($k)) { Write-Host "  $($script:OptionName[$k]): from $($opt[$k]) to $(Get-TdChangeText $S.Change[$k])" } }
     if ($set.troubleAlarmNew -and $S.Change['TroubleEmail'] -ne 'off') { Write-Host "  $script:TdAlarmText" }
     if ($S.Change['WallTv']) { Write-Host '  /tv, /tv-code and /tv-data then open without a Microsoft sign-in' }
+    if ($S.Change['AppSearch']) { Write-Host '  The live view may then read all apps in Intune, with their settings, install commands and who they are assigned to. Read only' }
     Write-Host '  The code of the relay and the live view'
     Write-Host "  The script for Intune is made again, $(if ($S.Online) { 'with your online checklist inside' } else { 'if Setup can find your checklist' })"
     Write-Host "  Your account can open the checklist and the alerts while Setup runs. That access is taken away at the end.`n"
@@ -856,9 +867,10 @@ function Start-TdUpdate {
     Write-Host "`n$(if ($same) { "Touchdown $($S.Release) is repaired." } else { "Updated to $($S.Release)." })" -ForegroundColor Green
     if ($S.Change.Count) {
         # What Azure has now, not what was asked: the build leaves something off when it is not safe or not ready.
-        $new = Get-TdOptionText (Get-TdDeploySetting -Group $S.Group -Suffix $S.Suffix)
+        $new = Get-TdOptionText (Get-TdOptionNow $S)
         foreach ($k in $opt.Keys) { if ($S.Change.ContainsKey($k)) { $ok = $new[$k] -eq (Get-TdChangeText $S.Change[$k]); Write-TdCheck (New-TdCheck $(if ($ok) { 'OK' } else { 'WARN' }) "$($script:OptionName[$k]): $($new[$k])$(if (-not $ok) { '. That is not what you chose. See "Good to know" above' })") } }
         if ($S.Change['WallTv'] -and $new.WallTv -eq 'on') { Write-Host "  To add a TV, open $($S.Made.LiveView -replace '/live\z')/wall-tvs" }
+        if ($S.Change['AppSearch'] -and $new.AppSearch -eq 'on') { Write-Host '  It can take some hours before the Configurator shows your apps. Until then it says so.' }
     }
     if ($S.Script) { Show-TdScriptStep $S -Again }
 }
@@ -972,7 +984,7 @@ function Start-TdSetup {
         Root = $Root; Output = $(if ($Output) { $Output } else { Join-Path $Root 'Output' }); Release = (Get-TdRelease $Root); Yes = [bool]$Yes; StartUtc = [DateTime]::UtcNow; Changed = $false
         Tenant = $TenantId; Company = ''; CompanyText = ''; GivenGroup = $ResourceGroup; GivenRegion = $Location; GivenZone = $TimeZone; LocalZone = ''; Zone = ''; Region = ''; RegionText = ''
         SubId = ''; Subscription = ''; SubPath = ''; Group = ''; GroupName = ''; GroupThere = $false; There = @(); Suffix = ''; Relay = $null; Made = $null; Pem = ''; Now = ''
-        Online = $null; Access = $false; Script = $null; ScriptVersion = ''; TroubleEmail = ''; WallTv = $false; Change = @{}; AlertText = ''; FirstText = ''
+        Online = $null; Access = $false; Script = $null; ScriptVersion = ''; TroubleEmail = ''; WallTv = $false; AppSearch = $false; Change = @{}; AlertText = ''; FirstText = ''
     }
     try { @(Start-TdTalk $S $Go)[-1] }
     catch {

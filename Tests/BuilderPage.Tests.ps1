@@ -112,6 +112,40 @@ Describe 'Configurator: words' {
     }
 }
 
+Describe 'Configurator: apps from Intune' {
+    New-Root
+    It 'finds apps by every word in the name or the publisher' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Rule "const l = [{name:'Contoso VPN',publisher:'Contoso IT'},{name:'Reader',publisher:'Fabrikam'},{name:'a.b',publisher:''}]; return ['', ' vpn CONTOSO', 'fabrikam reader', 'vpn reader', '.', '('].map(q => findIn(l, q).length)") '[3,1,1,0,1,0]'
+    }
+    It 'adds what the server filled in, and computers accept it' -Skip:(-not $node) {
+        $code = @'
+const P = (name, info, more = {}) => ({ app: { name }, info, must: true, kind: 'app', look: '', choice: -1, fine: false, ...more }), ready = check => ({ need: 'ready', check, choices: [] });
+const all = [P('Contoso VPN', ready({ type: 'file', path: '%ProgramFiles%\\Contoso\\vpn.exe', minVersion: '4.2' })), P('Reader', ready({ type: 'msi', code: '{7C1E0A52-3B4D-4F6A-9D21-5E8F0B6A1C34}' })), P('Codecs', { need: 'choose', choices: [{ check: { type: 'registry', path: 'HKLM:\\SOFTWARE\\Litware', name: 'Installed', equals: '1' } }] }, { choice: 0, must: false }),
+  P('Notes ' + 'x'.repeat(90), { need: 'fill', choices: [] }, { kind: 'process', look: ' notes.exe ' })];
+return { missing: all.map(p => missing(p, S.items)), made: all.map(p => copy(addPicked(S, p))), all: S, wrong: problems(S) };
+'@
+        $r = Invoke-Rule $code | ConvertFrom-Json; Assert-Equal ($r.missing -join '') ''; Assert-Equal @($r.wrong).Count 0; Assert-Equal $r.made[3].name.Length 60; Assert-Equal $r.made[3].check.name 'notes'; Assert-Equal $r.made[2].required $false
+        Assert-Equal ($r.made[0] | ConvertTo-Json -Compress) '{"id":"contoso-vpn","name":"Contoso VPN","required":true,"timeoutMinutes":60,"check":{"type":"file","path":"%ProgramFiles%\\Contoso\\vpn.exe","minVersion":"4.2"}}'
+        Test-Made ($r.all | ConvertTo-Json -Depth 20)
+    }
+    It 'asks for what is missing, and never adds the same check twice' -Skip:(-not $node) {
+        $r = Invoke-Rule "const P = (info, more = {}) => ({ app: { name: 'X' }, info, kind: 'app', look: '', choice: -1, fine: false, ...more }), have = S.items.find(i => i.check.type === 'app'); return [P({ need: 'choose', choices: [{}] }), P({ need: 'confirm', check: { type: 'app', name: 'New' } }), P({ need: 'confirm', check: { type: 'app', name: 'New' } }, { fine: true }), P({ need: 'fill' }), P({ need: 'ready', check: copy(have.check) })].map(p => missing(p, S.items))" | ConvertFrom-Json
+        Assert-Equal $r[0] 'Choose what Touchdown looks for.'; Assert-True ($r[1] -like 'Say if this is fine*'); Assert-Equal $r[2] ''; Assert-True ([bool]$r[3]) 'a name is needed'; Assert-True ($r[4] -like '* on your list looks for the same thing.')
+    }
+    It 'says in words what Touchdown looks for' -Skip:(-not $node) {
+        $r = Invoke-Rule "return [{ type: 'file', path: 'C:\\a.exe', minVersion: '2' }, { type: 'msi', code: '{1}' }, { type: 'registry', path: 'HKLM:\\A', name: 'B', equals: '1' }, { type: 'registry', path: 'HKLM:\\A' }].map(looks)" | ConvertFrom-Json
+        Assert-Equal ($r -join '|') 'Touchdown looks for C:\a.exe, version 2 or newer.|Touchdown looks for the product code {1}.|Touchdown looks for the registry setting HKLM:\A\B with the value "1".|Touchdown looks for the registry setting HKLM:\A.'
+    }
+    It 'shows the whole value a check compares with, and says when the list is not ready yet' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Rule "return looks({ type: 'registry', path: 'HKLM:\\A', name: 'Serial', equals: 'AB12-' + 'x'.repeat(190) })" | ConvertFrom-Json) "Touchdown looks for the registry setting HKLM:\A\Serial with the value `"AB12-$('x' * 190)`"."
+        foreach ($t in "if (n?.need === 'confirm') mid = [el('p', '', need + looks(n.check) + late(n)), el('p', 'need', n.why)", "looks(n.choices[p.choice].check) + late(n.choices[p.choice])", 'F.reading = r.reading === true', 'The list of apps is not ready yet') { Assert-True $page.Contains($t) $t }
+    }
+    It 'only shows pictures that are PNG or JPEG data, and names the right like Setup does' {
+        Assert-True $page.Contains('/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(src)'); $setup = [IO.File]::ReadAllText("$root\Azure\Touchdown.Setup.ps1") + [IO.File]::ReadAllText("$root\Azure\Touchdown.Deploy.ps1")
+        foreach ($t in 'DeviceManagementApps.Read.All', 'Look up apps in Intune') { Assert-True ($page.Contains($t) -and $setup.Contains($t)) $t }
+    }
+}
+
 Describe 'Configurator: apps' {
     New-Root
     It 'adds every kind, in a form computers accept' -Skip:(-not $node) {
@@ -223,7 +257,7 @@ const ask = async (path, body) => { if (!body) return { places: [newest], etag: 
         Assert-Equal "$got" '[["failed","quiet","started"],["apps","scripts","timing"],["ann@contoso.example","bo@contoso.example","cy@contoso.example"]]'
     }
     It 'keeps what is typed in the add forms when the page is drawn again' {
-        foreach ($m in 'adding ? addBox ||= addForm(self)', 'whoBox ||= addWho()', "refusedPeople = []; whoBox = null; opened.add('more-who')", 'e.setSelectionRange(from, to)') { Assert-True ($page.Contains($m)) $m }
+        foreach ($m in '(addBox ||= addForm(self))', '(finder?.box || findBox())', 'whoBox ||= addWho()', "refusedPeople = []; whoBox = null; opened.add('more-who')", 'e.setSelectionRange(from, to)') { Assert-True ($page.Contains($m)) $m }
     }
     It 'warns the first time a setting is used that older computers cannot read, and not after that' -Skip:(-not $node) {
         $code = "const say = (p, v) => { const o = copy(live); put(o, live, p, v); return firstNew(o, live); }; return [firstNew(live, live), say('brand.title', 'a'), say('words.close', 'a'), say('brand.theme', 'dark'), say('brand.logo', 'x'), say('brand.logoDark', 'x'), say('brand.icon', 'x'), say('brand.glass', false)]"

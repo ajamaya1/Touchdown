@@ -614,7 +614,7 @@ const $$ = id => document.getElementById(id), look = () => [$$('sub').textConten
         $end = @'
 
 (async () => {
-  const at = td.when(Date.now() - 20 * 60000); await soon(30); hold = true; console.log(asked.join(' '));
+  const at = td.when(Date.now() - 20 * 60000); for (let i = 0; i < 300 && (asked.length < 2 || /Getting/.test($$('fresh').textContent)); i++) await soon(10); hold = true; console.log(asked.join(' '));          // on a busy computer the second answer takes longer
   console.log($$('sub').textContent + ' | ' + $$('fresh').textContent.replace(td.when(Date.now()), 'now').replace(at, 'then'));
   // another period, and the answer takes long
   days.value = '30'; load('pick'); console.log(look()); await soon(450); console.log(look()); gates.splice(0).forEach(g => g()); await soon(20); console.log(look());

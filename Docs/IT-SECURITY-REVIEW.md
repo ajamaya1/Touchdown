@@ -38,7 +38,7 @@ Each connection starts on the left side of the table and uses TLS on port 443. P
 | 19 | Records reader, records storage | Microsoft sign-in and an Azure role | Policy records, read only |
 | 20 | TV, web app (off by default) | An 8-digit code once, then a cookie. No Microsoft sign-in | The status of computers. User names only if an admin turns them on for that TV. See [the TV](#the-tv-on-the-wall) |
 
-Not in the picture: when the policy is a link to a file, the computer downloads that file to make a fingerprint of it. If you turn on `-TroubleEmail`, Azure Monitor sends an email in three cases: the relay's timer was silent for an hour, the relay refused 20 or more reports in an hour, or an alert could not be sent. With `-CustomDomain` the pages also have a name of your own. The relay never does.
+Not in the picture: with `-AppSearch`, which is off by default, the web app reads apps from Intune through Microsoft Graph with its managed identity. An app ID goes out. Names, publishers, pictures and detection rules come back. Also, when the policy is a link to a file, the computer downloads that file to make a fingerprint of it. If you turn on `-TroubleEmail`, Azure Monitor sends an email in three cases: the relay's timer was silent for an hour, the relay refused 20 or more reports in an hour, or an alert could not be sent. With `-CustomDomain` the pages also have a name of your own. The relay never does.
 
 ## 3. Identities and rights
 
@@ -57,9 +57,10 @@ Not in the picture: when the policy is a link to a file, the computer downloads 
 | | `touchdown-config`, `touchdown-access` | Own role: read, write and add | Configurator. Cannot delete |
 | | `policy-records` | Blob Data Reader | An admin opens a record |
 | | Key Vault | Own role: set a secret | Saves a link, cannot read it |
+| | Microsoft Graph, off by default | `DeviceManagementApps.Read.All` | Admins look up apps in Intune in the Configurator. Only with `-AppSearch`. The permission can read more than that: every app with its settings and install commands, app configurations, app protection policies, which groups get an app, and on which computers and for whom it is installed, for the whole company |
 | **Both** | SignalR (optional) | One own role each: send, or make a ticket | Live changes |
 
-Both are managed identities. The web app has no right in Graph or Exchange. For people:
+Both are managed identities. The web app has no right in Exchange, and none in Graph unless you turn on looking up apps. For people:
 
 - **Viewer:** sees Live, Metrics and Digital signage. Live has names, serial numbers and the approximate location. No policy records.
 - **Admin:** the same, and can open policy records and change the checklist, the alerts and the access list.
@@ -113,7 +114,7 @@ The steps of one setup are in a [picture of their own](diagrams/one-setup.svg).
 | A viewer's account is stolen | Names, serial numbers and locations can be read | Take the person off the access list (works within 30 seconds), revoke the sessions |
 | An admin's account is stolen | Records can be read. False text or links can be shown on new computers. Alerts can go outside the company | Conditional Access, few admins, `linkSites`. Put back an older version in the Configurator, and check all alert places |
 | The relay is broken into | It can read setups, records, webhook links and Intune device data, send from one mailbox, and add false records | It cannot change old records or Intune. Stop the app, and replace the links |
-| The web app is broken into | It can read setups and records, change the checklist and lists, and write over links | It cannot read links or reach Intune. Stop the app. Setups go on |
+| The web app is broken into | It can read setups and records, change the checklist and lists, and write over links | It cannot read links or change Intune. With `-AppSearch` it can read everything about apps in Intune, also install commands. Stop the app. Setups go on |
 | A webhook link leaks | Anyone can post in that channel | Delete it in Teams or Slack first, then save a new one |
 | Somebody guesses a TV code, or copies the cookie of a TV | They see what that TV shows, until its access ends | The limits above. Remove the TV, or turn it off with `-WallTv:$false` |
 | A stranger uses up the 20 tries | Nobody can add a TV in that hour. Nothing else is affected | Try again in the next hour |
@@ -140,6 +141,7 @@ The steps of one setup are in a [picture of their own](diagrams/one-setup.svg).
 9. Leave the relay's address out of TLS inspection. Inspection breaks the certificate check.
 10. Do you want any of these? All are off by default:
     - `-WallTv`: the TV, with three addresses that open without a Microsoft sign-in.
+    - `-AppSearch`: admins pick apps from Intune in the Configurator. The web app can then read all apps in Intune. Take passwords out of install commands first.
     - `-TroubleEmail`: the email about trouble, about $1.50 a month.
     - `-RecordsLock`: a delete lock on the container with policy records. Nobody can delete the container by accident, and Touchdown cannot be removed until the lock is off.
     - `-CustomDomain`: a name of your own for the pages, with two DNS records (CNAME and TXT). Delete both when you stop using the name. A CNAME that points at nothing can be taken over.
@@ -167,7 +169,7 @@ Nothing here changes a setting. Everything that gets built is in [azuredeploy.js
 | Pages want a sign-in | Open `https://touchdown-live-<suffix>.azurewebsites.net/live` in a private window |
 | Only the TV addresses open without a sign-in, or none | Azure portal, web app, Authentication: `excludedPaths` is empty, or has only `/tv`, `/tv-code` and `/tv-data` |
 | Azure rights are as in chapter 3 | `az role assignment list --all --assignee <object id> -o table`, for the identity of each app |
-| Graph rights are read only | Entra, Enterprise applications, the relay's managed identity, Permissions |
+| Graph rights are read only | Entra, Enterprise applications, the managed identity of the relay and of the web app, Permissions. The web app has none, or only the one for apps |
 | It sends from one mailbox only | Exchange: `Test-ServicePrincipalAuthorization -Identity <object id> -Resource <mailbox>`, for the alert mailbox and another one |
 | Storage keys are off | `az storage account list -g <group> --query "[].[name, allowSharedKeyAccess]" -o table` gives False for all three |
 | Records are protected | Azure portal, storage `touchdownrec<suffix>`, container `policy-records`, Access policy. It shows the days, and whether the rule is locked |

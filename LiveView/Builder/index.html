@@ -33,6 +33,10 @@ ol.how{margin:0 0 var(--s3);padding-left:20px;color:var(--soft);font-size:var(--
 .list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.list>li{border-bottom:1px solid var(--line)}.list>li.lift{background:var(--raise);outline:2px solid var(--accent)}.fields>.list:last-child>li:last-child{border-bottom:0}
 .it{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 0}.it>label,.it>.grow{flex:1;overflow-wrap:anywhere}.it>label{display:flex;gap:10px;align-items:flex-start;cursor:pointer}.it input[type=checkbox]{width:16px;height:16px;margin:2px 0 0;flex:none;accent-color:var(--accent)}.it small{display:block;color:var(--soft);font-size:var(--t-xs)}.it small.err{color:var(--bad)}.it .state{color:var(--soft);font-size:var(--t-sm)}
 .grip{align-self:stretch;width:20px;border:0;background:none;padding:0;color:var(--faint);font-size:var(--t-lg);cursor:grab;touch-action:none}.grip:hover{color:var(--ink)}
+/* Apps from Intune */
+.ic{width:28px;height:28px;border-radius:6px;flex:none;object-fit:contain}.ic.none{border:1px solid var(--line)}.it>label:has(.ic){align-items:center}.it>label:has(.ic) input{margin:0}.find .it>label:has(:disabled){cursor:default}.find h3{margin:var(--s5) 0 var(--s3);font-size:var(--t-md)}.find .cnt{margin-bottom:var(--s3)}
+.got{display:flex;gap:10px;align-items:flex-start;padding:var(--s3) 0}.got>div{flex:1}.got b{display:block}.got p{font-size:var(--t-sm);color:var(--soft);overflow-wrap:anywhere}.got .need{color:var(--warn)}.got .err{font-size:var(--t-xs)}.got .two{display:grid;grid-template-columns:1fr 1.5fr;gap:var(--s3);margin-top:var(--s2)}.got .f{margin:var(--s2) 0}.got .two .f{margin:0}
+.find h3{outline:none}.facts{display:grid;align-items:start;grid-template-columns:90px minmax(0,1fr);gap:4px var(--s3);margin:var(--s3) 0;font-size:var(--t-sm)}.facts dt{color:var(--soft)}.facts dd{margin:0;overflow-wrap:anywhere}
 .in2{padding:var(--s2) 0 var(--s4) 26px}.after{margin-top:var(--s3)}.ppl{flex-wrap:wrap}.ppl>.grow{min-width:180px}.ppl .name{width:100%}
 
 /* Everything on one page: one list, and each line opens where it is */
@@ -53,7 +57,7 @@ pre{margin:var(--s2) 0 0;padding:var(--s3);max-height:340px;overflow:auto;border
 
 @media (max-width:1000px){.work,.work.all{grid-template-columns:minmax(0,1fr)}.show{position:static}}
 @media (max-width:640px){.sheet{padding:var(--s4)}.head{align-items:flex-start}#changes{width:100%}#state{text-align:left;flex:1}#state .st{justify-content:flex-start}.path ol{display:none}.path .where{display:block;margin-top:6px;font-size:var(--t-sm);color:var(--soft)}
-#view{margin-left:0}#msg .rep{grid-template-columns:1fr 1fr}.field{font-size:16px}.ppl>.grow{flex-basis:100%}.link,.tabs button{min-height:36px}.opt{padding:9px 0}.in2,.under{padding-left:0}#form *{scroll-margin-top:108px}
+#view{margin-left:0}#msg .rep{grid-template-columns:1fr 1fr}.field{font-size:16px}.ppl>.grow{flex-basis:100%}.link,.tabs button{min-height:36px}.opt{padding:9px 0}.in2,.under{padding-left:0}#form *{scroll-margin-top:108px}.got .two{grid-template-columns:minmax(0,1fr)}
 .part{grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s3);padding:12px var(--s4)}.part span{grid-column:1;grid-row:2}.part i{grid-column:2;grid-row:1}.parts .body{padding:0 var(--s4) var(--s4)}
 .chg thead{display:none}.chg,.chg tbody{display:block}.chg tr{display:grid;grid-template-columns:1fr auto;padding:8px 0;border-bottom:1px solid var(--line)}.chg td{padding:0;border:0;width:auto!important;grid-column:1/-1}.chg td:first-child{grid-column:1;font-weight:600}.chg .old::before{content:"Before: "}.chg .new::before{content:"New: ";color:var(--soft)}.chg .go1{grid-row:1;grid-column:2}}
 @media (pointer:coarse){.grip{width:32px}.swatch{width:36px;height:36px}input[type=color]{height:44px}}
@@ -182,6 +186,20 @@ function addApp(o, name, type, look, required, help) {
   const i = { id: newId(o.items, name), name, ...(help ? { help } : {}), required, timeoutMinutes: 60, check: { type, name: exact(type, look) } };
   o.items.push(i); return i;
 }
+// A check from Intune in one sentence, the way people say it.
+const looks = c => 'Touchdown looks for ' + ({ file: c.path, msi: `the product code ${c.code}`, registry: `the registry setting ${c.path}${c.name ? '\\' + c.name : ''}${c.equals !== undefined ? ` with the value "${c.equals}"` : ''}`, appx: `the app package ${c.name}`, app: `an installed app called ${c.name}` }[c.type] || checkText(c)) + (c.minVersion ? `, version ${c.minVersion} or newer.` : '.');
+const APP_TYPES = { win32: 'Windows app (Win32)', catalog: 'Enterprise App Catalog app', msi: 'line-of-business app', appx: 'line-of-business app', store: 'Microsoft Store app', oldstore: 'older Microsoft Store app', office: 'Microsoft 365 Apps', edge: 'Microsoft Edge' };
+// The apps with every word somewhere in their name or publisher.
+const findIn = (list, q) => { const w = q.toLowerCase().split(/\s+/).filter(Boolean); return list.filter(a => { const t = `${a.name} ${a.publisher}`.toLowerCase(); return w.every(x => t.includes(x)); }); };
+const named = (items, name) => items.find(i => i.name.trim().toLowerCase() === name.slice(0, 60).trim().toLowerCase());
+// What is still missing for one picked app, in words, or '' when it can be added. p: what the server said (info) and what the admin chose.
+function missing(p, items) {
+  const c = pickedCheck(p); if (p.info.need === 'choose' && !c) return 'Choose what Touchdown looks for.';
+  if (p.info.need === 'confirm' && !p.fine) return 'Say if this is fine, or use another check.'; if (p.info.need === 'fill') { const w = badCheck(p.kind, c.name); if (w) return w; }
+  const twin = items.find(i => same(i.check, c)); return twin ? `${twin.name} on your list looks for the same thing.` : '';
+}
+const pickedCheck = p => p.info.need === 'fill' ? { type: p.kind, name: exact(p.kind, clean(p.look)) } : p.info.need === 'choose' ? p.info.choices[p.choice]?.check : p.info.check;
+function addPicked(o, p) { const name = p.app.name.slice(0, 60).trim(), i = { id: newId(o.items, name), name, required: p.must, timeoutMinutes: 60, check: copy(pickedCheck(p)) }; o.items.push(i); return i; }
 // A button that opens one web page can be changed here. One that opens a program cannot, because computers refuse that.
 const webButton = i => !!i.fix && !i.fix.arguments && !i.autoOpen && i.fix.open?.length === 1 && (/^https?:/i.test(i.fix.open[0]) || !/\\|%|\.exe$|^[a-z-]+:/i.test(i.fix.open[0]));
 
@@ -531,6 +549,7 @@ const DOES = {
   report: ['Making the report', 'there is no file', 'there is no file', () => ''],
   test: ['Sending the test', 'nothing was sent', 'the test may be on its way', () => ''],
   version: ['Opening that version', 'nothing was changed', 'nothing was changed', () => ''],
+  apps: ['Reading the apps', 'nothing was changed', 'nothing was changed', () => ''],
 };
 function wordsFor(e, what, still) {
   const [did, none, maybe, kept] = DOES[what], join = (...x) => x.filter(Boolean).join(' ');
@@ -1016,8 +1035,99 @@ function addForm(self) {          // self: something people do themselves, with 
     adding = false; let id = ''; change('', s => { const i = addApp(s, n, type, l, must, clean(help.value).trim()); id = i.id; if (self) i.fix = { label: 'Open', open: [u] }; }, true); focusOn('edit-' + id); say(`${n} is added at the end of the list.`);
   } }, f1, self ? f3 : null, field('What kind of app is it?', kind), f2, field('Help text under it', help, 'Optional.'), check1('Setup waits for this', '', true, v => { must = v; }), el('div', 'links after', button('Add', null, { type: 'submit' }), link('Cancel', cancel, 'quiet')));
 }
+// ---- apps from Intune. The server reads them, and only with the right that Setup can give. Typing one in always works too.
+let finder = null;          // while somebody is picking. It stays when the page is drawn again, and goes when they leave this part
+function stopFinding() { finder = null; adding = false; }
+function findBox() {
+  const box = el('div', { class: 'find' }), F = { box, step: 'list', state: 'loading', words: null, apps: [], whole: true, at: 0, q: '', show: 50, picked: new Map(), full: false }; finder = F;
+  const here = () => finder === F, draw = id => { if (!here()) return; box.replaceChildren(...(F.step === 'list' ? listed() : filled()).flat().filter(Boolean)); if (id) focusOn(id); };
+  const typeIt = () => { finder = null; addBox = addForm(false); form(); focusOn('newName'); }, cancel = () => { stopFinding(); form(); focusOn('addApp'); }, room = () => MOST.items - S.items.length - F.picked.size;
+  const typeLink = () => link('Type an app in yourself', typeIt, '', { id: 'typeApp' }), blank = (title, text, first, facts, then) => [el('div', { role: 'status' }, el('b', '', title), el('p', 'say', text)), facts, el('div', 'links after', first, then, first?.id === 'typeApp' ? null : typeLink(), link('Cancel', cancel, 'quiet'))];
+
+  async function load(again) {
+    F.state = 'loading'; draw(); let r; try { r = await ask('builder/apps', again ? { again: true } : {}); } catch (e) { r = { state: 'words', words: wordsFor(e, 'apps') }; }
+    if (!here()) return; F.state = r.state; F.words = r.words; F.seconds = r.seconds; F.reading = r.reading === true; if (r.state === 'ok') { F.apps = r.apps || []; F.whole = r.whole !== false; F.at = Date.now() - (r.seconds || 0) * 1000; for (const id of F.picked.keys()) if (!F.apps.some(a => a.id === id)) F.picked.delete(id); }
+    draw(box.contains(document.activeElement) || document.activeElement === document.body ? (r.state === 'ok' && F.apps.length ? 'findApps' : 'typeApp') : '');
+  }
+
+  // Pictures come later, ten at a time, and only for the lines on the screen. Without them everything works.
+  const icons = new Map(), wanted = new Set(); let asking = false, quietUntil = 0;
+  const look = new IntersectionObserver(l => { for (const x of l) if (x.isIntersecting) { look.unobserve(x.target); if (!icons.has(x.target.dataset.app)) wanted.add(x.target.dataset.app); } getIcons(); }, { rootMargin: '200px' });
+  async function getIcons() {
+    if (asking || !wanted.size || Date.now() < quietUntil || !here()) return; asking = true; const ids = [...wanted].slice(0, 10); ids.forEach(i => wanted.delete(i));
+    try { const r = await ask('builder/apps', { icons: ids }); if (r.state !== 'ok') quietUntil = Date.now() + 1000 * (r.seconds || 60); else for (const id of ids) { icons.set(id, r.icons?.[id] || ''); for (const e of box.querySelectorAll('[data-app]')) if (e.dataset.app === id && icons.get(id)) e.replaceWith(iconOf({ id })); } } catch { quietUntil = Date.now() + 60000; }
+    asking = false; getIcons();
+  }
+  function iconOf(a) {
+    const src = icons.get(a.id); if (src && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(src)) { const i = el('img', { class: 'ic', alt: '', 'data-app': a.id, src }); i.onerror = () => i.replaceWith(el('span', { class: 'ic none', 'data-app': a.id })); return i; }
+    const s = el('span', { class: 'ic none', 'data-app': a.id }); if (src === undefined) look.observe(s); return s;
+  }
+
+  function rows() {
+    const hit = findIn(F.apps, F.q), part = hit.slice(0, F.show);
+    if (!hit.length) return [el('div', { role: 'status' }, el('b', '', `No app matches “${F.q.trim()}”`), el('p', 'say', 'Only Windows apps are searched. An app has to be in Intune before it shows here.')), el('div', 'links after', button('Clear search', () => { F.q = ''; draw('findApps'); }))];
+    return [el('ul', 'list', part.map(a => {
+      const on = named(S.items, a.name), state = on ? 'Already in your list' : a.assigned === true ? 'Assigned' : a.assigned === false ? 'Not assigned' : '';
+      return el('li', '', el('div', 'it', el('label', '', el('input', { type: 'checkbox', id: 'app-' + a.id, checked: !!on || F.picked.has(a.id), disabled: !!on, onchange: e => { const yes = e.target.checked; if (yes && room() < 1) { e.target.checked = false; F.full = true; } else { F.full = false; if (yes) F.picked.set(a.id, { app: a, info: null, must: null, kind: 'app', look: '', choice: -1, fine: false, says: '' }); else F.picked.delete(a.id); } foot(); } }), iconOf(a), el('span', '', el('b', '', a.name), el('small', '', [a.publisher, APP_TYPES[a.type]].filter(Boolean).join(', ')))), el('span', 'state', state)));
+    })), hit.length > part.length ? el('div', 'links after', link(`Show more (${hit.length - part.length} left)`, () => { const next = hit[F.show]; F.show += 50; redo(); focusOn('app-' + next.id); }, '', { id: 'moreApps' })) : null].filter(Boolean);
+  }
+  let under = null, end = null;
+  const redo = () => under.replaceChildren(...rows());
+  const foot = () => end.replaceChildren(...[F.full ? el('p', { class: 'say err', role: 'alert' }, `${MOST.items} apps and steps is the most there can be on your list.`) : null, el('div', 'links after', button(F.picked.size ? `Next, ${plural(F.picked.size, 'app')}` : 'Next', () => { F.step = 'filled'; draw(); fill(); box.querySelector('h3').focus(); }, { id: 'nextApps', kind: 'main', disabled: !F.picked.size }), link('Cancel', cancel, 'quiet'), typeLink())].filter(Boolean));
+  function listed() {
+    const title = el('h3', '', 'Add apps from Intune'), again = (n = 'Try again') => button(n, () => load(true), { id: 'againApps' });
+    if (F.state === 'loading') return [title, ...blank('Getting the apps from Intune', 'This can take a moment.')];
+    if (F.state === 'permission') return [title, ...blank('Touchdown may not read your apps yet', 'To turn this on, run Touchdown Setup again and choose “Look up apps in Intune”. It needs a Privileged Role Administrator or Global Administrator. After that it can take some hours before Azure passes it on.', button('Type an app in yourself', typeIt, { id: 'typeApp' }),
+      el('dl', 'facts', el('dt', '', 'The right'), el('dd', '', 'DeviceManagementApps.Read.All'), el('dt', '', 'It can read'), el('dd', '', 'Every app with its settings and install commands, app policies, who gets an app, and where it is installed'), el('dt', '', 'It cannot'), el('dd', '', 'Change or install anything')), link('Check again', () => load(true), '', { id: 'againApps' }))];
+    if (F.state === 'busy') return [title, ...blank(F.reading ? 'The list of apps is not ready yet' : 'Intune is busy', `${F.reading ? 'Somebody else asked for it a moment ago. Try again in' : 'It asks to wait'} ${F.seconds > 90 ? plural(Math.ceil(F.seconds / 60), 'minute') : plural(Math.max(1, F.seconds || 30), 'second')}. Your list of apps is not changed.`, again())];
+    if (F.state !== 'ok') return [title, ...(F.words ? blank(F.words[0], F.words[1], again()) : blank('Intune did not answer', 'Your list of apps is not changed. Try again in a minute, or type the app in.', again()))];
+    if (!F.apps.length) return [title, ...blank('There are no Windows apps in your Intune', 'Apps for phones and Macs, and links to web pages, are left out.', again('Read again'))];
+    const input = el('input', { id: 'findApps', type: 'search', maxlength: 100, autocomplete: 'off', spellcheck: 'false', placeholder: 'Name or publisher', value: F.q, oninput: () => { F.q = clean(input.value); F.show = 50; redo(); count(); } }), says = el('span', { role: 'status' }), old = Math.floor((Date.now() - F.at) / 60000);
+    const count = () => { const n = findIn(F.apps, F.q).length; says.textContent = F.q.trim() ? `${n} of ${plural(F.apps.length, 'Windows app')}.` : `${plural(F.apps.length, 'Windows app')}.`; }; count();
+    under = el('div'); end = el('div'); redo(); foot();
+    return [title, field('Search the apps in your Intune', input), el('p', 'say cnt', says, ` Read from Intune ${old < 1 ? 'just now' : plural(old, 'minute') + ' ago'}. `, link('Read again', () => load(true), '', { id: 'againApps' })), F.whole ? null : el('p', 'say cnt', 'Your Intune has more apps than fit here. Type the others in yourself.'), under, end];
+  }
+
+  // The second step: what each one fills in. One after the other, so Intune is not asked too much at once.
+  async function fill() {
+    if (F.filling) return; F.filling = true;
+    for (const p of F.picked.values()) { if (p.info || !here()) continue; await one(p); }
+    F.filling = false; if (here() && [...F.picked.values()].some(p => !p.info)) fill();
+  }
+  async function one(p) {
+    let r; try { r = await ask('builder/apps', { id: p.app.id }); } catch { r = { state: 'down' }; } if (!here()) return;
+    const no = { permission: 'Touchdown may not read your apps.', busy: 'Intune is busy right now.', gone: 'This app is not in Intune anymore.' }[r.state] || 'Intune did not answer for this app.';
+    p.info = r.state === 'ok' ? r.app : { need: 'fill', why: no, required: null, kind: 'app', retry: r.state !== 'gone' }; p.kind = KINDS[p.info.kind] ? p.info.kind : 'app'; if (p.must === null) p.must = p.info.required !== false; again1(p);
+  }
+  const again1 = (p, id) => { if (F.step !== 'filled') return; const on = document.activeElement?.id; $('got-' + p.app.id)?.replaceWith(row(p)); tail(); focusOn(id || on); };
+  function row(p) {
+    const a = p.app, n = p.info, k = a.id, drop = link('Remove', () => { F.picked.delete(k); if (F.picked.size) { draw(); box.querySelector('h3').focus(); } else { F.step = 'list'; draw('findApps'); } }, '', { 'aria-label': 'Remove ' + a.name });
+    const err = el('p', { class: 'err', role: 'alert' }, p.says), other = () => link('Use another check', () => { p.info = { ...n, need: 'fill', why: 'Type what Touchdown looks for.', retry: false }; p.says = ''; again1(p, 'look-' + k); }, '', { 'aria-label': 'Use another check for ' + a.name }), wash = () => { p.says = ''; err.textContent = ''; tail(); };
+    const need = !n ? '' : n.required === true ? 'Required in Intune. ' : n.required === false ? 'Not required in Intune. ' : '', late = c => c?.late ? ' It turns green after the person signs in, not during Windows setup.' : '';
+    let mid = [el('p', { role: 'status' }, 'Looking it up in Intune')];
+    if (n?.need === 'ready') mid = [el('p', '', need + looks(n.check) + late(n)), el('div', 'links', other())];
+    if (n?.need === 'confirm') mid = [el('p', '', need + looks(n.check) + late(n)), el('p', 'need', n.why), check1('That is fine', '', p.fine, v => { p.fine = v; wash(); }, { id: 'fine-' + k }), el('div', 'links', other())];
+    if (n?.need === 'choose') mid = [el('p', '', need), el('p', 'need', n.why), field('What should Touchdown look for?', select('pick-' + k, [['-1', 'Choose one'], ...n.choices.map((c, i) => [String(i), big(looks(c.check).slice(20, -1))])], String(p.choice), v => { p.choice = +v; p.says = ''; again1(p, 'pick-' + k); })), n.choices[p.choice] ? el('p', '', looks(n.choices[p.choice].check) + late(n.choices[p.choice])) : null, n.choices[p.choice]?.why ? el('p', 'need', n.choices[p.choice].why) : null, el('div', 'links', other())];
+    if (n?.need === 'fill') {
+      const i = el('input', { id: 'look-' + k, maxlength: 260, autocomplete: 'off', spellcheck: 'false', placeholder: KINDS[p.kind][2], value: p.look, oninput: () => { p.look = i.value; wash(); } });
+      mid = [need ? el('p', '', need) : null, el('p', 'need', n.why), n.retry ? el('div', 'links', link('Try again', () => { p.info = null; again1(p); fill(); }, '', { 'aria-label': 'Try again for ' + a.name })) : null, el('div', 'two', field('What kind of app is it?', select('kind-' + k, Object.entries(KINDS).map(([x, v]) => [x, v[0]]), p.kind, v => { p.kind = v; p.says = ''; again1(p, 'kind-' + k); })), field('Its exact name on the computer', i)), el('p', 'say', KINDS[p.kind][1])];
+    }
+    return el('li', { id: 'got-' + k }, el('div', 'got', iconOf(a), el('div', '', el('b', '', a.name), mid, err, n ? check1('Setup waits for this', '', p.must, v => { p.must = v; }, { id: 'must-' + k }) : null), drop));
+  }
+  const tail = () => { const l = [...F.picked.values()], wait = l.filter(p => !p.info).length, left = l.filter(p => p.info && missing(p, S.items)).length, ok = l.length - wait - left; end.replaceChildren(el('p', { class: 'say after', role: 'status' }, wait ? `Looking up ${plural(wait, 'app')}.` : left ? `${ok} of ${l.length} ready. ${ok ? 'The rest still needs' : l.length === 1 ? 'It still needs' : 'They still need'} something from you.` : `${l.length === 1 ? 'It is' : 'All of them are'} ready.`),
+    el('div', 'links after', button(`Add ${plural(l.length, 'app')}`, add, { id: 'addApps', kind: 'main', disabled: !!wait }), link('Back', () => { F.step = 'list'; draw('findApps'); }, 'quiet'))); };
+  function filled() { const h = el('h3', { tabindex: -1 }, 'What was filled in'); end = el('div'); tail(); return [h, el('ul', 'list', [...F.picked.values()].map(row)), end]; }
+  function add() {
+    const all = [...F.picked.values()], so = []; let bad = null;
+    for (const p of all) { p.says = missing(p, [...S.items, ...so]); if (p.says) bad ||= p; else so.push({ name: p.app.name, check: pickedCheck(p) }); }
+    if (bad) { draw(); return focusOn(({ fill: 'look-', choose: 'pick-', confirm: 'fine-' }[bad.info.need] || 'must-') + bad.app.id); }
+    if (S.items.length + all.length > MOST.items) { end.prepend(el('p', { class: 'say err', role: 'alert' }, `${MOST.items} apps and steps is the most there can be on your list.`)); return; }
+    stopFinding(); let id = ''; change('', s => { for (const p of all) { const i = addPicked(s, p); id ||= i.id; } }, true); focusOn('edit-' + id); say(all.length === 1 ? `${all[0].app.name} is added at the end of the list.` : `${all.length} apps are added at the end of the list.`);
+  }
+  load(); draw(); return box;
+}
 let addBox = null, whoBox = null;          // the form somebody is typing in. It stays the same one when the page is drawn again
-const adder = (self, name) => adding ? addBox ||= addForm(self) : (addBox = null) || el('div', 'links after', button(name, () => { adding = true; form(); focusOn('newName'); }, { id: 'addApp', disabled: S.items.length >= MOST.items }), S.items.length >= MOST.items ? el('span', 'say', `${MOST.items} is the most there can be.`) : null);
+const adder = (self, name) => adding ? (!self && !addBox && (finder?.box || findBox())) || (addBox ||= addForm(self)) : (addBox = finder = null) || el('div', 'links after', button(name, () => { adding = true; form(); focusOn(self ? 'newName' : 'typeApp'); }, { id: 'addApp', disabled: S.items.length >= MOST.items }), S.items.length >= MOST.items ? el('span', 'say', `${MOST.items} is the most there can be.`) : null);
 
 // ---- alerts
 const ROLES = [['admin', 'Admin', 'Changes everything here and publishes. Sees Live, policy records and reasons for declining.'], ['viewer', 'Viewer', 'Sees Live and Metrics. Changes nothing, and never sees policy records or reasons.']];

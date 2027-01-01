@@ -29,7 +29,7 @@ function Get-TdOpenHealth {
        Each address is asked in the way it takes, because our app answers 404 to another way, and that looked closed. On a real address 400 and 404 are answers of our app too, so it is open. Only a path that does not exist may say that. #>
     param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][bool]$On)
     $get = '/', '/board', '/wall', '/wall-data', '/wall-tvs', '/live', '/live/data', '/live/older', '/metrics', '/metrics/data', '/record/x', '/builder', '/settings', '/api/me', '/api/builder', '/api/builder/version', '/api/builder/access', '/api/builder/alerts', '/api/wall-tvs'
-    $post = '/negotiate', '/api/builder/publish', '/api/builder/access', '/api/builder/alerts', '/api/builder/alerts/test', '/api/builder/alerts/remove', '/api/builder/report', '/api/wall-tvs/add', '/api/wall-tvs/extend', '/api/wall-tvs/people', '/api/wall-tvs/remove'
+    $post = '/negotiate', '/api/builder/publish', '/api/builder/access', '/api/builder/apps', '/api/builder/alerts', '/api/builder/alerts/test', '/api/builder/alerts/remove', '/api/builder/report', '/api/wall-tvs/add', '/api/wall-tvs/extend', '/api/wall-tvs/people', '/api/wall-tvs/remove'
     $trick = '/tv/../live', '/tv/%2e%2e/live', '/tv/..%2flive', '/tv;/../live', '/tv/live', '/TV/../live', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '//live'
     $code = (Get-TdRawAnswer $Server '/tv').Code; if ($code -eq 403) { throw 'The web app refuses this network (HTTP 403).' }
     $look = { param($p, $a, $fine) if ($a.Code -eq 0 -or $a.Code -ge 500) { throw "No good answer for $p ($($a.Code))." }; if ($a.Own -or $a.Code -notin $fine) { "$p (HTTP $($a.Code))" } }
@@ -241,13 +241,14 @@ function Get-TdStartHealth {
 function Get-TdGraphHealth {
     <# Do the two apps have only the rights Touchdown gives them? #>
     param([Parameter(Mandatory)]$Relay)
-    $graph = @((Invoke-TdGraph GET "/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'").value)[0]; $say = @()
-    foreach ($a in @("touchdown-relay-$($Relay.Suffix)", $script:RelayGraph), @("touchdown-live-$($Relay.Suffix)", @())) {
+    $graph = @((Invoke-TdGraph GET "/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'").value)[0]; $say = @(); $apps = $false
+    foreach ($a in @("touchdown-relay-$($Relay.Suffix)", $script:RelayGraph), @("touchdown-live-$($Relay.Suffix)", @($script:LiveGraph))) {
         $id = [string](Invoke-Arm GET "$($Relay.Group)/providers/Microsoft.Web/sites/$($a[0])?api-version=2023-12-01").Data.identity.principalId; if (-not $id) { throw "Azure did not say who $($a[0]) is." }
-        $odd = @(Get-TdExtraRight -Have @((Invoke-TdGraph GET "/servicePrincipals/$id/appRoleAssignments").value) -Graph $graph -Allowed $a[1]); if ($odd.Count) { $say += "$($a[0]) has $($odd -join ', ')" }
+        $have = @((Invoke-TdGraph GET "/servicePrincipals/$id/appRoleAssignments").value); if ($a[0] -like 'touchdown-live-*') { $apps = [bool]@(Get-TdAppSearchRight $id $graph $have).Count }
+        $odd = @(Get-TdExtraRight -Have $have -Graph $graph -Allowed $a[1]); if ($odd.Count) { $say += "$($a[0]) has $($odd -join ', ')" }
     }
     if ($say.Count) { return New-TdFinding FAIL "An app has more rights in Entra than Touchdown gives it: $($say -join '; ')." 'Take them away in Entra: Enterprise applications, the name of the app, Permissions. Touchdown does not need them.' }
-    New-TdFinding OK 'The relay may only read devices and group tags in Intune, and the live view has no rights there.'
+    New-TdFinding OK "The relay may only read devices and group tags in Intune, and the live view $(if ($apps) { 'may only read apps there (looking up apps in the Configurator is on)' } else { 'has no rights there' })."
 }
 
 function Get-TdLeftHealth {

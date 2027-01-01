@@ -68,6 +68,7 @@ function Invoke-WebRequest {
         elseif ($p -like '/applications[?]*') { $by = if ($p -match "appId eq '([^']*)'") { $Matches[1] }; @{ value = @($script:App | Where-Object { $_ -and (-not $by -or $_.appId -eq $by) }) } }
         elseif ($p -like '/applications/*/owners*') { @{ value = @($script:Owners) } }
         elseif ($p -like '/servicePrincipals[?]*00000003-0000*') { @{ value = @(@{ id = 'graph'; appRoles = @(foreach ($r in $script:Permits.Keys) { @{ id = $r; value = $script:Permits[$r]; allowedMemberTypes = @('Application') } }) }) } }
+        elseif ($p -like "/servicePrincipals/$liveId/appRoleAssignments*" -and $Method -eq 'GET') { @{ value = @($script:LiveGiven | ForEach-Object { @{ id = "give-$_"; appRoleId = $_; resourceId = 'graph' } }) } }
         elseif ($p -like '*appRoleAssignments*' -and $Method -eq 'GET') { @{ value = @($script:Given | ForEach-Object { @{ appRoleId = $_; resourceId = 'graph' } }) } }
         elseif ($p -like '*appRoleAssignments*' -and $Method -eq 'POST') { if ($sent.appRoleId -eq $script:NotAllowed) { return & $say 403 '{"error":{"message":"Forbidden"}}' }; $script:Allowed += $sent.appRoleId; @{} }
         elseif ($p -like '/servicePrincipals[?]*') { @{ value = @(@{ id = 'sp'; appRoleAssignmentRequired = $true }) } }
@@ -123,7 +124,7 @@ function Invoke-AzRestMethod {
     }
     if ($Method -eq 'PUT' -and $at -match '/touchdown-(relay|live)-\w+/config/appsettings$' -and -not $script:OnLog) { Add-Copy $Matches[1] "new-$($script:Uploads.Count)" }          # a changed setting starts one more copy
     if ($Method -eq 'PUT') { if ($at -like '*/vaults/*') { $script:Deleted = @(); $script:Az[$at] = @{ properties = @{ provisioningState = 'Succeeded' } } }; return & $say 201 @{} }
-    if ($at -like '*/deployments/touchdown') { return & $say 200 @{ properties = @{ provisioningState = 'Succeeded'; outputs = @{ relayName = @{ value = "touchdown-relay-$sfx" }; liveName = @{ value = "touchdown-live-$sfx" }; recordsName = @{ value = "touchdownrec$sfx" }; vaultName = @{ value = "touchdown-$sfx" }; relayPrincipalId = @{ value = $relayId }; oldRights = @{ value = $oldNames } } } } }
+    if ($at -like '*/deployments/touchdown') { return & $say 200 @{ properties = @{ provisioningState = 'Succeeded'; outputs = @{ relayName = @{ value = "touchdown-relay-$sfx" }; liveName = @{ value = "touchdown-live-$sfx" }; recordsName = @{ value = "touchdownrec$sfx" }; vaultName = @{ value = "touchdown-$sfx" }; relayPrincipalId = @{ value = $relayId }; livePrincipalId = @{ value = $liveId }; oldRights = @{ value = $oldNames } } } } }
     if ($at -like '*/validate') { return & $say 200 @{ properties = @{ provisioningState = 'Succeeded' } } }
     if ($at -like '*/functions') { $f = if ($at -like '*relay*') { 'Relay' } else { 'LiveView' }; return & $say 200 @{ value = @(Get-ChildItem "$root\$f" -Directory | ForEach-Object { @{ name = "x/$($_.Name)" } }) } }
     if ($at -like '*/syncfunctiontriggers') { return & $say 200 @{} }
@@ -291,7 +292,7 @@ Describe 'An own name for the live view' {
 }
 Describe 'The whole deploy script, with a pretend Azure' {
     $script:pemFile = Join-Path ([IO.Path]::GetTempPath()) "td-$([guid]::NewGuid()).pem"; [IO.File]::WriteAllText($script:pemFile, (New-Cert 'Intune new').ExportCertificatePem())
-    $script:Permits = @{ read = 'DeviceManagementManagedDevices.Read.All'; tags = 'DeviceManagementServiceConfig.Read.All'; write = 'DeviceManagementServiceConfig.ReadWrite.All' }; $script:Given = 'read', 'tags'; $script:NotAllowed = ''; $script:Allowed = @()
+    $script:Permits = @{ read = 'DeviceManagementManagedDevices.Read.All'; tags = 'DeviceManagementServiceConfig.Read.All'; write = 'DeviceManagementServiceConfig.ReadWrite.All'; apps = 'DeviceManagementApps.Read.All'; allapps = 'DeviceManagementApps.ReadWrite.All' }; $script:LiveGiven = @(); $script:Given = 'read', 'tags'; $script:NotAllowed = ''; $script:Allowed = @()
     $script:Kept = Join-Path ([IO.Path]::GetTempPath()) "td-kept-$([guid]::NewGuid())"
     $deploy = [scriptblock]::Create((Get-Script 'Deploy-TouchdownRelay.ps1').ToString().Replace('"$here\..\Output\Deployed"', "'$script:Kept'").Replace('Touchdown.Health.ps1"', 'Touchdown.Health.ps1"; ${function:Get-TdRawAnswer} = ${function:Get-FakeRaw}').Replace('Touchdown.Domain.ps1"', 'Touchdown.Domain.ps1"; ${function:Find-TdTxtRecord} = ${function:Find-FakeTxt}'))
     $run = { param([hashtable]$More = @{}) $a = @{ TenantId = $company; SubscriptionId = $subId; IntuneCaPath = $script:pemFile } + $More; $script:Said = (& { try { & $deploy @a } catch { "THROWN $($_.Exception.Message)" } } *>&1 | ForEach-Object { if ($_ -is [Management.Automation.WarningRecord]) { "WARNING: $_" } else { $_ } } | Out-String -Width 4000); $script:Said }
@@ -493,6 +494,20 @@ Describe 'The whole deploy script, with a pretend Azure' {
     It 'has a delete lock on the records only when asked' {
         $at = "$records/providers/Microsoft.Authorization/locks"; Set-Azure; Reset-SignIn; $t = & $run; Assert-Equal ($null -eq (& $sent).parameters.recordsLock) $true; Assert-Equal (Get-Template).parameters.recordsLock.defaultValue $false; [void](& $run @{ RecordsLock = $true }); Assert-Equal (& $sent).parameters.recordsLock.value $true
         $script:Az[$at] = @{ value = @(@{ id = "$at/touchdown-records"; name = 'touchdown-records'; properties = @{ level = 'CanNotDelete' } }, @{ id = "$rg/providers/Microsoft.Authorization/locks/other"; name = 'other' }) }; [void](& $run); Assert-Equal (& $sent).parameters.recordsLock.value $true 'stays'; $script:Calls.Clear(); [void](& $run @{ RecordsLock = $false }); Assert-Equal @($script:Calls -like "DELETE $at/touchdown-records").Count 1
+    }
+    It 'lets the live view look up apps only when asked, with one right, and takes only that one away again' {
+        $at = "/servicePrincipals/$liveId/appRoleAssignments"; $did = { @($script:Graph | Where-Object { $_ -like "*$at*" -and $_ -notlike 'GET *' }) }; $go = { param($Given, $More = @{}) Set-Azure; Reset-SignIn; $script:LiveGiven = $Given; $script:Allowed = @(); & $run $More }
+        try {
+            $t = & $go @(); Assert-Equal (& $did).Count 0; Assert-True ($t -match 'Off\. -AppSearch turns it on' -and $t -notmatch 'THROWN') $t
+            $t = & $go @() @{ AppSearch = $true }; Assert-Equal ((& $did) -join ',') "POST $at"; $b = $script:GraphBodies["POST $at"]; Assert-Equal "$($b.principalId) $($b.resourceId) $($b.appRoleId)" "$liveId graph apps"; Assert-Equal ($script:Allowed -join ',') 'apps'; Assert-True ($t -match 'On\. The live view got one right: DeviceManagementApps\.Read\.All') $t
+            $t = & $go @('apps') @{ AppSearch = $true }; Assert-Equal (& $did).Count 0 'it is there already'; Assert-True ($t -match 'had the right already') $t
+            $t = & $go @('apps'); Assert-Equal (& $did).Count 0 'left out: nothing changes'; Assert-True ($t -match 'On\. It stays on' -and $t -notmatch 'may do more') $t
+            $t = & $go @('apps', 'write') @{ AppSearch = $false }; Assert-Equal ((& $did) -join ',') "DELETE $at/give-apps" 'what somebody else gave stays, with a warning'; Assert-True ($t -match 'WARNING: The live view may do more in Entra.+ServiceConfig\.ReadWrite' -and $t -match 'taken away') $t
+            $t = & $go @() @{ AppSearch = $false }; Assert-Equal (& $did).Count 0; Assert-True ($t -match 'did not have the right') $t
+            $t = & $go @('allapps'); Assert-True ($t -match 'WARNING: The live view may do more in Entra.+DeviceManagementApps\.ReadWrite\.All' -and $t -match 'Off\. -AppSearch') $t
+            $script:NotAllowed = 'apps'; $t = & $go @() @{ AppSearch = $true }; Assert-True ($t -match 'WARNING: The live view may not look up apps in Intune yet.+Privileged Role Administrator' -and $t -match 'RelayUrl' -and $t -notmatch 'THROWN') $t; $script:NotAllowed = ''
+            Set-Azure; Reset-SignIn; $script:LiveGiven = @('apps'); $script:GraphCodes["DELETE $at/*"] = 403; $t = & $run @{ AppSearch = $false }; Assert-True ($t -match 'WARNING: The right to look up apps in Intune is NOT taken away' -and $t -match 'RelayUrl') $t
+        } finally { $script:LiveGiven = @(); $script:NotAllowed = '' }
     }
     It 'warns when the relay may do more in Entra' { Set-Azure; Reset-SignIn; try { $script:Given = 'read', 'tags', 'write'; $t = & $run; Assert-True ($t -match 'WARNING: The relay may do more in Entra.*DeviceManagementServiceConfig\.ReadWrite\.All') $t } finally { $script:Given = 'read', 'tags' } }
     $dnsId = 'ABCDEF0123'; $named = { param([switch]$NoDns) Set-Azure; Reset-SignIn; $s = $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-live-$sfx"]; $s.location = 'westeurope'; $s.properties = @{ defaultHostName = "touchdown-live-$sfx.azurewebsites.net"; customDomainVerificationId = $dnsId; serverFarmId = 'plan'; hostNameSslStates = @() }; if (-not $NoDns) { $script:Dns = @{ cNameRecords = @("touchdown-live-$sfx.azurewebsites.net"); customDomainVerificationTest = 'Passed' }; $script:DnsTxt = @{ 'asuid.touchdown.contoso.example' = $dnsId } } }

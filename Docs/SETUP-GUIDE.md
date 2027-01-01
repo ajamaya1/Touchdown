@@ -149,6 +149,7 @@ A browser window opens. Sign in with the account that has the roles from part 2.
 | `Press Enter to keep it, or type another, like America/Chicago` This is the time zone for alerts | **Enter**, when it is yours |
 | `Email address, or Enter for none` Azure sends an email there when Touchdown itself has a problem, also when it cannot send alerts. About $1.50 a month | One address, like `it@contoso.example`. Or **Enter** for none |
 | `Turn that on? Enter is no (Y or N)` This is Digital signage on a TV, with the computers and how far they are, and no names of people unless you turn them on for a TV. Three addresses then open without a Microsoft sign-in | **Enter**. You can turn it on [later](#put-digital-signage-on-a-tv) |
+| `Turn looking up apps on? Enter is no (Y or N)` With it, you pick your apps from Intune in the Configurator and do not have to type them in. The pages then may read all apps in Intune | **Enter**, or **Y** when your security team agrees. You can turn it on [later](#look-up-apps-in-intune) |
 
 - **`Your account has no Azure subscription`:** ask for Owner on one, or sign in with another account.
 
@@ -443,6 +444,8 @@ In the **Configurator**, open **Company** for the name, logo and color, and **Wo
 
 1. In Intune, assign the app to the computers or the people.
 2. In the **Configurator**, **Apps**, choose **Add another app**.
+   - **You see your apps from Intune:** search, pick one or more, and choose **Next**. Look at what is filled in. Where it asks for a name, use the table below. Choose **Add**, then publish. You are done.
+   - **You do not see them:** choose **Type an app in yourself**, and go on here. Or [turn that on](#look-up-apps-in-intune).
 3. Type the name people see. Choose what to look for, and type its exact name.
 
    | What to look for | Its exact name |
@@ -454,6 +457,19 @@ In the **Configurator**, open **Company** for the name, logo and color, and **Wo
 4. Leave **Setup waits for this** on if it has to be there before setup is finished. Choose **Add**, then publish.
 
 **Is it wrong?** Open **History**, choose the version before, then **Go back to this one**, and publish.
+
+### Look up apps in Intune
+
+With this on, you pick apps from a list in the Configurator. Without it, you type them in. It is off until you turn it on.
+
+**Ask your security team first.** The web app gets the right `DeviceManagementApps.Read.All`. It cannot change anything, but it can read all apps in your Intune, with their settings, install commands and groups. Every admin of the Configurator sees the names of all Windows apps. [More about this](SECURITY-ARCHITECTURE.md#looking-up-apps-in-intune).
+
+1. Sign in with an account that is **Privileged Role Administrator** or **Global Administrator**, and **Owner** of the resource group.
+2. Run `.\Setup.cmd -Update`, type **4** and answer **Y**. Press **Enter** to go on, and answer **Y** again.
+3. Wait. It can take some hours before Azure passes the right on. Until then the Configurator says `Touchdown may not read your apps yet`.
+
+- **It worked when** **Add another app** shows a list of your apps.
+- **To turn it off,** do the same again. Setup takes the right away. Apps that are on your checklist stay. Azure can keep the old right for up to a day.
 
 ### Turn on the policy
 
@@ -534,6 +550,7 @@ After the sign-in, Setup asks `What do you want to change?` and shows what is se
 | **1** | Turn Digital signage on a TV on or off |
 | **2** | Set, change or take away an address of your own. Type `off` to take it away |
 | **3** | Set or change who gets the email when Touchdown itself has a problem. Type `off` for none |
+| **4** | Turn looking up apps in Intune on or off. [What that means](#look-up-apps-in-intune) |
 | **Enter** | Go on. Without a choice, this is only the update |
 
 Chose the wrong line? Choose it again, and it stays as it is. Before anything changes, Setup lists what will be different. Then answer **Y**. It builds again, so this takes 6 to 15 minutes, and Setup also makes the script for Intune again.
@@ -615,6 +632,7 @@ The tenant ID is on the overview page of Entra. The subscription ID is on the pa
 | The pages do not open right after the build | New rights in Azure need time | Wait 10 minutes |
 | Microsoft says you have no access to the app | You are missing in Entra | [Add people](#add-people), the part in Entra |
 | `You are not on the list of people who can open this` | You are missing in the Configurator | [Add people](#add-people), the part in the Configurator |
+| `Touchdown may not read your apps yet` | Looking up apps is off, or Azure has not passed the right on yet | [Turn it on](#look-up-apps-in-intune), or wait some hours. Typing an app in works |
 | `Nobody can open this page yet, because Touchdown has no admin` | The list is empty | Run the command below this table |
 
 ```powershell

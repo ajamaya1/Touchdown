@@ -1,6 +1,6 @@
 # Touchdown: tasks
 
-What is done, what is next, and what only a real run can prove. This is about version 1.6.0.
+What is done, what is next, and what only a real run can prove. This is about version 1.7.0.
 
 ## Done
 

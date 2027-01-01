@@ -14,9 +14,11 @@
 //   ?next=400 | 401 | 403 | 409 | 503     what the next POST answers, once. 409 also publishes something from "someone else" first
 //   ?start=fresh | builtin | none | new   start over: with a published checklist, only the built-in one, none online yet, or the very first day with the starter checklist
 //   ?alerts=some | more | before | empty | old | notready | full | down     the alert places: a few, one with the daily summary from before, none, only from before this page, no vault, 20 of them, or an error
+//   ?apps=normal | many | none | slow | permission | busy | reading | down | lost     the apps in Intune: a few of every kind, 190, none, late, not allowed, asked to wait, somebody else still gets the list, no answer, or no answer after the list
 // Nothing is ever sent to Teams or Slack. A pasted link is checked, then only the word "saved" is kept.
 import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
+import { appsAnswer } from './sample-apps.mjs';
 import { createHash } from 'node:crypto';
 import { tvAnswer } from './dev-tvs.mjs';          // /tv and /wall-tvs
 import { wallBoard } from './wall-data.mjs';          // /wall?board= calm | few | fifty | many | failing | long | empty
@@ -27,7 +29,7 @@ const PEOPLE = { admin: 'priya.shah@contoso.example', viewer: 'dana.ortiz@contos
 const PAGE = { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' };          // the same rules as Get-TdPageHeader
 const BUILDER = { ...PAGE, 'Content-Security-Policy': PAGE['Content-Security-Policy'] + '; img-src data: blob:' };          // and what the builder gets on top
 
-let sites = [], RELEASE = readFileSync(new URL('VERSION', root), 'utf8').trim(), since = Date.now(), which = 'normal', as = process.argv.includes('viewer') ? 'viewer' : 'admin', next = 0, now, history, access, alerts, links, tested, trouble;
+let intune = 'normal', sites = [], RELEASE = readFileSync(new URL('VERSION', root), 'utf8').trim(), since = Date.now(), which = 'normal', as = process.argv.includes('viewer') ? 'viewer' : 'admin', next = 0, now, history, access, alerts, links, tested, trouble;
 const tag = o => '"' + createHash('sha256').update(JSON.stringify(o)).digest('hex').slice(0, 16) + '"';
 function builtIn() {
   const c = JSON.parse(readFileSync(new URL('touchdown.json', root), 'utf8'));
@@ -225,7 +227,7 @@ const server = http.createServer(async (q, r) => {
   if (q.method === 'GET' && ['/', '/board', '/live/'].includes(path)) { r.writeHead(302, { Location: '/live' + url.search, 'Cache-Control': 'no-store' }); return r.end(); }          // where the live page was before
     if (path === '/live' && q.headers['sec-fetch-dest'] === 'empty') return send(401, { message: 'This page is from before an update. Refresh it.' });          // a page from before asks here for its data
     if (q.method === 'GET' && Object.hasOwn(PAGES, path)) {
-      const p = url.searchParams; if (p.has('case')) pick(p.get('case')); if (p.has('start')) fresh(p.get('start')); if (['admin', 'viewer', 'nobody', 'out'].includes(p.get('as'))) as = p.get('as'); if (p.has('alerts')) places(p.get('alerts')); if (p.has('sites')) sites = p.get('sites') ? p.get('sites').split(',') : []; if (p.has('next')) next = Number(p.get('next')) || 0;
+      const p = url.searchParams; if (p.has('case')) pick(p.get('case')); if (p.has('start')) fresh(p.get('start')); if (['admin', 'viewer', 'nobody', 'out'].includes(p.get('as'))) as = p.get('as'); if (p.has('alerts')) places(p.get('alerts')); if (p.has('apps')) intune = p.get('apps'); if (p.has('sites')) sites = p.get('sites') ? p.get('sites').split(',') : []; if (p.has('next')) next = Number(p.get('next')) || 0;
       if (path === '/builder' && as === 'viewer') { r.writeHead(302, { Location: '/live' }); return r.end(); }
       if (as === 'nobody' && path !== '/parts') return plain(403, 'You are not on the list of people who can open this. Ask a Touchdown admin to add you.');
       if (!existsSync(new URL(PAGES[path], root))) return plain(404, 'This page is not in this copy yet: ' + PAGES[path]);
@@ -266,6 +268,7 @@ const server = http.createServer(async (q, r) => {
       const p = wrong(body.checklist); if (p.length) return send(400, { problems: p });
       publish(body.checklist, id(1)); return send(200, { etag: tag(now.checklist), versions: versions() });
     }
+    if (path === '/api/builder/apps') return send(200, await appsAnswer(intune, body));
     if (path === '/api/builder/access') {
       if (forced === 409) { access.people.push({ name: 'Desktop team', id: id(51), kind: 'group', role: 'viewer' }); return send(409, { message: 'Someone else changed this in between.' }); }
       const a = body.access; if (Array.isArray(a?.people) && a.people.length && body.etag !== tag(access)) return send(409, { message: 'Someone else changed this in between.' });

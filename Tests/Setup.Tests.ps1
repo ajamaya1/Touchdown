@@ -167,6 +167,17 @@ Describe 'Setup, when Touchdown is there' {
         Assert-Shown '(?s)Changes\n  Digital signage on a TV: from off to on\n  Own address of the live view: from none to touchdown\.contoso\.example\n  Email when Touchdown has a problem: from it@contoso\.com to help@contoso\.example\n.+without a Microsoft sign-in.+Update now.+OK\s+Digital signage on a TV: on.+/wall-tvs'
         foreach ($x in 'y', '1', '1', 'y', '2', 'off', '3', 'off', '', 'y', '') { $script:Answers.Enqueue($x) }; Start-Fake; $d = $script:Deploys[1]; Assert-Equal "$($d.WallTv) $($d.CustomDomain) $($d.TroubleEmail)" 'False off off' (Get-Shown); Assert-Shown 'OK\s+Own address of the live view: none'
     }
+    It 'asks a first run about looking up apps in Intune, says what the right reads, and Enter is no' {
+        Reset-Fake $first; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Equal $script:Deploys[0].ContainsKey('AppSearch') $false; Assert-Shown 'DeviceManagementApps\.Read\.All.+every app in your Intune.+change nothing'; Assert-True ((Get-Content "$out\Touchdown-plan.txt" -Raw) -notmatch 'apps in Intune')
+        Reset-Fake $first; $script:AppAnswer = 'y'; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Equal $script:Deploys[0].AppSearch $true; Assert-True ((Get-Content "$out\Touchdown-plan.txt" -Raw) -match 'touchdown-live-\w+\s+may read the apps in Intune'); Assert-Equal @($script:Writes -like 'Graph *').Count 0 'only the build gives it'
+    }
+    It 'turns looking up apps on and off with an update, sees what is there, and says when it did not work' {
+        Reset-Fake 'y', '1', '4', 'y', '', 'y', '' -Installed; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Equal $script:Deploys[0].AppSearch $true; Assert-Shown '4\. Look up apps in Intune\s+now: off'; Assert-Shown '(?s)Look up apps in Intune: from off to on.+Read only.+Update now.+OK\s+Look up apps in Intune: on.+some hours'
+        foreach ($x in 'y', '1', '', 'y', '') { $script:Answers.Enqueue($x) }; Start-Fake; Assert-Equal $script:Deploys[1].ContainsKey('AppSearch') $false; Assert-Shown 'Look up apps in Intune\s+now: on'; Assert-Equal "$($script:AppRights.live)" 'apps'
+        foreach ($x in 'y', '1', '4', 'y', '', 'y', '') { $script:Answers.Enqueue($x) }; Start-Fake; Assert-Equal $script:Deploys[2].AppSearch $false; Assert-Equal @($script:AppRights.live).Count 0; Assert-Shown 'OK\s+Look up apps in Intune: off'
+        Reset-Fake 'y', '1', '4', 'y', '', 'y', '' -Installed; $script:AppRefused = $true; Start-Fake; Assert-Shown 'WARN\s+Look up apps in Intune: off\. That is not what you chose'
+        Reset-Fake 'y', '1', '4', '', 'n' -Installed; $real = ${function:Invoke-TdGraph}; function Invoke-TdGraph { param($Method, $Path, $Body, $Allow, $Need) if ($Path -like '*id-live*') { throw 'no (HTTP 403).' }; & $real $Method $Path $Body $Allow $Need }; Start-Fake; Assert-Shown 'now: not known'; Assert-Shown 'leaves it as it is'; Assert-Equal $script:Deploys.Count 0
+    }
     It 'changes nothing of that after a no, a second choice of the same line, or Enter' {
         Reset-Fake 'y', '1', '1', '', '2', '', '3', '', '1', 'y', '1', '', 'y', '' -Installed; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Equal $script:Answers.Count 0; Assert-Shown 'now: off, will be: on'; foreach ($k in 'WallTv', 'CustomDomain', 'TroubleEmail') { Assert-Equal $script:Deploys[0].ContainsKey($k) $false $k }
     }
