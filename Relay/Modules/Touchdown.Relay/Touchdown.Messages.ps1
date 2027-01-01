@@ -341,9 +341,15 @@ function Get-TdOpenProblem {
     @(Get-TdProp $Info 'problems') + (Get-TdProp $Info 'error') | Where-Object { $_ -and (Get-TdBareName $_.item) -notin $fine }          # error: a message queued by the version before only has the newest
 }
 
+function Get-TdMessageTag {
+    <# The group tag for an alert or the daily summary: the one from Intune, or else what the computer said about itself, or ''. #>
+    param([Parameter(Mandatory)]$Run, $About)
+    $tag = ([string](Get-TdProp $Run 'GroupTag')).Trim(); if ($tag) { $tag } else { ([string](Get-TdProp $About 'groupTag')).Trim() }
+}
+
 function Get-TdMessage {
     <# The words, the same for every kind of channel. Details $false leaves out the technical parts, for example for HR.
-       Every alert but "started" has the same short layout: a title that says what happened to which computer, a line with the model and serial number, then one "Label: value" line for each
+       Every alert but "started" has the same short layout: a title that says what happened to which computer, a line with the model, serial number and group tag, then one "Label: value" line for each
        thing that helps somebody act, and links at the end. Those lines are in Groups: a group has no title, and its Key is the name a place can hide it by.
        A line that must always stay has the key "attention". Who is the person when only the policy line names them, for a place that leaves that line out.
        "completed" was approved word for word: see New-TdShortGroup. PersonDiffers: the relay saw that the name is not the primary user in Intune. #>
@@ -417,7 +423,8 @@ function Get-TdMessage {
     $ownTitle = [string](Get-TdProp $Wording 'Title')
     $title = (ConvertTo-TdFilled $(if ($ownTitle.Trim()) { $ownTitle } else { $title }) $value 150) -replace '\n', ' '
     $device = if (-not (Test-TdNamesDevice $title $Run.DeviceName)) { $Run.DeviceName }          # the owner's own title can leave the computer out
-    $which = if ($Details) { @($model, $(if ($Run.Serial) { "serial $($Run.Serial)" }) | Where-Object { $_ }) -join ', ' }
+    $tag = Get-TdMessageTag $Run $a
+    $which = if ($Details) { @($model, $(if ($Run.Serial) { "serial $($Run.Serial)" }), $(if ($tag) { "group tag $tag" }) | Where-Object { $_ }) -join ', ' }
     $who = ''; $record = [string]$Info.recordId
     if ($Type -eq 'completed') {
         $agreed = if ($answer -eq 'accepted') { "$yes accepted$by" } elseif ($answer) { "$warn not accepted yet" }
@@ -433,7 +440,7 @@ function Get-TdMessage {
             Add-TdRow $top 'Model' $(if ($model -and $kind -and $model -notmatch [regex]::Escape($kind)) { "$model ($kind)" } elseif ($model) { $model } else { $kind })
             Add-TdRow $top 'Serial' $Run.Serial
             Add-TdRow $computer 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition })
-            Add-TdRow $computer 'Group tag' (& $get 'groupTag')
+            Add-TdRow $computer 'Group tag' $tag
         }
         Add-TdRow $top 'Status' 'Setting up'
         $groups = @([pscustomobject]@{ Title = 'Overview'; Key = 'overview'; Rows = $top; More = 0 }; if ($computer.Count) { [pscustomobject]@{ Title = 'Computer'; Key = 'computer'; Rows = $computer; More = 0 } })

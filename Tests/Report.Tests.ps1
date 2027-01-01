@@ -197,6 +197,16 @@ Describe 'What the email says' {
         Assert-Equal $m.File 'touchdown-2026-12-27.csv'; $c = @($m.Csv | ConvertFrom-Csv); Assert-Equal $c.Count 3
         Assert-Equal "$($c[2].Person)|$($c[2].Computer)|$($c[2].'Serial number')|$($c[2].Model)|$($c[2].Started)|$($c[2].Duration)|$($c[2].Result)|$($c[2].'Policy answer')|$($c[2].'Record file')" "sam@x.com|PC-DONE|SN-1|Contoso Book 5|2026-12-27 09:00|45 min|Finished|accepted|policy-records/2026/12/$record.html"; Assert-Equal $c[0].'Apps that failed' '7-Zip: the installer ran into a problem (1603)'
     }
+    It 'has the group tag of a setup, from Intune first, and only with the details' {
+        foreach ($c in @(@{ GroupTag = 'Austin-STD' }, 'Austin-STD'), @(@{ GroupTag = '' }, 'SELF'), @(@{}, 'SELF')) {
+            foreach ($d in 'true', 'false') {
+                Reset-Fake; Set-Fake @{ Hooks = '[{"name":"daily-it","kind":"email","from":"touchdown@x.com","to":["it@x.com"],"types":["daily"],"details":' + $d + '}]' }; [void](Add-Run $c[0] @{ model = 'Book 5'; groupTag = 'SELF' })
+                [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]; $r = @($m.Csv | ConvertFrom-Csv)[0]
+                if ($d -eq 'true') { Assert-Equal $r.'Group tag' $c[1]; Assert-True ($m.Html -match ">Group tag</td><td[^>]*>$($c[1])<") } else { Assert-True ("$($m.Html)$($m.Csv)" -notmatch 'Group tag|Austin|SELF') }
+            }
+        }
+        Reset-Fake; [void](Add-Run @{} @{ model = 'Book 5' }); [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); Assert-True ((Read-Mail (Get-Mail)[0]).Html -notmatch 'Group tag') 'no empty line'
+    }
     It 'leaves the technical details out for a place without them, in the file too' {
         & $fill; Set-Fake @{ Hooks = '[{"name":"daily-it","kind":"email","from":"touchdown@x.com","to":["hr@x.com"],"types":["daily"],"details":false}]' }; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]
         foreach ($x in 'SN-1', 'Contoso', '26200', '7-Zip', '1603', '/board?run=') { Assert-True (-not "$($m.Html)$($m.Csv)".Contains($x)) $x }; Assert-True $m.Html.Contains("record/$record"); Assert-True ($m.Csv -notmatch 'Serial|Model|Windows|failed')

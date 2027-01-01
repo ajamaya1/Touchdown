@@ -134,7 +134,7 @@ function Test-TdReportRun {
 function Get-TdReportRun {
     <# The runs of one day, without their logs. Reads every page. #>
     param([Parameter(Mandatory)][string]$FromUtc, [Parameter(Mandatory)][string]$ToUtc)
-    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson'
+    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson,GroupTag'
     $next = ''
     do {
         $h = @{}; $page = Invoke-RestMethod -Uri ($base + $next) -Headers (Get-TdStorageHeader) -ResponseHeadersVariable h -TimeoutSec 20
@@ -166,7 +166,7 @@ function Get-TdReportGroup {
 }
 
 function ConvertTo-TdReportRow {
-    <# What the email says about one run. Details $false: no serial, model, Windows version or app errors. Why somebody declined is never in it: that is private, and only in the record. #>
+    <# What the email says about one run. Details $false: no serial, group tag, model, Windows version or app errors. Why somebody declined is never in it: that is private, and only in the record. #>
     param([Parameter(Mandatory)]$Run, [bool]$Details = $true, [string[]]$Failure)
     $utc = { param($n) [string](ConvertTo-TdUtc (Get-TdProp $Run $n)) }
     $aj = [string](Get-TdProp $Run 'AboutJson'); $a = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
@@ -180,7 +180,7 @@ function ConvertTo-TdReportRow {
     [pscustomobject][ordered]@{
         RunId = [string]$Run.RowKey; Group = $group; Result = $result
         Person = $(if ($user) { $user } else { 'Nobody signed in yet' }); Computer = [string](Get-TdProp $Run 'DeviceName')
-        Serial = [string]$(if ($Details) { [string](Get-TdProp $Run 'Serial') }); Model = [string]$(if ($Details) { Get-TdModelName (Get-TdProp $a 'manufacturer') (Get-TdProp $a 'model') })
+        Serial = [string]$(if ($Details) { [string](Get-TdProp $Run 'Serial') }); GroupTag = [string]$(if ($Details) { Get-TdMessageTag $Run $a }); Model = [string]$(if ($Details) { Get-TdModelName (Get-TdProp $a 'manufacturer') (Get-TdProp $a 'model') })
         Windows = [string]$(if ($Details) { (@([string](Get-TdProp $a 'windows'), $(if ($build) { "build $build" })) | Where-Object { $_ }) -join ', ' })
         StartedUtc = $start; FinishedUtc = $end; Took = (Get-TdSpan $start $end ([int](Get-TdProp $Run 'AwayMinutes'))); LastSeenUtc = (& $utc 'LastSeenUtc')
         Open = [string]$(if ($group -ne 'finished') { @($checks | Where-Object { $_.required -and $_.status -ne 'ok' } | ForEach-Object { $_.name }) -join ', ' })
@@ -221,10 +221,10 @@ function ConvertTo-TdReportCsv {
     <# The rows for Excel. A cell that starts like a formula gets a ' in front: the text can come from a computer, and Excel would run it. Returns the text and how many rows fit. #>
     param([Parameter(Mandatory)]$Report)
     $cell = { param($v) $s = [string]$v; if ($s -match '^\s*[=+\-@]') { $s = "'$s" }; '"' + $s.Replace('"', '""') + '"' }; $time = { param($t) Get-TdLocalTime $t 'yyyy-MM-dd HH:mm' }
-    $cols = @('Person', 'Computer') + @(if ($Report.Details) { 'Serial number', 'Model', 'Windows' }) + @('Started', 'Finished', 'Duration', 'Result', 'Still open', 'Policy', 'Policy answer', 'Answered', 'Record', 'Record file') + @(if ($Report.Details) { 'Apps that failed' })
+    $cols = @('Person', 'Computer') + @(if ($Report.Details) { 'Serial number', 'Model', 'Windows' }) + @('Started', 'Finished', 'Duration', 'Result', 'Still open', 'Policy', 'Policy answer', 'Answered', 'Record', 'Record file') + @(if ($Report.Details) { 'Apps that failed', 'Group tag' })          # a new column goes last, so the others keep their place
     $out = [Text.StringBuilder]::new((@($cols | ForEach-Object { & $cell $_ }) -join ',') + "`r`n"); $size = $out.Length; $n = 0
     foreach ($r in $Report.Rows) {
-        $v = @($r.Person, $r.Computer) + @(if ($Report.Details) { $r.Serial, $r.Model, $r.Windows }) + @((& $time $r.StartedUtc), (& $time $r.FinishedUtc), $r.Took, $r.Result, $r.Open, $r.Policy, $r.Answer, (& $time $r.AnsweredUtc), $r.RecordId, $r.RecordFile) + @(if ($Report.Details) { $r.Failed -join '; ' })
+        $v = @($r.Person, $r.Computer) + @(if ($Report.Details) { $r.Serial, $r.Model, $r.Windows }) + @((& $time $r.StartedUtc), (& $time $r.FinishedUtc), $r.Took, $r.Result, $r.Open, $r.Policy, $r.Answer, (& $time $r.AnsweredUtc), $r.RecordId, $r.RecordFile) + @(if ($Report.Details) { ($r.Failed -join '; '), $r.GroupTag })
         $line = (@($v | ForEach-Object { & $cell $_ }) -join ',') + "`r`n"; $size += [Text.Encoding]::UTF8.GetByteCount($line)
         if ($size -gt $script:MaxReportCsv) { break }
         [void]$out.Append($line); $n++
@@ -244,7 +244,7 @@ function ConvertTo-TdDailyMail {
     $html = [Text.StringBuilder]::new($top); $shown = 0
     foreach ($r in $Report.Rows) {
         $facts = [ordered]@{}
-        Add-TdRow $facts 'Computer' $r.Computer; Add-TdRow $facts 'Serial number' $r.Serial; Add-TdRow $facts 'Model' $r.Model; Add-TdRow $facts 'Windows' $r.Windows
+        Add-TdRow $facts 'Computer' $r.Computer; Add-TdRow $facts 'Serial number' $r.Serial; Add-TdRow $facts 'Group tag' $r.GroupTag; Add-TdRow $facts 'Model' $r.Model; Add-TdRow $facts 'Windows' $r.Windows
         Add-TdRow $facts 'Started' (& $short $r.StartedUtc); Add-TdRow $facts $(if ($r.Result -in 'Policy declined', 'Waiting for the policy', 'Window not closed yet') { 'Apps finished' } else { 'Finished' }) (& $short $r.FinishedUtc); Add-TdRow $facts 'Duration' $r.Took
         if ($r.Group -ne 'finished') { Add-TdRow $facts 'Last heard from' (& $short $r.LastSeenUtc); Add-TdRow $facts 'Still open' $r.Open }
         if ($r.Answer) { Add-TdRow $facts $(if ($r.Policy) { $r.Policy } else { 'Policy' }) "$(if ($r.Answer -eq 'accepted') { "$($icon.finished) accepted" } else { "$($icon.attention) declined" }), $(& $short $r.AnsweredUtc)"; Add-TdRow $facts 'Record' $r.RecordId; Add-TdRow $facts 'Record file' $r.RecordFile }

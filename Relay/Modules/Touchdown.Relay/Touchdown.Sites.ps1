@@ -3,6 +3,7 @@
   Where a computer belongs and where it was set up. Loaded by Touchdown.Relay.psm1. Only the relay looks things up.
 
     GroupTag   the Autopilot group tag, from Intune. Never from what the computer says about itself
+    TagUtc     when that was found out, for the one line about it in the log
     ImagedAt   the approximate place of the internet address the setup was reported from, like "Austin, Texas"
 
   Both are looked up once for each setup and kept with the run. '' means there is none. No column means not known yet.
@@ -99,10 +100,11 @@ function Get-TdImagedAt {
 # ---------------------------------------------------------------- the run
 function Add-TdRunSite {
     <# Keeps what is known about this setup, and looks up what is not. Best effort. Never throws. #>
-    param([Parameter(Mandatory)]$Run, $Previous, [Parameter(Mandatory)]$Device, [string]$ForwardedFor, [Parameter(Mandatory)][string]$NowUtc)
+    param([Parameter(Mandatory)]$Run, $Previous, [Parameter(Mandatory)]$Device, [string]$ForwardedFor, [Parameter(Mandatory)][string]$NowUtc, [string]$SentUtc)
     try {
         $set = { param($n, $v) $Run | Add-Member -NotePropertyName $n -NotePropertyValue ([string]$v) -Force }
         foreach ($n in 'GroupTag', 'ImagedAt') { $v = Get-TdProp $Previous $n; if ($null -ne $v) { & $set $n $v } }
+        $told = ConvertTo-TdUtc (Get-TdProp $Previous 'TagUtc'); if ($told) { & $set 'TagUtc' $told }
         $last = ConvertTo-TdUtc (Get-TdProp $Previous 'LookedUtc'); if ($last) { & $set 'LookedUtc' $last }
         $first = ConvertTo-TdUtc (Get-TdProp $Run 'FirstSeenUtc'); if (-not $first) { return }              # from before this was kept, so nobody knows how old it is
         $since = { param($t) ([DateTimeOffset]$NowUtc - [DateTimeOffset]$t).TotalMinutes }; $age = & $since $first
@@ -110,11 +112,20 @@ function Add-TdRunSite {
         $place = $null -eq (Get-TdProp $Run 'ImagedAt') -and $age -lt $script:PlaceMinutes -and (Get-TdSetting TOUCHDOWN_LOCATION 'on') -ne 'off'
         if (-not ($tag -or $place) -or ($last -and (& $since $last) -lt $script:LookAgainMinutes)) { return }
         & $set 'LookedUtc' $NowUtc; $watch = [Diagnostics.Stopwatch]::StartNew()
-        if ($tag) { $v = Get-TdGroupTag $Device; if ($null -ne $v) { & $set 'GroupTag' $v } }
+        if ($tag) { $v = Get-TdGroupTag $Device; if ($null -ne $v) { & $set 'GroupTag' $v; & $set 'TagUtc' $(if ($SentUtc) { $SentUtc } else { $NowUtc }) } }          # by the computer's clock, like every other line of its log
         if ($place -and $watch.Elapsed.TotalSeconds -lt $script:LookSeconds) {              # after a slow answer this one waits for a later report
             $from = Get-TdPublicAddress $ForwardedFor; if ($from) { $v = Get-TdImagedAt $from; if ($null -ne $v) { & $set 'ImagedAt' $v } }
         }
     } catch { Write-Warning "The site of a setup could not be worked out ($($_.Exception.GetType().Name))." -WarningAction Continue }
+}
+
+function Get-TdTagLine {
+    <# The relay's own line in the log of a setup: which group tag it found, or that there is none. Made from the row each time it is read, so there is never a second one.
+       Nothing for a setup whose tag is not known yet, or was found before TagUtc was kept. Number 0: a computer starts at 1. #>
+    param([Parameter(Mandatory)]$Run)
+    $at = ConvertTo-TdUtc (Get-TdProp $Run 'TagUtc'); if (-not $at) { return }
+    $tag = [string](Get-TdProp $Run 'GroupTag'); $signed = ConvertTo-TdUtc (Get-TdProp $Run 'SignedInUtc')
+    [pscustomobject][ordered]@{ seq = 0; timeUtc = $at; type = 'info'; itemId = ''; status = ''; detail = $(if ($tag) { "Group tag: $tag." } else { 'No group tag in Intune.' }); phase = $(if ($signed -and $at -ge $signed) { 'desktop' } else { 'setup' }) }
 }
 
 function Get-TdSite {

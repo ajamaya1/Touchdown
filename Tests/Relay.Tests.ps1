@@ -353,17 +353,17 @@ Describe 'The six messages' {
     $make = { param($Type, $Details = $true, $Row = $rowDone, $Wording) $i = New-TdMessageInfo -Run $Row -Type $Type -Policy $(if ($Type -in 'accepted', 'declined') { [pscustomobject]($policy + @{} ) }) -RecordId $(if ($Type -in 'accepted', 'declined') { 'TD-202612-0123456789ABCDEF0123' } else { '' }); Get-TdMessage -Run $Row -Type $Type -TimeUtc '2026-12-19T16:00:00Z' -Info $i -Details $Details -Wording $Wording }
     It 'has the shared facts and a link in every one' {
         foreach ($t in 'overdue', 'failed', 'quiet', 'accepted', 'declined') {
-            $m = & $make $t; Assert-True ($m.Title -like '?*: LDRY-1') $m.Title; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1'; Assert-Equal @(Get-Lines $m)[0] 'Person: jdoe@x.com'; Assert-Equal @($m.Groups | Where-Object Title).Count 0 'short lines only'
+            $m = & $make $t; Assert-True ($m.Title -like '?*: LDRY-1') $m.Title; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1, group tag STD'; Assert-Equal @(Get-Lines $m)[0] 'Person: jdoe@x.com'; Assert-Equal @($m.Groups | Where-Object Title).Count 0 'short lines only'
             Assert-Equal $m.Links['Open the live view'] "https://live.example/board?run=$six"; Assert-Equal $m.Body ''; Assert-Equal @($m.Log).Count 0; Assert-True (($m | ConvertTo-Json -Depth 8) -notmatch '2\.0\.0') 'not the Touchdown version'
         }
     }
     It 'adds what each one needs' {
         $say2 = { param($m) (Get-Lines $m) -join '|' }; $who = 'Person: jdoe@x.com|Started: Dec 19, 9:00 AM'
         $m = & $make started $true $rowOpen; Assert-Equal ($m.Groups.Title -join '|') 'Overview|Computer'; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com'; Assert-Equal ($m.Groups[0].Rows.Keys -join '|') 'Device name|Model|Serial|Status' 'the full list'
-        Assert-Equal "$($m.Groups[0].Rows['Status']), $($m.Groups[1].Rows['Windows'])" 'Setting up, 11 Pro 25H2 (26200.1)'; $m = & $make started $false $rowOpen; Assert-Equal ($m.Groups[0].Rows.Keys -join '|') 'Device name|Status' 'without the technical parts'; Assert-Equal $m.Groups.Count 1
+        Assert-Equal "$($m.Groups[0].Rows['Status']), $($m.Groups[1].Rows['Windows']), $($m.Groups[1].Rows['Group tag'])" 'Setting up, 11 Pro 25H2 (26200.1), STD'; $m = & $make started $false $rowOpen; Assert-Equal ($m.Groups[0].Rows.Keys -join '|') 'Device name|Status' 'without the technical parts'; Assert-Equal $m.Groups.Count 1
         $early = $rowOpen | Select-Object *; $early.SignedInUtc = ''; $early.User = ''; $early.AboutJson = '{"model":"Virtual Machine","manufacturer":"Contoso","deviceType":"virtual machine"}'
         $m = & $make started $true $early; Assert-Equal $m.Groups[0].Rows['Model'] 'Contoso Virtual Machine'; Assert-Equal $m.Lines[0] 'Nobody signed in yet'
-        $m = & $make completed; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Contoso Book 5, serial SN1'; Assert-Equal (& $say2 $m) "Started: Dec 19, 9:00 AM|Duration: 1 h 0 min|Apps: $no 2 of 3, Chrome failed"; Assert-Equal $m.Links['Open the live view'] "https://live.example/board?run=$six"
+        $m = & $make completed; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Contoso Book 5, serial SN1, group tag STD'; Assert-Equal (& $say2 $m) "Started: Dec 19, 9:00 AM|Duration: 1 h 0 min|Apps: $no 2 of 3, Chrome failed"; Assert-Equal $m.Links['Open the live view'] "https://live.example/board?run=$six"
         $why = "Chrome: $no the installer ran into a problem (error 1603), 2 tries"; $do = "What to do: Restart the computer. If it fails again, look at the app's own install log."; $end = 'Windows: 11 Pro 25H2 (26200.1)|Log on the computer: C:\ProgramData\Touchdown\Logs\Touchdown.log'
         Assert-Equal (& $say2 (& $make failed $true $rowOpen)) "$who|Duration: 1 h 0 min|$why|$do|Apps: $no 1 of 3, Chrome failed, Item A not installed yet|Last activity: Last real line.|$end"; Assert-Equal (& $make failed $true $rowOpen).Tone 'attention'
         $m = & $make overdue $true $rowOpen; Assert-Equal (& $say2 $m) "$who|Duration: 1 h 0 min|$why|What to do: It can still finish by itself. If it does not, check it in Intune.|Apps: $no 1 of 3, Chrome failed, Item A not installed yet|Last activity: Last real line.|$end" 'Chrome is not on the checklist, so nothing waits for it'; Assert-Equal $m.Tone 'warning'
@@ -531,7 +531,7 @@ Describe 'How an alert is laid out' {
         (& $say 6 "Script 'Map drives' finished: Success."), (& $say 7 "Script 'Set wallpaper' finished: Success."), (& $is 8 'company-portal'), (& $is 9 'google-chrome'), (& $is 10 'open-company-portal'), (Ev 11 completed '' '2026-12-19T15:03:00Z'))
     $answer = New-Answer 12 accepted $policy; $late = Ev 13 done '' '2026-12-19T19:30:00Z'; $all = $whole + $answer + $late
     It 'has the approved groups, rows and order when a computer is finished, also when the window is closed hours later' {
-        $m = & $made (& $queued $all); Assert-Equal $m.Title 'Ready to work: LDRY-1'; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1'
+        $m = & $made (& $queued $all); Assert-Equal $m.Title 'Ready to work: LDRY-1'; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1, group tag STD'
         $record = (Get-Row $script:Id).RecordId; Assert-True ($record -like 'TD-202612-*')
         Assert-Equal ((Get-Lines $m) -join "`n") (@('Started: Dec 19, 9:00 AM', 'Duration: 3 min', "Apps: $yes 3 of 3 installed", "Scripts: $yes 2 of 2", "Security: $wait BitLocker not on yet, TPM and Secure Boot on", "Policy: $yes accepted by jdoe@x.com") -join "`n")
         Assert-Equal @($m.Groups | Where-Object Title).Count 0; Assert-Equal ($m.Groups.Key -join ',') 'overview,applications,scripts,security,policy'; Assert-Equal @($m.Log).Count 0
@@ -551,8 +551,8 @@ Describe 'How an alert is laid out' {
         $mail = [Net.WebUtility]::HtmlDecode((ConvertTo-TdEmailBody $m @('it@x.com')).message.body.content) -replace '</?b>'; foreach ($l in $lines) { Assert-True ($mail.Contains(">$l</p>")) $l }
     }
     It 'still says who it is when a place leaves out the policy' {
-        $m = & $made (& $queued $all); $m = & $mod { param($m) Hide-TdGroup $m @('policy', 'timing') } $m; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Contoso Book 5, serial SN1'; Assert-True (-not (Get-Line $m 'Policy'))
-        $m = & $made (& $queued ($whole + $late)); $m = & $mod { param($m) Hide-TdGroup $m @('policy') } $m; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Contoso Book 5, serial SN1' 'and not twice'
+        $m = & $made (& $queued $all); $m = & $mod { param($m) Hide-TdGroup $m @('policy', 'timing') } $m; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Contoso Book 5, serial SN1, group tag STD'; Assert-True (-not (Get-Line $m 'Policy'))
+        $m = & $made (& $queued ($whole + $late)); $m = & $mod { param($m) Hide-TdGroup $m @('policy') } $m; Assert-Equal ($m.Lines -join '|') 'jdoe@x.com|Contoso Book 5, serial SN1, group tag STD' 'and not twice'
     }
     It 'uses the time of the message when the run has no finish time' {
         $q = & $queued $all; $q.Run.FinishedUtc = ''; $m = & $made $q; Assert-Equal (Get-Line $m 'Duration') '4 h 30 min'
@@ -604,7 +604,7 @@ Describe 'How an alert is laid out' {
     }
     It 'names the computer when the owner''s own title does not' {
         $q = & $queued $all; $own = { param($Title) Get-TdMessage -Run $q.Run -Type completed -TimeUtc $q.TimeUtc -Info $q.Info -Wording ([pscustomobject]@{ Title = $Title; Body = '' }) }
-        Assert-Equal (& $own 'All done').Lines[0] 'LDRY-1'; Assert-Equal (& $own '{device} is done').Lines[0] 'Contoso Book 5, serial SN1'
+        Assert-Equal (& $own 'All done').Lines[0] 'LDRY-1'; Assert-Equal (& $own '{device} is done').Lines[0] 'Contoso Book 5, serial SN1, group tag STD'
     }
     It 'leaves out an app that only repeats a check, and counts the others' {
         $m = & $texts @('company portal (whole computer) version 11.2 is on the computer.', 'Google Chrome version 1.2 is on the computer.', 'Zoom (64-bit) version 6.1 is on the computer.', 'Slack finished installing.') failed
@@ -764,7 +764,7 @@ Describe 'Pre-provisioning' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); $ok = Ev 2 check ok '2026-12-19T15:10:00Z'; $list = @{ id = 'a'; name = 'Item A'; required = $true }, @{ id = 'od'; name = 'OneDrive'; required = $true; setup = $false; group = 'person' }
         [void](Send-Report @($first, $ok, (& $say 3 "Script 'Printers' finished: Success."), (& $say 4 'Secure Boot is on.'), (& $say 5 $apps), (& $say 6 $screens '2026-12-19T15:24:00Z')) $id @{ user = ''; items = $list })
         $i = @((Get-Sent) | Where-Object { $_.Message.Type -eq 'provisioned' })[0].Message; Assert-Equal @($i.Run.PSObject.Properties.Name | Where-Object { $_ -in 'Provisioned', 'ProvisionedSeq', 'ContinuedSeq' }).Count 0; $m = Get-TdMessage -Run $i.Run -Type provisioned -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail
-        Assert-Equal $m.Title 'Pre-provisioning done: LDRY-1'; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1'; Assert-Equal $m.Tone 'good'; Assert-Equal $m.Links.Count 2
+        Assert-Equal $m.Title 'Pre-provisioning done: LDRY-1'; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1, group tag STD'; Assert-Equal $m.Tone 'good'; Assert-Equal $m.Links.Count 2
         $want = "Started: Dec 19, 9:00 AM|Duration: 24 min|Apps: $yes 1 of 1 installed|Scripts: $yes 1 of 1|Security: $yes Secure Boot on|Next: Press Reseal, then hand the computer over."; Assert-Equal ((Get-Lines $m) -join '|') $want
         $card = (ConvertTo-TdTeamsBody $m).attachments[0].content; Assert-Equal $card.body[0].color 'good'; Assert-Equal (@($card.body | Select-Object -Skip 2 | ForEach-Object { $_.text -replace '\*\*' }) -join '|') $want
         Assert-True ((ConvertTo-TdSlackBody $m | ConvertTo-Json -Depth 20).Contains('Next: Press Reseal, then hand the computer over.')); Assert-True ((ConvertTo-TdEmailBody $m @('it@x.com')).message.body.content.Contains('Press Reseal, then hand the computer over.'))
@@ -775,7 +775,7 @@ Describe 'Pre-provisioning' {
         $off = & $say 4 'A restart or shutdown was asked for by CloudExperienceHostBroker.exe. (Log: Event Viewer System)' '2026-12-19T18:26:22Z'; $boot = 'The computer restarted at 12:42 (computer time).'; $id = [guid]::NewGuid().ToString(); Reset-Fake
         $real = @($first, @((& $say 2 $apps '2026-12-19T18:23:51Z'), (& $say 3 $screens '2026-12-19T18:24:22Z')), $off, @((& $say 5 'Windows update started: Example.' '2026-12-19T18:43:01Z'), (& $say 6 $boot '2026-12-19T18:43:07Z')), (& $say 7 $boot '2026-12-19T18:50:00Z'), (Ev 8 started '' '2026-12-19T19:00:00Z'))
         Assert-Equal (& $send $real '' $id) '1 started,2 provisioned,4 continued'; $i = $script:LastAlert; Assert-Equal (Get-Row $id).ContinuedSeq 6; Assert-Equal (Get-Row $id).ProvisionedUtc '2026-12-19T18:24:22Z'
-        $m = Get-TdMessage -Run $i.Run -Type continued -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail; Assert-Equal $m.Title 'Setup resumed: LDRY-1'; Assert-Equal $m.Tone 'accent'; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1'
+        $m = Get-TdMessage -Run $i.Run -Type continued -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail; Assert-Equal $m.Title 'Setup resumed: LDRY-1'; Assert-Equal $m.Tone 'accent'; Assert-Equal ($m.Lines -join '|') 'Contoso Book 5, serial SN1, group tag STD'
         $want = 'Pre-provisioned: Dec 19, 12:24 PM|Switched off for: 17 min'; Assert-Equal ((Get-Lines $m) -join '|') $want 'nobody is known, so there is no person'
         Assert-Equal (@((ConvertTo-TdTeamsBody $m).attachments[0].content.body | Select-Object -Skip 2 | ForEach-Object { $_.text -replace '\*\*' }) -join '|') $want; Assert-True ((ConvertTo-TdSlackBody $m | ConvertTo-Json -Depth 20).Contains('Switched off for: 17 min')); Assert-True ((ConvertTo-TdEmailBody $m @('it@x.com')).message.body.content.Contains('17 min'))
         $i.Run.User = 'jdoe@x.com'; Assert-Equal @(Get-Lines (Get-TdMessage -Run $i.Run -Type continued -TimeUtc $i.TimeUtc -Info $i.Info))[0] 'Person: jdoe@x.com'

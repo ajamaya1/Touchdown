@@ -53,7 +53,7 @@ $script:QuietAlertMinutes = 30                # longer than the 10 minutes on th
 $script:QuietAlertDays = 3                    # a setup that went silent longer ago than this gets no alert any more
 $script:TrustedCa     = $null
 # Every column of a run except its logs, which are by far the largest part.
-$script:SmallColumns  = 'PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,AcceptedUtc,LastSeenUtc,SetupUtc,SignedInUtc,DeclinedUtc,DeclineCount,Decision,RecordId,PolicyName,AboutJson,SecurityJson,Account,StatsJson,NowJson,BeganUtc,EndedUtc,LastSeq,NewsSeq,HistorySeq,MessageSeq,StartSeq,DoneSeq,Provisioned,ProvisionedSeq,ProvisionedUtc,ContinuedSeq,AwayMinutes,Quiet,ClaimedUtc,ChecksJson,FirstSeenUtc,ChangedUtc,ChangeTimes,QuietAlert,QuietAlertUtc,GroupTag,ImagedAt,LookedUtc'
+$script:SmallColumns  = 'PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,AcceptedUtc,LastSeenUtc,SetupUtc,SignedInUtc,DeclinedUtc,DeclineCount,Decision,RecordId,PolicyName,AboutJson,SecurityJson,Account,StatsJson,NowJson,BeganUtc,EndedUtc,LastSeq,NewsSeq,HistorySeq,MessageSeq,StartSeq,DoneSeq,Provisioned,ProvisionedSeq,ProvisionedUtc,ContinuedSeq,AwayMinutes,Quiet,ClaimedUtc,ChecksJson,FirstSeenUtc,ChangedUtc,ChangeTimes,QuietAlert,QuietAlertUtc,GroupTag,TagUtc,ImagedAt,LookedUtc'
 
 . (Join-Path $PSScriptRoot 'Touchdown.Records.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.PlaceRules.ps1')
@@ -512,7 +512,7 @@ function Get-TdRunChange {
     <# What a report without new events can change on a row, and only what is different. Everything else on a run comes from its events. #>
     param([Parameter(Mandatory)]$Before, [Parameter(Mandatory)]$Run)
     $out = [ordered]@{}
-    foreach ($n in 'DeviceName', 'Serial', 'User', 'OsBuild', 'AppVersion', 'StartedUtc', 'LastSeenUtc', 'ChecksJson', 'NowJson', 'GroupTag', 'ImagedAt', 'LookedUtc', 'ClaimedUtc') {
+    foreach ($n in 'DeviceName', 'Serial', 'User', 'OsBuild', 'AppVersion', 'StartedUtc', 'LastSeenUtc', 'ChecksJson', 'NowJson', 'GroupTag', 'TagUtc', 'ImagedAt', 'LookedUtc', 'ClaimedUtc') {
         $v = Get-TdProp $Run $n; if ($null -eq $v) { continue }
         $was = Get-TdProp $Before $n; if ($was -is [DateTime]) { $was = ConvertTo-TdUtc $was }          # a time from the table comes back as a date
         if ([string]$v -cne [string]$was) { $out[$n] = $v }
@@ -909,7 +909,7 @@ function Get-TdPageHeader {
 function Get-TdMessageRun {
     <# The run as it goes in a queued message. The log does not fit, and the relay's own marks are nobody's business there. #>
     param([Parameter(Mandatory)]$Run)
-    $out = $Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NowJson, BeganUtc, EndedUtc, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Provisioned, ProvisionedSeq, ContinuedSeq, Quiet, QuietAlert, QuietAlertUtc, ClaimedUtc, ChangeTimes, GroupTag, ImagedAt, LookedUtc, ETag
+    $out = $Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NowJson, BeganUtc, EndedUtc, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Provisioned, ProvisionedSeq, ContinuedSeq, Quiet, QuietAlert, QuietAlertUtc, ClaimedUtc, ChangeTimes, TagUtc, ImagedAt, LookedUtc, ETag
     if ((Get-TdProp $Run 'Provisioned') -eq 'done late') { $out | Add-Member Late $true }          # the alert then says something else to do next
     $out
 }
@@ -992,7 +992,7 @@ function Invoke-TdIngest {
 
     $work = $due.Count -or $loud.Count; $tag = ''
     if (-not $full) {
-        Add-TdRunSite -Run $u.Run -Previous $before -Device $who.Device -ForwardedFor $ForwardedFor -NowUtc $now
+        Add-TdRunSite -Run $u.Run -Previous $before -Device $who.Device -ForwardedFor $ForwardedFor -NowUtc $now -SentUtc $report.SentUtc
         if ($work) { $u.Run.ClaimedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
         try {
             $tag = [string](Get-TdProp $before 'ETag')
@@ -1050,6 +1050,11 @@ function Invoke-TdIngest {
         # The events are on their way, so a problem here must not make the device send them again.
         $u.Run.ClaimedUtc = ''
         try { [void](Edit-TdRun $who.DeviceId $report.RunId ([ordered]@{ HistorySeq = $u.Run.HistorySeq; MessageSeq = $u.Run.MessageSeq; ClaimedUtc = '' }) -ETag $tag) } catch { Write-Warning "Queued, but could not mark it: $($_.Exception.Message)" }
+    }
+    # The relay's own line about the group tag, in the report where it was first found. The live log makes the same line from the row. It may not hold back a report, so a problem is only a warning.
+    if (-not $full -and -not (Get-TdProp $before 'TagUtc') -and ($line = Get-TdTagLine $u.Run)) {
+        try { Add-TdHistoryMessage -Row @(ConvertTo-TdHistoryRow -Run $u.Run -Events ([pscustomobject]@{ Seq = $line.seq; Type = $line.type; TimeUtc = $line.timeUtc; ItemId = ''; Status = ''; Detail = $line.detail }) -NowUtc $now) }
+        catch { Write-Warning "The line about the group tag could not be put in the history: $($_.Exception.Message)" }
     }
     # Last, because everything that matters is saved and queued by now. Also when a queue failed: the status is saved, and the page shows that.
     if (-not $full -and $u.New.Count) { Send-TdLivePush -Run $u.Run -PreviousSeq (Get-TdNewsSeq $before) }
@@ -1199,6 +1204,8 @@ function ConvertTo-TdLiveRun {
                 $n = 0; $old = $out.log.Count - 300
                 $out.log = @($out.log | Where-Object { $n++; $n -gt $old -or $_.detail -notmatch '^Health: |is downloading: \d+%' } | Select-Object -Last $script:MaxLiveLines)
             }
+            # Not in logTotal: that is about the lines the computer sent.
+            $tagLine = Get-TdTagLine $r; if ($tagLine) { $out.log = @($tagLine) + $out.log }
         }
         $out
     })

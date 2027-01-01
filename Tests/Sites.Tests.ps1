@@ -41,9 +41,9 @@ $graph = 'https://graph.microsoft.com/*'; $logs = 'https://api.loganalytics.io/*
 function New-Run { [guid]::NewGuid().ToString() }
 function Send-Report {
     <# One report through the front door. What it said in the log is in $script:Said. #>
-    param($Run, $From = '203.0.113.7', $Type = 'info', [switch]$Quiet)
+    param($Run, $From = '203.0.113.7', $Type = 'info', [switch]$Quiet, [string]$Sent)
     $script:Seq++; $e = @(if (-not $Quiet) { @{ seq = $script:Seq; type = $Type; timeUtc = '2026-12-19T15:05:00Z'; itemId = ''; status = ''; detail = ''; about = @{ groupTag = 'SELF' } } })
-    $json = @{ schema = 1; runId = $Run; startedUtc = '2026-12-19T15:00:00Z'; user = 'jordan.lee@contoso.example'; items = @(@{ id = 'a'; name = 'Item A'; required = $true }); events = $e } | ConvertTo-Json -Depth 5
+    $json = @{ schema = 1; runId = $Run; startedUtc = '2026-12-19T15:00:00Z'; user = 'jordan.lee@contoso.example'; items = @(@{ id = 'a'; name = 'Item A'; required = $true }); events = $e; sentUtc = $Sent } | ConvertTo-Json -Depth 5
     $all = @(Invoke-TdIngest $pki.DeviceHeader $json $pki.Ca -ForwardedFor $From *>&1); $script:Said = ($all | Where-Object { -not $_.PSObject.Properties['StatusCode'] } | ForEach-Object { "$_" }) -join ' '; $all | Where-Object { $_.PSObject.Properties['StatusCode'] } | Select-Object -Last 1
 }
 function Get-Row { param($Run) & $mod { param($r) $script:Db[$r] } $Run }
@@ -77,7 +77,7 @@ Describe 'The site of a setup' {
         $v = Hide-TdPrivate (Get-Live $r); Assert-Equal "$($v.site)|$($v.imagedAt)" 'AUS|Austin, Texas'
         Assert-True ((Get-Content "$root\Relay\Modules\Touchdown.Relay\Touchdown.Relay.psm1" -Raw) -match '\$select=PartitionKey,RowKey,DeviceName[\w,]*,GroupTag,ImagedAt\b') 'the page gets the columns'
     }
-    It 'does not go into messages' { Reset-All; Set-Graph (New-Pilot 'SN-1' 'AUS'); [void](Send-Report (New-Run) -Type started); $m = & $mod { ConvertTo-Json $script:Sent -Depth 10 }; Assert-True ($m -match 'LT-1'); Assert-True ($m -notmatch 'ImagedAt|LookedUtc|Austin|"GroupTag":|203\.0\.113') $m }
+    It 'goes into messages as the group tag only, never as a place' { Reset-All; Set-Graph (New-Pilot 'SN-1' 'AUS'); [void](Send-Report (New-Run) -Type started); $m = & $mod { ConvertTo-Json $script:Sent -Depth 10 }; Assert-True ($m -match 'LT-1'); Assert-True ($m -notmatch 'ImagedAt|LookedUtc|TagUtc|Austin|203\.0\.113' -and $m -match '"GroupTag":\s*"AUS"') $m }
     It 'leaves runs from before alone, and fills in one that just began' {
         Reset-All; Set-Graph (New-Pilot 'SN-1' 'AUS'); $r = New-Run; [void](Send-Report $r); $row = Get-Row $r; foreach ($n in 'GroupTag', 'ImagedAt', 'LookedUtc') { $row.PSObject.Properties.Remove($n) }
         $l = Get-Live $r; Assert-True (-not $l.Contains('site')); $row.FirstSeenUtc = ''; & $mod { $script:Asked.Clear() }; Assert-Equal (Send-Report $r).StatusCode 200; Assert-Equal (Get-Asked).Count 0
@@ -104,6 +104,53 @@ Describe 'The group tag' {
         Reset-All; Set-Graph -Code 403; [void](Send-Report (New-Run)); Assert-Equal ([regex]::Matches($script:Said, 'DeviceManagementServiceConfig\.Read\.All').Count) 1 $script:Said
         Assert-Equal (Send-Report (New-Run)).StatusCode 200; Assert-True ($script:Said -notmatch 'group tag') $script:Said; Assert-Equal (Get-Asked $graph).Count 1
         [AppDomain]::CurrentDomain.SetData('Touchdown.Pause.tag', [DateTime]::UtcNow.AddSeconds(-1)); [void](Send-Report (New-Run)); Assert-Equal (Get-Asked $graph).Count 2
+    }
+}
+Describe 'The group tag in an alert' {
+    $kinds = @(& $mod { $script:MessageTypes }); $base = @{ PartitionKey = 'd'; RowKey = 'r'; DeviceName = 'LT-1'; Serial = 'SN-1'; User = 'jordan.lee@contoso.example'; StartedUtc = '2026-12-19T15:00:00Z'; LastSeenUtc = '2026-12-19T15:30:00Z'; ChecksJson = '[]'; LogJson = '[]' }
+    function New-Alert { param($Type, $Intune, $Own, [bool]$Details = $true) $r = [pscustomobject]($base + @{ AboutJson = (@{ manufacturer = 'Contoso'; model = 'Book 5'; groupTag = $Own } | ConvertTo-Json) }); if ($null -ne $Intune) { $r | Add-Member GroupTag $Intune }; Get-TdMessage -Run $r -Type $Type -TimeUtc '2026-12-19T16:00:00Z' -Details $Details }
+    function Get-Where { param($Message) @($Message.Lines | Where-Object { $_ -like 'Contoso Book 5*' }) + @($Message.Groups | ForEach-Object { $_.Rows['Group tag'] } | Where-Object { $_ }) -join '|' }
+    It 'is the one from Intune, in every kind' {
+        Assert-Equal $kinds.Count 9
+        foreach ($t in $kinds) { Assert-Equal (Get-Where (New-Alert $t 'Austin-STD' 'SELF')) $(if ($t -eq 'started') { 'Austin-STD' } else { 'Contoso Book 5, serial SN-1, group tag Austin-STD' }) $t }
+    }
+    It 'is what the computer said when Intune has none or is not known yet' { foreach ($t in $kinds) { foreach ($none in '', $null) { Assert-Equal (Get-Where (New-Alert $t $none 'SELF')) $(if ($t -eq 'started') { 'SELF' } else { 'Contoso Book 5, serial SN-1, group tag SELF' }) $t } } }
+    It 'is left out without empty words when nobody knows it' { foreach ($t in $kinds) { foreach ($none in '', $null) { $m = New-Alert $t $none ''; Assert-Equal (Get-Where $m) $(if ($t -ne 'started') { 'Contoso Book 5, serial SN-1' }) $t; Assert-True (($m | ConvertTo-Json -Depth 8) -notmatch 'group tag') $t } } }
+    It 'is not there for a place without details' { foreach ($t in $kinds) { Assert-True ((New-Alert $t 'Austin-STD' 'SELF' $false | ConvertTo-Json -Depth 8) -cnotmatch '[Gg]roup tag|Austin|SELF') $t } }
+    It 'reaches Teams, Slack and email, made safe' {
+        foreach ($t in 'started', 'completed') {
+            $m = New-Alert $t '<b>Austin_STD' ''; Assert-True ((ConvertTo-TdTeamsBody $m | ConvertTo-Json -Depth 20 | ConvertFrom-Json | ConvertTo-Json -Depth 20 -EscapeHandling Default).Contains('\\<b\\>Austin\\_STD')) $t
+            Assert-True ((ConvertTo-TdSlackBody $m | ConvertTo-Json -Depth 20).Contains('Austin_STD')) $t; $h = (ConvertTo-TdEmailBody $m @('it@contoso.example')).message.body.content; Assert-True ($h.Contains('&lt;b&gt;Austin_STD') -and -not $h.Contains('<b>Austin')) $t
+        }
+    }
+    It 'is looked up before the started alert is queued, and that alert goes out whatever Graph does' {
+        $start = { @(& $mod { $script:Sent.ToArray() } | Where-Object { $_.Type -eq 'started' }) }
+        Reset-All; Set-Graph (New-Pilot 'SN-1' 'AUS'); [void](Send-Report (New-Run) -Type started); $q = @(& $start); Assert-Equal $q.Count 1; Assert-Equal $q[0].Run.GroupTag 'AUS'
+        foreach ($how in { Set-Graph -Code 500 }, { Set-Graph -Code 403 }, { Set-Graph -Throw 'timeout' }) { Reset-All; & $how; Assert-Equal (Send-Report (New-Run) -Type started).StatusCode 200; $q = @(& $start); Assert-Equal $q.Count 1; Assert-True ($null -eq $q[0].Run.PSObject.Properties['GroupTag']) }
+    }
+}
+Describe 'The group tag in the log' {
+    function Get-History { , @(& $mod { $script:Sent.ToArray() } | Where-Object { $_.rows } | ForEach-Object { $_.rows } | Where-Object { $_.Detail -match 'group tag' }) }
+    function Get-Log { param($Run) , @(@(ConvertTo-TdLiveRun @(& $mod { param($r) Get-TdRun 'x' $r } $Run) $Run)[0].log | Where-Object { $_.detail -match 'group tag' }) }
+    It 'is one line, once for each setup, on Live and in the history' {
+        foreach ($c in @('AUS', 'Group tag: AUS.'), @('', 'No group tag in Intune.')) {
+            Reset-All; if ($c[0]) { Set-Graph (New-Pilot 'SN-1' $c[0]) }; $r = New-Run; [void](Send-Report $r -Sent '2026-12-19T15:06:00Z'); [void](Send-Report $r -Type started); Move-Back $r 6; [void](Send-Report $r -Quiet); [void](Send-Report $r)
+            $h = Get-History; Assert-Equal $h.Count 1 $c[1]; Assert-Equal "$($h[0].Detail)|$($h[0].EventType)|$($h[0].EventTime)|$($h[0].RunId)|$($h[0].DeviceName)" "$($c[1])|info|2026-12-19T15:06:00Z|$r|LT-1"
+            $l = Get-Log $r; Assert-Equal $l.Count 1 $c[1]; Assert-Equal "$($l[0].detail)|$($l[0].type)|$($l[0].timeUtc)|$($l[0].seq)" "$($c[1])|info|2026-12-19T15:06:00Z|0"
+        }
+    }
+    It 'comes when the tag is found, also with a report without events, and not before' {
+        Reset-All; Set-Graph -Code 500; $r = New-Run; [void](Send-Report $r); Assert-Equal (Get-History).Count 0; Assert-Equal (Get-Log $r).Count 0
+        Set-Graph (New-Pilot 'SN-1' 'AUS'); Move-Back $r 6; [void](Send-Report $r -Quiet); Assert-Equal (Get-History).Count 1; Assert-Equal (Get-Log $r)[0].detail 'Group tag: AUS.'; [void](Send-Report $r -Quiet); Assert-Equal (Get-History).Count 1
+    }
+    It 'does not come late for a setup whose tag was known before this line existed' { Reset-All; Set-Graph (New-Pilot 'SN-1' 'AUS'); $r = New-Run; [void](Send-Report $r); (Get-Row $r).PSObject.Properties.Remove('TagUtc'); & $mod { $script:Sent.Clear() }; Move-Back $r 6; [void](Send-Report $r); Assert-Equal (Get-History).Count 0; Assert-Equal (Get-Log $r).Count 0 }
+    It 'changes nothing else about the log' {
+        Reset-All; Set-Graph (New-Pilot 'SN-1' 'AUS'); $r = New-Run; [void](Send-Report $r); [void](Send-Report $r); $l = @(ConvertTo-TdLiveRun @(Get-Row $r) $r)[0]; Assert-Equal "$($l.logTotal) $($l.log.Count)" '2 3' 'the total is about the lines of the computer'
+        Assert-True ((Get-Row $r).SetupLogJson -notmatch 'roup tag' -and (Get-Row $r).LogJson -notmatch 'roup tag'); Assert-Equal @((Hide-TdPrivate $l).log | Where-Object { $_.detail -eq 'Group tag: AUS.' }).Count 1 'a viewer sees it too'
+    }
+    It 'never holds up a report' {
+        Reset-All; Set-Graph (New-Pilot 'SN-1' 'AUS'); & $mod { $script:OldQueue = ${function:script:Add-TdQueueMessage}; function script:Add-TdQueueMessage { param($Queue, $Message) if ($Queue -eq 'touchdown-history' -and ($Message | ConvertTo-Json -Depth 6) -match '"Group tag: ') { throw 'queue down' }; $script:Sent.Add($Message) } }
+        try { $r = New-Run; Assert-Equal (Send-Report $r -Type started).StatusCode 200; Assert-True ($script:Said -match 'could not be put in the history') $script:Said; Assert-Equal (Get-Log $r).Count 1 } finally { & $mod { Set-Item function:script:Add-TdQueueMessage $script:OldQueue } }
     }
 }
 Describe 'The address' {

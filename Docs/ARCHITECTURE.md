@@ -587,9 +587,9 @@ Nothing else is touched. Someone who has **Storage Blob Data Reader** on `policy
 
 1. Compares it with the saved setup and keeps only events with a new number. A report without events writes only what changed.
 2. Saves a policy record for each policy answer.
-3. Looks up the group tag and the approximate location, when they are not known yet. If that fails, the report goes on without them.
+3. Looks up the group tag and the approximate location, when they are not known yet. If that fails, the report goes on without them. This comes before the alerts, so the first alert can have the tag already.
 4. Saves the setup in the `Runs` table, but only if nobody else changed it in the meantime.
-5. Puts the new events in the history queue.
+5. Puts the new events in the history queue. When the group tag was just found, its line goes there too.
 6. Puts one alert for each matching alert place in the alert queue. When the list of places could not be read, one alert goes in without a place and is split later. If that fails halfway, only the places that did not get it are tried again. After 10 declines from one computer in 24 hours, more declines send no alert. An accept still does.
 7. Saves a mark of how far the queues got.
 8. If instant updates are on, tells the open Live pages. If that fails, nothing else is held up.
@@ -618,7 +618,8 @@ The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Sites.ps1`.
 - **An answer is final.** A computer that is taken home keeps the location where its setup began. Changing a group tag in Intune counts for the next setup.
 - **How the location is found.** The relay asks its log workspace `geo_info_from_ip_address`. Microsoft uses MaxMind GeoLite2 data for that. No other company sees the address. Addresses inside a network are not asked.
 - **It never holds up a report for long.** One lookup gets 3 seconds. If the relay is not allowed to look something up, it writes one warning and rests for 10 minutes.
-- **In the `Runs` table:** `GroupTag`, `ImagedAt` and `LookedUtc`. Not in alerts, policy records, the daily summary or the history.
+- **In the `Runs` table:** `GroupTag`, `TagUtc` (when the tag was found), `ImagedAt` and `LookedUtc`. The location is not in alerts, policy records, the daily summary or the history. The group tag is in alerts and the daily summary, and has one line in the history. It is not in policy records.
+- **One line in the log.** When the relay first knows the tag, the log of the setup says `Group tag: Austin-STD.` or `No group tag in Intune.` It is there once for each setup. Live and **Export log** make the line from `GroupTag` and `TagUtc`, so it is never saved between the lines of the computer. `TouchdownEvents_CL` gets it once, as an `info` event with number 0. If that fails, only a warning is written. A setup whose tag was found before this line existed does not get it. Two computers with the same serial number and different tags also give `No group tag in Intune.`
 
 ### 6.2 Alerts
 
@@ -674,7 +675,7 @@ The row of the setup keeps `asked`, `sending`, `sent` or `skipped` in `QuietAler
 
 **Setups from before `alerts.json`** have the whole list in one secret, `touchdown-webhooks`. The relay uses it until `alerts.json` exists, and never after that. The same rules count for those links. `Deploy-TouchdownRelay.ps1` moves the list once: first the links, then the file. If one place cannot be moved, nothing is moved, and the script says which place and why. The old secret stays where it is.
 
-**What an alert looks like.** All but **Setup started** have the same short layout: a title that says what happened to which computer, the model and serial number, then one "Label: value" line for each thing that helps somebody act, and the links **Open in Intune**, **Open the live view** and **Open the record**.
+**What an alert looks like.** All but **Setup started** have the same short layout: a title that says what happened to which computer, the model, serial number and group tag, then one "Label: value" line for each thing that helps somebody act, and the links **Open in Intune**, **Open the live view** and **Open the record**.
 
 | Alert | Lines |
 |---|---|
@@ -687,13 +688,14 @@ The row of the setup keeps `asked`, `sending`, `sent` or `skipped` in `QuietAler
 | Policy accepted, Policy declined | Person, Policy, Answered and Record. For a decline also Reason, Times declined and What to do |
 
 - A line without content is left out.
+- The group tag is the one from Intune. If Intune has none, or it is not known yet, it is what the computer said about itself. If nobody knows it, it is left out. The relay looks it up before it makes the first alert. If that lookup fails, that alert goes out without it, and later alerts have it once it is found.
 - "Check the name" appears when the person is not the primary user in Intune. That is normal on a shared computer.
 - A place can hide lines: apps, after sign-in, scripts, security, policy, timing or computer. Lines with something wrong always stay, and so do the title, the person, "Last heard from", "What to do" and "Next".
 - Log lines are not in an alert. They are on Live.
 
 **Which line an item is in.** The relay uses `group` (`app`, `person` or `security`) when a report has it for an item. Computers do not send it yet. Until then, an item with the word "security" in its name counts as security, an item that device setup waits for is an app, and so is one that reports a version or says it is not installed. The rest are steps after sign-in.
 
-**Without technical details.** A place set up that way gets no model, serial number, Windows version, scripts, security, errors, reasons, logs or link to Intune. It also does not see why a policy was declined. "Ready to work" never says why or how often a policy was declined, at any place. The exact policy wording and its fingerprint are only in the record. Teams, Slack and email all show the same lines.
+**Without technical details.** A place set up that way gets no model, serial number, group tag, Windows version, scripts, security, errors, reasons, logs or link to Intune. It also does not see why a policy was declined. "Ready to work" never says why or how often a policy was declined, at any place. The exact policy wording and its fingerprint are only in the record. Teams, Slack and email all show the same lines.
 
 You can change the title and wording with `messages` in the online checklist. Email goes out through Microsoft Graph from one mailbox. `Azure\Set-TouchdownMailbox.ps1` gives the relay that right in Exchange, for that mailbox only.
 
@@ -702,7 +704,7 @@ You can change the title and wording with `messages` in the online checklist. Em
 One email every morning about the setups of the day before. Only email places with `daily` in their types get it. Nobody gets it without asking. To set it up, run `Azure\Add-TouchdownAlerts.ps1`, choose email, then the daily summary. The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Report.ps1`.
 
 - **When:** at 7 AM in the relay's time zone (`TOUCHDOWN_TIMEZONE`, the same as for every other alert). Set another hour with `-ReportHour` in the deploy script (`TOUCHDOWN_REPORT_HOUR`). A new place gets its first one at the next 7 AM.
-- **What:** the totals, then each setup: person, computer, serial number, model, Windows version, start, finish, duration, result, apps that failed and are still not there and why (the same ones an alert would name), and the policy answer with its time, record number and file name. Setups that need somebody come first. The same rows are attached as a CSV file. A place without technical details gets no serial number, model, Windows version, app errors or link to Live. The reason for declining is never in it.
+- **What:** the totals, then each setup: person, computer, serial number, group tag, model, Windows version, start, finish, duration, result, apps that failed and are still not there and why (the same ones an alert would name), and the policy answer with its time, record number and file name. Setups that need somebody come first. The same rows are attached as a CSV file. A place without technical details gets no serial number, group tag, model, Windows version, app errors or link to Live. The reason for declining is never in it.
 - **Which setups:** the ones where something happened that day: heard from for the first time, a new state, finished, or a policy answer. This goes by the relay's clock (`FirstSeenUtc`, `ChangedUtc` and `ChangeTimes` in the `Runs` table), so a wrong clock or a report that came a day late does not hide a setup. `ChangeTimes` has one time for each day something changed, up to 31 days, so a setup that changes again before 7 AM is still in the email about yesterday. A setup that takes two days can be in two emails. The result is the one at the moment the email is made.
 - **Results:** the same as on Live. When everything is done but the person declined, it says "Policy declined" and counts as needing attention. Without an answer it says "Waiting for the policy" and counts as in progress.
 - **No setups:** no email. `-ReportWhenQuiet` sends one that says so.
