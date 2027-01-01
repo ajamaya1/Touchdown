@@ -7,8 +7,20 @@
 <style>/*td-shared-css*/
 /* Only what this page alone needs */
 .rows tbody tr[data-run]{cursor:pointer}.rows tr.on>td{border-bottom:0}.rows .btn.text{padding:0 6px}
-.rows tr{scroll-margin-top:64px}.busy{display:block;margin-top:2px;color:var(--soft);max-width:22rem;overflow:hidden;text-overflow:ellipsis}.busy .st{font-weight:400}
-@media (min-width:641px){.inside .twice,.inside .facts{display:none}}
+.rows tr{scroll-margin-top:64px}.busy{display:block;margin-top:2px;color:var(--soft);overflow:hidden;text-overflow:ellipsis}.busy .st{font-weight:400}
+/* The columns. COLS() says which ones there are. Setup takes what is left, and long text ends in dots. */
+@media (min-width:641px){.inside .twice,.inside .meters:not(:has(>:not(.twice))){display:none}
+.rows{table-layout:fixed}.rows th,.rows tr[data-run]>td:not(.go){overflow:hidden;text-overflow:ellipsis}.rows tr[data-run]>td{height:62px}
+.rows .c-state{width:184px}.rows .c-name{width:16%}.rows .c-who{width:13%}.rows .c-site{width:9%}.rows .c-apps{width:72px}.rows .c-long{width:104px}.rows .c-when{width:136px}.rows .c-go{width:56px}.rows .long{white-space:normal}
+.rows .name small{overflow:hidden;text-overflow:ellipsis}.busy .st{display:flex}.busy .st>span{overflow:hidden;text-overflow:ellipsis}
+.inside .now li{grid-template-columns:14px minmax(0,20rem) auto;justify-content:start}.inside .meters{max-width:34rem}
+.inside .kv{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.inside .kv>div:first-child{grid-column:span 2}
+.rows tr.on>td:first-child,.rows tr.inside>td{box-shadow:inset 2px 0 0 var(--accent)}.rows .inside>td{padding:var(--s2) 12px var(--s5)}}
+@media (min-width:1240px){.inside .facts{display:none}}
+@media (min-width:641px) and (max-width:1340px){.rows th:not(:first-child),.rows tr[data-run]>td:not(:first-child){padding-inline:8px}.rows .c-state{width:172px}.rows .c-name{width:164px}.rows .c-who{width:150px}.rows .c-site{width:92px}.rows .c-apps{width:68px}.rows .c-long{width:86px}.rows .c-when{width:126px}.rows .c-go{width:48px}}
+@media (min-width:641px) and (max-width:860px){.rows .c-state{width:160px}.rows .c-name{width:20%}.rows .c-who{width:18%}}
+.inside .now{border-top:0;padding-top:0}
+.rows tr.inside>td{animation:td-open .18s ease-out}@keyframes td-open{from{opacity:0;transform:translateY(-6px)}}
 .detail+.said,.said{margin-top:var(--s3);font-size:var(--t-sm);color:var(--soft)}
 .below{margin-top:var(--s3)}.inside .more{margin-top:var(--s3)}.now .more,.doc .more{margin-top:0}
 .rest{margin-top:var(--s4)}.lost{display:block}
@@ -17,7 +29,7 @@
 /* A small table inside an open row: not the cells of the list */
 @media (min-width:641px){.rows .tbl th{padding:0 12px 6px 0}.rows .tbl td{padding:7px 12px 7px 0;white-space:normal;vertical-align:top}.rows .tbl .r{white-space:nowrap}.rows .tbl th:last-child,.rows .tbl td:last-child{padding-right:0}}
 .rows .inside .tbl tbody tr:not(.inside):hover{background:none}.tbl.stack .st{vertical-align:bottom}
-@media (max-width:640px){.sec .btn{flex:none}.rows .go{margin:-12px -6px -8px 0}}
+@media (max-width:640px){#pickers select{grid-column:1/-1}.rows tr.on,.rows tr.inside{box-shadow:inset 2px 0 0 var(--accent)}.rows tr.inside{border-top:0}.sec .btn{flex:none}.rows .go{margin:-12px -6px -8px 0}}
 </style>
 </head>
 <body>
@@ -212,7 +224,9 @@ const calm = r => ['paused', 'quiet', 'declined', 'replaced', 'finished'].includ
 const endOf = r => groupOf(r) === 'prep' && Date.parse(r.preparedAt) >= Date.parse(r.startedAt) ? Date.parse(r.preparedAt) : r.endedAt && ['finished', 'failed', 'replaced'].includes(r.status) ? Date.parse(r.endedAt) : ['quiet', 'replaced', 'failed'].includes(r.status) ? Date.parse(r.lastSeenUtc) : td.now();
 const took = r => { const m = endOf(r) - Date.parse(r.startedAt); return m < 0 ? m : Math.max(0, m - (r.awayMinutes > 0 ? r.awayMinutes * 60000 : 0)); };
 const long = r => td.span(took(r));
-const hint = (r, list) => ({ paused: () => 'Closed ' + ago(r.lastSeenUtc), quiet: () => 'Last heard from ' + ago(r.lastSeenUtc), declined: () => 'Policy declined ' + td.when(r.decision.timeUtc).replace(/^\d/, 'at $&'), finished: () => list ? 'Finished ' + td.when(r.endedAt || r.lastSeenUtc) : 'Took ' + long(r),
+// In the list the pill says "Policy declined" or "Finished" already, so there only the time is left: "At 5:39 PM", "On Dec 27, 9:18 AM".
+const since = t => { const w = td.when(t); return w && (/^\d/.test(w) ? 'At ' : 'On ') + w; };
+const hint = (r, list) => ({ paused: () => 'Closed ' + ago(r.lastSeenUtc), quiet: () => 'Last heard from ' + ago(r.lastSeenUtc), declined: () => list ? since(r.decision.timeUtc) : 'Policy declined ' + td.when(r.decision.timeUtc).replace(/^\d/, 'at $&'), finished: () => list ? since(r.endedAt || r.lastSeenUtc) : 'Took ' + long(r),
   replaced: () => { const n = byNumber.get(r.replacedBy); return 'Set up again' + (n ? ' ' + td.when(n.startedAt) : ' later'); } }[r.status] || (() => ''))();
 const KIND = { late: 'warn', quiet: 'warn', declined: 'warn', failed: 'bad', paused: 'idle', replaced: 'idle', finished: 'ok' };
 // What is happening now, or what went wrong: at most 3 lines, and how many more there are.
@@ -246,7 +260,7 @@ function open(id, to) {
   if (to || !box.contains(document.activeElement)) box.querySelector('[aria-expanded]').focus({ preventScroll: true });
   if (box.getBoundingClientRect().top < 60) box.scrollIntoView();
 }
-// The bars, the quiet line, and what is happening, in an open row. On a wide screen the row above says the first two already.
+// What is happening, the bars, and the quiet line, in an open row. Only the network is new on a wide screen: the row above says the rest already.
 function body(r, x) {
   const kind = KIND[r.status] || 'go', { got, all } = installed(r), pct = forward(r.runId, journey(r).percent), n = r.now || {}, net = n.net || (x && x.net && { down: x.net.now, peak: x.net.down }), own = x ? [...x.scripts.values()].filter(s => !s.health) : [], sc = n.scripts || (own.length ? { done: own.filter(s => s.cls === 'ok').length, total: own.length } : null);
   // The two bars that the row has already
@@ -255,7 +269,7 @@ function body(r, x) {
   if (net && net.peak > 0 && ['progress', 'late', 'ready'].includes(r.status)) { const whole = v => v < 10 ? Math.round(v * 10) / 10 : Math.round(v), m = td.meter('Network in use', whole(net.down || 0) + ' Mbps now \u00b7 peak ' + whole(net.peak), net.down || 0, net.peak, { kind: 'info', wide: true, title: $('nethelp').textContent }); m.querySelector('.bar').setAttribute('aria-describedby', 'nethelp'); meters.append(m); }
   const facts = keyed(el('div', 'facts', [site(r), person(r), sc && 'Scripts ' + sc.done + ' of ' + sc.total, calm(r) && r.status !== 'finished' && hint(r)].filter(Boolean).map(t => el('span', '', t)), el('span', { class: 'end', title: 'Started ' + td.when(r.startedAt) }, long(r))), 'facts');
   const l = calm(r) ? { list: [] } : lines(r), more = l.more ? td.el('button', { type: 'button', class: 'more', onclick: () => open(r.runId, 'name') }, '+' + l.more + (l.waiting ? ' more waiting' : ' more')) : null;
-  return [meters, facts, l.list.length ? keyed(td.doing(l.list, l.wrong ? 'What went wrong' : 'Happening now', r.runId === openRun && more ? el('span', 'soft', more.textContent) : more), 'now') : null];
+  return [l.list.length ? keyed(td.doing(l.list, l.wrong ? 'What went wrong' : 'Happening now', r.runId === openRun && more ? el('span', 'soft', more.textContent) : more), 'now') : null, meters, facts];
 }
 // One line under the bar of a closed row: what went wrong first, or what it is doing.
 function busyLine(r) {
@@ -263,17 +277,25 @@ function busyLine(r) {
   const rest = l.list.length - 1 + l.more, text = one.name + ': ' + (one.text || '').toLowerCase() + (rest > 0 ? ', +' + rest + ' more' : '');
   return el('small', { class: 'busy', title: l.list.map(x => x.name + ': ' + x.text).join('\n') }, l.wrong ? td.mark(one.kind, text) : text);
 }
-const HEADS = () => ['Status', 'Computer', ['Person', 'hide'], ...(sites ? [['Site', 'hide']] : []), 'Setup', ['Apps', 'hide'], ['Duration', 'hide'], ['Started', 'hide']];
+// The one place that decides which columns there are. A narrow window leaves out Started first, then Site, then Apps and Duration. What is left out is in the open row.
+// Never hide a column with CSS: the open row spans all of them. On a phone the cells are not columns, and td.css leaves out the ones with "hide".
+const fits = [1240, 1101, 1001].map(w => matchMedia('(min-width:' + w + 'px)')), phone = matchMedia('(max-width:640px)'); for (const m of [...fits, phone]) m.onchange = () => paint();
+const HEAD = { state: ['Status', 'c-state'], name: ['Computer', 'c-name'], who: ['Person', 'hide c-who'], site: ['Site', 'hide c-site'], grow: ['Setup', 'c-grow'], apps: ['Apps', 'hide c-apps'], long: ['Duration', 'hide c-long'], when: ['Started', 'hide c-when'] };
+const COLS = () => { const f = i => phone.matches || fits[i].matches; return ['state', 'name', 'who', sites && f(1) && 'site', 'grow', f(2) && 'apps', f(2) && 'long', f(0) && 'when'].filter(Boolean); };
 function row(r) {
   const on = r.runId === openRun, pct = forward(r.runId, journey(r).percent), { got, all } = installed(r), say = hint(r, true), flip = () => open(on ? '' : r.runId);
   const tr = keyed(el('tr', { 'data-run': r.runId, class: on ? 'on' : null }), r.runId);
   // A click anywhere on the row opens it, but not at the end of selecting text.
   tr.onclick = e => { if (!e.target.closest('a,button') && !String(getSelection())) flip(); };
-  tr.append(el('td', 'state', td.pill(r.status, word(r))), el('td', 'name', el('b', '', name(r)), el('small', '', model(r) || r.serial)), el('td', { class: 'hide', title: r.user }, person(r)), ...(sites ? [el('td', 'hide', site(r))] : []),
-    el('td', 'grow', say ? el('span', 'soft', say) : [td.bar(pct, 100, { kind: KIND[r.status] || 'go', name: 'Setup', text: pct + '%' }), el('span', 'num', pct + '%'), on ? null : busyLine(r)]), el('td', 'hide num', all ? got + ' of ' + all : ''), el('td', 'hide num', long(r)), el('td', 'hide num', td.time(r.startedAt)),
+  // A phone has no column for the person, so a closed row says it under the name.
+  const under = phone.matches && !on ? person(r) : model(r) || r.serial;
+  const began = td.time(r.startedAt); began.textContent = began.textContent.replace(/, \d{4}/, '');          // no year, so it fits. The full date is behind it
+  const cell = { state: () => el('td', 'state', td.pill(r.status, word(r))), name: () => el('td', { class: 'name', title: [name(r), under].filter(Boolean).join('\n') }, el('b', '', name(r)), el('small', '', under)), who: () => el('td', { class: 'hide', title: r.user }, person(r)), site: () => el('td', { class: 'hide', title: site(r) }, site(r)),
+    grow: () => el('td', 'grow', say ? el('span', 'soft', say) : [td.bar(pct, 100, { kind: KIND[r.status] || 'go', name: 'Setup', text: pct + '%' }), el('span', 'num', pct + '%'), on ? null : busyLine(r)]), apps: () => el('td', 'hide num', all ? got + ' of ' + all : ''), long: () => el('td', 'hide num long', long(r)), when: () => el('td', 'hide num', began) };
+  tr.append(...COLS().map(c => cell[c]()),
     el('td', 'go', el('button', { type: 'button', class: 'btn text', 'aria-expanded': String(on), 'aria-label': (on ? 'Hide' : 'Show') + ' details of ' + name(r), onclick: flip }, td.icon(on ? 'up' : 'chev'))));
   if (!on) return [tr];
-  const x = digest(r); return [tr, keyed(el('tr', 'inside', el('td', { colspan: HEADS().length + 1 }, body(r, x), inside(r, x))), r.runId + '+')];
+  const x = digest(r); return [tr, keyed(el('tr', 'inside', el('td', { colspan: COLS().length + 1 }, inside(r, x))), r.runId + '+')];
 }
 
 // ---------------------------------------------------------------- the details of the open computer: stages, computer, apps and scripts, live log
@@ -303,14 +325,17 @@ function inside(r, x) {
   const sec = keyed(el('div', 'sec', el('h3', '', 'Live log ', el('span', { class: 'soft', style: 'font-weight:400' }, '\u00b7 newest first')), el('div', 'pickers', seg, save, td.button('Close', () => open('', 'name'), { kind: 'text', icon: 'up' }))), 'sec');
 
   const log = keyed(el('ul', { class: 'log', tabindex: '0', 'aria-label': 'Live log, newest first' }), 'log'), { got, all } = installed(r), later = r.checks.filter(c => c.setup === false), over = r.status === 'finished', done = r.state === 'completed';
+  // A log line that is on the page already is left alone: fill() sees the same mark and skips it.
+  const had = new Map([...document.querySelectorAll('.log li')].map(n => [keyOf(n), n]));
+  const line = e => { const k = e.phase + '-' + e.seq, same = [r.runId, records, e.source, e.itemId && (r.checks.find(c => c.id === e.itemId) || {}).name].join(), o = had.get(k); if (o && o.same === same) { const s = keyed(el('li'), k); s.same = same; return s; } const n = logRow(e, r); n.same = same; return n; };
   for (const [phase, title] of r.state === 'setup' ? PARTS : [...PARTS].reverse()) {
     const some = r.log && byTime(r.log.filter(e => e.phase === phase && wanted(e, r))).reverse();
     log.append(keyed(td.logPart(title, phase === 'setup' ? done || (all > 0 && got === all) ? td.mark('ok', done ? 'Finished' : got + ' of ' + all + ' installed') : got + ' of ' + all + ' installed'
       : r.state === 'setup' ? 'Not started' : over ? td.mark('ok', 'Finished') : done ? r.stage === 'Finished' ? 'Window not closed yet' : 'Policy still open' : later.length ? later.filter(c => c.status === 'ok').length + ' of ' + later.length + ' done' : 'In progress'), phase),
-      ...(!some ? [el('li', 'hush', 'Loading')] : some.length ? some.map(e => logRow(e, r)) : [el('li', 'hush', show !== 'all' && r.log.some(e => e.phase === phase) ? 'Nothing here with this filter' : phase === 'setup' ? 'No log lines yet' : 'Starts when the person signs in')]));
+      ...(!some ? [el('li', 'hush', 'Loading')] : some.length ? some.map(line) : [el('li', 'hush', show !== 'all' && r.log.some(e => e.phase === phase) ? 'Nothing here with this filter' : phase === 'setup' ? 'No log lines yet' : 'Starts when the person signs in')]));
   }
   const few = [cut && 'Showing ' + r.log.length.toLocaleString('en-US') + ' of ' + td.plural(r.logTotal, 'line') + '. Export the log to see ' + (gone ? 'the rest.' : 'all of them.'), gone && 'The log was very long: ' + td.plural(gone, 'older line') + (gone === 1 ? ' is' : ' are') + ' no longer kept.'].filter(Boolean).join(' ');
-  return [keyed(td.steps(j.steps), 'steps'), keyed(el('p', 'said', j.say), 'say'), r.decision ? keyed(answer(r.decision), 'answer') : null, keyed(el('div', 'detail', el('div', '', el('h3', '', 'Computer'), td.kv(facts)), apps), 'detail'), sec, log, few ? keyed(el('p', 'faint small below', few), 'few') : null].filter(Boolean);
+  return [keyed(td.steps(j.steps), 'steps'), keyed(el('p', 'said', j.say), 'say'), r.decision ? keyed(answer(r.decision), 'answer') : null, ...body(r, x), keyed(el('div', 'detail', el('div', '', el('h3', '', 'Computer'), td.kv(facts)), apps), 'detail'), sec, log, few ? keyed(el('p', 'faint small below', few), 'few') : null].filter(Boolean);
 }
 function answer(d) {
   const no = d.type === 'declined', p = el('p', 'said', td.mark(no ? 'warn' : 'ok', (no ? 'Policy declined ' : 'Policy accepted ') + td.when(d.timeUtc) + (no && d.timesDeclined > 1 ? ', ' + d.timesDeclined + ' times' : ''), no ? 'no' : 'ok'));
@@ -372,7 +397,7 @@ function fill(box, fresh) {
   const old = [...box.childNodes], named = new Map(old.filter(keyOf).map(n => [keyOf(n), n])), loose = old.filter(n => !keyOf(n));
   const list = fresh.map(f => {
     const key = keyOf(f), o = key ? named.get(key) : loose.shift(); if (key) named.delete(key);
-    if (!o || o.nodeName !== f.nodeName) return f; if (o !== f) patch(o, f); return o;
+    if (!o || o.nodeName !== f.nodeName) return f; if (o !== f && !(f.same && f.same === o.same)) patch(o, f); return o;
   }), keep = new Set(list);
   for (const n of old) if (!keep.has(n)) n.remove();
   list.forEach((n, i) => { const at = box.childNodes[i]; if (at !== n) box.insertBefore(n, at || null); });
@@ -401,7 +426,7 @@ function computers(box, shown, make) {
   const have = new Map([...box.children].map(n => [n.dataset.key, n])), day = new Date(td.now()).toDateString();
   fill(box, shown.flatMap(r => {
     if (r.runId === openRun) return make(r);
-    const same = [day, sites, noPolicy, JSON.stringify(r), long(r), hint(r, true), JSON.stringify(lines(r))].join(), n = have.get(r.runId); if (n && n.same === same) return n;
+    const same = [day, phone.matches, COLS().join(), noPolicy, JSON.stringify(r), long(r), hint(r, true), JSON.stringify(lines(r))].join(), n = have.get(r.runId); if (n && n.same === same) return n;
     const made = [make(r)].flat(); made[0].same = same; return made;
   }));
 }
@@ -419,7 +444,7 @@ function paint() {
   // A link in an alert shows its computer under the tab it is in.
   if (asked && !jumped) { const r = byNumber.get(asked), g = r && groupOf(r); if (g) tab = g === 'old' ? 'done' : g; }
   const real = part.filter(r => r.status !== 'replaced'), mins = real.filter(r => r.status === 'finished').map(took).filter(m => m >= 0).sort((a, b) => a - b), towns = where.filter(s => s !== '-');
-  const text = !lastGood ? 'Loading' : [td.plural(real.length, 'computer'), ...(spot ? [spot === '-' ? 'No site' : spot] : towns.length > 5 ? [...towns.slice(0, 4), 'and ' + (towns.length - 4) + ' more sites'] : towns)].join(' \u00b7 '); if ($('about').textContent !== text) $('about').textContent = text;
+  const text = !lastGood ? problem ? '' : 'Loading' : [td.plural(real.length, 'computer'), ...(spot ? [spot === '-' ? 'No site' : spot] : towns.length > 5 ? [...towns.slice(0, 4), 'and ' + (towns.length - 4) + ' more sites'] : towns)].join(' \u00b7 '); if ($('about').textContent !== text) $('about').textContent = text;
   tabs.show(counts(), tab); fill($('counts'), [tabs, td.counter({ name: 'Typical duration', value: mins.length ? td.span(mins[mins.length >> 1]) : null, small: LAST[days], icon: 'late' })]);
   if ($('tabname').textContent !== td.TABS[tab]) $('tabname').textContent = td.TABS[tab];
 
@@ -434,7 +459,7 @@ function paint() {
   if (cut) out.push(keyed(el('div', 'rest', td.button('Show all ' + list.length, () => { allDone = true; paint(); })), 'rest'));
   fill($('panel'), out);
   if (out[0] === wrap) { table.setAttribute('aria-label', td.TABS[tab]); computers(rows, shown, row);
-    fill(heads, [el('tr', '', HEADS().map(h => el('th', { scope: 'col', class: h[1] === 'hide' ? 'hide' : null }, Array.isArray(h) ? h[0] : h)), el('th', { scope: 'col' }, el('span', 'sr', 'Details')))]); }
+    fill(heads, [el('tr', '', COLS().map(c => el('th', { scope: 'col', class: HEAD[c][1] }, HEAD[c][0])), el('th', { scope: 'col', class: 'c-go' }, el('span', 'sr', 'Details')))]); }
   $('panel').classList.toggle('stale', !!problem && lastGood > 0); notes(); fresh();
   if (log && log.isConnected) { const at = seen.find(x => x[0].isConnected), to = at ? log.scrollTop + y(at[0]) - at[1] : 0; if (to !== log.scrollTop) log.scrollTop = to; }
   drawnAt = performance.now();

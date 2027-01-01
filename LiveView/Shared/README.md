@@ -35,7 +35,7 @@ Rules, checked by `Tests/Design.Tests.ps1`:
 
 ## Tokens
 
-- The glass: `main.page` is one sheet (`--sheet`) over three soft lights (`--glow1` to `--glow3`). Inside it nothing is a box: a part starts with a line. Do not put a background or a border around a part. `--hover` and `--chosen` are for a row or a tab, `--ctl` is for buttons and fields. Computers set to less transparency get a plain sheet.
+- The glass: `main.page` is one sheet (`--sheet`) over three soft lights (`--glow1` to `--glow3`). Inside it nothing is a box: a part starts with a line. Do not put a background or a border around a part. The live log and "nothing to show" follow that too: lines, no box. `--hover` and `--chosen` are for a row or a tab, `--ctl` is for buttons and fields. Computers set to less transparency get a plain sheet.
 - Surfaces that cover something, such as a message box: `--card`. Also `--bg` page, `--raise` tags, `--track` empty part of a bar.
 - Lines: `--line` dividers, `--edge` button borders, `--field` input borders.
 - Text: `--ink`, `--soft` second line, `--faint` times and footers.
@@ -108,7 +108,7 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 | `td.side([[id, name, count], null], picked)` | The sections at the left. `null` is a thin line. The links go to `#id` | `td.side([['look', 'Look']], 'look')` |
 | `td.note(kind, title, text, ...parts)` | A note. bad is read out loud at once | `td.note('warn', '2 alerts could not be sent')` |
 | `td.empty(icon, title, text, ...parts)` | Nothing to show | `td.empty('ok', 'Nothing needs attention', '...')` |
-| `td.loading('cards' or 'rows', n)` | Gray outlines for the first load | `page.replaceChildren(td.loading())` |
+| `td.loading('cards' or 'rows', n)` | Gray outlines for the first load. `rows` are as high as the rows on Live | `page.replaceChildren(td.loading())` |
 | `td.toast(text)` | A short line at the bottom, 6 seconds | `td.toast('Saved')` |
 | `await td.confirm(title, text, yes, { no, danger })` | A question. true for yes. Focus and Escape are on no | `if (await td.confirm('Remove IT alerts?', '...', 'Remove'))` |
 | `await td.dialog({ title, body, actions, big })` | Any other box. Actions are `[text, value, kind]`; the first one is what Escape does | `td.dialog({ title: 'Changes', body: list })` |
@@ -133,7 +133,7 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 - Page: `page`, `head` (title left, controls right), `tools` with `pickers`, `foot`, `stale` (old data after an error), `soft`, `faint`, `small`, `num`, `sr` (only read out loud).
 - Counters: `counts` around tabs and one box; `counts even` for four equal boxes.
 - Card (parts page only; Live lists computers as rows that open): `<ul class="cards">`, `<li class="pc">`, `pc open` for the full width. Inside: `pc-head` with icon, a div with `pc-name` and `pc-sub`, and the pill. A button inside `pc-name` makes the whole head clickable. Then `meters`, `facts` (one `span` each, the last with class `end`), and `detail` for two columns, `sec` for a heading with buttons.
-- List: `<div class="wrapx"><table class="rows">`. Cells: `state` (pill), `name`, `grow` (bar), `go` (chevron button), `hide` for what a phone leaves out. An open row is followed by `<tr class="inside"><td colspan="...">`.
+- List: `<div class="wrapx"><table class="rows">`. Cells: `state` (pill), `name`, `grow` (bar), `go` (chevron button), `hide` for what a phone leaves out. An open row is followed by `<tr class="inside"><td colspan="...">`. To leave out a column on a wider screen, do not make its cells. Hiding them with CSS breaks the `colspan`.
 - Settings: `set` (sections and content), `cols` (form and preview), `form`, `preview`, `line` with `what` and `do`, `hold` and `hold dk` (a picture on white or dark), `swatch` with `aria-pressed`, `acts` (buttons at the right).
 - Metrics: `duo` (two columns of panels, `wide` for both).
 - Links that look like buttons: `btn`, `btn main`, `btn text`, `btn danger`. A link-like button: `more`.

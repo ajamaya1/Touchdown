@@ -237,6 +237,28 @@ Describe 'Moving the access list to its own container' {
     }
     It 'leaves a damaged one where it is' { Set-Old 'broken'; Assert-Equal (Get-Role) 503; Assert-Equal (Get-Blob 'access.json') $null }
 }
+Describe 'The live data as gzip' {
+    $row = [pscustomobject]@{ PartitionKey = 'd'; RowKey = 'r1'; DeviceName = 'PC-1'; Serial = 'S'; User = 'pat@contoso.com'; State = 'setup'; StartedUtc = '2026-12-19T15:00:00Z'; FinishedUtc = ''; LastSeenUtc = '2026-12-19T15:05:00Z'; LastSeq = 2; NewsSeq = 2; OsBuild = '1'; ChecksJson = '[]'
+        AcceptedUtc = ''; DeclinedUtc = ''; Decision = ''; DeclineCount = 0; RecordId = ''; AboutJson = '{}'; SetupLogJson = ''; LogJson = '' }
+    function Get-Live { param($Accept, $Letters, $Key = 'Accept-Encoding')
+        Reset-Azure; $row.LogJson = ConvertTo-Json -Compress @(@{ seq = 2; timeUtc = '2026-12-19T15:03:00Z'; type = 'info'; itemId = ''; status = ''; detail = 'Zoë ' + 'x' * $Letters }); & $mod { param($r) $script:Rows = @($r) } $row
+        $h = New-SignIn; if ($null -ne $Accept) { $h[$Key] = $Accept }; Invoke-Function Live $h @{ log = 'r1' }
+    }
+    It 'is gzip when the browser asks, and unzips to the same text' {
+        foreach ($key in 'Accept-Encoding', 'accept-encoding') {
+            $a = Get-Live 'gzip, deflate, br' 5000 $key; Assert-Equal $a.StatusCode 200; Assert-Equal $a.Headers['Content-Encoding'] 'gzip' $key; Assert-Equal $a.Headers['Vary'] 'Accept-Encoding'; Assert-Equal $a.Headers['Cache-Control'] 'no-store'; Assert-Equal $a.ContentType 'application/json; charset=utf-8'
+            Assert-True ($a.Body -is [byte[]]) 'bytes'; Assert-True ($a.Body.Length -lt 4000) "$($a.Body.Length)"
+            $text = [IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new($a.Body), [IO.Compression.CompressionMode]::Decompress), [Text.Encoding]::UTF8).ReadToEnd()
+            $plain = (Get-Live $null 5000).Body; $same = { param($t) $t -replace '"(ageMs|serverUtc)":("[^"]*"|\d+)' }; Assert-Equal (& $same $text) (& $same $plain); Assert-Equal ($text | ConvertFrom-Json).runs[0].log[0].detail ('Zoë ' + 'x' * 5000)
+        }
+    }
+    It 'works when the headers tell big and small letters apart' {
+        Reset-Azure; [void](Get-Live $null 5000); $h = [Collections.Generic.Dictionary[string, string]]::new(); foreach ($e in (New-SignIn).GetEnumerator()) { $h[$e.Key] = $e.Value }; $h['accept-encoding'] = 'gzip'
+        $global:TdAnswer = $null; & "$root\LiveView\Live\run.ps1" -Request ([pscustomobject]@{ Headers = $h; Query = @{ log = 'r1' } }); Assert-Equal $global:TdAnswer.Headers['Content-Encoding'] 'gzip'
+    }
+    It 'is plain when the browser does not ask' { foreach ($x in $null, '', 'br', 'identity') { $a = Get-Live $x 5000; Assert-True ($a.Body -is [string]) "$x"; Assert-Equal $a.Headers['Content-Encoding'] $null; Assert-Equal $a.Json.runs[0].runId 'r1' } }
+    It 'is plain when it is small' { $a = Get-Live 'gzip' 10; Assert-True ($a.Body -is [string]); Assert-True ($a.Body.Length -le 4000); Assert-Equal $a.Headers['Content-Encoding'] $null }
+}
 Describe 'What a viewer never sees' {
     $record = 'TD-202612-0123456789ABCDEF0123'; $viewer = New-SignIn $kim 'kim@contoso.com'
     $row = [pscustomobject]@{ PartitionKey = 'd'; RowKey = 'r1'; DeviceName = 'PC-1'; Serial = 'S'; User = 'pat@contoso.com'; State = 'completed'; StartedUtc = '2026-12-19T15:00:00Z'; FinishedUtc = ''; LastSeenUtc = '2026-12-19T15:05:00Z'; LastSeq = 3; NewsSeq = 3; OsBuild = '1'; ChecksJson = '[]'

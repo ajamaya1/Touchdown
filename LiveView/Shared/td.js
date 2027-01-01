@@ -68,7 +68,9 @@ const td = (() => {
   // <times>
   let skew = 0;                       // how far the clock of the relay is from this one, in milliseconds
   const now = () => Date.now() + skew, two = n => String(n).padStart(2, '0'), ms = t => t instanceof Date ? +t : typeof t === 'number' ? t : Date.parse(t);
-  const say = (t, o) => { const d = new Date(ms(t)); return isNaN(d) ? '' : d.toLocaleString('en-US', o).replace(/[\u202f\u00a0]/g, ' '); };
+  // One formatter for each kind of date text, because making one is slow
+  const fmts = new Map(), fmt = o => { const k = JSON.stringify(o); let f = fmts.get(k); if (!f) fmts.set(k, f = new Intl.DateTimeFormat('en-US', o)); return f; };
+  const say = (t, o) => { const d = new Date(ms(t)); return isNaN(d) ? '' : fmt(o).format(d).replace(/[\u202f\u00a0]/g, ' '); };
   const HM = { hour: 'numeric', minute: '2-digit' };
   // 12 min, 1 h 5 min, 2 d 3 h
   const span = t => { const m = Math.floor(Math.max(0, t || 0) / 60000); return m < 1 ? 'less than 1 min' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + m % 60 + ' min' : Math.floor(m / 1440) + ' d ' + Math.floor(m % 1440 / 60) + ' h'; };
