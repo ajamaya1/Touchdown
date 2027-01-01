@@ -10,7 +10,7 @@ Touchdown shows IT and the new employee how a computer is being set up by Window
 - It can ask the new employee to accept a policy, and keeps a record of the answer. The record is not a digital signature.
 - It is not a security product, and a setup does not depend on it. When Touchdown is down, Autopilot goes on.
 
-**Status:** tested with made-up data, not in production. The newest deployment was not tried in a real Azure yet. No penetration test or outside code review is on record.
+**Status:** runs in one test tenant, in a real Azure, and was tested there with a real laptop. It is not in production. No penetration test or outside code review is on record.
 
 ## 2. Who connects to whom
 
@@ -76,7 +76,7 @@ Personal data goes out of your Azure only to the alert places you choose. Alerts
 
 - **Cleaned on the computer first,** to `***`: email addresses, account names and IDs, VPN names, profile folders, the company's name, domain and ID, passwords, tokens, the values of settings, and web addresses. Of a Microsoft address the server name stays.
 - **Stays, for Microsoft support:** error codes and the IDs of a single request.
-- **Who sees the original text:** admins and viewers, on Live and in the file from **Export log**. It is not in Log Analytics, alerts, the daily summary or instant updates.
+- **Who sees the original text:** admins and viewers, on Live and in the file from **Download log**. It is not in Log Analytics, alerts, the daily summary or instant updates.
 - This lowers the risk. It cannot promise to catch every name.
 
 **After the finish.** When all was right, Touchdown removes itself from the computer and leaves its logs and a small registry note. When an item, an app, a script or BitLocker was still open, its background part stays, as SYSTEM, until that is right or the computer was on for 24 more hours. It then sends only what changed, such as "Zoom finished installing". It keeps asking for a policy answer as long as there is none. The window itself does not open again for anything else.

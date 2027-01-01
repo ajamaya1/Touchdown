@@ -98,6 +98,14 @@ Describe 'What is kept on the run' {
         # Another language: the word for waiting is not known, so it only counts after the device part.
         Assert-Equal (& $say 'Setup screen, device setup: Apps (1 von 4).', 'Setup screen, account setup: Warten auf den vorherigen Schritt.') ''; Assert-Equal (& $say 'Setup screen, device setup: Apps (1 von 4).', 'Setup screen, device setup: finished.', 'Setup screen, account setup: Wird ausgefuehrt.') 'running'
     }
+    It 'tells the open computer when each stage began, and nobody else' {
+        $r = Send-Run (Rep $whole[0..2]), (Rep $whole[3..11]) -Start '2026-12-20T10:00:00Z'; $t = { param($x, $id) $o = @(ConvertTo-TdLiveRun @($x) $id)[0]; if ($o.Contains('stageTimes')) { @($o.stageTimes.Keys | ForEach-Object { "$_ $($o.stageTimes[$_].Substring(11, 5))" }) -join ', ' } else { 'none' } }
+        Assert-Equal (& $t $r $r.RowKey) 'Device setup 10:00, Apps 10:05, Account setup 10:26, Desktop 10:30, Checklist 10:35, Policy 11:00'; Assert-Equal (& $t $r '') 'none'
+        Assert-True (-not (& $mod { param($r) ConvertTo-TdLivePush $r 0 } $r).arguments[0].run.Contains('stageTimes')) 'an instant update stays small'
+        $n = Send-Run (Rep (@(0, 'setup'), @(5, 'info', 'Contoso VPN is installing.'))) -Start '2026-12-20T10:00:00Z'; Assert-Equal (& $t $n $n.RowKey) 'Device setup 10:00, Apps 10:05' 'only what has begun'
+        $j = $r.StatsJson | ConvertFrom-Json -AsHashtable -DateKind String; $j.times.apps = '2026-12-20T09:00:00Z'; $j.times.done = '2026-12-21T09:00:00Z'; $r.StatsJson = ConvertTo-Json $j -Depth 5 -Compress; Assert-Equal (& $t $r $r.RowKey) 'Device setup 10:00, Account setup 10:26, Desktop 10:30, Checklist 10:35' 'a time that cannot be true'
+        $old = New-OldRow; Assert-Equal (& $t $old $old.RowKey) ''
+    }
     It 'tells the live page about the account part, and leaves it out for a row from before' {
         $live = { param($r) @(ConvertTo-TdLiveRun @($r))[0] }; $r = Send-Run (Rep $whole); Assert-Equal (& $live $r).account 'done'
         $new = & $live (Send-Run (Rep (, @(0, 'setup')))); Assert-True $new.Contains('account'); Assert-Equal $new.account ''

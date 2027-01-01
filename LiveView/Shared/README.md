@@ -88,7 +88,7 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 | `td.bar(value, max, { kind, name, text })` | A bar. `name` and `text` are read out loud | `td.bar(62, 100, { name: 'Setup', text: '62%' })` |
 | `td.meter(name, text, value, max, { kind, wide, title })` | Name left, value right, bar under it. Put them in `<div class="meters">` | `td.meter('Apps', '5 of 8', 5, 8)` |
 | `td.numberBar(value, max, text, kind)` | A bar with its number, for a cell with class `w` | `td.numberBar(14, 40, 14)` |
-| `td.steps([{ name, text, state }])` | The stages. `state`: done, on, stop or nothing | `td.steps([{ name: 'Apps', text: '5 of 8', state: 'on' }])` |
+| `td.steps([{ name, text, state }], { value, kind, text })` | The stages on one line under one bar, or as a list on a phone. `state`: done, on, stop or nothing. `value`: how far the bar is, in percent | `td.steps([{ name: 'Apps', text: '5 of 8', state: 'on' }], { value: 62 })` |
 | `td.doing([{ name, text, kind, icon, why }], label, more)` | What is happening now, or what went wrong. `more` is a button under it | `td.doing([{ name: 'OneDrive', text: 'Waiting' }])` |
 | `td.kv([[name, value]])` | Facts in columns. Empty ones are left out | `td.kv([['Memory', '16 GB']])` |
 | `td.table(heads, rows, { stack, label })` | A small table. A head is `'Name'` or `['Time', 'r']` (r right, w wide). On a phone each row becomes two lines, unless `stack: false` | `td.table(['App', ['Time', 'r']], [['Teams', '2 min']])` |

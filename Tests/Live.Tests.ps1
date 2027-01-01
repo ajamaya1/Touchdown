@@ -288,6 +288,7 @@ let have = mergeLoad([], [R('1', 2, { log: [{ seq: 1 }, { seq: 2 }] })], 0), r;
 r = mergePush(have, M(2, 3), 1); is([r.runs[0].state, seqs(r.runs[0]), r.gap], ['s3', [1, 2, 3], false], 'next');
 r = mergePush(r.runs, M(2, 3), 2); is([r.runs[0].state, seqs(r.runs[0]), r.gap], ['s3', [1, 2, 3], false], 'repeat');
 r = mergePush(r.runs, M(4, 5), 3); is([r.runs[0].state, r.gap], ['s5', true], 'gap');
+is(mergePush([{ ...have[0], stageTimes: { Apps: 'a' } }], M(2, 3), 1).runs[0].stageTimes, { Apps: 'a' }, 'an instant update has no times of the stages, so they stay');
 r = mergePush(r.runs, M(3, 4), 4); is([r.runs[0].state, seqs(r.runs[0]), r.gap], ['s5', [1, 2, 3, 4, 5], false], 'late');
 is(mergeLoad(r.runs, [R('1', 4, { log: [{ seq: 3 }, { seq: 4 }] })], 2).map(x => [x.state, seqs(x)]), [['s5', [3, 4, 5]]], 'a slow load must not undo news');
 is(mergeLoad(r.runs, [R('1', 4)], 4).map(x => [x.state, 'log' in x]), [['s4', false]], 'storage wins otherwise');
@@ -497,14 +498,43 @@ out.push(signInAgain(), signInAgain()); signedIn(); out.push(signInAgain()); kep
         $ask = (Get-TdPageCode text) + "const e = { type: 'declined', detail: 'Why' }, out = []; for (records of [true, false]) out.push(logText(e, { checks: [] }).join('/')); console.log(out.join(' '));"
         Assert-Equal ($ask | & $node -) 'Policy declined/warn/Why Policy declined/warn/'
     }
-    It 'puts apps and scripts in two lists, and has no heading for scripts when there are none' -Skip:(-not $node) {
-        $ask = (Get-TdPageCode text, script, app, time, digest, work) + @'
-const L = (...d) => ({ checks: [], log: d.map((detail, i) => ({ seq: i, type: 'info', timeUtc: new Date(1e12 + i * 6e4).toISOString(), detail })) }), say = r => { const w = work(digest(r), (a, b) => String(a && b ? b - a : ''), (n, small) => n + '/' + small, (t, c) => t + '/' + c); return [w.apps, w.scripts].map(l => l.map(v => v.join('|')).join(' + ')).join(' & '); };
-console.log(say(L('Chrome is installing.', 'Chrome finished installing.', "Script 'Map printers' started.", "Script 'Map printers' finished: Failed.", "Health script 'Updates': found a problem.")));
-console.log(say(L('Chrome is installing.')));
+    It 'puts apps and scripts in two lists, with what the log has not named yet from the checklist' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, script, app, time, digest, needed, older, tabs, words, work) + @'
+const L = (d, more) => ({ runId: '1', state: 'setup', status: 'progress', checks: [], log: d.map((detail, i) => ({ seq: i, type: 'info', timeUtc: new Date(1e12 + i * 6e4).toISOString(), detail })), ...more }), say = r => { const w = work(r, digest(r), (a, b) => String(a && b ? b - a : '')); return [w.apps, w.scripts].map(l => l.map(v => [v.cls, v.name, v.text, v.time, v.why, v.more].join('|')).join(' + ')).join(' & '); }, c = (name, status, setup = true) => ({ name, status, setup });
+console.log(say(L(['Chrome is installing.', 'Chrome finished installing.', "Script 'Map printers' started.", "Script 'Map printers' finished: Failed.", "Health script 'Updates': found a problem."])));
+console.log(say(L(['Chrome is downloading: 40% of 120.5 MB at 3.1 MB/s.'])));
+console.log(say(L(['Chrome is installing.', 'Chrome FAILED to install. It broke.', 'Chrome is being tried again (try 2).'])) + say(L(['Chrome is installing.', 'Chrome FAILED to install. It broke.', 'Chrome is being tried again (try 2).', 'Chrome is installing.', 'Chrome finished installing.'])));
+console.log(say(L(['Chrome (whole computer) is installing.'], { checks: [c('Chrome', 'waiting'), c('Teams', 'waiting'), c('Zoom', 'ok'), c('Slack', 'late'), c('Hello', 'waiting', false)], now: { doing: [{ name: 'Teams', what: 'downloading', percent: 12 }, { name: 'Hello', what: 'waiting' }] } })));
+console.log(say(L([], { status: 'failed', state: 'failed', checks: [c('Teams', 'waiting')] })));
 '@
-        $said = @($ask | & $node -); Assert-Equal $said[0] 'ok|Chrome/|Installed/ok|60000 & bad|Map printers/|Failed/bad|60000 + warn|Updates/Health script|Found a problem/warn|'; Assert-Equal $said[1] 'go|Chrome/|Installing/go| & '
-        Assert-True ($html -match "scripts\.length \? part\('Scripts', scripts"); Assert-True ($html -match "part\('Apps', apps"); Assert-True ($html -notmatch "'Apps and scripts'")
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'ok|Chrome|Installed|60000|| & bad|Map printers|Failed|60000|| + warn|Updates|Found a problem||Health script|'
+        Assert-Equal $said[1] 'go|Chrome|Downloading|40%||120.5 MB & '; Assert-Equal $said[2] 'bad|Chrome|Trying again|try 2|| & ok|Chrome|Installed|240000|| & '
+        Assert-Equal $said[3] 'go|Chrome (whole computer)|Installing||| + go|Teams|Downloading|12%|| + ok|Zoom|Done||| + warn|Slack|Running late||| & ' 'a sign-in is not an app'; Assert-Equal $said[4] '|Teams|Not finished||| & '
+        Assert-True ($html -match "scripts\.length \|\| sc\.total \? part\('Scripts'"); Assert-True ($html -match "part\('Apps', all \?"); Assert-True ($html -notmatch "'Apps and scripts'")
+    }
+    It 'says where a line came from only when that is certain' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, whence) + @'
+const w = (detail, source, more) => whence({ type: 'info', detail, source, ...more }) || '-'; console.log([w('A is installing.', 'C:\\ProgramData\\Microsoft\\IntuneManagementExtension\\Logs\\AppWorkload.log'), w('x', 'Registry HKLM\\SOFTWARE\\Microsoft\\IntuneManagementExtension\\Policies'), w('x', 'Event Viewer System, event 12'), w('x', 'Registry HKLM\\SOFTWARE\\Microsoft\\Provisioning\\AutopilotSettings'), w('All apps are there.', "Touchdown's own checklist, not Windows"), w('Health: processor 3%.'), w('Touchdown had a problem with x.')].join());
+console.log([w('A is installing.'), w('Group tag: Austin.'), w('x', 'C:\\Temp\\setup.log'), w('x', 'Event Viewer'), w('x', '', { raw: { provider: 'P' } }), whence({ type: 'check' }), whence({ type: 'setup' }), whence({ type: 'started' }), whence({ type: 'accepted' })].join());
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'Intune,Intune,Windows,Windows,Touchdown,Touchdown,Touchdown'; Assert-Equal $said[1] '-,-,-,-,Windows,Touchdown,Touchdown,Person,Person'
+    }
+    It 'shows when a stage began, and nothing when that is not known' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode stages) + @'
+const day = '2026-12-31T', r = { startedAt: day + '15:41:00Z', endedAt: '', stageTimes: { Apps: day + '15:58:00Z', 'Device setup': 'x' } }, j = { steps: [{ name: 'Started', text: 'Done', state: 'done' }, { name: 'Device setup', text: 'Done', state: 'done' }, { name: 'Apps', text: '6 of 12', state: 'on' }, { name: 'Account setup', text: 'Skipped', state: '' }, { name: 'Policy', text: '', state: '' }] };
+const say = (r, j) => stages(r, j).map(s => s.name + '=' + s.text).join('|'), c = td.clock(r.stageTimes.Apps); td.when = t => 'W' + td.clock(t);
+console.log(say(r, j).replaceAll(c, 'T').replace(td.clock(r.startedAt), 'S')); console.log(say({ startedAt: r.startedAt }, j).replace(td.clock(r.startedAt), 'S'));
+console.log(say(r, { steps: [{ name: 'Apps', text: '3 of 4, 1 failed', state: 'stop' }] }).replace(c, 'T') + '/' + say({ ...r, stageTimes: { 'Device setup': day + '15:58:00Z' } }, { steps: [{ name: 'Device setup', text: 'Running', state: 'on' }] }).replace(c, 'T'));
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'Started=WS|Device setup=|Apps=6 of 12, since T|Account setup=Skipped|Policy='; Assert-Equal $said[1] 'Started=WS|Device setup=|Apps=6 of 12|Account setup=Skipped|Policy=' 'an older relay'; Assert-Equal $said[2] 'Apps=T, 3 of 4, 1 failed/Device setup=Since T'
+    }
+    It 'says in the open row what went wrong, when it was pre-provisioned and who worked that out' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode needed, older, tabs, words, news) + @'
+const at = new Date(Date.now() - 36e5).toISOString(), N = (more, x = {}) => { const n = news({ runId: '1', state: 'setup', status: 'ready', preProvisioned: true, startedAt: at, lastSeenUtc: at, preparedAt: at, checks: [{ name: 'A', status: 'ok', setup: true }], ...more }, x, { say: 'J.' }); return [n.wrong.join('+'), n.say].join('|').replaceAll(since(at).replace(/^./, c => c.toLowerCase()), 'T'); };
+console.log([N({ preBy: 'touchdown' }), N({ preBy: 'windows', resealedAt: at }), N({ status: 'failed', preProvisioned: false, preFailed: 'it broke at the apps' }), N({ status: 'failed', state: 'failed', preProvisioned: false, awayMinutes: 90, now: { wrong: [{ name: 'B', what: 'failed', why: 'Code 5.' }] }, checks: [{ name: 'C', status: 'waiting', required: true }] }, { prep: 'FAILED' })].join('\n'));
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] '|J. Pre-provisioned T, worked out by Touchdown. Press Reseal.'; Assert-Equal $said[1] '|J. Pre-provisioned T. Resealed T, waiting to be handed out.'; Assert-Equal $said[2] 'It broke at the apps.|J.'
+        Assert-Equal $said[3] 'B: failed. Code 5.+Preparing the computer: failed.|J. It was switched off in its box for 1 h 30 min, and that time does not count.'
     }
     It 'asks for the data, the role and the ticket at once, before the rest of the page is there' -Skip:(-not $node) {
         $head = [regex]::Match($html, '(?s)<script id="early">(.*?)</script>'); Assert-True ($head.Success -and $head.Index -lt $html.IndexOf('<style>')) 'before the styles'
@@ -543,7 +573,7 @@ console.log(got('2026-12-31T10:00:02.500Z')); console.log(got('2026-12-31T10:00:
 console.log(rawLines({ timeUtc: at, raw: { text: 'one\r\n  <b>two</b>' } }).join('|'));
 console.log(say({ raw: { id: 5, utc: '2026-12-31T09:59:58.1234567Z' } })); console.log(say({ raw: { id: 5, utc: 'x' } })); console.log(rawLines({ timeUtc: at, raw: { text: 'one\n\ntwo' } }).join('|'));
 '@
-        $said = @($ask | & $node -); Assert-Equal $said[0] 'Written=2026-12-31T10:00:00Z|Received=2026-12-31T10:00:00.400Z, 0.4 s later|Log=System|Event number=0|Level=Error|Record number=7|Source=P'; Assert-Equal $said[1] '[]' 'nothing to open'
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'Written=2026-12-31T10:00:00Z|Received=2026-12-31T10:00:00.400Z, 0.4 s later|Log name=System|Event number=0|Level=Error|Record number=7|Source=P'; Assert-Equal $said[1] '[]' 'nothing to open'
         Assert-Equal $said[2] 'Written=2026-12-31T10:00:00Z|Received=2026-12-31T10:00:02.500Z, 2.5 s later'; Assert-True ($said[3] -like '*, 45 s later'); Assert-True ($said[4] -like '*, 5 min 12 s later, read back afterwards'); Assert-True ($said[5] -like '*the clock of the computer is ahead')
         Assert-Equal $said[6] 'Written=2026-12-31T10:00:00Z|Event number=5'; Assert-Equal $said[7] 'Written: 2026-12-31T10:00:00Z|Original text:|    one|      <b>two</b>'
         Assert-Equal $said[8] "Written=2026-12-31T10:00:00Z|Windows' time=2026-12-31T09:59:58.1234567Z|Event number=5"; Assert-Equal $said[9] 'Written=2026-12-31T10:00:00Z|Event number=5' 'not a time'; Assert-Equal $said[10] 'Written: 2026-12-31T10:00:00Z|Original text:|    one|    |    two'

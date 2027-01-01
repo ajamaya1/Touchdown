@@ -292,6 +292,19 @@ function Get-TdRunTime {
     [pscustomobject]@{ Began = $from; Ended = $to }
 }
 
+function Get-TdStageTime {
+    <# When each stage began, on the relay's clock: the same times as the Metrics numbers. Started and Finished are on the run already. Time: the answer of Get-TdRunTime.
+       Only what is known. A time from before this setup began, for example of a try before a red screen, is left out, and so is one that lies after the last report. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Fact, [Parameter(Mandatory)]$Time)
+    $t = (Read-TdStats $Run).times; $out = [ordered]@{}
+    $from = [ordered]@{
+        'Device setup' = $(if ($t['setup']) { $t['setup'] } else { $t['screen'] }); 'Apps' = $t['apps']; 'Account setup' = $t['account']
+        'Desktop' = $(if ($t['accountEnd']) { $t['accountEnd'] } elseif (-not $t['account']) { $t['device'] }); 'Checklist' = $t['desk']; 'Policy' = $t['done']
+    }
+    foreach ($k in $from.Keys) { $at = [string](ConvertTo-TdUtc $from[$k]); if ($at -and $at -ge $Time.Began -and (-not $Fact.Seen -or $at -le $Fact.Seen)) { $out[$k] = $at } }
+    $out
+}
+
 function ConvertTo-TdMetric {
     <# One run as plain facts, or nothing while it is still going well. Everything here comes from the row. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)

@@ -176,7 +176,7 @@ Describe 'The approximate place' {
     It 'is written the way people say it' {
         foreach ($c in @(@{ city = 'Austin'; state = 'Texas'; country = 'United States' }, 'Austin, Texas'), @(@{ city = 'Monaco'; state = ''; country = 'Monaco B' }, 'Monaco, Monaco B'), @(@{ state = 'Texas'; country = 'United States' }, 'Texas, United States'), @(@{ country = 'France'; latitude = 46.2; longitude = 2.2 }, 'France'), @(@{ latitude = 1 }, ''), @(@{ city = 5; country = $true }, ''), @($null, '')) { Assert-Equal (ConvertTo-TdPlaceText $c[0]) $c[1] }
         $t = ConvertTo-TdPlaceText @{ city = "<b>`u{202E}$('x' * 500)"; country = 'y' * 500 }; Assert-True ($t.Length -le 122 -and $t -notmatch "`u{202E}") $t
-        Assert-True ((Get-Content "$root\LiveView\Page\index.html" -Raw) -match "if \(r\.imagedAt\) add\('Imaged at \(approximate\)', r\.imagedAt\)")
+        Assert-True ((Get-Content "$root\LiveView\Page\index.html" -Raw) -match "r\.imagedAt && 'Imaged at ' \+ r\.imagedAt \+ ' \(approximate\)'")
     }
     It 'also reads an answer that is not packed in text' { Reset-All; Set-Logs @{ country = 'France'; city = 'Paris' }; Assert-Equal (Get-TdImagedAt '203.0.113.7') 'Paris, France' }
     It 'is asked once for an office, not for each computer' { Reset-All; foreach ($n in 1..3) { [void](Send-Report (New-Run)) }; Assert-Equal (Get-Asked $logs).Count 1; [void](Send-Report (New-Run) -From '203.0.113.8'); Assert-Equal (Get-Asked $logs).Count 2 }

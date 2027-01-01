@@ -1379,6 +1379,7 @@ function ConvertTo-TdLiveRun {
         if ($out.preProvisioned) { $out.preBy = if ($pre.by) { 'windows' } elseif ($out.preparedAt) { 'touchdown' } else { '' }; if ($pre.reseal) { $out.resealedAt = $pre.reseal } }
         $busy = [string](Get-TdProp $r 'NowJson'); if ($busy) { $out.now = $busy | ConvertFrom-Json -DateKind String }      # left out for a row from before this was kept
         if ($LogRunId -and $_.RowKey -eq $LogRunId) {
+            $out.stageTimes = Get-TdStageTime -Run $r -Fact $f -Time $t          # only for the open computer. An instant update has none, to stay small
             $seen = $false
             $lines = @(Read-TdLogColumn $r 'SetupLogJson') + @(Read-TdLogColumn $r 'LogJson')
             $out.logTotal = $lines.Count

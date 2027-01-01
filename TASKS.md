@@ -15,9 +15,9 @@ Built, and tested with made-up data and a pretend Azure, Entra, Intune and Teams
 - [x] Access is stricter: no made-up object ID as the last admin, no sign-in from another tenant, a log line for a refused record, and a warning when a group gets the admin role. The tenant check was not tried in a real Azure yet
 - [x] Short addresses: Live is at `/live` and the TV at `/tv`. `/board` and `/` go to `/live`. Not tried in a real Azure yet, above all `/`
 - [x] Live and Metrics use the names of the alerts: Running late, No contact, Setup failed, Ready to work, Finished with problems
-- [x] Apps and scripts are two lists in an open row on Live
+- [x] An open row on Live has the stages with their times under one bar, apps and scripts at the left, and the log with the source of each line at the right. Not seen with a real computer yet
 - [x] The log has every warning and error Windows writes about Autopilot, device management and sign-in, also from before Touchdown started, and more facts about the computer. Not seen on a real laptop yet
-- [x] A log line on Live has Details: when it was written and received, and the original text. Export log has them too
+- [x] A log line on Live has Details: when it was written and received, and the original text. Download log has them too
 - [x] Alerts in Teams, Slack and email, with one short layout. The daily summary
 - [x] Alerts have no emoji, shorter titles and only the lines that help. "Policy accepted" is left out where "Ready to work" says it already. Not seen in a real Teams, Slack or mailbox yet
 - [x] Live and the relay know the lines of the new log reader: started again after a red screen, a second pre-provisioning, computers that wait for weeks, errors that are no problem, estimated times. Not tried on a real computer yet

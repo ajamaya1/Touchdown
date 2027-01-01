@@ -121,8 +121,8 @@ const td = (() => {
   }
   const meter = (name, text, value, max, { kind, wide, title } = {}) => el('div', { class: cx('meter', wide && 'wide'), title }, el('div', '', el('span', '', name), el('b', '', text)), bar(value, max, { kind, name, text }));
   const numberBar = (value, max, text, kind) => el('div', 'nb', bar(value, max, { kind }), el('b', '', text ?? value));
-  // [{ name, text, state: 'done' | 'on' | 'stop' | '' }]
-  const steps = list => { const o = el('ol', { class: 'steps', 'aria-label': 'Stages' }, list.map(s => el('li', { class: s.state || null, 'aria-current': s.state === 'on' ? 'step' : null }, el('b', '', s.name), s.text || '\u00a0'))); o.style.setProperty('--n', list.length); return o; };
+  // The stages on one line under one bar: [{ name, text, state: 'done' | 'on' | 'stop' | '' }]. value is how far it is, in percent. All stages are equally wide, as in the relay's percent, so the bar ends in the stage that runs.
+  const steps = (list, { value = 0, kind, text } = {}) => { const o = el('ol', { 'aria-label': 'Stages' }, list.map(s => el('li', { class: s.state || null, 'aria-current': s.state === 'on' ? 'step' : null }, el('b', '', s.name, s.state === 'done' ? el('span', 'sr', ', done') : null), el('span', '', s.text || '')))); o.style.setProperty('--n', list.length); return el('div', 'steps', bar(value, 100, { kind, name: 'Setup', text }), o); };
   // Lines of what is happening now, or what went wrong: [{ name, text, kind, icon, why }]
   const doing = (list, label = 'Happening now', more) => el('ul', { class: 'now', 'aria-label': label }, list.map(x => el('li', kindOf(x.kind), x.icon ? icon(x.icon) : dot(x.kind), el('span', { title: x.name }, x.name), x.text ? tag(x.text, x.kind) : null, x.why ? el('span', 'why', x.why) : null)), more ? el('li', '', el('span'), more) : null);
   const kv = pairs => el('dl', 'kv', pairs.filter(p => p && p[1] != null && p[1] !== '').map(([k, v]) => el('div', '', el('dt', '', k), el('dd', '', v))));
