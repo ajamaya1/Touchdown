@@ -2099,13 +2099,31 @@ Describe 'Never losing an answer' {
         try {
             $a = [guid]::NewGuid().ToString(); Add-TdEvent $b $c2 (Ev $a started); $script:seen = @(); $script:turn = 0
             # While the relay has the first report, a new line is saved. It goes out right after it, with the next number.
-            $script:Meanwhile = { $script:turn++; if ($script:turn -eq 2) { $script:first = $l.GetContext(); Add-TdEvent $box $c2 (Ev $a info) } elseif ($script:turn -eq 5) { $script:first.Response.StatusCode = 200; $script:first.Response.Close(); $script:ask = $l.BeginGetContext($null, $null) } elseif ($script:turn -gt 5 -and $script:ask.IsCompleted) { $x = $l.EndGetContext($script:ask); $script:seen += (New-Object IO.StreamReader $x.Request.InputStream).ReadToEnd(); $x.Response.Close(); $script:ask = $l.BeginGetContext($null, $null) } }
+            $script:Meanwhile = { $script:turn++; if ($script:turn -eq 2) { $script:first = $l.GetContext(); $script:agent = $script:first.Request.UserAgent; Add-TdEvent $box $c2 (Ev $a info) } elseif ($script:turn -eq 5) { $script:first.Response.StatusCode = 200; $script:first.Response.Close(); $script:ask = $l.BeginGetContext($null, $null) } elseif ($script:turn -gt 5 -and $script:ask.IsCompleted) { $x = $l.EndGetContext($script:ask); $script:seen += (New-Object IO.StreamReader $x.Request.InputStream).ReadToEnd(); $x.Response.Close(); $script:ask = $l.BeginGetContext($null, $null) } }
             Assert-Equal (Send-TdQueue $b $c2) $true; Assert-Equal ((($script:seen | ConvertFrom-Json).events | ForEach-Object { "$($_.type) $($_.seq)" }) -join '|') 'info 2'
             # A look that broke off while the relay was thinking: its lines have the lower numbers, so nothing may go before them.
             $script:turn = 0; Add-TdEvent $b $c2 (Ev $a info); $script:Meanwhile = { if (++$script:turn -eq 2) { $script:PendingRun = $a; Add-TdEvent $box $c2 (Ev $a info); $x = $l.EndGetContext($script:ask); $x.Response.Close(); $script:ask = $l.BeginGetContext($null, $null) } }
             Assert-Equal (Send-TdQueue $b $c2) $false; Assert-Equal @(Get-ChildItem $b.Queue -Recurse -Filter *.json).Count 1 'it waits for its turn'; $script:PendingRun = ''
+            Assert-Equal $script:agent 'Touchdown' 'a name, and nothing about this computer'
+            # Reseal while a slow report is out: not the whole 100 seconds more. The mark stays for the loop, so it is sent again at once.
+            Assert-Equal $script:HurrySeconds 30; $script:HurrySeconds = 1; $script:turn = 0; $script:Meanwhile = { if (++$script:turn -eq 5) { $script:SendNow = $true } }; $w = [Diagnostics.Stopwatch]::StartNew(); $r = Send-TdReport $url '{}'; Assert-Equal $r.Result 'retry'; Assert-True ($r.Why -match '^No answer in [12] seconds\.$' -and $w.Elapsed.TotalSeconds -lt 4) "$($r.Why) $($w.Elapsed.TotalSeconds)"; Assert-Equal $script:SendNow $true; $script:SendNow = $false; $script:HurrySeconds = 30
             $script:AnswerSeconds = 2; $script:turn = 0; $script:Meanwhile = { $script:turn++ }; $w = [Diagnostics.Stopwatch]::StartNew(); $r = Send-TdReport $url '{}'; Assert-Equal "$($r.Result) $($r.Why)" 'retry No answer in 2 seconds.'; Assert-True ($w.Elapsed.TotalSeconds -lt 4 -and $script:turn -gt 10) "$($w.Elapsed.TotalSeconds) $($script:turn)"
-        } finally { $script:Meanwhile = $null; $script:AnswerSeconds = $was; $script:PendingRun = ''; $l.Close(); Remove-Item $b.Root -Recurse -Force }
+        } finally { $script:Meanwhile = $null; $script:AnswerSeconds = $was; $script:HurrySeconds = 30; $script:SendNow = $false; $script:PendingRun = ''; $l.Close(); Remove-Item $b.Root -Recurse -Force }
+    }
+    It 'looks while a report waits only when that is safe, and says what it was doing' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile("$root\Client\Send-Touchdown.ps1", [ref]$null, [ref]$null); $of = { param($Name) ($ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $Name }, $true)).Right.Extent.Text }
+        $do = Invoke-Expression (& $of '$script:Meanwhile'); $crashed = Invoke-Expression (& $of '$crashed'); $was = $script:Said, $script:Beat.At; $atDesktop = { }; $tick = { 50 }; $nextDesktop = 0; $nextTold = 0; $watch = $true; $step = ''; $paths = 'x'; $config = 'x'
+        Mock Test-TdEventTold { $true }; Mock Update-TdSetupLog { $script:did += "$Part $NoFull $($script:Beat.At)"; if ($script:breaks) { throw 'x' } }
+        $ask = { param($Part, $Said) $crash = [pscustomobject]@{ Part = $Part }; $script:Said = $Said; $script:Beat.At = 'sending the reports'; $script:did = @(); $nextTold = 0; & $do; "$($script:did -join '|'), $($script:Beat.At)" }
+        try {
+            $script:breaks = $false; $good = 'events True the new log lines, sending the reports'; Assert-Equal (& $ask '' @{}) $good; Assert-Equal (& $ask 'sending the reports' @{}) $good; Assert-Equal (& $ask 'the new log lines' @{}) ', sending the reports' 'it hung there last time'; $tick = { 700 }; Assert-Equal (& $ask 'the new log lines' @{}) $good 'after 10 minutes again'
+            Assert-Equal (& $ask '' $null) ', sending the reports' 'the first look is not for here'; $script:breaks = $true; Assert-Equal (& $ask '' @{}) $good 'also when it breaks off'
+        } finally { $script:Said = $was[0]; $script:Beat.At = $was[1]; $script:EventTold = @{}; $script:breaks = $false }
+    }
+    It 'comes by less often only while a finished computer waits for its person and all is sent' {
+        $x = [IO.File]::ReadAllText("$root\Client\Send-Touchdown.ps1"); $m = [regex]::Match($x, '\$most = (if \(\$sent -and \(Test-TdPrepared\)[^\r\n]*)'); Assert-True $m.Success; $do = [scriptblock]::Create($m.Groups[1].Value); $script:ready = $true; Mock Test-TdPrepared { $script:ready }; $tries = $script:NoteTries; $bad = $script:DropBad
+        try { $script:NoteTries = @{}; $script:DropBad = $false; $sent = $true; Assert-Equal (& $do) 18; $sent = $false; Assert-Equal (& $do) 6 'something still has to go out'; $sent = $true; $script:ready = $false; Assert-Equal (& $do) 6 'a setup is going on'; $script:ready = $true; $script:NoteTries = @{ a = 1 }; Assert-Equal (& $do) 6 } finally { $script:NoteTries = $tries; $script:DropBad = $bad }
+        Assert-True $x.Contains('$n -le $most -and -not $script:SendNow') 'a line that cannot wait ends the pause'
     }
     It 'tries again within a minute when the relay is starting, and after 15 minutes as before' {
         # The very lines of the loop, with a clock of our own.

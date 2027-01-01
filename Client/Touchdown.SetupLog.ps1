@@ -559,7 +559,7 @@ function Start-TdEventWatch {
 function Test-TdEventTold {
     <# Did Windows tell us about an event that is not read yet? Takes well under a millisecond. -Shell: only what the setup screens wrote. #>
     param([switch]$Shell)
-    if ($script:EventWatch.Count) {
+    if ($script:EventWatch.Count -and $ExecutionContext.Events.ReceivedEvents.Count) {          # asked ten times a second, and the count is cheaper than Get-Event
         foreach ($m in @(Get-Event | Where-Object { $_.SourceIdentifier -like 'TdLog:*' })) {
             Remove-Event -EventIdentifier $m.EventIdentifier; $l = [string]$m.MessageData; $e = $m.SourceEventArgs.EventRecord
             # The setup screens write thousands of 62407, and only a few names matter.

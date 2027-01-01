@@ -66,7 +66,11 @@ $atDesktop = {
 $script:Meanwhile = {          # the relay can take more than a minute to answer. Windows' events are read and saved on, and the window opens. Everything else waits
     try {
         if ((& $tick) -ge $nextDesktop) { $script:nextDesktop = (& $tick) + 1; & $atDesktop }
-        if ($watch -and $step -notin 'rest', 'follow' -and ((Test-TdEventTold -Shell) -or ((Test-TdEventTold) -and (& $tick) -ge $nextTold))) { $script:nextTold = (& $tick) + 3; Update-TdSetupLog $paths $config -Part events }
+        # Only after a good first look, and not when this hung last time. NoFull: never the slow look here.
+        if ($watch -and $step -notin 'rest', 'follow' -and $script:Said -and -not (& $crashed 'the new log lines' 600) -and ((Test-TdEventTold -Shell) -or ((Test-TdEventTold) -and (& $tick) -ge $nextTold))) {
+            $script:nextTold = (& $tick) + 3; $was = $script:Beat.At; $script:Beat.At = 'the new log lines'          # so that the next start knows what hung
+            try { Update-TdSetupLog $paths $config -Part events -NoFull } finally { $script:Beat.At = $was }
+        }
     } catch { $script:EventTold = @{} }          # the next full look reads them
 }
 $crashed = { param([string]$TdPart, [int]$For) $crash.Part -eq $TdPart -and (& $tick) -lt $For }
@@ -223,7 +227,9 @@ while ($true) {
     }
     # A desktop, a note or a new log line does not have to wait for the next round, and that starts as soon as a look or a report is due.
     # The event logs and the desktop are asked once a second, the rest twice. Windows itself tells about a new event, and that is looked at ten times a second.
-    for ($n = 1; $n -le 6; $n++) {
+    # A computer with everything on it that waits for its person comes by every 9 seconds, not 3. What is asked in between stays the same.
+    $most = if ($sent -and (Test-TdPrepared) -and -not $script:NoteTries.Count -and -not $script:DropBad) { 18 } else { 6 }
+    for ($n = 1; $n -le $most -and -not $script:SendNow; $n++) {
         $heard = $false; for ($m = 1; $m -le 5 -and -not $heard; $m++) { Start-Sleep -Milliseconds 100; $heard = try { ((Test-TdEventTold -Shell) -or ((Test-TdEventTold) -and (& $tick) -ge $nextTold)) -and $watch -and $step -ne 'rest' } catch { $false } }          # always asked, so what Windows tells us never piles up
         if ($heard) { break }
         $now = & $tick; $odd = $n % 2

@@ -93,7 +93,7 @@ Good to know:
 
 - A lookup is remembered for 10 minutes, so a computer removed from Intune can report for that long. "Not ours" is remembered for 3 minutes.
 - Certificate revocation is not checked. The Intune lookup takes its place.
-- The sender never follows a redirect, so the certificate and report cannot be sent on to another address.
+- The sender never follows a redirect, so the certificate and report cannot be sent on to another address. It calls itself `Touchdown` (User-Agent), without a version or a computer name.
 - After a report that got no answer, the sender checks every 15 to 20 seconds whether the relay can be reached. It opens a TCP connection to the relay's own address on port 443 and closes it: no certificate, no TLS and no data. It does not use the proxy, so a firewall that only lets a proxy out may log these as blocked. That is harmless. They stop when a report gets through, or when the relay answers.
 - `/warm` is the only address of the relay that does not check who issued the certificate or ask Intune. Azure itself asks for it during a start. It takes no input, changes nothing, does its work once and answers OK. The template sets `clientCertExclusionPaths` to empty on every deployment, and Setup's check fails when something is in it.
 - **Never turn off "client certificate required" on the relay.** Azure passes the certificate on in a header. Without the setting, a caller could write that header.

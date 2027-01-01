@@ -1051,18 +1051,26 @@ function New-TdReportBody {
 }
 
 $script:AnswerSeconds = 100          # the first call after the relay started again took 32 seconds. Azure itself stops after 230
+$script:HurrySeconds = 30            # once a line waits that cannot wait
 $script:Meanwhile = $null            # what the sender goes on with while the relay thinks
 function Send-TdReport {
     <# Result is ok, retry or refused. Waiting for the answer does not stop the rest: Meanwhile is called ten times a second. #>
     param([Parameter(Mandatory)][string]$RelayUrl, [Parameter(Mandatory)][string]$Json, $Certificate)
-    $script:LastPost = $script:Clock.Elapsed.TotalSeconds; $script:Beat.N++; $until = $script:LastPost + $script:AnswerSeconds
-    $ready = { param($Call) while (-not $Call.AsyncWaitHandle.WaitOne(100)) { if ($script:Clock.Elapsed.TotalSeconds -ge $until) { $q.Abort(); throw "No answer in $($script:AnswerSeconds) seconds." }; if ($script:Meanwhile) { & $script:Meanwhile } } }
+    $script:LastPost = $script:Clock.Elapsed.TotalSeconds; $script:Beat.N++; $until = $script:LastPost + $script:AnswerSeconds; $soon = $false
+    $ready = {
+        param($Call)
+        while (-not $Call.AsyncWaitHandle.WaitOne(100)) {
+            $at = $script:Clock.Elapsed.TotalSeconds; if ($at -ge $until) { $q.Abort(); throw "No answer in $([int]($at - $script:LastPost)) seconds." }
+            if ($script:Meanwhile) { & $script:Meanwhile }
+            if ($script:SendNow -and -not $soon) { $soon = $true; $until = [Math]::Min($until, $at + $script:HurrySeconds) }          # the computer can be off soon. The relay skips what it has already
+        }
+    }
     try {
-        $q = [Net.HttpWebRequest]::Create($RelayUrl.TrimEnd('/') + '/events'); $q.Method = 'POST'; $q.ContentType = 'application/json; charset=utf-8'
+        $q = [Net.HttpWebRequest]::Create($RelayUrl.TrimEnd('/') + '/events'); $q.Method = 'POST'; $q.ContentType = 'application/json; charset=utf-8'; $q.UserAgent = 'Touchdown'          # some web filters refuse a call without a name
         $q.AllowAutoRedirect = $false          # our relay never sends us on. Following would show the certificate and the report to someone else
         if ($Certificate) { [void]$q.ClientCertificates.Add($Certificate) }
-        $b = [Text.Encoding]::UTF8.GetBytes($Json); $c = $q.BeginGetRequestStream($null, $null); [void](& $ready $c); $s = $q.EndGetRequestStream($c); $s.Write($b, 0, $b.Length); $s.Close()
-        $c = $q.BeginGetResponse($null, $null); [void](& $ready $c); $r = $q.EndGetResponse($c)
+        $b = [Text.Encoding]::UTF8.GetBytes($Json); $c = $q.BeginGetRequestStream($null, $null); [void](. $ready $c); $s = $q.EndGetRequestStream($c); $s.Write($b, 0, $b.Length); $s.Close()
+        $c = $q.BeginGetResponse($null, $null); [void](. $ready $c); $r = $q.EndGetResponse($c)
     }
     catch { $x = $_.Exception; while ($x.InnerException -and $x -isnot [Net.WebException]) { $x = $x.InnerException }; $r = Get-TdProp $x 'Response' }
     $code = 0; if ($r) { $code = [int]$r.StatusCode; $r.Close() }
