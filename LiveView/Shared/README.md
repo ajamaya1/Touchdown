@@ -35,16 +35,28 @@ Rules, checked by `Tests/Design.Tests.ps1`:
 
 ## Tokens
 
-- The sheet: `main.page` is one plain sheet (`--card`) on the page color (`--bg`). Nothing is see-through, and there are no lights, blur or big shadows behind it, so a slow computer can draw it. Inside it nothing is a box: a part starts with a line. Do not put a background or a border around a part. The live log and "nothing to show" follow that too: lines, no box. `--hover` and `--chosen` are for a row or a tab, `--ctl` is for buttons and fields.
+- Surfaces: `main.page` has the page color (`--bg`). On it lie rounded surfaces (`--card`): counters (`.count`), lists (`.wrapx`), panels (`.panel`) and "nothing to show" (`.empty`). Never one inside another: a list in a panel has no border or background of its own. Inside a surface, thin lines divide. Nothing is see-through, and there are no shadows, lights or blur, so a slow computer can draw it. `--hover` and `--chosen` are for a row or a tab, `--ctl` is for buttons and fields.
 - Surfaces that cover something, such as a message box: `--card`. Also `--bg` page, `--raise` tags, `--track` empty part of a bar.
 - Lines: `--line` dividers, `--edge` button borders, `--field` input borders.
 - Text: `--ink`, `--soft` second line, `--faint` times and footers.
-- Colors: `--accent`, `--on-accent` (text on it), `--ok`, `--warn`, `--bad`, `--info` (network only), `--idle`.
+- Colors: `--accent`, `--on-accent` (text on it), `--ok`, `--warn`, `--bad`, `--info` (notes), `--idle`. Each has a light background: `--accent-wash`, `--ok-wash` and so on. `--warn-bar` is the yellow for bars and dots, which need less contrast than text.
 - Space: `--s1` 4, `--s2` 8, `--s3` 12, `--s4` 16, `--s5` 24, `--s6` 32, `--s7` 48.
 - Corners: `--r-ctl` 10, `--r-card` 14, `--r-sheet` 24, `--r-pill`. Text: `--t-xs` 12, `--t-sm` 13, `--t-md` 14, `--t-lg` 16, `--t-xl` 20, `--t-2xl` 28.
 - Dark and light follow the computer. `<html data-theme="dark">` or `"light"` fixes one.
 
-A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is `s-go`, `s-ok` and so on, and sets the color `--c`.
+A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is `s-go`, `s-ok` and so on, and sets the color `--c` and the light background `--w`.
+
+**Each color has one meaning, on all pages:**
+
+| Kind | Color | Means |
+|---|---|---|
+| `ok` | Green | Done |
+| `go` | Blue | Running now. Charts that only count are blue too |
+| `warn` | Yellow | Might be an issue, or waits for somebody: late, trying again, needs a restart, no contact, waits for a policy answer, declined |
+| `bad` | Red | Failed |
+| `idle` | Grey | Not started yet, paused or closed |
+
+Take the color of a setup from `td.kindOfRun`, never from your own list. When it is not clear how something went, give no kind. A color never stands alone: the words say it too.
 
 ## Functions
 
@@ -75,6 +87,7 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 | `td.STATUS` | For each status: `word`, `icon`, `kind`, `tab` (now, help, done). Keys: progress ready paused late quiet declined failed finished replaced | `td.STATUS.late.word` |
 | `td.STAGES`, `td.TABS` | The stage names in order; the names of the four tabs | `td.TABS.help` |
 | `td.statusOf(run)` | The key for a setup from `/live/data`. Reads `status`, else `state`, and knows a declined policy. `''` from a relay that sends neither | `td.statusOf(r)` |
+| `td.kindOfRun(run)` | The kind for a setup, for its pill, bar, stage and left line. In progress but only waiting for the policy or for the person to close the window is `warn`, and so is finished with problems | `td.kindOfRun(r)` |
 | `td.pill(status, word)` | The pill. For a setup in progress give the stage as the word ("Apps", "Policy"). `ready` is a computer whose setup is done and that waits for its person | `td.pill('progress', r.stage)` |
 | `td.work(what, percent)`, `td.workWord(what, percent)` | One app or script, with icon or only the words: waiting downloading installing installed already skipped late failed done | `td.work('downloading', 40)` |
 | `td.mark(kind, text, icon)` | Icon and words in the color of the kind | `td.mark('bad', 'Failed, code 1603')` |
@@ -88,11 +101,11 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 | `td.bar(value, max, { kind, name, text })` | A bar. `name` and `text` are read out loud | `td.bar(62, 100, { name: 'Setup', text: '62%' })` |
 | `td.meter(name, text, value, max, { kind, wide, title })` | Name left, value right, bar under it. Put them in `<div class="meters">` | `td.meter('Apps', '5 of 8', 5, 8)` |
 | `td.numberBar(value, max, text, kind)` | A bar with its number, for a cell with class `w` | `td.numberBar(14, 40, 14)` |
-| `td.steps([{ name, text, state }], { value, kind, text })` | The stages on one line under one bar, or as a list on a phone. `state`: done, on, stop or nothing. `value`: how far the bar is, in percent | `td.steps([{ name: 'Apps', text: '5 of 8', state: 'on' }], { value: 62 })` |
+| `td.steps([{ name, text, state, kind }], { value, text })` | The stages under a bar with one part for each, or as a list on a phone. `state`: done (green), on (blue), stop (red) or nothing (grey). `kind` is another color for the one that is on, and `none` is no color. `value`: how far the whole bar is, in percent | `td.steps([{ name: 'Apps', text: '5 of 8', state: 'on' }], { value: 62 })` |
 | `td.doing([{ name, text, kind, icon, why }], label, more)` | What is happening now, or what went wrong. `more` is a button under it | `td.doing([{ name: 'OneDrive', text: 'Waiting' }])` |
 | `td.kv([[name, value]])` | Facts in columns. Empty ones are left out | `td.kv([['Memory', '16 GB']])` |
 | `td.table(heads, rows, { stack, label })` | A small table. A head is `'Name'` or `['Time', 'r']` (r right, w wide). On a phone each row becomes two lines, unless `stack: false` | `td.table(['App', ['Time', 'r']], [['Teams', '2 min']])` |
-| `td.logPart(name, right)`, `td.logLine({ time, about, text, kind, source, note })` | Lines for `<ul class="log" tabindex="0">` | `td.logLine({ time: e.timeUtc, about: 'App', text: e.detail })` |
+| `td.logPart(name, right)`, `td.logLine({ time, about, text, kind, source, note })` | Lines for `<ul class="log" tabindex="0">`. `kind` ok, warn or bad colors the whole line and is read out as done, warning or failed. No kind is an ordinary line | `td.logLine({ time: e.timeUtc, about: 'App', text: e.detail })` |
 | `td.days([{ label, n, off }], one, many)` | A bar for each day, with a scale, words on hover and focus, and arrow keys | `td.days([{ label: 'Dec 18', n: 23 }])` |
 | `td.tip(element, text)` | Shows words above an element on hover and focus | `td.tip(e, 'Dec 18: 23')` |
 

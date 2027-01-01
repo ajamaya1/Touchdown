@@ -344,7 +344,7 @@ Sign in, and answer **Y** if it asks `Give your account access while Setup runs?
 
 ### To look at what happened
 
-On **Live**, choose the computer. Its row opens and shows the apps, the scripts and the log. **Details** next to a line shows what Windows or Intune wrote itself. **Download log** saves everything as one file, for a colleague or Microsoft support. Read it before you send it: names are taken out of Windows' own lines as well as possible, but the file says which computer and person it is about.
+On **Live**, choose the computer. Its row opens and shows the apps, the scripts and the log. Lines in the log are red when something failed, yellow when something might be an issue, and green when something worked. **Details** next to a line shows what Windows or Intune wrote itself. **Download log** saves everything as one file, for a colleague or Microsoft support. Read it before you send it: names are taken out of Windows' own lines as well as possible, but the file says which computer and person it is about.
 
 ## 6. Make it yours
 

@@ -162,7 +162,7 @@ function story(r, how) {
 // When each stage began, read from the log the way the relay keeps it. What the log does not say is left out.
 function stageTimes(r) {
   const at = f => (r.log.find(f) || {}).timeUtc, text = re => e => re.test(e.detail), out = { 'Device setup': at(e => e.type === 'setup') || at(text(/device setup: started/)), Apps: at(text(/ is (installing|downloading)/)), Desktop: r.preparedAt || [...r.log].reverse().find(e => / finished installing\./.test(e.detail))?.timeUtc, Checklist: at(e => e.type === 'started'), Policy: at(e => e.type === 'completed') };
-  return Object.fromEntries(Object.entries(out).filter(x => x[1]));
+  return Object.fromEntries(Object.entries(out).filter(x => x[1] && Date.parse(x[1]) >= Date.parse(r.startedAt)));
 }
 // Pre-provisioning as Windows itself tells it: waits for Reseal, resealed, worked out by Touchdown, and failed.
 const SHELL = ' (Log: Event Viewer Microsoft-Windows-Shell-Core/Operational, event 62407)', RED = 'device setup failed at the apps, 1 of 4 installed, after 7 min 56 s';
@@ -178,7 +178,7 @@ const preRuns = () => [
 function liveRuns(log) {
   const list = which === 'empty' ? [] : which === 'one' ? [setup(1, 'progress')] : which === 'failed' ? [setup(3, 'failed', { start: 60 })]
     : which === 'many' ? Array.from({ length: 40 }, (_, n) => setup(n, ['progress', 'desktop', 'policy', 'progress', 'ready', 'paused', 'desktop', 'progress', 'late', 'finished'][n % 10], { start: 15 + n * 5 }))
-      : [...runs(), ...['progress', 'desktop', 'policy', 'ready', 'paused', 'late', 'quiet', 'declined', 'failed', 'finished', 'replaced', 'finished', 'finished'].map((how, i) => setup(i, how, { start: { ready: 140, paused: 190, late: 134, quiet: 90, failed: 92, finished: 300 + i * 200, replaced: 5000 }[how] })), ...preRuns()];
+      : [...runs(), ...['progress', 'desktop', 'policy', 'ready', 'paused', 'late', 'quiet', 'declined', 'failed', 'finished', 'replaced', 'finished', 'finished'].map((how, i) => setup(i, how, { start: { ready: 140, paused: 190, late: 134, quiet: 90, failed: 60, finished: 300 + i * 200, replaced: 5000 }[how] })), ...preRuns()];
   if (log) for (const r of list) if (r.runId === log) { const how = hows.get(r.runId); if (!r.log) { if (!how || ['failed', 'quiet', 'paused', 'replaced'].includes(how)) { r.log = LOG; r.logTotal = 214; } else story(r, how); } r.stageTimes = stageTimes(r); }
   return list;
 }

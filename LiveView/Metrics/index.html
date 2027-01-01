@@ -118,7 +118,7 @@ function panels(s) {
   // One line is not a chart: it would only be a full bar.
   const net = speeds(s.here, sites), fast = max(net, x => x.down), NOTE = 'The most each computer used during setup, averaged. This is not a speed test, so the connection itself can be faster.';
   const network = net.length === 1 ? P('Network in use', NOTE, td.kv([[sites ? 'Site' : 'Where', sites ? siteName(net[0].site) : 'All computers'], ['Download', mbps(net[0].down)], ['Upload', mbps(net[0].up)], ['Lowest', mbps(net[0].low)], ['Computers', String(net[0].n)]]))
-    : list('Network in use', NOTE, ['Site', ['Download', 'w'], ['Upload', 'r'], ['Lowest', 'r'], ['Computers', 'r']], net.map(x => [siteName(x.site), td.numberBar(x.down, fast, mbps(x.down), 'info'), mbps(x.up), mbps(x.low), x.n]), 'No network use was measured in this period.');
+    : list('Network in use', NOTE, ['Site', ['Download', 'w'], ['Upload', 'r'], ['Lowest', 'r'], ['Computers', 'r']], net.map(x => [siteName(x.site), td.numberBar(x.down, fast, mbps(x.down)), mbps(x.up), mbps(x.low), x.n]), 'No network use was measured in this period.');
 
   const kinds = [['maker', 'Manufacturer'], ['model', 'Model'], ...(sites ? [['site', 'Site']] : [])]; if (!kinds.some(k => k[0] === by)) by = 'maker';
   const policy = el('section', 'panel'), drawPolicy = () => {

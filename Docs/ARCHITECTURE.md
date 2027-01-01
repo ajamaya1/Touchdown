@@ -371,7 +371,7 @@ With nothing to do for 10 minutes it stops. The task starts it again.
 
 **When a part fails or hangs.** Each part of a round works on its own. If one fails, the rest goes on, and IT gets one line: "Touchdown had a problem with ...". A question to Windows (CIM) gets 30 seconds. If a part gives no answer for 10 minutes while the computer is awake, the sender writes `sender-error.txt` and ends itself (`Start-TdWatch`). The task starts it again within 15 minutes, and IT gets a line that starts with "Touchdown stopped by surprise". The part that hung is then left out for the first hour, except reading notes and sending reports. When the full look hung, only that one is left out: the event logs and Intune's log files are still read, so a red screen is reported at once. When reading those hung, it is left out for 10 minutes.
 
-These lines are about Touchdown itself. On Live they have the warning color and the source Touchdown, and show under Problems. In a downloaded log their component is Computer. They never count as a failed app or a failed setup.
+These lines are about Touchdown itself. On Live they are yellow and have the source Touchdown. In a downloaded log their component is Computer. They never count as a failed app or a failed setup.
 
 **Other lines that Live treats in its own way:**
 
@@ -380,11 +380,11 @@ These lines are about Touchdown itself. On Live they have the warning color and 
 | The setup screen started again after the red screen. | Autopilot | None |
 | Other lines of Autopilot, the setup screen, the red and green screen, and Reseal | Autopilot | As the line says |
 | Starts, standby, updates, and errors from other Windows logs | Windows | As the line says |
-| All apps on the checklist are installed. Nobody has signed in yet. | App | Good |
+| All apps on the checklist are installed. Nobody has signed in yet. | App | Green |
 | The computer went into standby, or woke up | Windows | None |
-| ... no longer had its oldest events when it was read ... | Touchdown | Warning |
+| ... no longer had its oldest events when it was read ... | Touchdown | Yellow |
 | ... can be read again ... | Touchdown | None |
-| Any line with "This can also come in a setup that goes well." | As usual | None, and it is not under Problems |
+| Any line with "This can also come in a setup that goes well." | As usual | None, also when Windows calls it an error |
 
 **How fast.** Measured with made-up lines and a pretend relay that needs about 1.2 seconds to answer, on a computer made twice as slow: a line typically reaches the relay after 2.4 seconds, and 1 in 10 takes longer than 4.7. Not measured yet on a real setup. Live adds its own wait of up to 3 seconds, or less with instant updates.
 
@@ -1038,7 +1038,19 @@ User sign-in name, email address, computer name, serial number, make and model, 
 | TVs | `/wall-tvs` | Admins |
 | Wall display on a TV | `/tv` | A TV that an admin gave a code |
 
-**The look.** Every page is one plain sheet, white or dark, and thin lines divide it instead of boxes. Nothing is see-through or blurred. Text on it is checked for contrast (`Dev\design\contrast.mjs`), and high contrast keeps the colors of Windows.
+**The look.** Every page has rounded surfaces, white or dark, on a soft page color. No surface lies inside another: inside one, thin lines divide. Nothing is see-through or blurred. Text is checked for contrast on the page and on every color (`Dev\design\contrast.mjs`, 4.5 to 1 or more), and high contrast keeps the colors of Windows.
+
+**The colors** mean the same on every page and come from one place, `td.css` and `td.js`:
+
+| Color | Means |
+|---|---|
+| Green | Done |
+| Blue | Running now. Charts that only count are blue too |
+| Yellow | Might be an issue, or waits for somebody: late, trying again, needs a restart, no contact, waiting for the policy answer, declined, finished with problems |
+| Red | Failed |
+| Grey | Not started yet, paused or closed |
+
+The words always say it too, and a screen reader hears "failed", "warning" or "done".
 
 **How a page is made.** Each page is one file that loads nothing from other sites. The look and the behavior they share come from `LiveView\Shared\td.css` and `td.js`. The server pastes both into the page when it sends it, at the marks `/*td-shared-css*/` and `/*td-shared-js*/`. Each mark must be in a page once. If a file or a mark is missing, the answer is error 500 and the app log says why, so nobody gets half a page.
 
@@ -1090,13 +1102,31 @@ The deployment makes the person who runs it the first admin, but only when there
 
 Click a row to open it. From top to bottom it shows:
 
-1. **The stages** on one line under one bar, or as a list on a phone. Each stage that began has the time it started, and the one that runs also how far it is: "6 of 12, since 9:58 AM". The relay sends these times as `stageTimes`, only for the computer that is open and only when it knows them (`Get-TdStageTime`, from the same times as Metrics). An unknown time stays empty. An instant update does not have them, so a new stage gets its time with the next answer of `/live/data`, at most 10 seconds later.
+1. **The stages** under a bar with one part for each, or as a list on a phone. A finished stage is green, the one that runs blue, yellow when the setup is late or waits for somebody, and grey when the window was closed. A failed one is red. The next ones stay grey. Each stage that began has the time it started, and the one that runs also how far it is: "6 of 12, since 9:58 AM". The relay sends these times as `stageTimes`, only for the computer that is open and only when it knows them (`Get-TdStageTime`, from the same times as Metrics). An unknown time stays empty. An instant update does not have them, so a new stage gets its time with the next answer of `/live/data`, at most 10 seconds later.
 2. **What is going on:** what went wrong and why in red, then one sentence. It also says when the computer was pre-provisioned or resealed, "worked out by Touchdown" when Windows did not say it itself, how long it was switched off, and the answer to the policy with the link to its record.
 3. **The computer** in small grey text: person, serial number, model, Windows, group tag, site, the approximate location, memory, free disk space, version of Touchdown, restarts and the time it took. Under it the network, processor, memory in use and busiest program, when they are known.
-4. **Apps and scripts** at the left: name, state, and the time it took, the percent, or which try it is. What failed or is tried again is red, what runs is bold, what waits is grey. An app that the log has not named yet comes from the checklist. The version and size of an app show when the mouse is on it. The first 12 are there, and a button shows the rest. What failed is always there. The number in the heading counts the required apps, the same as in the row.
-5. **The live log** at the right, newest first: time, source and text, with the choice of Everything, Key steps or Problems, and **Download log**. The source is Windows, Intune, Touchdown or Person, and only when the line itself makes that certain (`whence` in the page). Otherwise it is empty.
+4. **Apps and scripts** at the left: name, state, and the time it took, the percent, or which try it is. What is done is green, what runs is blue, what is late, tried again or needs a restart is yellow, and what failed is red. What only waits for its turn is grey. An app that failed once and then installed is green here, and its old line in the log stays red. A health script that found something is yellow. An app that the log has not named yet comes from the checklist. The version and size of an app show when the mouse is on it. The first 12 are there, and a button shows the rest. What failed is always there. The number in the heading counts the required apps, the same as in the row.
+5. **The live log** at the right, newest first: time, source and text, and **Download log**. Every line is there, nothing is filtered. Like in CMTrace, the whole line has a light color when it says how something went: [see below](#colors-in-the-log). The source is Windows, Intune, Touchdown or Person, and only when the line itself makes that certain (`whence` in the page). Otherwise it is empty.
 
 One row is open at a time, and a thin line down the left holds it together. Log lines that are on the page already are not made again at an update. A line with `raw`, `gotUtc` or a source has **Details**, which opens under it: when it was written and received, the log name, the event number, the level, the record number, the source and the original text, with **Copy**. It is always shown as text, never as HTML, and it stays open when new lines come in.
+
+#### Colors in the log
+
+| Color | Lines | Type in the downloaded log |
+|---|---|---|
+| Red | Something failed: an app, a script, an update, a stage, the setup | 3 |
+| Yellow | Might be an issue: late, tried again, needs a restart, a health script found something, low disk space, no network, a declined policy | 2 |
+| Green | Something finished or worked | 1 |
+| None | Everything else: started, downloads, health, notes | 1 |
+
+The page never guesses (`lineKind` and `logText` in the page):
+
+- First what the line itself says counts, in the words Touchdown writes. A name in the line, such as an app called "FAILED tool", does not count.
+- "This can also come in a setup that goes well" always means no color.
+- Only when the words do not say how it went, Windows' own level counts: Critical, Error and Warning are yellow. Never red, because Windows also writes errors in a setup that goes well. Then the line also says "Windows calls this: warning". Lines from Intune's log files have no such level.
+- When neither is clear, there is no color.
+
+In the downloaded log each line of the details is an entry of its own with type 1, so an old word like "error" in it does not turn it red. Microsoft describes that CMTrace takes the color from the type in this format. *Not tried here in CMTrace itself.*
 
 **Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that Windows calls done (or, without its word, that have all their apps) while nobody is known for them yet, so they can be handed out. Under the bar it says "Press Reseal", and after that "Resealed at 6:14 PM: waiting to be handed out". A computer leaves it when its person is known or when "Setup resumed" was sent. Without Windows' own lines, one that is restarted before it is resealed leaves it too. One where Intune already installs the apps for the person never gets there. The relay decides this in one place, `Test-TdPreProvisioned`, for Live and Wall display. With a relay from before `preProvisioned`, the page goes by the name and email alone. **It does not go back only 7 days.** A computer in its box sends nothing, maybe for weeks. It never says No contact for that, and it stays under this tab for up to a year, until it is switched on or set up again. `Get-TdWaitingRow` reads these apart, once a minute at most, for Live and Wall display. The other tabs go back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
 
@@ -1106,7 +1136,7 @@ One row is open at a time, and a thin line down the left holds it together. Log 
 
 **Period.** The numbers at the top are for the last 1, 7 or 30 days. A computer that is still being set up is always shown. "Typical duration" is the middle value of all finished setups, so one very slow computer does not change it much. Metrics uses the same.
 
-**Stages.** The bar goes through Started, Device setup, Apps, Account setup, Desktop, Checklist, Policy and Finished. Only the stages your company uses are shown. There is no Policy stage when the checklist has no policy, and Account setup says Skipped only once the desktop is there, because only then is it certain. When a required app failed, Apps is marked, also when the computer is already at the desktop. The bar never goes back while the page is open, except after a red screen or when a computer is pre-provisioned once more. Only a finished computer reaches 100%.
+**Stages.** The bar goes through Started, Device setup, Apps, Account setup, Desktop, Checklist, Policy and Finished. Only the stages your company uses are shown. There is no Policy stage when the checklist has no policy, and Account setup says Skipped only once the desktop is there, because only then is it certain. When a required app failed, Apps is red, also when the computer is already at the desktop. The bar never goes back while the page is open, except after a red screen or when a computer is pre-provisioned once more. Only a finished computer reaches 100%.
 
 **Sharing.** **Copy link** copies the view: `live?tab=help&site=Austin`, or `live?run=<setup ID>` for an open computer. **Export list** saves the computers on the tab as a CSV file.
 

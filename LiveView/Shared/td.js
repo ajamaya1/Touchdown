@@ -58,7 +58,7 @@ const td = (() => {
   // <status>
   const STATUS = {
     progress: { word: 'In progress', icon: 'go', kind: 'go', tab: 'now' },
-    ready: { word: 'Ready for its person', icon: 'go', kind: 'go', tab: 'now' },
+    ready: { word: 'Ready for its person', icon: 'ok', kind: 'ok', tab: 'now' },
     paused: { word: 'Window closed', icon: 'pause', kind: 'idle', tab: 'now' },
     late: { word: 'Running late', icon: 'late', kind: 'warn', tab: 'help' },
     quiet: { word: 'No contact', icon: 'quiet', kind: 'warn', tab: 'help' },
@@ -75,11 +75,15 @@ const td = (() => {
     installed: { word: 'Installed', icon: 'ok', kind: 'ok' }, already: { word: 'Already there', icon: 'ok', kind: 'ok' }, skipped: { word: 'Not needed here', icon: 'no', kind: '' },
     late: { word: 'Running late', icon: 'late', kind: 'warn' }, failed: { word: 'Failed', icon: 'bad', kind: 'bad' }, done: { word: 'Done', icon: 'ok', kind: 'ok' },
   };
+  // What a color means, in one word, for somebody who hears the page. Blue: it runs now. Green: done. Yellow: it might be a problem, or it waits for somebody. Red: failed. Grey and no color: nothing to say.
+  const MEANS = { go: 'running now', ok: 'done', warn: 'warning', bad: 'failed' }, heard = (kind, before = '', after = '') => MEANS[kind] ? el('span', 'sr', before + MEANS[kind] + after) : null;
   // The status of a setup from /live/data. The relay sends the word as "status", or as "state" when that has one of the new words. '' when it sends neither, for a relay from before this.
   function statusOf(run) {
     const s = Object.hasOwn(STATUS, run.status || '') ? run.status : Object.hasOwn(STATUS, run.state || '') && !['paused', 'failed'].includes(run.state) ? run.state : '';
     return (s === 'progress' || s === 'ready') && run.decision && run.decision.type === 'declined' ? 'declined' : s;
   }
+  // The one color of a setup: its pill, its bar, the stage it is in and the line at the left when it is open. Apps and sign-ins done means that it waits for an answer to the policy, or for somebody to close the window.
+  const kindOfRun = run => { const s = statusOf(run) || 'progress'; return (s === 'finished' && run.problems === true) || (s === 'progress' && (run.state === 'completed' || ['Policy', 'Finished'].includes(run.stage))) ? 'warn' : STATUS[s].kind; };
   // </status>
 
   // ---------------------------------------------------------------- times
@@ -107,7 +111,7 @@ const td = (() => {
   const time = (t, how = 'when') => { const d = new Date(ms(t)); return isNaN(d) ? el('span') : el('time', { datetime: d.toISOString(), title: say(d, { dateStyle: 'full', timeStyle: 'long' }) }, how === 'log' ? clock(d, true) : how === 'clock' ? clock(d) : when(d)); };
 
   // ---------------------------------------------------------------- status parts
-  const pill = (status, word, kind) => { const s = STATUS[status] || STATUS.progress; return el('span', cx('pill', kindOf(kind || s.kind)), icon(kind || s.icon), word || s.word); };
+  const pill = (status, word, kind) => { const s = STATUS[status] || STATUS.progress; return el('span', cx('pill', kindOf(kind || s.kind)), icon(!kind || kind === s.kind ? s.icon : s.kind === 'go' && kind === 'warn' ? 'late' : kind), word || s.word); };          // a clock for what waits for somebody
   const dot = kind => el('i', { class: cx('dot', kindOf(kind)), 'aria-hidden': 'true' });
   const tag = (text, kind) => el('span', cx('tag', kindOf(kind)), text);
   const mark = (kind, text, name) => el('span', cx('st', kindOf(kind)), icon(name || { go: 'go', ok: 'ok', warn: 'warn', bad: 'bad' }[kind] || 'info'), el('span', '', text));          // icon and words in the color of the status
@@ -121,8 +125,14 @@ const td = (() => {
   }
   const meter = (name, text, value, max, { kind, wide, title } = {}) => el('div', { class: cx('meter', wide && 'wide'), title }, el('div', '', el('span', '', name), el('b', '', text)), bar(value, max, { kind, name, text }));
   const numberBar = (value, max, text, kind) => el('div', 'nb', bar(value, max, { kind }), el('b', '', text ?? value));
-  // The stages on one line under one bar: [{ name, text, state: 'done' | 'on' | 'stop' | '' }]. value is how far it is, in percent. All stages are equally wide, as in the relay's percent, so the bar ends in the stage that runs.
-  const steps = (list, { value = 0, kind, text } = {}) => { const o = el('ol', { 'aria-label': 'Stages' }, list.map(s => el('li', { class: s.state || null, 'aria-current': s.state === 'on' ? 'step' : null }, el('b', '', s.name, s.state === 'done' ? el('span', 'sr', ', done') : null), el('span', '', s.text || '')))); o.style.setProperty('--n', list.length); return el('div', 'steps', bar(value, 100, { kind, name: 'Setup', text }), o); };
+  // The stages on one line, each with its own part of the bar: [{ name, text, state: 'done' | 'on' | 'stop' | '', kind }]. Done is green, the one that runs is blue and as long as it is far, where it failed is red, and the next ones stay grey.
+  // kind is another color for the one that is on: warn when it is late or waits for somebody, idle when nothing runs, none when it has not begun. value is how far the setup is, in percent. All stages are equally wide, as in the relay's percent.
+  function steps(list, { value = 0, text } = {}) {
+    const n = list.length, color = s => ({ done: 'ok', on: s.kind || 'go', stop: 'bad' })[s.state], far = (s, i) => s.state === 'on' ? s.kind === 'none' ? 0 : Math.max(8, Math.min(100, value * n - 100 * i)) : s.state ? 100 : 0;
+    const box = el('div', 'steps', el('div', { role: 'progressbar', 'aria-label': 'Setup', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(value), 'aria-valuetext': text }, list.map((s, i) => bar(far(s, i), 100, { kind: color(s) }))),
+      el('ol', { 'aria-label': 'Stages' }, list.map(s => el('li', { class: cx(s.state, kindOf(color(s))) || null, 'aria-current': s.state === 'on' ? 'step' : null }, el('b', '', s.name, heard(color(s), ', ')), el('span', '', s.text || '')))));
+    box.style.setProperty('--n', n); return box;
+  }
   // Lines of what is happening now, or what went wrong: [{ name, text, kind, icon, why }]
   const doing = (list, label = 'Happening now', more) => el('ul', { class: 'now', 'aria-label': label }, list.map(x => el('li', kindOf(x.kind), x.icon ? icon(x.icon) : dot(x.kind), el('span', { title: x.name }, x.name), x.text ? tag(x.text, x.kind) : null, x.why ? el('span', 'why', x.why) : null)), more ? el('li', '', el('span'), more) : null);
   const kv = pairs => el('dl', 'kv', pairs.filter(p => p && p[1] != null && p[1] !== '').map(([k, v]) => el('div', '', el('dt', '', k), el('dd', '', v))));
@@ -133,9 +143,9 @@ const td = (() => {
       el('tbody', '', rows.map(r => el('tr', '', r.map((c, i) => el('td', { class: h[i][1] || null, 'data-label': h[i][0] }, c === 0 ? '0' : c))))));
   }
   const logPart = (name, right) => el('li', 'part', name, el('span', '', right));
-  // text can be an element, for example td.mark('bad', '...')
-  // note: a word under the time, like "estimated"
-  const logLine = ({ time: t, about, text, kind, source, note }) => el('li', '', note ? el('div', 'at', time(t, 'log'), el('small', '', note)) : time(t, 'log'), el('em', '', about), el('span', '', kind ? mark(kind, text) : text, source ? el('span', 'src', source) : null));
+  // kind colors the whole line: bad failed, warn it might be a problem, ok something is done. Leave it out when the line does not say so itself. Never guess. The words of the line say it too, and somebody who hears the page gets the word first.
+  // note: a word under the time, like "estimated". source: a small line under the text
+  const logLine = ({ time: t, about, text, kind, source, note }) => el('li', kindOf(kind), note ? el('div', 'at', time(t, 'log'), el('small', '', note)) : time(t, 'log'), el('em', '', about), el('span', '', heard(kind, '', ': '), text, source ? el('span', 'src', source) : null));
 
   // ---------------------------------------------------------------- controls
   // kind: main, text, danger. Two at once: 'text danger'
@@ -308,7 +318,7 @@ const td = (() => {
   const csv = rows => '\ufeff' + rows.map(r => r.map(c => { const t = String(c ?? '').replace(/([;\t\r\n][\s"]*)(?=[=+\-@\uff1d\uff0b\uff0d\uff20])/g, "$1'"); return '"' + (/^\s*[=+\-@\uff1d\uff0b\uff0d\uff20\t\r]/.test(t) && typeof c !== 'number' ? "'" : '') + t.replace(/"/g, '""') + '"'; }).join(',')).join('\r\n') + '\r\n';
   const copy = async text => { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } };
 
-  return { el, icon, still, move, arrive, tick, unfold, fold, STATUS, STAGES, TABS, WORK, statusOf, now, setClock: serverUtc => { const t = Date.parse(serverUtc); if (t) skew = t - Date.now(); }, span, took, clock, when, stamp, time, plural,
+  return { el, icon, still, move, arrive, tick, unfold, fold, STATUS, STAGES, TABS, WORK, statusOf, kindOfRun, now, setClock: serverUtc => { const t = Date.parse(serverUtc); if (t) skew = t - Date.now(); }, span, took, clock, when, stamp, time, plural,
     pill, dot, tag, mark, work, workWord, bar, meter, numberBar, steps, doing, kv, table, logPart, logLine, button, busy, arrows, counter, tabs, seg, select, search, field, toggle, check, panel, line, side, tip, days,
     note, empty, loading, toast, dialog, confirm, ask, Problem, patience, getting, trouble, header, keep, save, csv, copy };
 })();

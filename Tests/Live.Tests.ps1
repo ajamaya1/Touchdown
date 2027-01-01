@@ -237,7 +237,7 @@ Describe 'The page sorts out crossed messages' {
     $node = (Get-Command node -ErrorAction SilentlyContinue).Source; $html = Get-Content "$root\LiveView\Page\index.html" -Raw; $kit = Get-Content "$root\LiveView\Shared\td.js" -Raw
     # Named parts of the page, with the shared parts in front, as text for node.
     function Get-TdPageCode([string[]]$Part) {
-        $line = @{ join = '(?s)async function join\(\) \{.*?\r?\n\}'; fresh = "(?s)function fresh\(\) \{.*?\r?\n\}"; model = '(?s)function model\(r\) \{.*?\r?\n\}'; needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; took = '(?s)const endOf = r.*?const long = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; wanted = '(?s)function wanted\(e, r\) \{.*?\r?\n\}'; split = '(?s)function splitSource\(run\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
+        $line = @{ join = '(?s)async function join\(\) \{.*?\r?\n\}'; fresh = "(?s)function fresh\(\) \{.*?\r?\n\}"; model = '(?s)function model\(r\) \{.*?\r?\n\}'; needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; took = '(?s)const endOf = r.*?const long = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; split = '(?s)function splitSource\(run\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
         $out = foreach ($p in $Part) { $rx = if ($line[$p]) { $line[$p] } else { "(?s)// <$p>.*?// </$p>" }; $m = [regex]::Match($html, $rx); Assert-True $m.Success "the page has no part $p"; $m.Value }
         $kit + "`nconst { el, STATUS } = td; let sites = false, byNumber = new Map(), noPolicy = false, records = true;`n" + ($out -join "`n") + "`n"
     }
@@ -356,7 +356,7 @@ console.log(j('active', [...apps(3), me], { status: 'progress', stage: 'Policy',
         Assert-Equal $said[1] '50%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop on Waiting/Checklist/Policy/Finished'
         Assert-Equal $said[2] '68%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist on 4 of 5/Policy/Finished'
         Assert-Equal $said[3] '78%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist done Done/Policy on Waiting/Finished'
-        Assert-Equal $said[4] '78%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist done Done/Policy stop Declined/Finished'
+        Assert-Equal $said[4] '78%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist done Done/Policy on Declined/Finished' 'it waits for an answer, nothing failed'
         Assert-Equal $said[5] '100%:Started done Done/Device setup done Done/Apps done 4 of 4/Desktop done Done/Checklist done Done/Policy done Accepted/Finished done Done'
         # Account setup shows only what is known: skipped is sure once the desktop is there.
         Assert-Equal $said[6] '56%:Started done Done/Device setup done Done/Apps done 4 of 4/Account setup/Desktop on Waiting/Checklist/Policy/Finished'
@@ -410,6 +410,42 @@ console.log(['0', '1707', '3010', '1641', '1603', '17070'].map(c => (logText(run
 '@
         Assert-Equal ($ask | & $node -) 'fine+go fine+go fine+go fine+go warn+warn warn+warn'
     }
+    It 'colors a log line only by what it says itself' -Skip:(-not $node) {
+        $bad = 'Zoom FAILED to install.', 'Zoom FAILED to install (state 5000, error -2016345060).', 'Zoom took too long to install, so Intune stopped it.', "Script 'A' finished: Failed.", "Script 'A' ended with code 1.", 'Windows update FAILED: KB1 (0x1).', 'LAPS: Windows could NOT carry out the settings (error 0x1).', 'OneDrive did NOT work. It is closed. Trying again.',
+            'Device management reported an error (HRESULT 0x1): the line of Windows.', 'Seen 3 times since 14:05 (computer time): Microsoft Entra sign-in reported an error (code 0x1).', 'Autopilot: the download of the device link failed (error, HRESULT 0x1).', 'The computer stopped without shutting down properly.'
+        $warn = 'Zoom is being tried again (try 2).', 'Zoom is installed and needs a restart.', 'Zoom failed earlier. Intune will try again later.', 'Zoom installer ended with code 1603.', "Health script 'A': found a problem.", "Health script 'A': the problem is still there.", 'Intune needs a restart before it can install more apps.', 'Windows updates need a restart.', 'Nothing has moved for 15 minutes. Still waiting for: Zoom.',
+            'Disk space is LOW: less than 5 GB free.', 'Secure Boot is OFF.', 'Network: NOT connected.', 'Windows Hello: setup is blocked for now (warning, code 0x1).', 'Autopilot reported a warning (HRESULT 0x1).', 'Lost the internet connection.', 'Intune could not sign in as the person yet. It keeps trying.', 'Windows Installer finished: Zoom 5.1, code 1603.'
+        $ok = 'Zoom finished installing.', 'Windows App finished installing.', "Script 'A' finished: Success.", "Script 'A' ended with code 0.", "Health script 'A': fixed the problem.", "Health script 'A': all good.", 'Joining Microsoft Entra ID succeeded.', 'Setup screen, device setup: finished.', 'Windows update installed: KB1.', 'Windows Installer finished: Zoom 5.1, code 0.', 'All 4 of 4 apps are installed. Device setup is done.', 'LAPS: the password of the local administrator was saved in Microsoft Entra ID.'
+        # Ordinary lines, a word of Intune that says nothing, and names that look like a verdict. null is a line that does not say, so Windows' own level may count.
+        $none = 'Zoom is installing.', 'Zoom is downloading: 40% of 96.5 MB at 12.4 MB/s.', 'Zoom has downloaded (96.5 MB).', 'Zoom installer ended with code 3010.', "Script 'A' started.", "Script 'A' finished: Pending.", 'Health: processor 34%, memory 61% used, 9 GB disk free, busiest program FAILED.', 'FAILED tool NOT LOW is installing.', "Script 'Turn OFF. NOT done' started.", 'Group tag: LOW.', 'Windows update started: FAILED.',
+            'Autopilot: the profile could NOT be read (error, HRESULT 0x1). This can also come in a setup that goes well.'
+        $silent = 'The computer restarted at 08:00 (computer time).', 'The window is on screen.', 'Touchdown opened OneDrive for the person. It is open and loaded.', 'The computer is joined to Microsoft Entra ID.', 'Reseal was pressed.'
+        $ask = (Get-TdPageCode text, script, app) + "const all = $(ConvertTo-Json @($bad, $warn, $ok, $none, $silent) -Compress); console.log(all.map(l => l.map(d => String(lineKind(d)) || '-').join()).join('\n'));"
+        $said = @($ask | & $node -); $n = 0; foreach ($x in @{ l = $bad; k = 'bad' }, @{ l = $warn; k = 'warn' }, @{ l = $ok; k = 'ok' }, @{ l = $none; k = '-' }, @{ l = $silent; k = 'null' }) { $got = $said[$n++] -split ','; Assert-Equal $got.Count $x.l.Count; for ($i = 0; $i -lt $got.Count; $i++) { Assert-Equal $got[$i] $x.k $x.l[$i] } }
+    }
+    It 'takes the level of Windows only when the line does not say how it went, and says so on the page' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, script, app) + @'
+const k = (detail, level, provider = 'P') => logText({ type: 'info', detail, raw: { level, provider } }, { checks: [] })[1] || '-', usual = 'Autopilot wrote an error (HRESULT 0x1). This can also come in a setup that goes well.';
+console.log([k('Something of Windows.', 'Error'), k('Something of Windows.', 'Critical'), k('Something of Windows.', 'Warning'), k('Something of Windows.', 'Information'), k('Something of Windows.', undefined), k('Something of Intune.', 'Error', ''), k(usual, 'Error'), k('Zoom is installing.', 'Error'), k('Joining Microsoft Entra ID succeeded.', 'Warning'), k('12 settings were not accepted by Windows, in Policy.', 'Error')].join(' '));
+console.log(['setup', 'started', 'resumed', 'paused', 'overdue', 'completed', 'failed', 'accepted', 'declined', 'policy', 'ticked', 'unticked', 'done', 'new'].map(type => type + '=' + (logText({ type }, { checks: [] })[1] || '-')).join(' ') + ' ' + ['ok', 'late', 'waiting', 'new'].map(status => status + '=' + (logText({ type: 'check', status }, { checks: [] })[1] || '-')).join(' '));
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'warn warn warn - - - - - ok warn' 'never red: Windows also says error in a setup that goes well'
+        Assert-Equal $said[1] 'setup=- started=- resumed=- paused=- overdue=warn completed=ok failed=bad accepted=ok declined=warn policy=- ticked=- unticked=- done=ok new=- ok=ok late=warn waiting=warn new=-'
+        Assert-True ($html -match "'Windows calls this: ' \+ e\.raw\.level\.toLowerCase\(\)") 'the words say it, not only the color'
+    }
+    It 'shows every line of the log, without a choice that hides some' { Assert-True ($html -notmatch "Key steps|Which lines to show|Nothing here with this filter|function wanted|td\.seg\("); Assert-True ($html -match 'byTime\(r\.log\)\.reverse\(\)\.map\(line\)') }
+    It 'keeps an app that failed once and then installed green, and the setup blue' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, script, app, time, digest, needed, older, tabs, journey, words, work) + @'
+const at = new Date().toISOString(), c = (name, status) => ({ name, status, setup: true, required: true }), d = ['Zoom is installing.', 'Zoom FAILED to install. It broke.', 'Zoom is being tried again (try 2).', 'Zoom finished installing.'];
+const r = sorted([{ runId: '1', state: 'setup', status: 'progress', stage: 'Apps', stagePercent: 30, startedAt: at, lastSeenUtc: at, checks: [c('Zoom', 'ok'), c('Teams', 'waiting')], now: { doing: [], wrong: [] }, log: d.map((detail, i) => ({ seq: i, type: 'info', timeUtc: new Date(1e12 + i * 6e4).toISOString(), detail })) }])[0];
+console.log(work(r, digest(r), () => '').apps.map(a => a.name + ' ' + (a.cls || '-')).join() + ' ' + r.log.map(e => logText(e, r)[1] || '-').join() + ' ' + td.kindOfRun(r) + ' ' + journey(r).steps.map(s => (s.state || '-') + (s.kind ? ':' + s.kind : '')).join());
+const s = (status, more) => journey({ ...r, status, ...more }).steps.filter(s => s.state === 'on' || s.state === 'stop').map(s => s.name + ' ' + s.state + (s.kind ? ':' + s.kind : '')).join('+');
+console.log([s('late'), s('paused'), s('quiet'), s('ready', { stage: 'Desktop' }), s('progress', { state: 'completed', stage: 'Policy' }), s('failed'), s('failed', { stage: 'Checklist', now: { wrong: [{ name: 'Teams', what: 'failed' }] } })].join(' | '));
+const l = { ...r, status: 'late', now: { doing: [], wrong: [{ name: 'Teams', what: 'late' }] }, log: [{ seq: 1, type: 'info', timeUtc: at, detail: 'Teams is installing.' }] }; console.log(work(l, digest(l), () => '').apps.map(a => a.name + ' ' + a.text + ' ' + a.cls).join());
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'Zoom ok,Teams - -,bad,warn,ok go done,done,on:go,-,-,-,-'; Assert-Equal $said[1] 'Apps on:warn | Apps on:idle | Apps on:warn | Desktop on:none | Policy on:warn | Apps stop | Apps stop+Checklist on:idle'
+        Assert-Equal $said[2] 'Teams Running late warn,Zoom Done ok'
+    }
     It 'ends a script where the next one starts, when its result comes later' -Skip:(-not $node) {
         $ask = (Get-TdPageCode text, script, app, time, digest) + @'
 const said = [[0, "Script 'A' started."], [2, "Script 'B' started."], [3, "Script 'B' ended with code 0."], [8, "Script 'A' finished: Success."], [8, "Script 'B' finished: Success."]];
@@ -439,11 +475,11 @@ console.log([['found a problem'], ['found a problem', 'fixed the problem'], ['fo
             @('The log where Windows writes about this no longer had its oldest events when it was read: device setup. Something can be missing here.', 'Touchdown/warn'), @('The log where Windows writes about this can be read again: device setup.', 'Touchdown/'), @('The log where Windows writes about pre-provisioning could NOT be read.', 'Windows/warn'),
             @("Autopilot: the profile could NOT be read. $usual Windows wrote: it FAILED.", 'Autopilot/'), @("Autopilot wrote an error (HRESULT 0x80180014). $usual", 'Autopilot/'), @("Seen 12 times since 14:05 (computer time): Autopilot wrote an error (HRESULT 0x80180014). $usual", 'Autopilot/'), @('Autopilot: joining FAILED.', 'Autopilot/bad'),
             @('Pre-provisioning started.', 'Autopilot/'), @('Windows says pre-provisioning FAILED (red screen): device setup failed at the apps.', 'Autopilot/bad'), @('Windows says pre-provisioning succeeded (green screen).', 'Autopilot/ok'), @('Windows measured 9 min 32 s for pre-provisioning.', 'Autopilot/'), @('Reseal was pressed.', 'Autopilot/'),
-            @('Setup screen, device setup: started.', 'Autopilot/'), @('Setup screen, device setup: finished.', 'Autopilot/'), @('Windows update is downloading.', 'Windows/'), @('The computer restarted at 08:00 (computer time).', 'Windows/'),
+            @('Setup screen, device setup: started.', 'Autopilot/'), @('Setup screen, device setup: finished.', 'Autopilot/ok'), @('Windows update is downloading.', 'Windows/'), @('The computer restarted at 08:00 (computer time).', 'Windows/'),
             @('A setting was not accepted by Windows: ./Device/Vendor/MSFT/LAPS/Policies/Name1 (HRESULT 0x86000011).', 'Intune/warn'), @('12 settings were not accepted by Windows, in Defender, Policy (HRESULT 0x86000011). First: Name1, Name2 and more.', 'Intune/warn'), @("2 settings were not accepted by Windows, in DMClient (HRESULT 0x82AA0002). $usual First: Name1.", 'Intune/'),
             @('Seen 10 times since 14:05 (computer time): 12 settings were not accepted by Windows, in Policy (HRESULT 0x86000011). First: Name1.', 'Intune/warn')
-        $ask = (Get-TdPageCode text, script, app, about, wanted) + "let show = 'bad'; for (const d of $(ConvertTo-Json @($lines | ForEach-Object { $_[0] }) -Compress)) { const e = { type: 'info', detail: d }, c = logText(e, { checks: [] })[1]; console.log(about(e) + '/' + c + '/' + wanted(e, { checks: [] })); }"
-        $said = @($ask | & $node -); Assert-Equal $said.Count $lines.Count; for ($n = 0; $n -lt $lines.Count; $n++) { Assert-Equal $said[$n] "$($lines[$n][1])/$(($lines[$n][1] -match '/(bad|warn)$').ToString().ToLower())" $lines[$n][0] }
+        $ask = (Get-TdPageCode text, script, app, about) + "for (const d of $(ConvertTo-Json @($lines | ForEach-Object { $_[0] }) -Compress)) { const e = { type: 'info', detail: d }; console.log(about(e) + '/' + logText(e, { checks: [] })[1]); }"
+        $said = @($ask | & $node -); Assert-Equal $said.Count $lines.Count; for ($n = 0; $n -lt $lines.Count; $n++) { Assert-Equal $said[$n] $lines[$n][1] $lines[$n][0] }
     }
     It 'takes an estimated time off the source and keeps the source' -Skip:(-not $node) {
         $ask = (Get-TdPageCode split) + @'
@@ -508,7 +544,7 @@ console.log(say(L(['Chrome (whole computer) is installing.'], { checks: [c('Chro
 console.log(say(L([], { status: 'failed', state: 'failed', checks: [c('Teams', 'waiting')] })));
 '@
         $said = @($ask | & $node -); Assert-Equal $said[0] 'ok|Chrome|Installed|60000|| & bad|Map printers|Failed|60000|| + warn|Updates|Found a problem||Health script|'
-        Assert-Equal $said[1] 'go|Chrome|Downloading|40%||120.5 MB & '; Assert-Equal $said[2] 'bad|Chrome|Trying again|try 2|| & ok|Chrome|Installed|240000|| & '
+        Assert-Equal $said[1] 'go|Chrome|Downloading|40%||120.5 MB & '; Assert-Equal $said[2] 'warn|Chrome|Trying again|try 2|| & ok|Chrome|Installed|240000|| & '
         Assert-Equal $said[3] 'go|Chrome (whole computer)|Installing||| + go|Teams|Downloading|12%|| + ok|Zoom|Done||| + warn|Slack|Running late||| & ' 'a sign-in is not an app'; Assert-Equal $said[4] '|Teams|Not finished||| & '
         Assert-True ($html -match "scripts\.length \|\| sc\.total \? part\('Scripts'"); Assert-True ($html -match "part\('Apps', all \?"); Assert-True ($html -notmatch "'Apps and scripts'")
     }
@@ -584,9 +620,13 @@ console.log(say({ raw: { id: 5, utc: '2026-12-31T09:59:58.1234567Z' } })); conso
         $ask = (Get-TdPageCode text, script, app, about, time, raw) + $file + @'
 
 const said = () => 'In progress', line = { seq: 1, type: 'info', detail: 'The window is on screen.', timeUtc: '2026-12-31T10:00:00Z' }, r = l => traceLog({ device: 'D', serial: 'S', startedUtc: line.timeUtc, checks: [], status: 'progress', lastSeq: 1, log: [l] }).split('\r\n');
-const a = r(line), b = r({ ...line, gotUtc: '2026-12-31T10:00:00.400Z', raw: { id: 12, text: 'a\nb' } }); console.log(b.filter(x => !/^    /.test(x)).join() === a.join()); console.log(b.filter(x => /^    /.test(x)).join('|')); console.log(b.findIndex(x => /^    /.test(x)) - a.findIndex(x => /on screen/.test(x)));
+const more = x => /^<!\[LOG\[    /.test(x), a = r(line), b = r({ ...line, gotUtc: '2026-12-31T10:00:00.400Z', raw: { id: 12, text: 'an error\nb' } }); console.log(b.filter(x => !more(x)).join() === a.join()); console.log(b.filter(more).map(x => /\[LOG\[(.*)\]LOG\]/.exec(x)[1]).join('|')); console.log(b.findIndex(more) - a.findIndex(x => /on screen/.test(x)));
+// Every line is one CMTrace can read, and its type is the color on the page.
+const whole = traceLog({ device: 'D', serial: 'S', startedUtc: line.timeUtc, status: 'failed', lastSeq: 9, checks: [{ name: 'Zoom', status: 'waiting' }, { name: 'Teams', status: 'late' }], log: ['Zoom FAILED to install.', 'Zoom is being tried again (try 2).', 'Zoom finished installing.', 'Zoom is installing.', 'Autopilot wrote an error (HRESULT 0x1). This can also come in a setup that goes well.'].map((detail, i) => ({ seq: i + 1, type: 'info', detail, timeUtc: line.timeUtc, raw: { level: 'Error', provider: 'P', text: 'error' } })) }).split('\r\n').slice(0, -1);
+const as = whole.map(x => /^<!\[LOG\[(.*)\]LOG\]!><time="\d\d:\d\d:\d\d\.\d{3}[+-]\d{3}" date="\d\d-\d\d-\d{4}" component="[^"]+" context="" type="([123])" thread="\d+" file="">$/.exec(x)); console.log(as.every(Boolean) + ' ' + as.filter(x => !/^    |^(Computer|Serial|Person|Windows)/.test(x[1])).map(x => x[2]).join('') + ' ' + as.filter(x => /^    /.test(x[1])).every(x => x[2] === '1'));
 '@
-        $said = @($ask | & $node -); Assert-Equal $said[0] 'true'; Assert-Equal $said[1] '    Written: 2026-12-31T10:00:00Z|    Received: 2026-12-31T10:00:00.400Z, 0.4 s later|    Event number: 12|    Original text:|        a|        b'; Assert-Equal $said[2] '1'
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'true'; Assert-Equal $said[1] '    Written: 2026-12-31T10:00:00Z|    Received: 2026-12-31T10:00:00.400Z, 0.4 s later|    Event number: 12|    Original text:|        an error|        b'; Assert-Equal $said[2] '1'
+        Assert-Equal $said[3] 'true 321111232 true' 'the lines, then Zoom waits, Teams is late, the setup failed, and older lines are gone'
     }
     It 'says how many lines are not shown and how many are no longer kept' { Assert-True ($html -match 'no longer kept'); Assert-True ($html -match 'gone = r\.log \? Math\.max\(0, \(r\.lastSeq') }
     It 'never turns text from a computer into HTML' { Assert-True ($html -notmatch '\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|srcdoc)\b|\beval\(|new Function') }

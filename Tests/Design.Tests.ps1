@@ -16,7 +16,7 @@ function Get-PageProblem {
     $own = [regex]::Matches($Text, '(?s)<own-colors>.*?</own-colors>'); if ($own.Count -and $Name -ne 'Builder') { 'only Settings may have colors of its own' }
     $rest = [regex]::Replace($Text, '(?s)<own-colors>.*?</own-colors>', '')
     foreach ($m in [regex]::Matches($rest, '(?i)#(?:[0-9a-f]{8}|[0-9a-f]{6})\b')) { "a color of its own: $($m.Value)" }
-    foreach ($s in [regex]::Matches($rest, '(?s)<style>(.*?)</style>')) { foreach ($m in [regex]::Matches($s.Groups[1].Value, '(?i)[:,(\s]#[0-9a-f]{3,4}\b(?=[\s;,)}])|\b(?:rgba?|hsla?|oklch)\(|--(?:bg|card|raise|line|edge|field|track|ink|soft|faint|accent|on-accent|ok|warn|bad|info|idle)\s*:')) { "a color of its own: $($m.Value.Trim())" } }
+    foreach ($s in [regex]::Matches($rest, '(?s)<style>(.*?)</style>')) { foreach ($m in [regex]::Matches($s.Groups[1].Value, '(?i)[:,(\s]#[0-9a-f]{3,4}\b(?=[\s;,)}])|\b(?:rgba?|hsla?|oklch)\(|--(?:bg|card|raise|line|edge|field|track|ink|soft|faint|accent|on-accent|ok|warn|warn-bar|bad|info|idle|\w+-wash)\s*:')) { "a color of its own: $($m.Value.Trim())" } }
     foreach ($m in [regex]::Matches($Text, '\btd\.([A-Za-z]\w*)')) { $n = $m.Groups[1].Value; if ($n -cnotin $names -and $n -notin 'css', 'js') { "td.$n is not in td.js" } }
 }
 
@@ -30,11 +30,11 @@ Describe 'The shared styles and script' {
     It 'put text on the page as text' { Assert-True ($js -notmatch '(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|DOMParser|srcdoc|createContextualFragment') }
     It 'have a script without mistakes' -Skip:(-not $node) { $said = & $node --check "$root\LiveView\Shared\td.js" 2>&1; Assert-Equal $LASTEXITCODE 0 "$said" }
     It 'can be read in dark and in light' -Skip:(-not $node) {
-        $list = & $node "$root\Dev\design\contrast.mjs" --json | ConvertFrom-Json; Assert-Equal @($list).Count 94
+        $list = & $node "$root\Dev\design\contrast.mjs" --json | ConvertFrom-Json; Assert-Equal @($list).Count 122
         foreach ($p in $list) { Assert-True ($p.ratio -ge $p.needs) "$($p.look): $($p.what) is $($p.ratio) and needs $($p.needs)" }
         # The numbers in the design, so a change in how they are worked out shows too.
         $of = { param($Look, $What) ($list | Where-Object { $_.look -eq $Look -and $_.what -eq $What }).ratio }
-        Assert-Equal (& $of light 'ink on card') 17.81; Assert-Equal (& $of dark 'ink on card') 14.15; Assert-Equal (& $of light 'ok on its pill') 4.55; Assert-Equal (& $of dark 'field border on card') 3.72
+        Assert-Equal (& $of light 'ink on card') 17.81; Assert-Equal (& $of dark 'ink on card') 14.15; Assert-Equal (& $of light 'ok on its pill') 4.91; Assert-Equal (& $of light 'faint on a line or note in warn') 6.14; Assert-Equal (& $of dark 'field border on card') 3.72
     }
     It 'have every function in the README' { Assert-True ($names.Count -gt 50) "$($names.Count)"; foreach ($n in $names) { Assert-True ($guide -cmatch "td\.$n\b") $n } }
     It 'writes files Excel cannot run anything from, by the same list as the daily email' -Skip:(-not $node) {
@@ -42,6 +42,33 @@ Describe 'The shared styles and script' {
         Assert-Equal "$said" '26 []'
     }
     It 'is flat: nothing see-through, no lights, no blur' { Assert-True ($css -notmatch 'backdrop-filter|radial-gradient\(|body::before') }
+    It 'has rounded surfaces, and never one inside another' {
+        Assert-True ($css -match '(?m)^\.count,\.wrapx,\.empty,\.panel,\.pc\{border:1px solid var\(--line\);border-radius:var\(--r-card\);background:var\(--card\)\}'); Assert-True ($css -match '\.panel \.wrapx,\.panel \.empty,\.dialog \.empty\{border:0;border-radius:0;background:none\}')
+        Assert-True ($css -notmatch '(?m)^\.page\{[^}]*background') 'the page is no sheet any more'
+    }
+    It 'has one meaning for each color, for every status of a setup' -Skip:(-not $node) {
+        $said = @("$js`n" + @'
+const k = (status, more) => td.kindOfRun({ status, stage: 'Apps', state: 'active', ...more });
+console.log(['progress', 'ready', 'paused', 'late', 'quiet', 'declined', 'failed', 'finished', 'replaced'].map(s => s + '=' + k(s)).join(' '));
+console.log([k('progress', { state: 'completed', stage: 'Policy' }), k('progress', { stage: 'Finished' }), k('finished', { problems: true }), k('finished', { problems: false }), k('progress', { decision: { type: 'declined' } }), k('progress', { stage: 'Checklist', now: { wrong: [{ name: 'a', what: 'failed' }] } }), k('')].join(' '));
+console.log(Object.entries(td.WORK).map(([n, w]) => n + '=' + (w.kind || '-')).join(' '));
+'@ | & $node -); Assert-Equal $said[0] 'progress=go ready=ok paused=idle late=warn quiet=warn declined=warn failed=bad finished=ok replaced=idle'
+        Assert-Equal $said[1] 'warn warn warn ok warn go go' 'the policy, closing the window and problems at the end wait for somebody. One app that failed does not make the setup red'
+        Assert-Equal $said[2] 'waiting=- downloading=go installing=go installed=ok already=ok skipped=- late=warn failed=bad done=ok' 'an app that only waits has no color'
+    }
+    It 'colors the stages and the lines of the log, and says it in words too' -Skip:(-not $node) {
+        $said = @(@'
+class Node { constructor(tag) { this.tag = tag; this.kids = []; this.at = {}; this.className = ''; this.dataset = {}; this.style = { setProperty: (k, v) => { this.at[k] = v; } }; } append(...k) { this.kids.push(...k); } setAttribute(k, v) { if (k === 'class') this.className = v; else this.at[k] = v; } get text() { return this.kids.map(k => k.text ?? k).join(''); } }
+globalThis.Node = Node; globalThis.document = { createElement: t => new Node(t), createElementNS: (n, t) => new Node(t) };
+'@ + "`n$js`n" + @'
+const s = td.steps([{ name: 'A', text: '1', state: 'done' }, { name: 'B', text: '2', state: 'stop' }, { name: 'C', text: '3', state: 'on' }, { name: 'D', text: '4', state: 'on', kind: 'warn' }, { name: 'E', text: '5', state: 'on', kind: 'idle' }, { name: 'F', text: '6', state: 'on', kind: 'none' }, { name: 'G' }], { value: 35, text: '35%' }), [bars, list] = s.kids;
+console.log(list.kids.map(l => l.className + '|' + l.text).join(' + ')); console.log(bars.kids.map(b => b.className + ' ' + b.kids[0].style.transform).join(' + ')); console.log([bars.at.role, bars.at['aria-valuenow'], bars.at['aria-valuetext'], s.at['--n']].join());
+console.log(['bad', 'warn', 'ok', '', undefined].map(kind => { const l = td.logLine({ time: 'x', text: 'T', kind }); return l.className + '|' + l.text; }).join(' + '));
+'@ | & $node -); Assert-Equal $LASTEXITCODE 0 "$said"
+        Assert-Equal $said[0] 'done s-ok|A, done1 + stop s-bad|B, failed2 + on s-go|C, running now3 + on s-warn|D, warning4 + on s-idle|E5 + on|F6 + |G'
+        Assert-Equal $said[1] 'bar s-ok translateX(0%) + bar s-bad translateX(0%) + bar s-go translateX(-55%) + bar s-warn translateX(-92%) + bar s-idle translateX(-92%) + bar translateX(-102%) + bar translateX(-102%)'
+        Assert-Equal $said[2] 'progressbar,35,35%,7'; Assert-Equal $said[3] 's-bad|failed: T + s-warn|warning: T + s-ok|done: T + |T + |T'
+    }
     It 'give the times, words and problems the way the design says' -Skip:(-not $node) {
         $code = $js + @'
 

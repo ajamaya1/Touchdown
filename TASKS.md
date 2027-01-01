@@ -11,11 +11,13 @@ Built, and tested with made-up data and a pretend Azure, Entra, Intune and Teams
 - [x] The relay: daily limits, a check of its own health, and the alert "No contact"
 - [x] The pages: Live, Metrics, Settings and Wall display, with one shared look
 - [x] Live changes only what is new, and the first load does less: the page is sent compressed and kept for 5 minutes, and the first questions go out together. How much faster that is in Azure still has to be measured
-- [x] The pages are plain white or plain dark, without blur or see-through parts. Metrics asks for its numbers before the page is complete
+- [x] All pages have rounded white or dark surfaces, without blur, shadows or boxes in boxes. Green is done, blue runs, yellow might be an issue, red failed, grey has not started, the same everywhere
+- [x] The log on Live shows every line and colors it like CMTrace, instead of a filter. The downloaded file was not opened in CMTrace itself yet
+- [x] Nothing on the pages is see-through. Metrics asks for its numbers before the page is complete
 - [x] Access is stricter: no made-up object ID as the last admin, no sign-in from another tenant, a log line for a refused record, and a warning when a group gets the admin role. The tenant check was not tried in a real Azure yet
 - [x] Short addresses: Live is at `/live` and the TV at `/tv`. `/board` and `/` go to `/live`. Not tried in a real Azure yet, above all `/`
 - [x] Live and Metrics use the names of the alerts: Running late, No contact, Setup failed, Ready to work, Finished with problems
-- [x] An open row on Live has the stages with their times under one bar, apps and scripts at the left, and the log with the source of each line at the right. Not seen with a real computer yet
+- [x] An open row on Live has the stages with their times under a bar with one part for each, apps and scripts at the left, and the log with the source of each line at the right. Not seen with a real computer yet
 - [x] The log has every warning and error Windows writes about Autopilot, device management and sign-in, also from before Touchdown started, and more facts about the computer. Not seen on a real laptop yet
 - [x] A log line on Live has Details: when it was written and received, and the original text. Download log has them too
 - [x] Alerts in Teams, Slack and email, with one short layout. The daily summary

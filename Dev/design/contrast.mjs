@@ -10,17 +10,17 @@ export const ratio = (a, b) => { const x = lum(hex(a)), y = lum(hex(b)); return 
 export function tokens() {
   const css = readFileSync(new URL('../../LiveView/Shared/td.css', import.meta.url), 'utf8'), out = { light: {}, dark: {} };
   for (const m of css.matchAll(/--([\w-]+):light-dark\((#[0-9a-f]{6}),(#[0-9a-f]{6})\)/g)) { out.light[m[1]] = m[2]; out.dark[m[1]] = m[3]; }
-  out.tint = Number(/\.pill\{[^}]*var\(--c\) (\d+)%/.exec(css)[1]) / 100; return out;
+  return out;
 }
 export function pairs() {
   const all = tokens(), out = [];
   for (const name of ['light', 'dark']) {
     const t = all[name], add = (what, a, b, needs) => out.push({ look: name, what, ratio: Math.round(100 * ratio(a, b)) / 100, needs });
     for (const k of ['ink', 'soft', 'faint', 'accent', 'ok', 'warn', 'bad', 'info', 'idle']) for (const on of ['card', 'bg', 'raise']) if (!(k === 'idle' && on === 'raise')) add(`${k} on ${on}`, t[k], t[on], 4.5);
-    for (const k of ['accent', 'ok', 'warn', 'bad', 'idle']) { add(`${k} on its pill`, t[k], mix(t[k], t.card, all.tint), 4.5); add(`ink on a note in ${k}`, t.ink, mix(t[k], t.card, .1), 4.5); }
+    for (const k of ['accent', 'ok', 'warn', 'bad', 'idle']) { add(`${k} on its pill`, t[k], t[k + '-wash'], 4.5); for (const on of ['ink', 'soft', 'faint', 'accent']) if (on !== k) add(`${on} on a line or note in ${k}`, t[on], t[k + '-wash'], 4.5); }
     add('text on the main button', t['on-accent'], t.accent, 4.5);
     for (const on of ['card', 'bg']) add(`field border on ${on}`, t.field, t[on], 3);
-    for (const k of ['accent', 'ok', 'warn', 'bad', 'info', 'idle']) add(`${k} bar on its track`, t[k], t.track, 3);
+    for (const k of ['accent', 'ok', 'warn-bar', 'bad', 'info', 'idle']) add(`${k} bar on its track`, t[k], t.track, 3);
     add('focus ring on bg', t.accent, t.bg, 3); add('knob of a switch that is off', t.card, t.field, 3);
   }
   return out;

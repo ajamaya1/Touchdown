@@ -9,14 +9,14 @@
 :root.wall{overflow:hidden;font-size:clamp(11px,min(1.2vw,2.13vh),64px);--t-xs:1rem;--t-sm:1.1rem;--t-md:1.15rem;--t-lg:1.35rem;--t-xl:1.7rem;--icon:1.25rem;--bar:.7rem}
 .wall body{height:100vh;min-height:0;overflow:hidden}.wall body.idle{cursor:none}
 /* Moves by a few pixels every minute, so no part of the screen shows the same thing for months. */
-.wall .page{min-height:0;padding:1.4rem 1.75rem;gap:1rem;transition:transform 3s ease}.wall .page>*{flex:none}
+.wall .page{min-height:0;padding:.6rem;gap:1rem;transition:transform 3s ease}.wall .page>*{flex:none}
 .w-top{min-height:0}.w-top .mark small{font-size:var(--t-xl);font-weight:400;color:var(--soft);padding-left:var(--s3);margin-left:var(--s1);border-left:1px solid var(--edge);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .w-clock{white-space:nowrap;line-height:1.25}.w-clock b{font-size:2.2rem;line-height:1}
-.wall .panel{padding:.7rem 1.5rem 0}.wall .panel>h2{color:var(--soft);font-weight:400;font-size:var(--t-sm);margin:0 0 .5rem}
+.wall .panel{padding:.7rem 1.5rem}.wall .panel>h2{color:var(--soft);font-weight:400;font-size:var(--t-sm);margin:0 0 .5rem}
 .show{display:contents}.show>*{flex:none}.show>.sites{flex:1}
 /* The big numbers, and under them the same numbers as one bar. --n is the size of a number, --w the room it has, --len how many characters it is. */
-.big{--n:4.4rem;--w:16rem;display:grid;grid-template-columns:repeat(4,1fr);border-block:1px solid var(--line)}.big.three{grid-template-columns:repeat(3,1fr)}
-.big>div{padding:.8rem 1.5rem}.big>div+div{border-left:1px solid var(--line)}
+.big{--n:4.4rem;--w:16rem;display:grid;grid-template-columns:repeat(4,1fr);gap:1rem}.big.three{grid-template-columns:repeat(3,1fr)}
+.big>div{padding:.8rem 1.5rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card)}
 .big span{display:flex;align-items:center;gap:.5rem;font-size:var(--t-lg);color:var(--c,var(--soft));white-space:nowrap}.big b{display:block;font-size:min(var(--n),calc(var(--w)/(var(--len)*.58)));line-height:calc(var(--n)*1.1);letter-spacing:-.02em;white-space:nowrap}.big small{display:block;color:var(--soft);font-size:var(--t-sm);line-height:1.2}
 .none{color:var(--faint)}
 .split{display:flex;gap:max(2px,.12rem);height:.9rem;border-radius:1rem;overflow:hidden}.split i{background:var(--c);transition:flex-grow 1.2s ease;flex:0 0 0;min-width:.5rem}.split:empty{background:var(--track)}
@@ -35,19 +35,19 @@
 .roomy .show>.big{flex:1.5}.roomy .show>.panel{flex:1}.roomy .big{--n:8.4rem;--w:15rem}.roomy .big.three{--n:13rem;--w:21rem}.roomy .big>div{display:flex;flex-direction:column;justify-content:center;padding:1rem 2.2rem}.roomy .big span{font-size:1.65rem;--icon:1.6rem}.roomy .big small{font-size:1.4rem}.roomy .split{height:1.5rem}
 .roomy .panel{display:flex;flex-direction:column;justify-content:center}.roomy .panel>h2{font-size:1.4rem;margin-bottom:1.2rem}.roomy .flow b{font-size:4.2rem}.roomy .flow li{gap:.6rem}.roomy .flow span:last-child{font-size:1.45rem}
 .w-full{font-size:1.7rem;color:var(--soft)}.show>.w-full{flex:1}.w-full b{font-size:3rem;line-height:1.25;color:var(--ink)}.w-full svg.i{width:6rem;height:6rem;stroke-width:1}.w-full .btn{font-size:1.2rem;min-height:3rem;padding:0 1.5rem;margin-top:var(--s4)}
-.sign{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem 1rem;padding:.6rem 1.5rem;border-radius:var(--r-card);border:1px solid color-mix(in srgb,var(--c) 45%,var(--line));background:color-mix(in srgb,var(--c) 12%,var(--card));font-size:1.4rem}.sign svg.i{color:var(--c);width:1.8rem;height:1.8rem}.sign span{color:var(--soft)}.page>div:empty{display:none}
+.sign{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem 1rem;padding:.6rem 1.5rem;border-radius:var(--r-card);background:var(--w);font-size:1.4rem}.sign svg.i{color:var(--c);width:1.8rem;height:1.8rem}.sign span{color:var(--soft)}.page>div:empty{display:none}
 .w-right{display:flex;align-items:center;gap:1.5rem}.w-right .btn{font-size:1.1rem;transition:opacity .3s}.idle .w-right .btn:not(:focus-visible){opacity:0}
 /* The code of a TV. Big enough for a remote control and for a chair at the other side of the room. */
 .w-code{display:grid;justify-items:center;gap:1rem;margin-top:var(--s4)}.w-code .field{width:min(15ch,86vw);min-height:0;height:1.7em;padding:0 .3em;font-size:5rem;font-weight:600;text-align:center;letter-spacing:.04em;font-variant-numeric:tabular-nums}.w-code .btn{margin:0}.w-code p{margin:0;min-height:1.5em;max-width:44rem;color:var(--c,var(--soft))}
 @media (orientation:portrait){:root.wall{font-size:clamp(11px,min(2.1vw,1.2vh),64px)}.wall .page{gap:1.1rem}
-.big,.roomy .big{--n:5.6rem;--w:17rem;grid-template-columns:1fr 1fr}.roomy .big{--n:8.4rem}.big.three,.roomy .big.three{--n:13rem;--w:36rem;grid-template-columns:1fr}.big>div:nth-child(odd),.big.three>div+div{border-left:0}.big>div:nth-child(n+3),.big.three>div+div{border-top:1px solid var(--line)}
+.big,.roomy .big{--n:5.6rem;--w:17rem;grid-template-columns:1fr 1fr}.roomy .big{--n:8.4rem}.big.three,.roomy .big.three{--n:13rem;--w:36rem;grid-template-columns:1fr}
 /* The flow goes down instead of across, and the bar of a site stands under its name */
 .flow,.roomy .flow{grid-auto-flow:row;gap:.35rem}.flow li,.roomy .flow li{grid-template-columns:10.5rem 1fr 4rem;gap:1.25rem;align-items:center}.flow b,.roomy .flow b{order:3;text-align:right;font-size:2rem;font-variant-numeric:tabular-nums}.flow span:last-child{order:-1}.roomy .flow{gap:1.5rem}.roomy .flow b{font-size:2.6rem}
 .sites .r{grid-template-columns:minmax(0,1fr) 7.6rem 10rem 9rem;gap:0 1rem;align-content:center}.list{--row:3.7rem;--high:5rem}.sites .r:not(.h) .bars{grid-column:1/-1;grid-row:2;padding-top:.3rem}.sites .h .bars{display:none}.sites .split{height:.5rem}}
 /* A phone or a small window: smaller, and it can scroll */
-@media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;overflow:visible}.wall .page{padding:var(--s4)}.big,.roomy .big,.roomy .big.three{--n:3.6rem;--w:10rem}.big>div,.roomy .big>div{padding:.8rem 1rem}.big span,.roomy .big span{font-size:1.1rem;gap:.3rem}
+@media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;overflow:visible}.wall .page{padding:0}.big,.roomy .big,.roomy .big.three{--n:3.6rem;--w:10rem}.big>div,.roomy .big>div{padding:.8rem 1rem}.big span,.roomy .big span{font-size:1.1rem;gap:.3rem}
 .flow,.roomy .flow{grid-auto-flow:row;gap:.35rem}.flow li,.roomy .flow li{grid-template-columns:8.5rem 1fr 3rem}
-.sites .r{grid-template-columns:minmax(0,1fr) 3rem 3rem 3rem;gap:0 .5rem}.sites .h span:not(:first-child){font-size:0}.sites .h svg.i{width:1.4rem;height:1.4rem}.w-top .mark small{display:none}.w-code .field{font-size:2.6rem}.w-full{padding:0 var(--s3)}.w-right{gap:.8rem}.w-right .btn{font-size:1rem}.list{--row:3.9rem;--high:3.9rem}}
+.sites .r{grid-template-columns:minmax(0,1fr) 3rem 3rem 3rem;gap:0 .5rem}.sites .h span:not(:first-child){font-size:0}.sites .h svg.i{width:1.4rem;height:1.4rem}.w-top .mark small{display:none}.w-code .field{font-size:2.6rem}.w-full{padding:var(--s4)}.w-right{gap:.8rem}.w-right .btn{font-size:1rem}.list{--row:3.9rem;--high:3.9rem}}
 @media (forced-colors:active){.split{border:1px solid CanvasText}.split i{background:Highlight;forced-color-adjust:none;border-right:2px solid Canvas}}
 </style>
 </head>
@@ -164,7 +164,7 @@ function draw() {
 }
 // How many sites fit. Measured on the page, because it depends on the screen.
 function measure(all) {
-  const unit = parseFloat(getComputedStyle(document.documentElement).fontSize), space = body.querySelector('.sites').clientHeight / unit - 2 * 1 - 2, tall = innerHeight > innerWidth, row = tall ? 3.7 : 2.6;
+  const unit = parseFloat(getComputedStyle(document.documentElement).fontSize), space = body.querySelector('.sites').clientHeight / unit - 2 * .7 - 2, tall = innerHeight > innerWidth, row = tall ? 3.7 : 2.6;
   const one = Math.floor(space / row), less = Math.max(1, Math.floor((space - 1.7) / row)), next = innerWidth <= 760 ? { rows: all, two: false } : all <= one ? { rows: all, two: false } : tall ? { rows: less, two: false } : all <= 2 * one ? { rows: one, two: true } : { rows: less, two: true };
   if (!room || next.rows !== room.rows || next.two !== room.two) { room = next; draw(); }
 }
