@@ -11,8 +11,8 @@ function Assert-Finding { param([string]$Like, [string]$Mark, [string]$Fix = '')
 Describe 'Health' {
     It 'has a line for everything, and nothing but OK when all is well' {
         Reset-Fake -Installed -Version $fakeRel; $script:IntuneScripts = @(@{ id = 's'; displayName = 'Touchdown'; runAsAccount = 'system'; runAs32Bit = $false; assignments = @(@{ id = 'g' }) })
-        $r = @(Get-TdHealth -Relay (Get-TdRelayApp) -Root $root); Assert-Equal @($r | Where-Object Mark -ne 'OK').Count 0 (@($r | Where-Object Mark -ne 'OK').Text -join ' / '); Assert-Equal $r.Count 15
-        foreach ($w in 'relay is running', 'live view is running', 'on a TV is off', "Touchdown $fakeRelX", 'certificates', 'checklist is online', 'Alert places', 'stuck', 'last computer reported', 'refused', 'on the list', 'only read devices and group tags', 'No script left access', 'records cannot be changed.+not locked.+no delete lock', 'script is in Intune') { Assert-Equal @($r | Where-Object Text -match $w).Count 1 $w }; Assert-Equal $script:Writes.Count 0
+        $r = @(Get-TdHealth -Relay (Get-TdRelayApp) -Root $root); Assert-Equal @($r | Where-Object Mark -ne 'OK').Count 0 (@($r | Where-Object Mark -ne 'OK').Text -join ' / '); Assert-Equal $r.Count 16
+        foreach ($w in 'relay is running', 'live view is running', 'no start that was broken off', 'on a TV is off', "Touchdown $fakeRelX", 'certificates', 'checklist is online', 'Alert places', 'stuck', 'last computer reported', 'refused', 'on the list', 'only read devices and group tags', 'No script left access', 'records cannot be changed.+not locked.+no delete lock', 'script is in Intune') { Assert-Equal @($r | Where-Object Text -match $w).Count 1 $w }; Assert-Equal $script:Writes.Count 0
     }
     It 'fails when the relay does not ask for a certificate, does not answer or misses a part' {
         Reset-Fake -Installed; $script:CertOn = $false; Assert-Finding 'does not ask for a certificate' 'FAIL' 'Never turn this off'
@@ -21,6 +21,17 @@ Describe 'Health' {
     }
     It 'fails when Azure answers but our code does not run' {
         foreach ($a in @('relay', 'relay'), @('live', 'live view')) { Reset-Fake -Installed; $script:Dead = @($a[0]); Assert-Finding "Azure answers for the $($a[1]), but Touchdown in it is not running" 'FAIL' "Restart touchdown-$($a[0])-"; Assert-Equal @($script:All | Where-Object Text -match "$($a[1]) is running").Count 0 }
+    }
+    It 'says when Azure broke off a start, from the log of both apps' {
+        $line = { param($Hours, $Text, $Seconds = 0) "$([DateTime]::UtcNow.AddHours(-$Hours).AddSeconds($Seconds).ToString('yyyy-MM-ddTHH:mm:ss')).9568493Z $Text" }
+        $probe = 'Site startup probe failed after 230.0339829 seconds.'; $stop = 'Failed to start site. Revert by stopping site.'
+        # Two lines for one moment, one that is too old, the old error that Azure repeats for hours, and a start that somebody stopped.
+        $repeat = 'State: Starting, Action: WarmUpProbeSucceeded, LastError: ContainerTimeout, LastErrorTimestamp: 01/01/2027 07:39:26, LastErrorDetails: Container did not respond to startup probe on port 80 within the expected time limit of 230s.'
+        $log = @('2027_01_01_x_docker.log:', (& $line 200 $probe), (& $line 30 $probe), (& $line 30 $stop 7), (& $line 5 $probe), (& $line 5 $stop 2), (& $line 4 $repeat), (& $line 3 'State: Stopping, Action: CancellingStartup, LastError: SiteStartupCancelled'))
+        $day = [DateTime]::UtcNow.AddHours(-5).ToString('yyyy-MM-dd HH:')
+        foreach ($end in "`n", "`r`n") { Reset-Fake -Installed; $script:StartLog.relay = $log -join $end; Assert-Finding "broke off a start in the last 7 days: the relay 2 times, last on ${day}\d\d UTC\. .+send them later" 'WARN' 'Update or Repair' }
+        $script:StartLog.live = & $line 1 $stop; $script:Settings.WEBSITES_CONTAINER_START_TIME_LIMIT = '600'; Assert-Finding 'the relay 2 times, .+; the live view 1 time, ' 'WARN' 'If it happens again, .+B2'; Assert-Equal $script:Writes.Count 0
+        Reset-Fake -Installed; $script:StartLog.live = $null; Assert-Finding 'The last starts could not be checked' 'WARN' 'not allowed'; Reset-Fake -Installed; $script:StartLog.relay = ''; Assert-Finding 'The last starts could not be checked' 'WARN' 'no log of the relay'
     }
     It 'only misses a part when Azure and the app itself both do not have it' {
         Reset-Fake -Installed; $script:Behind = 'WallTvs', 'Watch'; Assert-Finding 'live view is running' 'OK'; Assert-Finding 'relay is running' 'OK'
@@ -69,7 +80,7 @@ Describe 'Health' {
     It 'says when the last computer reported, and why one was refused' {
         Reset-Fake -Installed; Assert-Finding 'reported 2 hours ago\. In 7 days: 14 setups, 1 not finished' 'OK'; $script:Last = $null; Assert-Finding 'No computer has reported' 'WARN'
         $script:Refuse = @{ Times = 1; Message = 'Refused: Not a certificate we trust (PartialChain). Issuer: CN=New CA, O=x' }; Assert-Finding 'refused a computer 1 time in 24 hours.+\(New CA\)' 'WARN' 'Export-IntuneCa'
-        $script:Refuse = @{ Times = 2; Message = "Refused: x is not in this tenant's Intune." }; Assert-Finding 'refused a computer 2 times.+not in your Intune' 'WARN'; $script:Refuse = @{ Times = 2; Message = 'Refused: No certificate was sent.' }; Assert-Finding 'sent no certificate' 'WARN' 'SSL inspection'
+        $script:Refuse = @{ Times = 2; Message = "Refused: x is not in this tenant's Intune." }; Assert-Finding 'refused a computer 2 times.+not in your Intune' 'WARN' 'just wiped'; foreach ($t in 'tenants', "tenant$([char]0x2019)s", 'tenant&#39;s') { $script:Refuse.Message = "WARNING: Refused: x is not in this $t Intune."; Assert-Finding 'refused a computer 2 times.+not in your Intune' 'WARN' }; $script:Refuse = @{ Times = 2; Message = 'Refused: No certificate was sent.' }; Assert-Finding 'sent no certificate' 'WARN' 'SSL inspection'
     }
     It 'names people who cannot open the live view on the screen, and not in the file' {
         Reset-Fake -Installed; Set-FakeBlob 'access.json' (@{ people = @($script:People) + @{ name = 'kim@contoso.com'; id = 'id-kim'; kind = 'user'; role = 'viewer' } } | ConvertTo-Json -Depth 5); Assert-Finding '1 of the people and groups' 'WARN' 'Add them in Entra'
@@ -87,7 +98,7 @@ Describe 'Health' {
         Reset-Fake -Installed; Assert-Finding 'Everyone on the list' 'OK'; Set-FakeBlob 'touchdown-access/moved/access.json' '{"moved":true}'; Assert-Finding 'no Touchdown admin' 'FAIL'
     }
     It 'does not say there is no admin when it may not look' { Reset-Fake -Installed -Locked; Assert-Finding 'The list of people could not be checked' 'WARN' }
-    It 'goes on when one check cannot be done' { Reset-Fake -Installed; function Get-TdAlert { throw 'Key Vault said no (HTTP 403). You need the role Key Vault Secrets Officer.' }; Assert-Finding 'The alert places could not be checked' 'WARN' 'Key Vault Secrets Officer'; Assert-Equal $script:All.Count 15 }
+    It 'goes on when one check cannot be done' { Reset-Fake -Installed; function Get-TdAlert { throw 'Key Vault said no (HTTP 403). You need the role Key Vault Secrets Officer.' }; Assert-Finding 'The alert places could not be checked' 'WARN' 'Key Vault Secrets Officer'; Assert-Equal $script:All.Count 16 }
     It 'reads rows from the log, and nothing from a table that is not there yet' {
         function Invoke-Arm { $script:Answer }; $script:Answer = [pscustomobject]@{ Code = 200; Data = ('{"tables":[{"columns":[{"name":"A"},{"name":"B"}],"rows":[[1,"x"],[2,"y"]]}]}' | ConvertFrom-Json) }; $r = @(& $realQuery -Group g -Query q); Assert-Equal "$($r.Count) $($r[1].B)" '2 y'
         $script:Answer = [pscustomobject]@{ Code = 400; Data = ('{"error":{"message":"bad","innererror":{"message":"Failed to resolve table"}}}' | ConvertFrom-Json) }; Assert-Equal @(& $realQuery -Group g -Query q).Count 0

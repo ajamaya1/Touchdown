@@ -62,7 +62,7 @@ function Get-TdRefused {
     $r = @(Invoke-TdLogQuery $Group "FunctionAppLogs | where TimeGenerated > datetime($($SinceUtc.ToString('yyyy-MM-ddTHH:mm:ssZ'))) and Message has 'Refused:' | summarize Times = count(), arg_max(TimeGenerated, Message) | where Times > 0 | project Times, Message")
     if (-not $r.Count) { return }
     $issuer = if ("$($r[0].Message)" -match 'Issuer: (.+?)\s*$') { if ($Matches[1] -match 'CN=([^,]+)') { $Matches[1] } else { $Matches[1] } }
-    $kind = if ($issuer) { 'issuer' } elseif ("$($r[0].Message)" -match 'No certificate was sent') { 'none' } elseif ("$($r[0].Message)" -match "not in this tenant's Intune") { 'other' } else { '' }
+    $kind = if ($issuer) { 'issuer' } elseif ("$($r[0].Message)" -match 'No certificate was sent') { 'none' } elseif ("$($r[0].Message)" -match 'not in this tenant\S* Intune') { 'other' } else { '' }
     [pscustomobject]@{ Times = [int]$r[0].Times; Kind = $kind; Issuer = $issuer }
 }
 
@@ -71,7 +71,7 @@ function Get-TdRefusedText {
     param([Parameter(Mandatory)]$Refused)
     switch ($Refused.Kind) {
         'issuer' { @{ Why = "the relay does not know who issued its certificate ($($Refused.Issuer))."; Fix = "On that computer, run Azure\Export-IntuneCa.ps1. Copy intune-ca.pem into this folder and start Setup again. The certificates the relay trusts already stay." } }
-        'other'  { @{ Why = "it is not in your Intune."; Fix = 'A brand new computer can be refused for a few minutes, until Intune knows it. If it goes on, look the computer up in Intune.' } }
+        'other'  { @{ Why = "it is not in your Intune."; Fix = 'This is harmless for a computer that was just wiped and still used its old Intune record, and for a brand new one in the first minutes, until Intune knows it. If it goes on, look the computer up in Intune.' } }
         'none'   { @{ Why = 'it sent no certificate.'; Fix = 'A web filter with SSL inspection takes the certificate out. Turn inspection off for the address of the relay.' } }
         default  { @{ Why = 'its certificate was not accepted.'; Fix = 'In the Azure portal, open touchdown-logs and search FunctionAppLogs for "Refused".' } }
     }
@@ -126,6 +126,7 @@ function Get-TdHealth {
         if ($own) { $c = Get-TdWebCode "https://$own/live/data"; if ($c -notin 302, 401) { return New-TdFinding FAIL "The live view does not answer at its own name, $own ($(if ($c) { "HTTP $c" } else { 'no answer' }))." "Check the two DNS records, then run Deploy-TouchdownRelay.ps1 with -CustomDomain $own. Until then, use https://touchdown-live-$sfx.azurewebsites.net/live." } }
         New-TdFinding OK "The live view is running, and asks for a sign-in.$(if ($own) { " Its own name is $own." })"
     }
+    & $try 'The last starts' { Get-TdStartHealth $Relay (& $settings) $NowUtc }
     & $try 'The open pages for TVs' { Get-TdOpenHealth "touchdown-live-$sfx.azurewebsites.net" ((& $settings).TOUCHDOWN_TV -eq 'on') }
     & $try 'The version' {
         $set = & $settings; $now = [string]$set.TOUCHDOWN_VERSION; $here = Get-TdRelease $Root
@@ -183,6 +184,38 @@ function Get-TdHealth {
     & $try 'Access that scripts gave' { Get-TdLeftHealth $Relay $NowUtc }
     & $try 'The protection of policy records' { Get-TdRecordHealth $Relay }
     & $try 'The script in Intune' { Get-TdIntuneHealth $sfx }
+}
+
+function Get-TdContainerLog {
+    <# What Azure wrote down about starting and stopping an app: the last part of its log, as text. Invoke-Arm cannot be used, because this is not JSON. #>
+    param([Parameter(Mandatory)][string]$Site)
+    $r = Invoke-AzRestMethod -Method POST -Path "$Site/containerlogs?api-version=2023-12-01"
+    if ($r.StatusCode -ge 400) { throw "Azure said no (HTTP $($r.StatusCode))$(if ($r.StatusCode -eq 403) { '. Your account may not read the log of the apps' })." }
+    [string]$r.Content
+}
+
+function Get-TdBrokenStart {
+    <# When Azure gave up on a start, from that log. Later lines repeat the last error with its old time, so only the two lines of the moment itself count. They belong together. #>
+    param([string]$Log, [Parameter(Mandatory)][DateTime]$SinceUtc)
+    $last = [DateTime]::MinValue
+    foreach ($m in [regex]::Matches($Log, '(?m)^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z (?:Site startup probe failed after|Failed to start site)')) {
+        $at = [DateTime]::ParseExact($m.Groups[1].Value, 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal')
+        if (($at - $last).TotalMinutes -gt 1 -and $at -ge $SinceUtc) { $at }
+        $last = $at
+    }
+}
+
+function Get-TdStartHealth {
+    <# Was a start of one of the apps broken off in the last 7 days? Then it was away for some minutes, and nobody sees that later. #>
+    param([Parameter(Mandatory)]$Relay, $Setting, [DateTime]$NowUtc = [DateTime]::UtcNow)
+    $say = @()
+    foreach ($a in @('the relay', $Relay.Id), @('the live view', "$($Relay.Group)/providers/Microsoft.Web/sites/touchdown-live-$($Relay.Suffix)")) {
+        $log = Get-TdContainerLog $a[1]; if ($log -notmatch '(?m)^\d{4}-\d\d-\d\dT') { throw "Azure has no log of $($a[0]) yet." }
+        $t = @(Get-TdBrokenStart $log $NowUtc.AddDays(-7)); if ($t.Count) { $say += "$($a[0]) $(Get-TdCount $t.Count 'time'), last on $($t[-1].ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)) UTC" }
+    }
+    if (-not $say.Count) { return New-TdFinding OK "Azure's log shows no start that was broken off in the last 7 days." }
+    $fix = if (-not $Setting.WEBSITES_CONTAINER_START_TIME_LIMIT) { 'Start Setup again and choose Update or Repair. It gives a start more time.' } else { 'Nothing, when that was before the last update. If it happens again, choose a larger size for touchdown-plan in the Azure portal, such as B2. That costs more.' }
+    New-TdFinding WARN "Azure broke off a start in the last 7 days: $($say -join '; '). The app was away until the next try. Computers keep their reports and send them later." $fix
 }
 
 function Get-TdGraphHealth {

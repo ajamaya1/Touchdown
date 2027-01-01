@@ -61,7 +61,9 @@ function Get-TdBuiltInText {
     $Path = (Resolve-Path -LiteralPath $Path).Path; $text = [IO.File]::ReadAllText($Path)
     if ($Path -notlike '*.ps1') { return $text }
     if ($text -notmatch "(?m)^\`$data = '([A-Za-z0-9+/=]+)'") { throw "$Path was not made by Build-TouchdownPackage.ps1." }
-    $zip = [IO.Compression.ZipArchive]::new([IO.MemoryStream]::new([Convert]::FromBase64String($Matches[1])))
+    $in = [IO.MemoryStream]::new([Convert]::FromBase64String($Matches[1])); $first = $in.ReadByte(); $in.Position = 0
+    if ($first -ne 0x50) { $all = [IO.MemoryStream]::new(); $un = [IO.Compression.DeflateStream]::new($in, [IO.Compression.CompressionMode]::Decompress); $un.CopyTo($all); $un.Dispose(); $all.Position = 0; $in = $all }          # an older one is a zip right away, and a zip starts with PK
+    $zip = [IO.Compression.ZipArchive]::new($in)
     try {
         $file = $zip.GetEntry('touchdown.json'); if (-not $file) { throw "There is no checklist in $Path." }
         $read = [IO.StreamReader]::new($file.Open()); try { $read.ReadToEnd() } finally { $read.Dispose() }
@@ -172,8 +174,9 @@ function New-TdPlatformScript {
     try {
         Copy-Item -LiteralPath $SourceFolder $work -Recurse -Force
         Split-TdSignature $work
-        [IO.Compression.ZipFile]::CreateFromDirectory($work, $zip, 'SmallestSize', $false)
-        $bytes = [IO.File]::ReadAllBytes($zip)
+        # The files go into the zip as they are, and the zip is made smaller as one piece. The scripts look alike, so that saves 6% more than each file by itself.
+        [IO.Compression.ZipFile]::CreateFromDirectory($work, $zip, 'NoCompression', $false)
+        $small = [IO.MemoryStream]::new(); $pack = [IO.Compression.DeflateStream]::new($small, [IO.Compression.CompressionLevel]::SmallestSize); $pack.Write([IO.File]::ReadAllBytes($zip)); $pack.Dispose(); $bytes = $small.ToArray()
     } finally { Remove-Item $work, $zip -Recurse -Force -ErrorAction SilentlyContinue }
     $text = @'
 # Installs Touchdown __VERSION__. Made by Build-TouchdownPackage.ps1. Do not edit: build it again instead.
@@ -197,7 +200,10 @@ try {
         [void][IO.Directory]::CreateDirectory($dir, $acl)
     }
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    $zip = New-Object IO.Compression.ZipArchive (New-Object IO.MemoryStream (, $bytes))
+    $all = New-Object IO.MemoryStream
+    $un = New-Object IO.Compression.DeflateStream (New-Object IO.MemoryStream (, $bytes)), ([IO.Compression.CompressionMode]::Decompress)
+    $un.CopyTo($all); $un.Dispose(); $all.Position = 0
+    $zip = New-Object IO.Compression.ZipArchive $all
     [IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $dir); $zip.Dispose()
     if (Test-Path -LiteralPath "$dir\signatures.bin") {
         # The scripts are signed. Their signatures travel apart to save room. Put each one back at the end of its script.
@@ -230,7 +236,7 @@ exit $code
 }
 
 function Remove-TdComment {
-    <# A script without comments and empty lines, so more fits in the platform script. Strings and here-strings stay as they are. Stops when the code itself would change. Run it before signing. #>
+    <# A script without comments, empty lines and the spaces that only people need, so more fits in the platform script. Strings and here-strings stay as they are. Stops when the code itself would change. Run it before signing. #>
     param([Parameter(Mandatory)][string]$Text)
     $code = { param($T) $tok = $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($T, [ref]$tok, [ref]$err); if ($err.Count) { throw "The script cannot be read: $($err[0].Message)" }; $tok }
     $words = { param($Tok) @($Tok | Where-Object Kind -notin 'Comment', 'NewLine' | ForEach-Object { "$($_.Kind) $($_.Text)" }) -join "`n" }
@@ -238,11 +244,26 @@ function Remove-TdComment {
     foreach ($c in $tok | Where-Object { $_.Kind -eq 'Comment' -and $_.Text -notmatch '^#requires' } | Sort-Object { $_.Extent.StartOffset } -Descending) { [void]$sb.Remove($c.Extent.StartOffset, $c.Extent.EndOffset - $c.Extent.StartOffset) }
     $Text = $sb.ToString(); $keep = @{}
     foreach ($s in & $code $Text | Where-Object { $_.Kind -match 'String' -and $_.Extent.EndLineNumber -gt $_.Extent.StartLineNumber }) { foreach ($n in $s.Extent.StartLineNumber..$s.Extent.EndLineNumber) { $keep[$n] = $true } }
-    $n = 0; $out = (@(foreach ($l in $Text -split "`r?`n") { $n++; if ($keep[$n]) { $l } elseif ($l.Trim()) { $l.TrimEnd() } }) -join "`r`n") + "`r`n"
+    $n = 0; $out = (@(foreach ($l in $Text -split "`r?`n") { $n++; if ($keep[$n]) { $l } elseif ($l.Trim()) { $l.Trim() } }) -join "`r`n") + "`r`n"
+    # Then the spaces next to brackets, semicolons, commas, pipes and equal signs. Only between two parts of the code, so never in a string.
+    $tok = @(& $code $out); $tight = [Text.StringBuilder]::new($out); $shape = { param($T) @([Management.Automation.Language.Parser]::ParseInput($T, [ref]$null, [ref]$null).FindAll({ $true }, $true) | ForEach-Object { $_.GetType().Name }) -join ' ' }
+    for ($i = $tok.Count - 3; $i -ge 0; $i--) {          # the last one is the end of the file
+        $from = $tok[$i].Extent.EndOffset; $gap = $tok[$i + 1].Extent.StartOffset - $from; if ($gap -lt 1 -or $out.Substring($from, $gap).Trim(' ')) { continue }
+        if ($tok[$i].Kind -in 'LCurly', 'AtCurly', 'LParen', 'AtParen', 'DollarParen', 'Semi', 'Comma', 'Pipe', 'Equals', 'PlusEquals' -or $tok[$i + 1].Kind -in 'RCurly', 'RParen', 'Semi', 'Pipe', 'Equals', 'PlusEquals') { [void]$tight.Remove($from, $gap) }
+    }
+    if ((& $shape $tight.ToString()) -ceq (& $shape $out)) { $out = $tight.ToString() }
     if ((& $words (& $code $out)) -cne $was) { throw 'Taking out the comments would change the script.' }
     $out
 }
 
+function Remove-TdSchemaNote {
+    <# Takes the texts for people, "title" and "description", out of a JSON schema. Names: this object holds the names of settings, and a setting can be called "title" too. Those stay. #>
+    param($Node, [switch]$Names)
+    if ($Node -is [Text.Json.Nodes.JsonArray]) { foreach ($x in @($Node)) { Remove-TdSchemaNote $x }; return }
+    if ($Node -isnot [Text.Json.Nodes.JsonObject]) { return }
+    if (-not $Names) { foreach ($n in 'title', 'description') { [void]$Node.Remove($n) } }
+    foreach ($p in @($Node.GetEnumerator())) { Remove-TdSchemaNote $p.Value -Names:(-not $Names -and $p.Key -cin 'properties', 'definitions') }
+}
 function Compress-TdClient {
     <# Takes the comments out of Touchdown's own scripts in a folder, so the platform script stays under what Intune takes, also when it is signed. A company's own scripts in Checks, and scripts that are signed already, stay as they are. #>
     param([Parameter(Mandatory)][string]$Folder)
@@ -250,6 +271,11 @@ function Compress-TdClient {
         $text = [IO.File]::ReadAllText($f.FullName); if ($text -match '# SIG # Begin signature block' -or $text -match '[^\x00-\x7F]') { continue }
         [IO.File]::WriteAllText($f.FullName, "# Part of Touchdown. The comments are in the Client folder of the project.`r`n" + (Remove-TdComment $text))
     }
+    # The look of the window and the rules of the checklist, without comments, the spaces that are only there for us, and the explanations in the rules.
+    $f = Join-Path $Folder 'Touchdown.xaml'
+    if (Test-Path -LiteralPath $f) { $text = [IO.File]::ReadAllText($f); $bare = { param($T) $x = [xml]$T; foreach ($c in @($x.SelectNodes('//comment()'))) { [void]$c.ParentNode.RemoveChild($c) }; $x.OuterXml }; $new = (& $bare $text) -replace '>\s+<', '><'; if ((& $bare $new) -ceq (& $bare $text)) { [IO.File]::WriteAllText($f, $new) } }
+    $f = Join-Path $Folder 'touchdown.schema.json'
+    if (Test-Path -LiteralPath $f) { $rules = [Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($f)); Remove-TdSchemaNote $rules; [IO.File]::WriteAllText($f, $rules.ToJsonString()) }
 }
 
 function New-TdPackage {

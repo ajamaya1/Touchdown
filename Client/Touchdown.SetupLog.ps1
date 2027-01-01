@@ -24,12 +24,13 @@ $script:Running      = @{}      # programs Intune started that are still going
 $script:ImeLogFolder = 'C:\ProgramData\Microsoft\IntuneManagementExtension\Logs'
 $script:ImeLogs      = 'IntuneManagementExtension.log', 'AppWorkload.log', 'HealthScripts.log'
 $script:ImeWords     = 'Get policies = |Win32App|WinGet|StatusService|Agent version|Decryption|^\[HS\]|Policies\\Scripts|fail\w*\b[^\r\n]{0,80}\btoken\b|DO TEL|^Powershell execution is done'      # a message without any of these says nothing we use
+$script:ImeRead      = ''      # the files and the places in them after the last look that read everything
 $script:ImeStamp     = ''      # what those files looked like when they were last read
 $script:EventIds     = [ordered]@{      # the event logs we read, and the numbers that matter in each
     'System' = 1, 19, 20, 21, 41, 42, 43, 107, 506, 507, 1074; 'Application' = 1033, 1034; 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin' = 72, 75, 404
     'Microsoft-Windows-User Device Registration/Admin' = 300, 306, 358; 'Microsoft-Windows-ModernDeployment-Diagnostics-Provider/Autopilot' = @(170)
     'Microsoft-Windows-HelloForBusiness/Operational' = 3055, 5812, 7055, 8055; 'Microsoft-Windows-Shell-Core/Operational' = 62404, 62406, 62407
-    'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Enrollment' = 72, 75
+    'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Enrollment' = 72, 75; 'Microsoft-Windows-LAPS/Operational' = 10005, 10013, 10017, 10018, 10019, 10025, 10026, 10028, 10029
 }
 # The logs of which every warning, error and critical event counts, whatever its number. Id: short name in said.json. Must: every Windows 11 has this log, so say so when it cannot be read.
 # The others exist only on some versions: newer ones write about enrolling, syncing and the setup screen in logs of their own instead of in Admin.
@@ -49,7 +50,17 @@ $script:TroubleNames = @{      # the ones we have plain words for. All others ar
     MDM71 = 'Enrolling in device management FAILED'; ENR71 = 'Enrolling in device management FAILED'; MDM76 = 'Enrolling in device management by itself FAILED'; ENR76 = 'Enrolling in device management by itself FAILED'
 }
 # Windows writes these during a pre-provisioning that ends with the green screen too (seen on a real laptop). The line says so, because alone they are no sign of trouble.
-$script:NormalTrouble = 'AP801', 'AP817', 'AP826', 'MS1005'
+# Each one is the log and the event, the code, and the words that decide it. The number alone never counts, and neither does an event with one more code than these.
+$script:NormalTrouble = @(
+    @('AP801', '0x800700CB', ''), @('AP817', '0x8103C00D', ''), @('AP826', 'PreassociationNotFound', ''), @('MS1005', '0x8007029C', ''), @('MS1005', '0x8103C001', ''), @('AP100', '', 'policy \[\w+\] not found')
+    @('MDM454', '0x86000002', 'CSP Name: \((NodeCache|EnrollmentStatusTracking)\)'), @('MDM454', '0x82AA0002', 'CSP Name: \(DMClient\)')
+    # Policy and Defender hold all the settings that matter, so only these addresses, to the last letter.
+    @('MDM454', '0x82AA0002', 'CSP URI: \(\./(Device/)?Vendor/MSFT/(Policy/Config/System/AllowOOBEUpdates|WindowsAdvancedThreatProtection/Configuration/AadDeviceId)/?\)'), @('MDM454', '0x86000009', 'CSP URI: \(\./(Device/)?Vendor/MSFT/Policy/ConfigOperations/ADMXInstall/?\)')
+    @('ENR4022', '0x80070002', 'MMP-C'), @('OP93', '0x80070002', 'AADJ joined info'), @('OP2545', '0x80070002', 'Declared Configuration'), @('OP2545', '0x80004005', 'Declared Configuration'), @('REG204', '0x801C03F2', '')
+    @('AAD1097', '0x8AA500DB', 'success'), @('AAD1097', '0x8AA500E6', 'success'), @('AAD1097', '0x8AA50131', 'succeeded'), @('AAD1097', '0x4AA500F0', 'success'), @('AAD1097', '0x8AA100DA', 'complete'), @('AAD1097', '0x4AA50081', 'application specific account')
+    @('SYN212', '0xCAA10001', '', 'nobody'), @('SYN224', '0xCAA10001', '', 'nobody')          # only while nobody has signed in
+    @('MDM2900', '', 'BitLocker CSP', 'open'), @('MDM2905', '', 'BitLocker CSP', 'open'), @('MDM2906', '', 'BitLocker CSP', 'open'), @('MDM2914', '', 'BitLocker CSP', 'open')          # only until the disk is protected
+)
 $script:LookBack     = 240      # minutes before Touchdown arrived that still belong to this setup
 $script:FactQuiet    = @{}      # facts that are no sign that the setup moves, like an error that repeats itself or how much memory there is
 $script:FactSource   = @{}      # where a fact came from, for the facts that know it exactly
@@ -66,6 +77,14 @@ $script:ScreenSince  = @{}      # when the registry first said that a part of th
 $script:EventTold    = @{}      # the logs it told us about, until they are searched
 $script:Said         = $null    # what was said so far, so the file is not read again for every look
 $script:OwnList      = "Touchdown's own checklist, not Windows"      # the source of a line that only our checklist knows
+$script:PersonWords  = $null    # see Get-TdPersonWord
+$script:WinKnown     = @{}      # what Read-TdNewEvent and the two that use it found before, so an old event is read and cleaned only once
+$script:PersonNext   = 0
+$script:LineKnown    = @{}      # the events that are in words already, see Get-TdTroubleFact
+$script:LapsSaid     = $null    # see Test-TdLapsWait
+$script:PendingRun   = '?'      # the run with lines that maybe are not queued yet. ?: not looked since this program started. See Restore-TdPending
+$script:PendingSince = $null
+$script:PendingLate  = $false
 $script:LastNews     = 0        # when something other than a health line was last found
 
 # What Windows' setup screens write in their own log about pre-provisioning (events 62406 and 62407). Each has a name, and 62407 also a value.
@@ -213,15 +232,36 @@ function Hide-TdSecret {
 
 # The ID of a person in Intune's own logs: in the name of a script file, and after the word user.
 $script:UserId = "(?i)(\bScripts\\|\buser(?: ?id)?[`"']?\s*[=:]?\s*[`"']?)$script:GuidPattern"
+function Get-TdPersonWord {
+    <# The names of this computer's domain and of the people who sign in to it, to take them out of Windows' own words. Looked up once a minute. Names that are part of Windows, or too short to be sure of, are left out. #>
+    param([string]$Logon = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI', [string]$Net = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters',
+          [string]$People = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList', [string]$Enrolled, [switch]$Fresh)
+    if (-not $Fresh -and $null -ne $script:PersonWords -and $script:Clock.Elapsed.TotalSeconds -lt $script:PersonNext) { return $script:PersonWords }
+    $all = @($(if ($PSBoundParameters.ContainsKey('Enrolled')) { $Enrolled } else { Get-TdEnrolledUser }))          # not as a default: that would search the registry for every line
+    try { $k = Get-ItemProperty -LiteralPath $Logon -ErrorAction Stop; $all += foreach ($n in 'LastLoggedOnUser', 'LastLoggedOnSAMUser', 'LastLoggedOnDisplayName') { [string](Get-TdProp $k $n) } } catch { }
+    try { $k = Get-ItemProperty -LiteralPath $Net -ErrorAction Stop; $all += foreach ($n in 'Domain', 'NV Domain', 'DhcpDomain') { $d = [string](Get-TdProp $k $n); $d; $d.Split('.')[0] } } catch { }
+    try { $all += @(Get-ChildItem -LiteralPath $People -ErrorAction Stop | Where-Object { $_.PSChildName -match '^S-1-(5-21|12-1)-' } | ForEach-Object { ([string]$_.GetValue('ProfileImagePath') -split '\\')[-1] }) } catch { }
+    # jane@contoso.example also gives jane and contoso, and CONTOSO\jane gives both parts.
+    $parts = foreach ($a in $all) { "$a" -split '[\\@]'; if ("$a" -match '@([\w-]+)\.') { $Matches[1] } }
+    $script:PersonWords = @($parts | ForEach-Object { "$_".Trim() } | Where-Object { $_.Length -ge 3 -and $_ -notmatch '^(defaultuser\d*|default|public|administrators?|admin|user|users|guest|system|windows|microsoft|azuread|workgroup|local|localdomain|home|lan|intune|autopilot|device|error|com|net|org|\d+)$' } | Sort-Object -Unique | Sort-Object Length -Descending)
+    $script:PersonNext = $script:Clock.Elapsed.TotalSeconds + 60; $script:PersonWords
+}
+
 function Hide-TdPerson {
     <# Windows' or Intune's own words without who it is about: email addresses, account names, account IDs, profile folders, and the company in an address or behind a label. #>
-    param([string]$Text)
+    param([string]$Text, [string[]]$Words = (Get-TdPersonWord))
     $t = [regex]::Replace($Text, '(?i)https?://([^\s/,;)"'']+)[^\s,;)"'']*', [Text.RegularExpressions.MatchEvaluator]{ param($m) if ($m.Groups[1].Value -match '(^|\.)(microsoft|microsoftonline|windows|azure)\.(com|net)$') { "https://$($m.Groups[1].Value)/***" } else { '***' } })
-    $t = $t -replace '[^\s"''<>(]+@[^\s"''<>)]+', '***' -replace 'S-1-\d+(-\d+)+', '***' -replace '(?i)[\w-]+\.onmicrosoft\.com', '***' -replace '(?i)(\\Users\\)[^\\/"''<>|\r\n]+', '$1***' -replace '(?i)\bAzureAD\\[^\s,;)]+', '***'
+    $t = $t -replace '[^\s"''<>(]+@[^\s"''<>)]+', '***' -replace 'S-1-\d+(-\d+)+', '***' -replace '(?i)[\w-]+\.onmicrosoft\.com', '***' -replace '(?i)\bAzureAD\\+[^\\\s,;)]+', '***'
+    # A share: the name of the server is the company's, and a folder on it is often a person's. Not \\?\C:\ and \\.\, which are this computer.
+    $t = $t -replace '(?<![^\s"''(=,;<>\[:])(?<![A-Za-z]:)([\\/]{2,})(?![?.][\\/])[^\\/\s"''<>|]+[\\/](?:[^"''<>|\r\n]*[\\/])?[^\s"''<>|]*', '$1***'
+    $t = $t -replace '(?i)([\\/]+(?:Users|Profiles)[\\/]+)[^\\/"''<>|\r\n]+', '$1***' -replace '(?i)(\bOneDrive - )[^\\/"''<>|\r\n]+', '$1***'
+    # The names of this computer's own domain and people, wherever they stand.
+    foreach ($w in $Words) { $t = $t -replace "(?i)(?<![\w-])$([regex]::Escape($w))(?:\\+[^\\/\s,;:""')]+)?(?![\w-])", '***' }
     # DOMAIN\name, but no path: the domain is in capitals or stands behind a word like user, there is one backslash, and it is no part of the registry or a file.
     $name = '(?![\w.$-]+\.(?:exe|dll|ps1|psm1|log|json|cmd|bat|msi|msix|txt|inf|sys|xml|cab|dat)\b)[\w.$-]*[\w$](?![\\\w])'
     $t = $t -creplace "(?<![\\/:\w.%-])(?!(?:HK[A-Z_]+|SOFTWARE|SYSTEM|SYSTEM32|SECURITY|SAM|HARDWARE|MACHINE|REGISTRY|WINDOWS|USERS|MICROSOFT|BUILTIN|AUTHORITY)\\)[A-Z0-9][A-Z0-9-]{0,14}\\$name", '***' -replace "(?<=\b(?:for|by|as|user|account) )(?!(?:HK\w+|SOFTWARE|SYSTEM|BUILTIN)\\)[\w-]{1,15}\\$name", '***'
-    $t -replace '(?i)\b((?:(?:current|login|impersonated) )?(?:user(?: ?(?:name|email|id|sid|display name))?|upn|sid)|(?:tenant|idp) ?(?:name|id)|\w*(?: |\b|(?<=\w))domain(?: ?name)?|account ?name|vpn(?: ?(?:name|profile|connection))?|auth ?token|password|ssid)["'']? *[:=] *(\((?:[^()]|\([^()]*\))*\)|"[^"]*"|[^,;\r\n]+)', '$1: ***'
+    $t = $t -replace '(?i)<(\w*(?:user|upn|domain|tenant|displayname)\w*)>[^<]*<', '<$1>***<'
+    $t -replace '(?i)\b((?:(?:current|login|impersonated) )?(?:\w*user(?: ?(?:principal ?name|name|email|id|sid|display ?name))?|upn|sid)|(?:tenant|idp) ?(?:name|id)|\w*(?: |\b|(?<=\w))domain(?: ?name)?|account ?name|vpn(?: ?(?:name|profile|connection))?|auth ?token|password|ssid)(?:\\*["''])? *[:=] *(\((?:[^()]|\([^()]*\))*\)|\\*"[^"]*"|[^,;\r\n]+)', '$1: ***'
 }
 
 function Get-TdRawText {
@@ -289,7 +329,7 @@ function Get-TdOwnLog {
     param([string]$Text)
     if ($Text -notmatch '(?i)\s[/-]+(?:l[iwearucmopvx*!+]{0,14}|log(?!in|on)[a-z-]*)(?:\s+|[=:]|(?="))("[^"]+"|[^\s"]+)') { return }
     $p = $Matches[1].Trim('"')
-    if ($p -match '^(?:[A-Za-z]:|%[\w()]+%)\\[^:*?"<>|=;&@]+$' -or $p -match '^[^:*?"<>|=;&@/]*\\[^:*?"<>|=;&@/]+\.(?:log|txt)$') { Hide-TdSecret $p }
+    if ($p -match '^(?:[A-Za-z]:|%[\w()]+%)\\[^:*?"<>|=;&@]+$' -or $p -match '^[^:*?"<>|=;&@/]*\\[^:*?"<>|=;&@/]+\.(?:log|txt)$') { Hide-TdPerson (Hide-TdSecret $p) }
 }
 
 function Get-TdSafeSetting {
@@ -448,6 +488,8 @@ function Get-TdImeNews {
     <# Everything new in Intune's logs, oldest first. #>
     param($Config, [hashtable]$Seen, [string]$Folder = $script:ImeLogFolder)
     $script:ImeStamp = Get-TdImeStamp $Folder          # before reading: what comes in meanwhile is seen as new
+    # Nothing was written, and what we know of these files is from that same look: nothing to do. Most looks end here. When a look broke off, the places in the files are from before it, so they are read again.
+    $mark = { "$Folder $($script:ImeStamp) $($Seen['oldlogs']) $(@($script:ImeLogs | ForEach-Object { "$($Seen["pos:$_"])" }) -join ' ')" }; if ($script:ImeRead -eq (& $mark)) { return }; $script:ImeRead = ''; $whole = $true
     # Files that Intune put aside before we came. Windows' own logs go first and these after that, one in each look, because one can hold 20,000 messages. Intune's present files wait for them, so the order stays right.
     $done = @(([string]$Seen['oldlogs']) -split '\|' | Where-Object { $_ })
     $old = @(foreach ($f in $script:ImeLogs) { if (-not $Seen.ContainsKey("pos:$f")) { Get-TdOldLog (Join-Path $Folder $f) | Where-Object { $_.Name -notin $done } } }) | Sort-Object LastWriteTimeUtc | Select-Object -First 1
@@ -457,7 +499,7 @@ function Get-TdImeNews {
         $p = Join-Path $Folder $f; $after = if ($Seen["at:$f"]) { ([DateTimeOffset]$Seen["at:$f"]).UtcDateTime } elseif (-not $Seen["pos:$f"]) { [IO.File]::GetCreationTimeUtc($p) } else { [DateTime]::MinValue }
         $new = @(ConvertFrom-TdImeText (Read-TdNewText $p $Seen) ([IO.File]::GetLastWriteTimeUtc($p)) $after)
         if ($new.Count) { $Seen["at:$f"] = $new[-1].TimeUtc.ToString('o'); $new | Add-Member -NotePropertyName File -NotePropertyValue $p -PassThru }
-    } catch { } } }
+    } catch { $whole = $false } } }          # locked: the next look tries again
     $n = 0
     foreach ($m in @($all | ForEach-Object { $_ | Add-Member -NotePropertyName Order -NotePropertyValue ($n++) -PassThru } | Sort-Object TimeUtc, Order)) {
         foreach ($x in @(ConvertFrom-TdImeMessage $m.Message $Config $Seen $m.TimeUtc ([IO.Path]::GetFileName($m.File)))) {
@@ -465,6 +507,7 @@ function Get-TdImeNews {
             $Seen[$x.Key] = $x.Text; [pscustomobject]@{ Text = $x.Text; TimeUtc = $m.TimeUtc; Source = $m.File; Raw = $(if ($x.Text -notmatch ' is downloading: ') { New-TdRaw $m.File (Hide-TdPerson ($m.Message -replace $script:UserId, '$1***')) }) }
         }
     }
+    if (-not $old -and $whole) { $script:ImeRead = & $mark }
 }
 
 function Get-TdProblemWord {
@@ -637,18 +680,58 @@ function Get-TdSetupFact {
     $facts
 }
 
+function Read-TdNewEvent {
+    <# The events of one log that fit one of these filters and are new since the last time. The first time everything since From, after that Windows is only asked for what was written since: going back from the newest one takes milliseconds,
+       searching the log and putting every old event into words again takes a good part of a second. Known keeps how far we were. When a log cannot be read, the next time starts at the same place. #>
+    param([string]$Log, [object[]]$Filter, [DateTime]$From, [hashtable]$Known)
+    $after = $Known["at:$Log"]; $top = $script:EventMark[$Log]; if ($null -ne $after -and $null -ne $top -and $top -ge 0 -and $top -lt $after) { $after = $null }          # the log was cleared and counts from 1 again
+    $found = @(); $bad = $false
+    if ($null -eq $after) {
+        foreach ($f in $Filter) {
+            $h = @{ LogName = $Log; StartTime = $From; Id = $f.Id }; if ($f.Provider) { $h.ProviderName = $f.Provider }; $err = $null
+            $found += @(Get-WinEvent -FilterHashtable $h -MaxEvents $f.Most -ErrorAction SilentlyContinue -ErrorVariable err | Where-Object { $_ }); if (@($err | Where-Object { "$($_.FullyQualifiedErrorId)" -notmatch 'NoMatchingEventsFound' }).Count) { $bad = $true }
+        }
+    } else {
+        $r = $null
+        try {
+            $q = New-Object Diagnostics.Eventing.Reader.EventLogQuery $Log, 'LogName'; $q.ReverseDirection = $true; $r = New-Object Diagnostics.Eventing.Reader.EventLogReader $q
+            for ($n = 0; $n -lt $script:MaxShellRead; $n++) {
+                $e = $r.ReadEvent(); if (-not $e) { break }; if ($e.RecordId -le $after) { $e.Dispose(); break }; if ($null -eq $top -or $e.RecordId -gt $top) { $top = $e.RecordId }
+                $id = $e.Id; if (@($Filter | Where-Object { $id -in $_.Id -and (-not $_.Provider -or $_.Provider -eq $e.ProviderName) }).Count) { $found += $e | Add-Member -NotePropertyName Message -NotePropertyValue $(try { [string]$e.FormatDescription() } catch { '' }) -PassThru } else { $e.Dispose() }
+            }
+        } catch { $bad = $true } finally { if ($r) { $r.Dispose() } }
+    }
+    if (-not $bad -and $null -ne $top -and $top -ge 0) { foreach ($e in $found) { if ($e.RecordId -gt $top) { $top = $e.RecordId } }; $Known["at:$Log"] = [long]$top }
+    $found
+}
+
+function Get-TdKnownFact {
+    <# The facts one reader found so far in this setup, with their time and source. A new setup, or another start, begins with none. #>
+    param([string]$Name, [DateTime]$Since)
+    $k = $script:WinKnown[$Name]; if (-not $k -or $k.Since -ne $Since.Ticks) { $k = $script:WinKnown[$Name] = @{ Since = $Since.Ticks; Facts = [ordered]@{}; Time = @{}; Source = @{}; Raw = @{} } }
+    $k
+}
+
+function Get-TdKnownCopy {
+    <# A copy to hand out. The time and the source go where the rest of this file looks for them. #>
+    param([hashtable]$Known)
+    $out = [ordered]@{}; foreach ($k in $Known.Facts.Keys) { $out[$k] = $Known.Facts[$k]; $script:FactTime[$k] = $Known.Time[$k]; $script:FactExact[$k] = $true; if ($Known.Source[$k]) { $script:FactSource[$k] = $Known.Source[$k] }; $script:FactRaw[$k] = $Known.Raw[$k] }
+    $out
+}
+
 function Get-TdHelloFact {
     <# Windows Hello and restarts, from the Windows event logs. Only: the logs worth searching. #>
     param([DateTime]$Since, [hashtable]$Seen = @{}, [string[]]$Only = $script:EventLogs)
-    $facts = [ordered]@{}
+    $known = Get-TdKnownFact 'hello' $Since
     $say = @{ 358 = 'Windows Hello: Windows will ask for a PIN.'; 300 = 'Windows Hello: set up and registered.'; 3055 = 'Windows Hello: started setting up.'; 8055 = 'Windows Hello: the PIN is ready on this computer.'; 7055 = 'Windows Hello: setup FAILED.'; 5812 = 'Windows Hello: PIN changed.'; 62404 = 'Windows Hello: the PIN screen opened.' }
     $logs = @(@('Microsoft-Windows-User Device Registration/Admin', @(300, 358)), @('Microsoft-Windows-HelloForBusiness/Operational', @(3055, 7055, 8055, 5812)), @('Microsoft-Windows-Shell-Core/Operational', @(62404)))
-    $found = foreach ($q in @($logs | Where-Object { $_[0] -in $Only })) { Get-WinEvent -FilterHashtable @{ LogName = $q[0]; Id = $q[1]; StartTime = $Since.ToLocalTime() } -MaxEvents 30 -ErrorAction SilentlyContinue }
+    $found = foreach ($q in @($logs | Where-Object { $_[0] -in $Only })) { Read-TdNewEvent $q[0] @(@{ Id = $q[1]; Most = 30 }) $Since.ToLocalTime() $known }
     foreach ($e in @($found | Sort-Object TimeCreated)) {
         if ($e.Id -eq 62404 -and $e.Message -notmatch 'AADHello|NGC') { continue }      # other setup pages use the same number
-        $k = "hello:$($e.Id):$($e.RecordId)"; $facts[$k] = $say[[int]$e.Id]; $script:FactTime[$k] = $e.TimeCreated.ToUniversalTime(); $script:FactExact[$k] = $true
-        $script:FactRaw[$k] = New-TdEventRaw $e $(if ($e.Id -eq 62404) { [string]@($e.Properties)[0].Value } else { Get-TdRawText $e.Message 'Device registration' })
+        $k = "hello:$($e.Id):$($e.RecordId)"; $known.Facts[$k] = $say[[int]$e.Id]; $known.Time[$k] = $e.TimeCreated.ToUniversalTime()
+        $known.Raw[$k] = New-TdEventRaw $e $(if ($e.Id -eq 62404) { [string]@($e.Properties)[0].Value } else { Get-TdRawText $e.Message 'Device registration' })
     }
+    $facts = Get-TdKnownCopy $known
     if ('System' -in $Only) { try {          # Windows also writes there when it starts, and number 1 when the clock is set
         $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime()
         if (Test-TdRestart $Seen $boot) {
@@ -849,10 +932,52 @@ function Get-TdTroubleWords {
     ($t -replace '\s+', ' ' -replace ' ([.,])', '$1' -replace '\.{2,}', '.').Trim(' .,:;')
 }
 
+function Test-TdNormalTrouble {
+    <# Is this one of the events Windows also writes in a setup that goes well? The log, the number, every code in it and the words all have to fit. #>
+    param([string]$Key, [string[]]$Codes = @(), [string]$Text, [hashtable]$Seen = @{})
+    $ok = { param($c) @($script:NormalTrouble | Where-Object { $_[0] -eq $Key -and $_[1] -eq $c -and (-not $_[2] -or $Text -match $_[2]) -and $(switch ($_[3]) { 'nobody' { $Seen['nobody'] -eq 'yes' } 'open' { "$($Seen['bitlocker'])" -notmatch 'protection is on\.' } default { $true } }) }).Count -gt 0 }
+    if ($Key -eq 'MDM454' -and $Text -match 'LocalUsersAndGroups|RecoveryPassword') { return $false }          # IT has to see these, whatever the code
+    if (-not @($Codes).Count) { return (& $ok '') }; foreach ($c in $Codes) { if (-not (& $ok $c)) { return $false } }; $true
+}
+
+function Test-TdLapsWait {
+    <# Was this error there because the computer is not joined yet? Windows refuses the settings for the password of the local administrator (LAPS) until it is, and says so itself: event 20000. 10068 and 10070: joined to Microsoft Entra ID, to Active Directory.
+       Joined at or after the error: then it was waiting, however late we read it. Only the first time counts, because Windows could write it again.
+       Without any of those, the list of joins in the registry decides. #>
+    param([DateTime]$TimeUtc, [string]$Key = 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo')
+    $now = $script:Clock.Elapsed.TotalSeconds
+    $ask = { param([int[]]$Id, [switch]$Old) Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-LAPS/Operational'; Id = $Id } -MaxEvents 1 -Oldest:$Old -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if (-not $script:LapsSaid -or $now -ge $script:LapsSaid.Until) { $script:LapsSaid = @{ Until = $now + 5; Last = (& $ask 20000, 10068, 10070); Join = (& $ask 10068, 10070 -Old) } }
+    $e = $script:LapsSaid.Join; if ($e -and $e.TimeCreated.ToUniversalTime() -ge $TimeUtc) { return $true }
+    $e = $script:LapsSaid.Last; if ($e) { return ($e.Id -eq 20000 -and [Math]::Abs(($TimeUtc - $e.TimeCreated.ToUniversalTime()).TotalMinutes) -lt 30) }
+    -not @(Get-ChildItem -LiteralPath $Key -ErrorAction SilentlyContinue).Count
+}
+
+function Get-TdLapsPolicy {
+    <# Are the LAPS settings of Intune on this computer, and where does the password go? Never the password or the name of the account. #>
+    param([string]$Key = 'HKLM:\SOFTWARE\Microsoft\Policies\LAPS')
+    $k = Get-Item -LiteralPath $Key -ErrorAction SilentlyContinue; if (-not $k -or -not $k.ValueCount) { return }
+    "LAPS settings are in place. The password of the local administrator $(switch ([int]$k.GetValue('BackupDirectory', 0)) { 1 { 'is set to go to Microsoft Entra ID' } 2 { 'is set to go to Active Directory' } default { 'is not saved anywhere, because that is turned off' } })."
+}
+
+function Join-TdSetting {
+    <# One line for settings that had the same problem. How: MDM454 or AP100. Tail: the code and what Windows says about it. Each setting has a path (p) or only the part of Windows it belongs to (a). #>
+    param([string]$How, [string]$Level, [string]$Code, [string]$Result, [bool]$Normal, [object[]]$Settings)
+    $n = @($Settings).Count; $usual = if ($Normal) { ' This can also come in a setup that goes well.' }; $last = { param($p) ([string]$p).TrimEnd('/') -replace '^.*/(?=[^/.])' }
+    $names = @($Settings | Where-Object { $_.p } | ForEach-Object { & $last $_.p } | Select-Object -Unique); $first = if ($names.Count) { " First: $(@($names | Select-Object -First 4) -join ', ')$(if ($names.Count -gt 4) { ' and more' })." }
+    if ($How -eq 'AP100') { if ($n -eq 1) { return "Autopilot: the profile has no value for $($names[0]) ($Level).$usual" } else { return "Autopilot: the profile has no value for $n settings ($Level).$usual$first" } }
+    $why = @($(if ($Code) { "HRESULT $Code" } else { $Level }), $(if (-not $Normal) { $Result })) | Where-Object { $_ }; $tail = "($($why -join ', '))"; $said = if ($Normal -and $Result) { " $Result." }
+    if ($n -eq 1) {
+        $p = [string]$Settings[0].p; if ($p.Length -gt 80) { $p = ".../" + ($p.Substring($p.Length - 76) -replace '^[^/]*/') }          # the end is the name. The whole path is in the details
+        return "A setting was not accepted by Windows: $(if ($p) { $p } else { "$($Settings[0].a), no path given" }) $tail.$usual$said"
+    }
+    "$n settings were not accepted by Windows, in $(@($Settings | ForEach-Object { $_.a } | Where-Object { $_ } | Select-Object -Unique) -join ', ') $tail.$usual$first"
+}
+
 function Get-TdTroubleLine {
     <# One warning or error as a sentence: plain words, then what Microsoft support asks for (codes, status, correlation ID), then Windows' own words. A long line loses its end first.
        Key is the same for an event that repeats itself. #>
-    param([string]$Log, $Event)
+    param([string]$Log, $Event, [hashtable]$Seen = @{})
     $a = $script:ErrorLogs[$Log]; $ap = $a.Area -eq 'Autopilot'; $msg = [string]$Event.Message; $codes = @(); $facts = @()
     $all = ((@($Event.Values | ForEach-Object { [string]$_ }) + $msg) -join "`n") -replace '\\"', '"'
     foreach ($v in $Event.Values) { if ($v -is [int] -or $v -is [uint32] -or $v -is [long]) { $n = [long]$v; if ($n -lt 0 -or ($n -ge 2147483648 -and $n -le 4294967295)) { $codes += '0x{0:X8}' -f ($n -band 4294967295) } } }
@@ -869,21 +994,46 @@ function Get-TdTroubleLine {
     $server = if ($all -match '"(?:ErrorMessage|message)"\s*:\s*"([^"]{3,})"') { $Matches[1] }
     $words = if ($server) { Get-TdTroubleWords $server 'Autopilot' } else { Get-TdTroubleWords $msg $a.Area }
     $plain = $script:TroubleNames["$($a.Id)$($Event.Id)"]
-    $normal = if ("$($a.Id)$($Event.Id)" -in $script:NormalTrouble) { ' This can also come in a setup that goes well.' }
-    $text = if ($plain) { "$plain ($((@($level) + $facts) -join ', ')).$normal$(if ($words -and $server) { " $words." })" }
+    $usual = Test-TdNormalTrouble "$($a.Id)$($Event.Id)" @(@($name) + $codes | Where-Object { $_ }) $msg $Seen; $normal = if ($usual) { ' This can also come in a setup that goes well.' }
+    # Some events name one setting each, and come a dozen at a time. Get-TdTroubleFact says those together.
+    $set = $null
+    if ("$($a.Id)$($Event.Id)" -eq 'MDM454') {
+        $path = if ($msg -match 'CSP URI: \((.+?)\)' -or $all -match '(?<![\w/.])(\./(?:Device|User|Vendor)/[^\s),;"'']+)') { Hide-TdPerson (Limit-TdText (Get-TdSafeSetting $Matches[1]) 200) }; $part = if ($msg -match 'CSP Name: \(([\w.-]{1,60})\)') { $Matches[1] }
+        $result = if ($msg -match '(?s)\bResult: *\((.+)\)\W*$') { (Limit-TdText ((Get-TdRawText $Matches[1] 'Device management') -replace '(?i)Unknown Win32 Error code:?|\(?0x[0-9a-f]{8}\)?' -replace '\s+', ' ') 60).Trim(' .,:;') }
+        if ($path -or $part) { $set = @{ How = 'MDM454'; Code = "$($codes[0])"; Result = "$result"; p = "$path"; a = $(if ($part) { $part } elseif ($path -match '/(\w+)/Config/|/MSFT/(\w+)') { @($Matches[1], $Matches[2] | Where-Object { $_ })[0] } else { '' }) } }
+    } elseif ("$($a.Id)$($Event.Id)" -eq 'AP100' -and $msg -match 'policy \[(\w{1,80})\] not found') { $set = @{ How = 'AP100'; Code = ''; Result = ''; p = $Matches[1]; a = '' } }
+    if ($set) { $set.Level = $level; $set.Normal = [bool]$usual; $set.Group = "$($a.Id)$($Event.Id):$($codes -join ','):$([int]$set.Normal)$(if ($set.a -eq 'LAPS') { ':LAPS' })" }
+    $text = if ($set) { Join-TdSetting $set.How $level $set.Code $set.Result $set.Normal @($set) }
+        elseif ($plain) { "$plain ($((@($level) + $facts) -join ', ')).$normal$(if ($words -and $server) { " $words." })" }
         elseif ($normal) { "$($a.Area) wrote $(if ($level -eq 'error') { 'an' } else { 'a' }) $level$(if ($facts.Count) { " ($($facts -join ', '))" }).$normal$(if ($words) { " $words." })" }
         else { "$($a.Area) reported $(if ($level -eq 'error') { 'an' } else { 'a' }) $level$(if ($facts.Count) { " ($($facts -join ', '))" })$(if ($words) { ": $words" })." }
     # One number is used for many things, like every policy that fails, so the words count too. Not the numbers, IDs and times in them, because those differ each time. In another language the cleaned words can be empty; a fingerprint of the original stays on this computer.
-    $same = (($(if ($words) { $words } else { $msg }) -replace $script:GuidPattern, '#' -creplace '(?<![\w+/=.-])[A-Za-z0-9+/]{16,22}(?:\.\d{1,5}){1,6}', '#') -replace '(?i)0x[0-9a-f]+|\d+', '#' -replace '\s+', ' ').ToLowerInvariant()
-    [pscustomobject]@{ Text = $text; Key = "$($a.Id):$($Event.Id):$((@($name) + $codes | Where-Object { $_ }) -join ','):$((Get-TdTextHash $same).Substring(0, 12))" }
+    $same = $(if ($set) { "$($set.a) $($set.p) " } else { '' }) + (($(if ($words) { $words } else { $msg }) -replace $script:GuidPattern, '#' -creplace '(?<![\w+/=.-])[A-Za-z0-9+/]{16,22}(?:\.\d{1,5}){1,6}', '#') -replace '(?i)0x[0-9a-f]+|\d+', '#' -replace '\s+', ' ')
+    $same = $same.ToLowerInvariant()          # a setting counts with its whole path, also the numbers in it
+    [pscustomobject]@{ Text = $text; Set = $set; Key = "$($a.Id):$($Event.Id):$((@($name) + $codes | Where-Object { $_ }) -join ','):$((Get-TdTextHash $same).Substring(0, 12))" }
+}
+
+function Get-TdSettingGroup {
+    <# One line for each group of settings that had the same problem, when no more of them are coming. Takes the group out of Seen. Now: do not wait, because nobody looks again. #>
+    param([Parameter(Mandatory)][hashtable]$Seen, [DateTime]$NowUtc = [DateTime]::UtcNow, [switch]$Now)
+    foreach ($g in @($Seen.Keys -like 'grp:*')) {
+        $in = @($Seen[$g] | Where-Object { $_ }); $wait = { param($Ticks, $Max) $s = ($NowUtc.Ticks - [long]$Ticks) / 1e7; $s -ge 0 -and $s -lt $Max }          # a clock that was set back never makes it wait
+        if (-not $Now) { if ((& $wait $in[-1].t 5) -and (& $wait $Seen["since$g"] 10)) { continue }; if ($Seen["at$g"] -and (& $wait $Seen["at$g"] 60)) { continue } }
+        $h = @($Seen["how$g"]); $f = "err:$($g):$($in[0].n)"; $text = Join-TdSetting $h[0] $h[1] $h[2] $h[3] ($h[4] -eq '1') $in
+        # The first event as Windows wrote it, and the number and the setting of each other one, to find it in the log.
+        $raw = $in[0].raw; if ($raw -and $in.Count -gt 1) { $raw.text = Limit-TdText "$(Limit-TdText $raw.text 450) | The same with: $(@($in | Select-Object -Skip 1 | ForEach-Object { "record $($_.n) $(if ($_.p) { $_.p } else { $_.a })" }) -join '; ')" 1000 }
+        [pscustomobject]@{ Key = $f; Text = $text; TimeUtc = (New-Object DateTime ([long]$in[0].t), ([DateTimeKind]::Utc)); Source = $h[5]; Raw = $raw }
+        $Seen["at$g"] = [string]$NowUtc.Ticks; $Seen["all$g"] = Limit-TdText $text 230; $Seen.Remove($g); $Seen.Remove("since$g")
+    }
 }
 
 function Get-TdTroubleFact {
     <# Every warning, error and critical event of the logs in $script:ErrorLogs, with Windows' own time. Seen keeps the number of the last event of each log (errat:...), so what was written
        while Touchdown or the computer was off is read at the next start, and nothing is said twice.
-       The same event with the same code is said once. After that only how often it was seen: after 5 minutes, then 10, 20 and so on, up to every 4 hours. #>
-    param([DateTime]$Since, [Parameter(Mandatory)][hashtable]$Seen, [string[]]$Only = $script:EventLogs, [DateTime]$NowUtc = [DateTime]::UtcNow)
-    $facts = [ordered]@{}
+       The same event with the same code is said once. After that only when it was seen 10 times, 100 times and so on, and not in the first 5 minutes.
+       Settings that had the same problem are kept apart here, but they come in one line. That waits until no more came for 5 seconds, 10 at most, and comes once a minute. #>
+    param([DateTime]$Since, [Parameter(Mandatory)][hashtable]$Seen, [string[]]$Only = $script:EventLogs, [DateTime]$NowUtc = [DateTime]::UtcNow, [switch]$Now)          # Now: setup is over, so a group of settings does not wait for more
+    $facts = [ordered]@{}; $joinFirst = 'The local administrator password settings (LAPS) wait until the computer is joined to Microsoft Entra ID.'
     $add = { param($Key, $Text, $TimeUtc, $Source) $facts[$Key] = $Text; $script:FactTime[$Key] = $TimeUtc; $script:FactExact[$Key] = $true; $script:FactSource[$Key] = $Source; $script:FactQuiet[$Key] = $true }          # quiet: the same error again and again is no progress
     foreach ($log in @($script:ErrorLogs.Keys | Where-Object { $_ -in $Only })) {
         $a = $script:ErrorLogs[$log]; $after = [long]$Seen["errat:$($a.Id)"]; $newest = $script:EventMark[$log]; if ($newest -gt 0 -and $newest -lt $after) { $after = 0 }          # the log was cleared and counts from 1 again
@@ -897,19 +1047,32 @@ function Get-TdTroubleFact {
         $Seen["errat:$($a.Id)"] = $new.Last
         foreach ($e in $new.Events) {
             if (($a.Id -eq 'MDM' -and $e.Id -eq 404) -or $e.Message -match 'FakePolicy') { continue }          # 404 has its own line, with the setting: see Get-TdWindowsFact
-            $line = Get-TdTroubleLine $log $e; $k = "rep:$($line.Key)"; $source = "Event Viewer $log, event $($e.Id)"
+            # The same event often comes a dozen times, and putting one into words takes long. So a line is kept for as long as what it depends on is the same.
+            $same = "$($a.Id) $($e.Id) $($e.Level) $($Seen['nobody']) $($Seen['bitlocker']) $(@($e.Values) -join '|') $($e.Message)"; $line = $script:LineKnown[$same]
+            if (-not $line) { if ($script:LineKnown.Count -ge 300) { $script:LineKnown = @{} }; $line = $script:LineKnown[$same] = Get-TdTroubleLine $log $e $Seen }
+            $k = "rep:$($line.Key)"; $source = "Event Viewer $log, event $($e.Id)"
+            if ($line.Set -and $line.Set.a -eq 'LAPS' -and $line.Set.Code -eq '0x86000011' -and (Test-TdLapsWait $e.TimeUtc)) {          # no error yet, and the same one after joining is
+                if (-not $Seen['lapswait']) { $Seen['lapswait'] = 'yes'; & $add 'err:lapswait' $joinFirst $e.TimeUtc $source; $script:FactRaw['err:lapswait'] = New-TdEventRaw $e (Get-TdRawText $e.Message $a.Area) }; continue
+            }
             if (-not $Seen[$k]) {
-                $f = "err:$($a.Id):$($e.Id):$($e.RecordId)"; & $add $f $line.Text $e.TimeUtc $source; $script:FactRaw[$f] = New-TdEventRaw $e (Get-TdRawText $e.Message $a.Area)
-                $Seen[$k] = "1|1|$($e.TimeUtc.Ticks)|$($e.TimeUtc.Ticks)|5|$($e.TimeUtc.AddMinutes(5).Ticks)|$source"; $Seen["say$k"] = Limit-TdText $line.Text 230; continue
+                $raw = New-TdEventRaw $e (Get-TdRawText $e.Message $a.Area); $s = $line.Set
+                if ($s) {
+                    $g = "grp:$($s.Group)"; if (-not @($Seen[$g]).Count -or -not $Seen[$g]) { $Seen[$g] = @(); $Seen["since$g"] = [string]$NowUtc.Ticks }
+                    $Seen[$g] = @($Seen[$g]) + @{ t = [string]$e.TimeUtc.Ticks; n = $e.RecordId; p = $s.p; a = $s.a; raw = $(if (-not @($Seen[$g]).Count) { $raw }) }
+                    $Seen["how$g"] = @($s.How, $s.Level, $s.Code, $s.Result, [string][int]$s.Normal, $source); $Seen["in$k"] = $s.Group
+                } else { $f = "err:$($a.Id):$($e.Id):$($e.RecordId)"; & $add $f $line.Text $e.TimeUtc $source; $script:FactRaw[$f] = $raw }
+                $Seen[$k] = "1|1|$($e.TimeUtc.Ticks)|$($e.TimeUtc.Ticks)|0|$($e.TimeUtc.AddMinutes(5).Ticks)|$source"; $Seen["say$k"] = Limit-TdText $line.Text 230; continue
             }
             $p = $Seen[$k] -split '\|'; $p[0] = [long]$p[0] + 1; $p[3] = [Math]::Max([long]$p[3], $e.TimeUtc.Ticks); $Seen[$k] = $p -join '|'
         }
     }
-    foreach ($k in @($Seen.Keys -like 'rep:*')) {          # seen, said, first, last, minutes to wait, when to say it again, source
-        $p = $Seen[$k] -split '\|'; if ($p[0] -eq $p[1] -or $NowUtc.Ticks -lt [long]$p[5]) { continue }
+    foreach ($x in @(Get-TdSettingGroup $Seen $NowUtc -Now:$Now)) { & $add $x.Key $x.Text $x.TimeUtc $x.Source; $script:FactRaw[$x.Key] = $x.Raw }
+    foreach ($k in @($Seen.Keys -like 'rep:*')) {          # seen, said, first, last, not used, not before, source
+        $p = $Seen[$k] -split '\|'; if ([long]$p[0] -lt 10) { continue }; $step = [Math]::Pow(10, [Math]::Floor([Math]::Log10([long]$p[0]) + 1e-9)); if ([long]$p[1] -ge $step -or $NowUtc.Ticks -lt [long]$p[5]) { continue }
+        $g = $Seen["in$k"]; if ($g) { if ($Seen["grp:$g"]) { continue }; if ([long]$Seen["rep$g"] -ge $step) { $p[1] = $p[0]; $Seen[$k] = $p -join '|'; continue }; $Seen["rep$g"] = [string]$step }          # one line for all settings with this problem
         $from = (New-Object DateTime ([long]$p[2]), ([DateTimeKind]::Utc)).ToLocalTime(); $to = New-Object DateTime ([long]$p[3]), ([DateTimeKind]::Utc)
-        & $add "err:again:$($p[0]):$k" "Seen $($p[0]) times since $(Format-TdTime $from $(if ($from.Date -eq $NowUtc.ToLocalTime().Date) { 'HH:mm' } else { 'yyyy-MM-dd HH:mm' })) (computer time): $($Seen["say$k"])" $to $p[6]
-        $wait = [Math]::Min(240, [int]$p[4] * 2); $p[1] = $p[0]; $p[4] = $wait; $p[5] = $NowUtc.AddMinutes($wait).Ticks; $Seen[$k] = $p -join '|'
+        & $add "err:again:$($p[0]):$k" "Seen $($p[0]) times since $(Format-TdTime $from $(if ($from.Date -eq $NowUtc.ToLocalTime().Date) { 'HH:mm' } else { 'yyyy-MM-dd HH:mm' })) (computer time): $(if ($g -and $Seen["allgrp:$g"]) { $Seen["allgrp:$g"] } else { $Seen["say$k"] })" $to $p[6]
+        $p[1] = $p[0]; $Seen[$k] = $p -join '|'
     }
     $facts
 }
@@ -920,6 +1083,12 @@ function Get-TdModelName {
     param([string]$Maker, [string]$Model)
     $Maker = $Maker.Trim(); $Model = $Model.Trim(); $short = $Maker -replace '[, ]+(inc|corp|corporation|co|ltd|limited|gmbh)\b.*$'
     if ($short -and $Model -match "^$([regex]::Escape($short))(?![\w-])") { $Model } else { "$Maker $Model".Trim() }
+}
+
+function Get-TdDiskFact {
+    <# What BitLocker says about the Windows disk. Only for administrators: without those rights Windows takes 5 seconds to say no. #>
+    $d = Get-CimInstance -Namespace root\cimv2\Security\MicrosoftVolumeEncryption -ClassName Win32_EncryptableVolume -Filter "DriveLetter='$env:SystemDrive'" -ErrorAction Stop
+    switch ([int]$d.ConversionStatus) { 1 { "Disk encryption (BitLocker): done$(if ($d.ProtectionStatus -eq 1) { ', protection is on' } else { ', protection is not on yet' })." } 2 { 'Disk encryption (BitLocker): encrypting now.' } 0 { 'Disk encryption (BitLocker): not encrypted yet.' } default { 'Disk encryption (BitLocker): paused.' } }
 }
 
 function Get-TdComputerFact {
@@ -937,8 +1106,7 @@ function Get-TdComputerFact {
     if ($admin -and -not $Again) { . $try { $t = Get-CimInstance -Namespace root\cimv2\Security\MicrosoftTpm -ClassName Win32_Tpm -ErrorAction Stop; if ($t) { $facts['tpm'] = "Security chip (TPM): version $(($t.SpecVersion -split ',')[0]), $(if ($t.IsEnabled_InitialValue -and $t.IsActivated_InitialValue) { 'on' } else { 'NOT ready' })." } else { $facts['tpm'] = 'Security chip (TPM): NOT found.' } } }
     . $try { $s = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -ErrorAction Stop; $facts['secureboot'] = "Secure Boot is $(if ($s.UEFISecureBootEnabled) { 'on' } else { 'OFF' })." }
     if ($admin) { . $try {
-        $d = Get-CimInstance -Namespace root\cimv2\Security\MicrosoftVolumeEncryption -ClassName Win32_EncryptableVolume -Filter "DriveLetter='$env:SystemDrive'" -ErrorAction Stop
-        $facts['bitlocker'] = switch ([int]$d.ConversionStatus) { 1 { "Disk encryption (BitLocker): done$(if ($d.ProtectionStatus -eq 1) { ', protection is on' } else { ', protection is not on yet' })." } 2 { 'Disk encryption (BitLocker): encrypting now.' } 0 { 'Disk encryption (BitLocker): not encrypted yet.' } default { 'Disk encryption (BitLocker): paused.' } }
+        $facts['bitlocker'] = Get-TdDiskFact
     } }
     . $try { $a = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Provisioning\Diagnostics\Autopilot' -ErrorAction Stop; $n = Get-TdProp $a 'DeploymentProfileName'; if ($n) { $facts['profile'] = "Autopilot profile: $n." } }
     . $try { if (@(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo' -ErrorAction SilentlyContinue).Count) { $facts['join'] = 'The computer is joined to Microsoft Entra ID.' } elseif (-not $Again) { $facts['join'] = 'The computer is not joined to Microsoft Entra ID yet.' } }
@@ -1041,6 +1209,7 @@ function Get-TdMachineFact {
     } }
     . $try { $facts['hellopolicy'] = Get-TdHelloPolicy }
     . $try { $s = Get-TdScreenSetting; if ($s) { $facts['screensettings'] = $s } }
+    if ($Seen['nobody'] -ne 'yes') { . $try { $s = Get-TdLapsPolicy; if ($s) { $facts['laps'] = $s } elseif ($Seen['lapswait']) { $facts['laps'] = 'LAPS settings are not in place yet.' } } }          # only when we know that they are coming
     . $try { $s = Get-TdProfileSetting; if ($s) { $facts['profilesettings'] = $s } }
     . $try {
         $why = @(
@@ -1135,30 +1304,30 @@ function Get-TdStopWords {
 function Get-TdWindowsFact {
     <# Updates, restarts, sleep, settings that were refused and a few things that went well, from the Windows event logs. Warnings and errors: see Get-TdTroubleFact. Only: the logs worth searching. #>
     param([DateTime]$Since, [string[]]$Only = $script:EventLogs)
-    $facts = [ordered]@{}; $from = $Since.ToLocalTime()
-    $ask = { param($Filter, $Most = 40) if ($Filter.LogName -notin $Only) { return }; $Filter.StartTime = $from; Get-WinEvent -FilterHashtable $Filter -MaxEvents $Most -ErrorAction SilentlyContinue }
+    $known = Get-TdKnownFact 'windows' $Since; $facts = $known.Facts; $from = $Since.ToLocalTime()
+    $ask = { param($Log, $Filter) if ($Log -in $Only) { Read-TdNewEvent $Log $Filter $from $known } }
     $all = @(
-        & $ask @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WindowsUpdateClient'; Id = 19, 20, 21, 43 } 200          # a new computer gets dozens of drivers at once
-        & $ask @{ LogName = 'System'; ProviderName = 'User32'; Id = 1074 }
-        & $ask @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41, 42, 107 }
-        & $ask @{ LogName = 'Application'; ProviderName = 'MsiInstaller'; Id = 1033, 1034 }
-        & $ask @{ LogName = 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin'; Id = 72, 75, 404 } 200
-        & $ask @{ LogName = 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Enrollment'; Id = 72, 75 }
-        & $ask @{ LogName = 'Microsoft-Windows-User Device Registration/Admin'; Id = 306 }
-        & $ask @{ LogName = 'Microsoft-Windows-ModernDeployment-Diagnostics-Provider/Autopilot'; Id = 170 }
+        & $ask 'System' @(@{ Provider = 'Microsoft-Windows-WindowsUpdateClient'; Id = 19, 20, 21, 43; Most = 200 }, @{ Provider = 'User32'; Id = @(1074); Most = 40 }, @{ Provider = 'Microsoft-Windows-Kernel-Power'; Id = 41, 42, 107; Most = 40 }, @{ Provider = 'Microsoft-Windows-Kernel-Power'; Id = 506, 507; Most = 60 })          # a new computer gets dozens of drivers at once
+        & $ask 'Application' @(@{ Provider = 'MsiInstaller'; Id = 1033, 1034; Most = 40 })
+        & $ask 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin' @(@{ Id = 72, 75, 404; Most = 200 })
+        & $ask 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Enrollment' @(@{ Id = 72, 75; Most = 40 })
+        & $ask 'Microsoft-Windows-LAPS/Operational' @(@{ Id = $script:EventIds['Microsoft-Windows-LAPS/Operational']; Most = 40 })
+        & $ask 'Microsoft-Windows-User Device Registration/Admin' @(@{ Id = @(306); Most = 40 })
+        & $ask 'Microsoft-Windows-ModernDeployment-Diagnostics-Provider/Autopilot' @(@{ Id = @(170); Most = 40 })
     )
     # Newer laptops sleep another way (Modern Standby), with a start and an end. The screen going off for a moment is written down too, so only 3 minutes or more count.
-    $in = $null
-    foreach ($e in @(& $ask @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 506, 507 } 60 | Where-Object { $_ } | Sort-Object RecordId)) {
+    $in = $known.Standby          # from an earlier look: it went to sleep and did not wake up yet
+    foreach ($e in @($all | Where-Object { $_ -and $_.Id -in 506, 507 } | Sort-Object RecordId)) {
         if ($e.Id -eq 506) { $in = $e; continue }; if (-not $in) { continue }
         $m = ($e.TimeCreated - $in.TimeCreated).TotalMinutes
         if ($m -ge 3 -and $m -lt 525600) { foreach ($x in $in, $e) {
             $key = "win:System:$($x.RecordId)"; $facts[$key] = if ($x.Id -eq 506) { 'The computer went into standby.' } else { "The computer woke up from standby after about $(Format-TdLong $m)." }
-            $script:FactTime[$key] = $x.TimeCreated.ToUniversalTime(); $script:FactExact[$key] = $true; $script:FactSource[$key] = "Event Viewer System, event $($x.Id)"; $script:FactRaw[$key] = New-TdEventRaw $x (Get-TdRawText $x.Message)
+            $known.Time[$key] = $x.TimeCreated.ToUniversalTime(); $known.Source[$key] = "Event Viewer System, event $($x.Id)"; $known.Raw[$key] = New-TdEventRaw $x (Get-TdRawText $x.Message)
         } }
         $in = $null
     }
-    foreach ($e in @($all | Where-Object { $_ } | Sort-Object TimeCreated)) {
+    $known.Standby = $in
+    foreach ($e in @($all | Where-Object { $_ -and $_.Id -notin 506, 507 } | Sort-Object TimeCreated)) {
         $one = if ($e.Properties.Count) { Limit-TdText $e.Properties[0].Value 90 } else { '' }
         $who = [IO.Path]::GetFileName(($one -split ' \(')[0])
         $setting = ''; $result = ''; $busy = ''
@@ -1169,6 +1338,7 @@ function Get-TdWindowsFact {
             $hex = if ($whole) { try { '0x{0:X8}' -f ([long]$e.Properties[5].Value -band 4294967295) } catch { '' } }
             $result = if ($e.Message -match 'Result: \((.+?)\)') { "$(Limit-TdText $Matches[1] 80)$(if ($hex) { ", $hex" })" } elseif ($hex) { "error $hex" } else { '' }
         }
+        $laps = $e.Id -in $script:EventIds['Microsoft-Windows-LAPS/Operational']; $why = if ($laps) { $v = @($e.Properties)[$(switch ($e.Id) { 10013 { 1 } 10019 { 2 } default { 0 } })]; if ($v) { try { ' (error 0x{0:X8})' -f ([long]$v.Value -band 4294967295) } catch { if ("$($v.Value)" -match '^(?:0x)?([0-9A-Fa-f]{8})$') { " (error 0x$($Matches[1].ToUpper()))" } } } }
         $code = if ($e.Id -in 1033, 1034 -and $e.Properties.Count -gt 3) { $e.Properties[3].Value }
         if ($e.Id -eq 20) {
             # Code 0x80240016 only means that another install is running. Windows says it again every few seconds, for every update that waits.
@@ -1182,52 +1352,104 @@ function Get-TdWindowsFact {
             43  { "Windows update started: $one." } 19 { "Windows update installed: $one." }
             20  { if ($busy) { "Windows update waits for another install to finish: $busy." } else { "Windows update FAILED: $name ($one)." } }
             21  { 'Windows updates need a restart.' }
+            10029 { 'LAPS: the password of the local administrator was saved in Microsoft Entra ID.' } 10018 { 'LAPS: the password of the local administrator was saved in Active Directory.' }
+            10028 { "LAPS: the password of the local administrator could NOT be saved in Microsoft Entra ID$why." } 10017 { "LAPS: the password of the local administrator could NOT be saved in Active Directory$why." } 10013 { "LAPS: the local administrator account was NOT found$why." }
+            10005 { "LAPS: Windows could NOT carry out the settings$why." } 10019 { "LAPS: the new password could NOT be set on the local administrator account$why." } 10025 { "LAPS: Microsoft Entra ID could NOT be found$why." } 10026 { "LAPS: the computer could NOT sign in to Microsoft Entra ID$why." }
             1074 { "$(Get-TdStopWords $who $(if ($e.Properties.Count -gt 4) { $e.Properties[4].Value }))" }
             41  { 'The computer stopped without shutting down properly.' } 42 { 'The computer went to sleep.' } 107 { 'The computer woke up.' }
             170 { 'Autopilot: the profile was downloaded.' } 306 { 'Joining Microsoft Entra ID succeeded.' } 72 { 'Enrolling in device management succeeded.' } 75 { 'Enrolling in device management by itself succeeded.' }
         }
         if (-not $t -or $setting -match 'FakePolicy') { continue }          # Windows tests itself with a setting that never exists
-        $key = if ($setting) { "setting:$setting" } elseif ($busy) { "win:waits:$($busy.ToLower())" } elseif ($e.LogName -like '*ModernDeployment*') { "win:autopilot:$($e.Id)" } else { "win:$($e.LogName):$($e.RecordId)" }      # Autopilot repeats itself, so each of its messages counts once
+        $key = if ($setting) { "setting:$setting" } elseif ($busy) { "win:waits:$($busy.ToLower())" } elseif ($e.LogName -like '*ModernDeployment*') { "win:autopilot:$($e.Id)" } elseif ($laps) { "win:laps:$($e.Id)$why" } else { "win:$($e.LogName):$($e.RecordId)" }      # Autopilot repeats itself, so each of its messages counts once
         if (-not $facts.Contains($key)) {
-            $facts[$key] = $t; $script:FactTime[$key] = $e.TimeCreated.ToUniversalTime(); $script:FactExact[$key] = $true; $script:FactSource[$key] = "Event Viewer $($e.LogName), event $($e.Id)"
+            $facts[$key] = $t; $known.Time[$key] = $e.TimeCreated.ToUniversalTime(); $known.Source[$key] = "Event Viewer $($e.LogName), event $($e.Id)"
             # Who asked for a restart is in that event by name, so only the parts we use.
-            $script:FactRaw[$key] = New-TdEventRaw $e $(if ($e.Id -eq 1074) { "$who, $(@($e.Properties | Select-Object -Skip 3 -First 2 | ForEach-Object { $_.Value }) -join ', ')" } else { Get-TdRawText $e.Message $(if ($e.LogName -like '*DeviceManagement*' -or $e.Id -eq 404) { 'Device management' } elseif ($e.LogName -like '*Registration*') { 'Device registration' }) })
+            $known.Raw[$key] = New-TdEventRaw $e $(if ($laps) { $t } elseif ($e.Id -eq 1074) { "$who, $(@($e.Properties | Select-Object -Skip 3 -First 2 | ForEach-Object { $_.Value }) -join ', ')" } else { Get-TdRawText $e.Message $(if ($e.LogName -like '*DeviceManagement*' -or $e.Id -eq 404) { 'Device management' } elseif ($e.LogName -like '*Registration*') { 'Device registration' }) })
         }
     }
-    $facts
+    Get-TdKnownCopy $known
 }
 
 # ---------------------------------------------------------------- send what is new
+function Read-TdSaid {
+    <# What was said so far, from its file. Nothing when there is none, or when it is not valid. A file that is only locked is tried a few times and then throws, so that nobody starts from empty because of it. #>
+    param([Parameter(Mandatory)][string]$File)
+    for ($n = 1; $true; $n++) {
+        try {
+            if (-not [IO.File]::Exists($File)) { if (-not [IO.File]::Exists("$File.tmp")) { return }; [IO.File]::Move("$File.tmp", $File) }          # the computer stopped in the middle of a save
+            $text = [IO.File]::ReadAllText($File); break
+        } catch { if ($n -ge 4) { throw }; Start-Sleep -Milliseconds 100 }
+    }
+    $said = @{}
+    try { (ConvertFrom-Json -InputObject $text).PSObject.Properties | ForEach-Object { if ($_.Name -notmatch '^(cmd|saidcmd):') { $said[$_.Name] = $_.Value } } } catch { return }          # an older Touchdown kept install commands with less hidden
+    if ($said.Count) { $said }
+}
+
+function Restore-TdPending {
+    <# Lines that were noted down but maybe never queued, because the computer or this program stopped, or the disk was full. They have their numbers already, and the relay only takes higher numbers than it has. So they are queued before anything of that run goes out.
+       When that does not work for 5 minutes the rest no longer waits. The lines lose their numbers then, and the next look gives them new ones. #>
+    param([Parameter(Mandatory)]$Paths)
+    if (-not $script:PendingRun) { return }
+    $file = Join-Path (Split-Path $Paths.Runs) 'said.json'
+    try {
+        $said = Read-TdSaid $file
+        $of = if ($said -and $said['pending']) { Read-TdRun $Paths | Where-Object { (Get-TdProp $_ 'batch') -eq $said['batch'] } | Select-Object -First 1 }
+        if ($of -and $script:PendingLate) { Clear-TdPending $Paths $of @($said['pending']) }
+        elseif ($of) {
+            Add-TdLine $Paths $of @($said['pending'])
+            if (@($said['pending'] | Where-Object { $_.itemId -like 'win:pre:*' }).Count) { $script:SendNow = $true }
+            $said.Remove('pending'); try { Save-TdSafely $file ($said | ConvertTo-Json -Compress -Depth 5) } catch { }          # when this fails they are queued once more, under the same numbers
+        }
+        $script:PendingRun = ''; $script:PendingSince = $null; $script:PendingLate = $false
+    } catch {
+        $now = $script:Clock.Elapsed.TotalSeconds; if ($null -eq $script:PendingSince) { $script:PendingSince = $now }
+        if (-not $script:PendingLate -and $now - $script:PendingSince -ge 300) {
+            $script:PendingLate = $true; try { Write-TdAudit $Paths 'log-problem' @{ reason = "Lines of the log could not be queued for 5 minutes. The rest goes on without them, and they follow later. $($_.Exception.GetBaseException().Message)" } } catch { }
+            if ($of) { try { Clear-TdPending $Paths $of @($said['pending']) } catch { } }
+        }
+    }
+}
+
+function Clear-TdPending {
+    <# Takes their numbers away from lines that never went out, so the next look gives them new ones. #>
+    param($Paths, $Run, [object[]]$Events)
+    foreach ($e in $Events) { [IO.File]::Delete((Join-Path $Paths.Queue "$($Run.runId)\$('{0:D8}' -f [int]$e.seq).json")) }          # the ones that were queued already would come twice
+    $Run.PSObject.Properties.Remove('batch'); Save-TdRunFile $Paths $Run
+}
+
 function Update-TdSetupLog {
     <# Sends whatever is new since last time. What was already said is kept in a file, so a restart does not repeat it.
        Part: all, or only the quick ones. ime is Intune's log files, events is those and the Windows event logs. #>
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, [string]$Folder = $script:ImeLogFolder, [scriptblock]$Look = {
         param($c, $s, $t, $seen, $part)
         $x = if ($part -eq 'all') { Get-TdSetupFact $c $s $t $seen -NoEvents } else { [ordered]@{} }
-        $back = Get-TdSetupStart ([DateTimeOffset]$run.firstSeenUtc).UtcDateTime; $logs = @(Get-TdEventLogNews "$($t.Ticks) $($run.runId)"); $more = @(if ($logs.Count) { Get-TdHelloFact $t $seen $logs; Get-TdWindowsFact $t $logs; Get-TdShellFact $seen $logs; Get-TdTroubleFact $back $seen $logs }; Get-TdLostFact)          # pre-provisioning can begin long before Touchdown is installed
+        $back = Get-TdSetupStart ([DateTimeOffset]$run.firstSeenUtc).UtcDateTime; $logs = @(Get-TdEventLogNews "$($t.Ticks) $($run.runId)"); $more = @(if ($logs.Count) { Get-TdHelloFact $t $seen $logs; Get-TdWindowsFact $t $logs; Get-TdShellFact $seen $logs }; if ($logs.Count -or @($seen.Keys -like 'grp:*').Count) { Get-TdTroubleFact $back $seen $logs -Now:([bool]$run.result) }; Get-TdLostFact)          # pre-provisioning can begin long before Touchdown is installed
         if ($part -eq 'all') {
             if ($script:Clock.Elapsed.TotalSeconds -ge $script:NextComputerLook) { $own = @(Get-TdComputerFact -Again:($script:NextComputerLook -ge 0)) + @(Get-TdMachineFact $seen -Again:($script:NextComputerLook -ge 0)); foreach ($m in $own) { if ($m) { foreach ($k in $m.Keys) { $script:FactQuiet[$k] = $true } } }; $more += $own; $script:NextComputerLook = $script:Clock.Elapsed.TotalSeconds + 60 }
             # These take long, and can wait when the setup screens just wrote something. Not in the first look, because what is there then is not news later.
-            foreach ($slow in { if (-not $run.result) { Get-TdHealthFact } }, { Get-TdInstallerFact }, { Get-TdProgramFact }) { if ($seen['looked'] -and (Test-TdEventTold -Shell)) { break }; $more += & $slow }
+            foreach ($slow in { if (-not $run.result) { Get-TdHealthFact } }, { Get-TdInstallerFact }, { Get-TdProgramFact }) { if ($seen['looked'] -and -not $seen['partly'] -and (Test-TdEventTold -Shell)) { break }; $more += & $slow }
         }
         foreach ($m in $more) { if ($m) { foreach ($k in $m.Keys) { $x[$k] = $m[$k] } } }
         $x
-    }, [ValidateSet('all', 'events', 'ime')][string]$Part = 'all')
-    $run = Read-TdRun $Paths | Where-Object { $_.result -ne 'failed' -and -not (Test-TdRunClosed $Config $_) } | Sort-Object firstSeenUtc | Select-Object -Last 1
-    if (-not $run) { return }
+    }, [ValidateSet('all', 'events', 'ime')][string]$Part = 'all', [switch]$NoFull)          # NoFull: the full look never answered last time, so only the quick ones, also the first time
+    $run = Read-TdRun $Paths | Where-Object { $_.result -ne 'failed' -and -not (Get-TdProp $_ 'closedUtc') } | Sort-Object firstSeenUtc | Select-Object -Last 1
+    if (-not $run) { return }          # the window closed as done: no line counts any more, also when the policy is still open. From here on it is Update-TdFollowUp that looks
     $file = Join-Path (Split-Path $Paths.Runs) 'said.json'; $said = @{}; $first = $true; $was = $script:Said; $script:Said = $null          # if this look breaks off, the next one starts from the file
+    # What a look uses up in memory. When it breaks off before it is saved, that is put back, so the next one still finds the restart and the sign-in.
+    $mark = @{ Desk = @($script:DesktopNews); Boot = $script:BootKnown; Lost = $script:EventLost.Clone(); Top = $script:EventMark.Clone() }; $kept = $false
+    try {
     $stamp = { $i = New-Object IO.FileInfo $file; if ($i.Exists) { "$file $($i.Length) $($i.LastWriteTimeUtc.Ticks)" } }
     if ($was -and $was.Stamp -ne (& $stamp)) { $was = $null }          # somebody changed or removed the file
-    if ($was) { $said = $was.Data; $first = $false }
-    elseif ((Test-Path -LiteralPath $file) -or (Test-Path -LiteralPath "$file.tmp")) { try { if (-not (Test-Path -LiteralPath $file)) { [IO.File]::Move("$file.tmp", $file) }          # the computer stopped in the middle of a save
-        (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { if ($_.Name -notmatch '^(cmd|saidcmd):') { $said[$_.Name] = $_.Value } }; $first = $false } catch { $said = @{} } }      # an older Touchdown kept install commands with less hidden
-    if ($first) { $Part = 'all' }
-    $left = @(); if ($said['pending']) {
-        # The computer or this program stopped before the last lines were surely queued. When the run knows them they have their numbers: queue them again under the same ones, and nothing comes twice. When it does not, they go along with the lines of this look.
-        $left = @($said['pending']); $of = Read-TdRun $Paths | Where-Object { (Get-TdProp $_ 'batch') -eq $said['batch'] } | Select-Object -First 1
-        if ($of) { Add-TdLine $Paths $of $left; $left = @() }
-        if (@($said['pending'] | Where-Object { $_.itemId -like 'win:pre:*' }).Count) { $script:SendNow = $true }; $said.Remove('pending')
+    if (-not $was) {          # lines that still wait for their place in the queue go first
+        if (-not $script:PendingRun) { $script:PendingRun = '?' }; Restore-TdPending $Paths
+        if ($script:PendingRun) { throw 'Lines from before could not be queued yet.' }
+        $run = Read-TdRun $Paths | Where-Object { $_.runId -eq $run.runId } | Select-Object -First 1; if (-not $run) { return }
     }
+    if ($was) { $said = $was.Data; $first = $false }
+    else { $read = Read-TdSaid $file; if ($read) { $said = $read; $first = $false } }
+    if ($first -and -not $NoFull) { $Part = 'all' } elseif ($NoFull -and $Part -eq 'all') { $Part = 'events' }
+    if ($first -and $NoFull) { $said['partly'] = 'yes' }; $whole = $first -or ($Part -eq 'all' -and $said['partly'])          # the first full look: the programs it finds were there already
+    $left = @($said['pending'] | Where-Object { $_ }); $said.Remove('pending')          # from a look that broke off before the run knew their numbers: they go along with the lines of this one
     if (-not $was) {          # how far each log was, to notice when Windows wrote over events in the meantime. The first time that is from its first event on
         foreach ($l in $script:EventLogs) { $at = $said["top:$l"]; if ($null -eq $at -and $first -and ($script:ErrorLogs.Contains($l) -or $l -eq $script:ShellLog)) { $at = 0 }; if ($null -ne $at -and $null -eq $script:EventMark[$l]) { $script:EventMark[$l] = [long]$at } }
     }
@@ -1271,7 +1493,7 @@ function Update-TdSetupLog {
             if (-not $script:ScreenSince[$k]) { $script:ScreenSince[$k] = $script:Clock.Elapsed.TotalSeconds }
             if ($script:Clock.Elapsed.TotalSeconds - $script:ScreenSince[$k] -lt 10) { continue }
         }
-        if ($said[$k] -ne $facts[$k]) { $said[$k] = $facts[$k]; if (-not $first -or $k -notmatch '^(boot$|prog:)') { $news += [pscustomobject]@{ Key = $k; Quiet = [bool]$script:FactQuiet[$k]; Text = $facts[$k]; Source = $(if ($script:FactSource[$k]) { $script:FactSource[$k] } else { Get-TdLogSource $(if ($k -like 'screen:*' -and $script:FactExact[$k]) { "screenstart:$k" } else { $k }) }); Raw = $script:FactRaw[$k]; TimeUtc = $(if ($script:FactTime[$k]) { $script:FactTime[$k] } else { $now }); Exact = [bool]$script:FactExact[$k]; Now = $k -match '^(win:pre:|screen|boot$)'; ItemId = $(if ($k -match '^win:pre:[a-z]+') { $Matches[0] } else { '' }) } } }
+        if ($said[$k] -ne $facts[$k]) { $said[$k] = $facts[$k]; if (-not ($first -and $k -eq 'boot') -and -not ($whole -and $k -like 'prog:*')) { $news += [pscustomobject]@{ Key = $k; Quiet = [bool]$script:FactQuiet[$k]; Text = $facts[$k]; Source = $(if ($script:FactSource[$k]) { $script:FactSource[$k] } else { Get-TdLogSource $(if ($k -like 'screen:*' -and $script:FactExact[$k]) { "screenstart:$k" } else { $k }) }); Raw = $script:FactRaw[$k]; TimeUtc = $(if ($script:FactTime[$k]) { $script:FactTime[$k] } else { $now }); Exact = [bool]$script:FactExact[$k]; Now = $k -match '^(win:pre:|screen|boot$)'; ItemId = $(if ($k -match '^win:pre:[a-z]+') { $Matches[0] } else { '' }) } } }
     }
     if ($run.sid -eq $script:SetupSid -and -not $said['all']) {
         $can = @($Config.items | Where-Object { Test-TdSetupItem $_ }); $ok = @($can | Where-Object { $run.checks.($_.id) -eq 'ok' })
@@ -1279,7 +1501,7 @@ function Update-TdSetupLog {
     }
     # Say so, once, when setup goes quiet for 15 minutes with apps still missing. Time that the computer was off or asleep does not count.
     if ($said['heard'] -and $said['looked'] -and ($now - ([DateTimeOffset]$said['looked']).UtcDateTime).TotalSeconds -gt $script:MaxLookGap) { $said['heard'] = $now.ToString('o') }
-    $said['looked'] = $now.ToString('o')
+    $said['looked'] = $now.ToString('o'); if ($Part -eq 'all') { $said.Remove('partly') }
     if (@($news | Where-Object { $_.Text -notmatch '^Health:' -and -not (Get-TdProp $_ 'Quiet') }).Count -or -not $said['heard']) { $said['heard'] = $now.ToString('o'); $said['quiet'] = ''; $script:LastNews = $script:Clock.Elapsed.TotalSeconds }
     elseif (-not $run.result -and -not $said['quiet'] -and ($now - ([DateTimeOffset]$said['heard']).UtcDateTime).TotalMinutes -ge 15) {
         $wait = @($Config.items | Where-Object { $_.required -and $run.checks.($_.id) -ne 'ok' } | ForEach-Object name)
@@ -1299,8 +1521,99 @@ function Update-TdSetupLog {
     $events = @(foreach ($e in @($left) + $events) { if ($e -and (Step-TdRun $Config $run $e)) { $e.seq = $run.seq; $e } })          # each gets its number. What does not count, or has no room, is left out
     # First this file, with the lines that are about to be queued. Then the run, with their numbers. Then the lines themselves. So wherever the computer stops, or when the disk is full, the next look knows what is still to do: nothing is lost and nothing comes twice.
     # Without news it can wait a while: after a restart the same lines are read again, and still are no news.
-    if ($events.Count) { $said['pending'] = $events; $said['batch'] = "$($run.runId) $($run.seq)"; $run | Add-Member -NotePropertyName batch -NotePropertyValue $said['batch'] -Force }; $tick = $script:Clock.Elapsed.TotalSeconds
-    if ($events.Count -or $first -or -not $was -or $tick -ge $was.Next) { Save-TdSafely $file ($said | ConvertTo-Json -Compress -Depth 5); $was = @{ Stamp = (& $stamp); Next = $tick + 30 } }
-    if ($events.Count) { Save-TdRunFile $Paths $run; Add-TdLine $Paths $run $events }
+    if ($events.Count) { $script:PendingRun = $run.runId; $said['pending'] = $events; $said['batch'] = "$($run.runId) $($run.seq)"; $run | Add-Member -NotePropertyName batch -NotePropertyValue $said['batch'] -Force }; $tick = $script:Clock.Elapsed.TotalSeconds
+    if ($events.Count -or $first -or -not $was -or $tick -ge $was.Next -or @($said.Keys -like 'grp:*').Count) { Save-TdSafely $file ($said | ConvertTo-Json -Compress -Depth 5); $was = @{ Stamp = (& $stamp); Next = $tick + 30 } }; $kept = $true
+    if ($events.Count) { Save-TdRunFile $Paths $run; Add-TdLine $Paths $run $events; $script:PendingRun = '' }
     $said.Remove('pending'); $script:Said = @{ Stamp = $was.Stamp; Next = $was.Next; Data = $said }          # only now: when something above failed, the next look starts from the file
+    } catch {
+        if (-not $kept) { $script:DesktopNews = @($mark.Desk); $script:BootKnown = $mark.Boot; $script:EventLost = $mark.Lost; $script:EventMark = $mark.Top }
+        throw
+    }
+}
+
+# ---------------------------------------------------------------- after the finish
+$script:FollowHours  = 24       # with the computer on. After that we stop looking at what was still open
+$script:FollowLooked = @{}      # runs this program has looked at. A new start looks at once, because a restart often ends an install
+
+function Test-TdLateItem {
+    <# One item of the checklist, looked at without the person's window. Look: ok, open, or unseen when only that window can tell. #>
+    param([Parameter(Mandatory)]$Item, [string]$Sid, [scriptblock]$Owner = { param($Name) foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='$($Name -replace "(['\\])", '\$1').exe'" -ErrorAction Stop)) { (Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid } })
+    $c = $Item.check; $own = "Registry::HKEY_USERS\$Sid"; $say = { param($Look, $Detail = '') [pscustomobject]@{ Look = $Look; Detail = $Detail } }          # their own part of the registry. It is only there while they are signed in
+    if ($c.type -in 'onedrive', 'script' -or ($c.type -eq 'process' -and (Get-TdProp $c 'loaded' $false)) -or ($c.type -eq 'file' -and $c.path -match '%(USER\w*|LOCALAPPDATA|APPDATA|TE?MP|HOME\w*|OneDrive\w*)%')) { return & $say 'unseen' }
+    try {
+        $r = switch ($c.type) {
+            'process'  { New-TdResult ($Sid -in @(& $Owner $c.name)) }
+            'app'      { Test-TdInstalledApp -Name $c.name -MinVersion (Get-TdProp $c 'minVersion') -Mine "$own\SOFTWARE" }
+            'msi'      { Test-TdMsi -Code $c.code -MinVersion (Get-TdProp $c 'minVersion') -Mine "$own\SOFTWARE" }
+            'registry' { $x = $c | Select-Object *; $x.path = $x.path -replace '^(Registry::)?(HKCU:?|HKEY_CURRENT_USER)(?=\\)', $own.Replace('$', '$$'); Test-TdRegistry $x }
+            default    { Test-TdItem -Item $Item }
+        }
+    } catch { return & $say 'open' }
+    if ($r.Ok) { & $say 'ok' $r.Detail } else { & $say 'open' }
+}
+
+function Get-TdLateWord {
+    <# What a line about an app, a script or the disk comes down to: good, bad, or busy. Nothing for no line. #>
+    param([string]$Text)
+    if (-not $Text) { return }
+    if ($Text -match 'FAILED|too long to install|failed earlier|finished: (?!Success)') { 'bad' } elseif ($Text -match ' (finished installing|is installed and needs a restart|was skipped|so it was skipped)|finished: Success|protection is on\.') { 'good' } else { 'busy' }
+}
+
+function Join-TdShort { param([string[]]$Names) $n = @($Names | Select-Object -Unique); if ($n.Count -gt 6) { $n = @($n[0..4]) + "$($n.Count - 5) more" }; Join-TdWords @($n | ForEach-Object { Limit-TdText $_ 30 }) }
+
+function Update-TdFollowUp {
+    <# After "done": was something still open or wrong? Then look again now and then, and send only what changed, until all is right or the computer was on for 24 hours.
+       Every minute for 15 minutes, every 5 minutes up to 2 hours, then every 30 minutes. What is open is kept on the run, so a restart changes nothing. True while there is something to follow. #>
+    param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, [scriptblock]$Look = {
+        param($c, $s, $t, $seen) $f = Get-TdSetupFact $c $s $t $seen -NoEvents; try { $d = Get-TdDiskFact; if ($d) { $f['bitlocker'] = $d } } catch { }; $f }, [scriptblock]$Item = { param($i, $s) Test-TdLateItem $i $s })
+    $busy = $false
+    foreach ($r in @(Read-TdRun $Paths | Where-Object { Test-TdFollowed $_ -New })) {
+        $f = Get-TdProp $r 'follow'; $used = [double](Get-TdProp $r 'usedSeconds' 0); $first = -not $f; $over = $false
+        if ($first) { $f = [pscustomobject]@{ from = $used; looked = $used; ended = ''; last = ''; all = @(); open = @(); unseen = @(); told = [pscustomobject]@{} } }
+        else {
+            $busy = $true; $age = $used - $f.from; $over = $age -ge $script:FollowHours * 3600
+            if (-not $over -and $script:FollowLooked[$r.runId] -and $used - $f.looked -lt $(if ($age -lt 900) { 50 } elseif ($age -lt 7200) { 290 } else { 1790 })) { continue }
+        }
+        $script:FollowLooked[$r.runId] = $true; $file = Join-Path (Split-Path $Paths.Runs) 'said.json'
+        # What this program knows can be newer than the file.
+        $said = if ($script:Said -and $script:Said.Stamp -like "$([Management.Automation.WildcardPattern]::Escape($file)) *") { $script:Said.Data.Clone() } else { try { Read-TdSaid $file } catch { $busy = $true; continue } }; if (-not $said) { $said = @{} }          # locked for a moment: next round
+        $news = @(); $open = @(); $unseen = @()
+        $add = { param($Type, $Id, $Status, $Detail) [pscustomobject]@{ runId = $r.runId; sid = $r.sid; startedUtc = $r.startedUtc; type = $Type; timeUtc = (Format-TdTime ([DateTime]::UtcNow)); itemId = $Id; status = $Status; detail = $Detail; follow = $true; raw = $null } }
+        # Settings that were still waiting for more of their kind when the window closed. Nobody else says them now.
+        $left = @(if ($first) { Get-TdSettingGroup $said -Now }); foreach ($x in $left) { $e = & $add 'info' '' '' (Join-TdSource (Hide-TdSecret $x.Text) $x.Source); $e.timeUtc = Format-TdTime $x.TimeUtc; $e.raw = $x.Raw; $news += $e }
+        if ($over -and $f.last) { $open = @($f.open); $unseen = @($f.unseen) }          # the last look never answered. Say what we know and stop
+        else {
+            if ($over) { $f.last = 'yes'; $r | Add-Member -NotePropertyName follow -NotePropertyValue $f -Force; Save-TdRunFile $Paths $r }
+            foreach ($i in $Config.items) {
+                if (-not $r.checks.PSObject.Properties[$i.id] -or $r.checks.($i.id) -eq 'ok') { continue }
+                $x = & $Item $i $r.sid
+                if ($x.Look -eq 'ok') { $news += & $add 'check' $i.id 'ok' $x.Detail } elseif ($x.Look -eq 'unseen') { $unseen += $i.name } else { $open += $i.name }
+            }
+            $seen = $said.Clone(); foreach ($k in @($seen.Keys -like 'log:*')) { $seen.Remove($k) }          # now Windows' registry is the only source, also for apps that Intune's log files spoke about
+            $facts = & $Look $Config $r.sid ([DateTimeOffset]$r.firstSeenUtc).UtcDateTime $seen
+            foreach ($k in @($facts.Keys) -match '^(app:|script:|bitlocker$)') {
+                $text = [string]$facts[$k]; $word = Get-TdLateWord $text; $disk = $k -eq 'bitlocker'
+                $was = [string](Get-TdProp $f.told $k $said[$k]); $heard = Get-TdLateWord $was          # the last that IT heard about it
+                if ($word -ne 'good') { $open += $(if ($disk) { 'BitLocker' } else { Get-TdIntuneName $Config $seen ($k -split ':')[1] $(if ($k -like 'script:*') { 'Script' } else { 'App' }) }) }
+                if ($(if ($disk) { $text -cne $was -and ($was -or $word -ne 'good') } elseif ($word -eq 'good') { $heard -and $heard -ne 'good' } else { $word -eq 'bad' -and $heard -ne 'bad' })) {
+                    $news += & $add 'info' '' '' (Join-TdSource (Hide-TdSecret $text) (Get-TdLogSource $k)); $f.told | Add-Member -NotePropertyName $k -NotePropertyValue $text -Force
+                }
+            }
+            # Windows did not answer about the disk this time.
+            if (-not $facts['bitlocker']) { $was = [string](Get-TdProp $f.told 'bitlocker' $said['bitlocker']); if ($was -and (Get-TdLateWord $was) -ne 'good') { $open += 'BitLocker' } }
+            $open = @($open | Select-Object -Unique)
+        }
+        $f.looked = $used; $f.open = $open; $f.unseen = $unseen; $f.all = @(@($f.all) + $open | Where-Object { $_ } | Select-Object -Unique)
+        if (-not $open.Count -or $over) {
+            $f.ended = if ($open.Count) { 'late' } elseif ($unseen.Count) { 'unseen' } else { 'right' }
+            $text = @(if ($open.Count) { "Still open $($script:FollowHours) hours after the finish: $(Join-TdShort $open). Touchdown stops checking." } elseif ($f.all.Count) { "Everything that was still open is right now: $(Join-TdShort $f.all)." }
+                if ($unseen.Count) { "Not checked, because only the person's own window can see it: $(Join-TdShort $unseen)." })
+            if ($text.Count) { $text += @(if ($said['secureboot'] -cmatch 'OFF') { 'Secure Boot is OFF.' }; if ($said['tpm'] -cmatch 'NOT') { 'The security chip (TPM) is not ready.' }); $news += & $add 'info' '' '' (Limit-TdText ($text -join ' ') 300) }
+        } elseif ($first) { $busy = $true; Write-TdAudit $Paths 'follow' @{ runId = $r.runId; reason = "Still open at the finish: $($open -join ', '). Touchdown keeps checking."; notseen = ($unseen -join ', ') } }
+        foreach ($e in $news) { Add-TdEvent $Paths $Config $e }
+        if ($left.Count) { Save-TdSafely $file ($said | ConvertTo-Json -Compress -Depth 5); $script:Said = $null }
+        $r = Read-TdRun $Paths | Where-Object { $_.runId -eq $r.runId } | Select-Object -First 1          # with the new numbers
+        if ($r) { $r | Add-Member -NotePropertyName follow -NotePropertyValue $f -Force; Save-TdRunFile $Paths $r }
+    }
+    $busy -and [bool]@(Read-TdRun $Paths | Where-Object { Test-TdFollowed $_ }).Count
 }

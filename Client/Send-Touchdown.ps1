@@ -32,6 +32,7 @@ $nextSend   = 0
 $nextBeat   = $idleSince + 120
 $wait       = 5
 $lastWarned = ''
+$slow       = 0                                 # since when nothing could be sent
 $nextLook   = 0
 $nextEvents = 0
 $nextTold   = 0                                 # Windows tells us about new events itself. At most one look a second for those, and none of that wait for the setup screens
@@ -45,16 +46,36 @@ $nextConfig = 0
 $configWait = 1
 $step       = ''
 $desktop    = $false
+$nextDesktop = 0
 $nextGuard  = $idleSince + 60
 $begun      = $false
 $told       = @{}
+$alone      = $false                            # only looking now and then at what was still open
 
+$window = {          # the task was switched off when a setup before this one was finished, and IT started over
+    Enable-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue | Out-Null
+    Start-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue
+}
+$atDesktop = {
+    if (-not $Once -and $step -ne 'follow' -and ($desktop -or (Test-TdNewDesktop))) {
+        $script:desktop = $false
+        . $window
+        foreach ($t in @(Get-TdProp $config 'startTasks' @())) { Start-ScheduledTask -TaskPath '\' -TaskName $t -ErrorAction SilentlyContinue }
+    }
+}
+$script:Meanwhile = {          # the relay can take more than a minute to answer. Windows' events are read and saved on, and the window opens. Everything else waits
+    try {
+        if ((& $tick) -ge $nextDesktop) { $script:nextDesktop = (& $tick) + 1; & $atDesktop }
+        if ($watch -and $step -notin 'rest', 'follow' -and ((Test-TdEventTold -Shell) -or ((Test-TdEventTold) -and (& $tick) -ge $nextTold))) { $script:nextTold = (& $tick) + 3; Update-TdSetupLog $paths $config -Part events }
+    } catch { $script:EventTold = @{} }          # the next full look reads them
+}
+$crashed = { param([string]$TdPart, [int]$For) $crash.Part -eq $TdPart -and (& $tick) -lt $For }
 $crash = Read-TdCrash $paths                    # why the last one stopped, if it did not mean to
 $safely = {
     # One part of a round. Called with a dot, so what it sets stays set. When it fails the other parts go on, and IT hears about it once.
     param([string]$TdPart, [scriptblock]$TdDo)
     $script:Beat.N++; $script:Beat.At = $TdPart
-    if ($crash.Part -eq $TdPart -and $TdPart -notin 'the notes from the window', 'sending the reports' -and (& $tick) -lt 3600) { return }      # it never answered last time. The rest goes first now
+    if ($TdPart -notin 'the notes from the window', 'sending the reports' -and (& $crashed $TdPart $(if ($TdPart -eq 'the new log lines') { 600 } else { 3600 }))) { return }      # it never answered last time. The rest goes first now
     try { . $TdDo } catch {
         if (-not $told[$TdPart]) { $told[$TdPart] = $true; Add-TdNews $paths $config "Touchdown had a problem with $TdPart. It carries on. $($_.Exception.GetBaseException().Message)" 'problem' }
     }
@@ -75,11 +96,7 @@ while ($true) {
     if (-not $begun) { . $safely 'the first report' $first }
     # Someone just signed in or reached the desktop: start the window now. It waits for the desktop, and closes itself if it is already open.
     . $safely 'starting the window' {
-        if (-not $Once -and ($desktop -or (Test-TdNewDesktop))) {
-            $desktop = $false
-            Start-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue
-            foreach ($t in @(Get-TdProp $config 'startTasks' @())) { Start-ScheduledTask -TaskPath '\' -TaskName $t -ErrorAction SilentlyContinue }
-        }
+        & $atDesktop
     }
     # Looked up before the notes are read: a window that is gone by now has left all its notes already.
     $gaveUp = @(); $windows = @()
@@ -89,7 +106,7 @@ while ($true) {
         $nextDrop = (& $tick) + 3
         . $safely 'the notes from the window' { if (Receive-TdDrop $paths $config) { $idleSince = & $tick; $nextSend = 0 } }      # fresh news is sent now, even after failed tries
     }
-    if ((& $tick) -ge $nextConfig) {
+    if ($step -ne 'follow' -and (& $tick) -ge $nextConfig) {
         # The window never waits for this. It uses whatever good copy is here when it opens.
         $new = [pscustomobject]@{ Ok = $false }
         . $safely 'the online checklist' {
@@ -107,23 +124,26 @@ while ($true) {
         $configWait = if ($new.Ok) { 15 } else { [Math]::Min($configWait * 2, 15) }
         $nextConfig = (& $tick) + $configWait * 60; if ($new.Ok) { $configWait = 1 }
     }
-    if (-not $Once -and -not $script:EventWatch.Count) { . $safely 'listening to the Windows logs' { Start-TdEventWatch } }          # before the first look, so nothing falls in between
-    if ($step -ne 'rest') {
+    if (-not $Once -and $step -ne 'follow' -and -not $script:EventWatch.Count) { . $safely 'listening to the Windows logs' { Start-TdEventWatch } }          # before the first look, so nothing falls in between
+    if ($step -notin 'rest', 'follow') {
         # A new line in a log is read right away and sent first. The full look, at the registry, programs and health, is slower and follows in the next round.
         $from = & $tick; $full = $from -ge $nextLook; $part = ''
         . $safely 'looking for news in the logs' { if ($watch -and ((Test-TdEventTold -Shell) -or ((Test-TdEventTold) -and $from -ge $nextTold -and -not ($full -and $quick)))) { $part = 'events' } elseif ($watch -and $from -ge $nextQuick -and -not ($full -and $quick) -and (Test-TdLogNews -Events:($from -ge $nextEvents))) { $part = if ($from -ge $nextEvents) { 'events' } else { 'ime' } } elseif ($full) { $part = 'all' } }
         if ($part) {
             $quick = $part -ne 'all'; if (-not $quick -and $from -ge $nextItems) { . $safely 'checking the apps' { Update-TdSetupRun $paths $config }; $nextItems = $from + 4 }      # asking about apps is the most work
-            . $safely 'the detailed log' { try { Update-TdSetupLog $paths $config -Part $part } catch { $nextQuick = (& $tick) + 2; $script:EventTold = @{}; Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } } }
-            if ($crash.Part -eq 'the detailed log') { $script:EventTold = @{} }          # left out for now, so nothing would take these away
-            # Close to real time, but never a burden: Windows tells about its events itself, and Intune's logs are watched, so the full look is only for the rest: the registry, programs and health. The pause is at least 6 times as long as the look took, so looking takes a small part of one processor. A quick computer looks again after 4 seconds, a busy one after up to 15, and one where nothing happened for 2 minutes after 5 or more.
-            $now = & $tick; $pause = [Math]::Min(15, 6 * ($now - $from))
+            # After a full look that never answered only that one is left out. The logs are read on, so a red screen is still reported at once.
+            $noFull = [bool](& $crashed 'the detailed log' 3600)
+            . $safely $(if ($quick -or $noFull) { 'the new log lines' } else { 'the detailed log' }) { try { Update-TdSetupLog $paths $config -Part $part -NoFull:$noFull } catch { $nextQuick = (& $tick) + 2; $script:EventTold = @{}; Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } } }
+            if (& $crashed 'the new log lines' 600) { $script:EventTold = @{} }          # left out for now, so nothing would take these away
+            # Close to real time, but never a burden: Windows tells about its events itself, and Intune's logs are watched, so the full look is only for the rest: the registry, programs and health. The pause after a full look is at least 15 times as long as it took, so looking takes a small part of one processor. A quick computer looks again after 5 seconds, a busy one after up to 20. One that waits for its person, with everything installed, after 30.
+            $now = & $tick; $pause = [Math]::Min(15, 10 * ($now - $from))
             if ($quick) { $nextQuick = [Math]::Max($nextQuick, $now + [Math]::Min(2, 4 * ($now - $from))) }
             if ($part -ne 'ime') { $nextTold = $now + [Math]::Min(3, [Math]::Max(1, $pause)); $nextEvents = $now + [Math]::Max(1, $pause) }
-            if (-not $quick) { $nextLook = $now + $(if ($now - $script:LastNews -gt 120) { if (Test-TdPrepared) { 30 } else { [Math]::Max(5, $pause) } } else { [Math]::Max(4, $pause) }) }
+            if (-not $quick) { $nextLook = $now + $(if ($now - $script:LastNews -gt 20 -and (Test-TdPrepared)) { 30 } else { [Math]::Min(20, [Math]::Max(5, 15 * ($now - $from))) }) }
         }
     }
     . $safely 'the time limits' { Stop-TdOldRun $paths $config }
+    $follow = $false; . $safely 'what was still open at the finish' { $follow = Update-TdFollowUp $paths $config }; if ($follow) { $idleSince = & $tick }
 
     $sent = $false; $now = & $tick; $later = $now -lt $script:LastPost + $breathe
     $hurry = $script:SendNow; if ($hurry) { $script:SendNow = $false; $later = $false; $nextSend = 0 }          # the computer can be off in a second
@@ -134,7 +154,7 @@ while ($true) {
             $sent = Send-TdQueue $paths $config $cert -Now:$hurry
             # Only something the relay refused is left, and that has its own slow retry. The rest goes on as normal. Get-TdNextStep never tidies up while it waits.
             if ($script:OnlyHeld) { $sent = $true }
-            if ($sent) { $wait = 5; $lastWarned = ''; $nextSend = 0 }
+            if ($sent) { $wait = 5; $slow = 0; $lastWarned = ''; $nextSend = 0 }
             else {
                 # Offline, or Zscaler is not signed in yet. Wait a little longer each time, up to 5 minutes.
                 if ($script:LastSendError -ne $lastWarned) {
@@ -142,7 +162,9 @@ while ($true) {
                     $lastWarned = $script:LastSendError
                 }
                 # Not all computers at the same moment, so up to a fifth sooner.
-                $nextSend = (& $tick) + $wait * (Get-Random -Minimum 0.8 -Maximum 1.0); $wait = [Math]::Min($wait * 2, 300)
+                # A relay that is starting answers late or with 502, 503 or 504. It is back in minutes, so a minute at most, for the first 15.
+                $now = & $tick; if (-not $slow) { $slow = $now }; $most = if ($now - $slow -lt 900 -and $script:LastSendError -match '^(HTTP 50[234]|No answer)') { 60 } else { 300 }
+                $nextSend = $now + [Math]::Min($wait, $most) * (Get-Random -Minimum 0.8 -Maximum 1.0); $wait = [Math]::Min($wait * 2, 300)
             }
         }
         elseif ($now -lt $nextSend -and (Test-TdNetBack $config.relayUrl $now)) {
@@ -155,7 +177,7 @@ while ($true) {
     $active   = @($runs | Where-Object { -not $_.result -and -not (Get-TdProp $_ 'waitingUtc') })          # one that waits for its person does not keep us busy
     $finished = @($runs | Where-Object { $_.result } | Sort-Object finishedUtc)
     $last     = Get-TdMainRun $finished
-    $watch    = [bool]@($runs | Where-Object { $_.result -ne 'failed' -and -not (Test-TdRunClosed $config $_) }).Count
+    $watch    = [bool]@($runs | Where-Object { $_.result -ne 'failed' -and -not (Get-TdProp $_ 'closedUtc') }).Count
 
     if ($sent -and @($runs | Where-Object { -not (Test-TdRunClosed $config $_) }).Count -and (& $tick) -ge $nextBeat) { $nextBeat = (& $tick) + 120; . $safely 'the sign of life' { Send-TdHeartbeat $paths $config $cert } }
 
@@ -171,7 +193,7 @@ while ($true) {
 
     if (-not $Once -and (& $tick) -ge $nextGuard) {
         $nextGuard = (& $tick) + 60
-        . $safely 'bringing the window back' { if (Test-TdWindowMissing $config $finished) { Start-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue } }
+        . $safely 'bringing the window back' { if (Test-TdWindowMissing $config $finished) { . $window } }
     }
 
     if ($config.runFor -eq 'firstUser' -and $finished.Count -and -not $NoCleanup) {
@@ -179,6 +201,10 @@ while ($true) {
         $windows += @($finished | Where-Object { $_.result -eq 'failed' -and $_.runId -notin @($gaveUp | ForEach-Object { $_.runId }) } | ForEach-Object { $_.sid })      # given up on just now: look at their window first
         . $safely 'the next step' { $step = 'stay'; $step = Get-TdNextStep $paths $config $finished $sent -Active $active -Windows $windows }
         if ($step -eq 'stay') { $idleSince = & $tick }
+        elseif ($step -eq 'follow' -and -not $alone) {
+            # From here on nobody sees anything of Touchdown. The task of the window is only switched off: an installer that comes by still finds it.
+            $alone = $true; Stop-TdEventWatch; if (-not $Once) { . $safely 'closing the window task' { Disable-ScheduledTask -TaskPath '\Touchdown\' -TaskName 'Touchdown Window' -ErrorAction SilentlyContinue | Out-Null } }
+        }
         elseif ($step -in 'tidy', 'giveup') {
             if ($step -eq 'giveup') { Write-TdAudit $paths 'unsent' @{ reason = 'Could not reach the relay for 7 days. This log is the only record.' } }
             Write-TdAudit $paths 'cleanup' @{ result = $last.result }
@@ -190,6 +216,11 @@ while ($true) {
     if ($Once) { return }
     # Nothing going on for 10 minutes: stop. The task starts us again every 15 minutes and at sign-in.
     if (-not $active.Count -and $sent -and (& $tick) - $idleSince -ge 600) { $script:Beat.Stop = $true; Stop-TdEventWatch; return }
+    # Only something to look at now and then: no need to come by all the time.
+    if ($follow -and -not $active.Count -and $step -in '', 'rest', 'follow') {
+        for ($n = 1; $n -le 15; $n++) { Start-Sleep 1; if ((Test-TdNewNote $paths) -or ($step -ne 'follow' -and $n % 3 -eq 0 -and ($desktop = try { Test-TdNewDesktop } catch { $false }))) { break } }
+        continue
+    }
     # A desktop, a note or a new log line does not have to wait for the next round, and that starts as soon as a look or a report is due.
     # The event logs and the desktop are asked once a second, the rest twice. Windows itself tells about a new event, and that is looked at ten times a second.
     for ($n = 1; $n -le 6; $n++) {

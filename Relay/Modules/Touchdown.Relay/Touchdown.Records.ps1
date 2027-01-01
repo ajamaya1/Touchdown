@@ -73,8 +73,9 @@ function Get-TdChecklist {
 }
 
 function Test-TdHasPolicy {
-    <# False when the checklist has no policy, so nothing says that one is still open. When the checklist is not there or cannot be read: true, the way it always was. #>
-    try { $c = Get-TdChecklist 5 } catch { Write-Warning "Could not see whether there is a policy: $($_.Exception.Message)"; return $true }
+    <# False when the checklist has no policy, so nothing says that one is still open. When the checklist is not there: true, the way it always was. Unknown: the answer when it cannot be read. #>
+    param([bool]$Unknown = $true)
+    try { $c = Get-TdChecklist 5 } catch { Write-Warning "Could not see whether there is a policy: $($_.Exception.Message)"; return $Unknown }
     -not $c -or [bool](Get-TdProp $c.Json 'accept')
 }
 

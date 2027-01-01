@@ -317,6 +317,8 @@ Without pre-provisioning, go to 5.3.
 
 **With normal Autopilot,** the second, third and fourth lines are left out.
 
+**After Finished with problems** the computer keeps looking at what was still open, for up to 24 hours with the computer on. When all of it is right, **Ready to work** follows by itself. It cannot do that for OneDrive, a check script or anything else that only the person's own window can see.
+
 Three more alerts come only when there is a problem:
 
 | Alert | When |
@@ -618,6 +620,16 @@ reg query HKLM\SOFTWARE\Touchdown
 
 **Never turn off "client certificate required" on the relay app.** It is what keeps strangers out.
 
+### The relay was away for some minutes
+
+Azure sometimes moves Touchdown to another server by itself. The relay and the pages are then away until they started again, mostly 1 to 4 minutes. You do not have to do anything:
+
+- People go on with their setup. The checklist works without the relay.
+- Computers keep their reports and send them again, at least every 5 minutes.
+- Live stands still, and alerts come late. They are not lost.
+
+`.\Setup.cmd -Check` warns when Azure broke off a start in the last 7 days. If that keeps happening, choose a larger size for `touchdown-plan` in the Azure portal, under **Scale up**. **B2** has two processors and costs about twice as much as B1. An update keeps the size you chose.
+
 ### Alerts
 
 | What you see | Likely cause | What to do |
@@ -626,7 +638,7 @@ reg query HKLM\SOFTWARE\Touchdown
 | `Microsoft has stopped this older kind of Teams link` | It is an old connector | Make a new one with Workflows |
 | No alert comes | The place does not get that alert, or its link stopped working | In **Settings**, **Alerts**, look at its choices and send a test |
 | Live says alerts were dropped | Teams, Slack or email gave no clear answer 3 times, or the place has no good link | Look in the channel first, because it can be there. Then send a test |
-| Alerts come late | Teams, Slack or email was down or busy | Nothing. Alerts wait for up to 6 days and then go out by themselves |
+| Alerts come late | Teams, Slack or email was down or busy, or the relay was away | Nothing. Alerts wait for up to 6 days and then go out by themselves |
 | Live says alerts could not be sent | The link was refused 8 times. They are kept for up to 7 days | Repair the link. Look at them with `.\Azure\Restore-TouchdownQueue.ps1`, then send them with `-Restore` |
 | No email on the first day | Exchange needs up to 2 hours | Wait, then send a test |
 

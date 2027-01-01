@@ -26,6 +26,30 @@ Describe 'Package' {
         }
         $signed = "$TestDrive\signed"; [void](New-Item -ItemType Directory $signed); $text = "# a note`r`n1`r`n# SIG # Begin signature block`r`n# QUJD`r`n# SIG # End signature block`r`n"; [IO.File]::WriteAllText("$signed\a.ps1", $text); Compress-TdClient $signed; Assert-Equal ([IO.File]::ReadAllText("$signed\a.ps1")) $text 'a signed script stays as it is'
         Assert-Equal (Remove-TdComment "'# no comment' # gone`r`n`r`n@'`r`n# stays`r`n'@") "'# no comment'`r`n@'`r`n# stays`r`n'@`r`n"
+        Assert-Equal (Remove-TdComment "if (1) {`r`n    'a'`r`n    @'`r`n    stays`r`n'@`r`n}") "if (1) {`r`n'a'`r`n    @'`r`n    stays`r`n'@`r`n}`r`n" 'the spaces at the start of a line too, but not in a text'
+        $look = "$TestDrive\look"; [void](New-Item -ItemType Directory $look); Copy-Item "$root\Client\Touchdown.xaml", "$root\Client\touchdown.schema.json" $look; Compress-TdClient $look
+        foreach ($f in 'Touchdown.xaml', 'touchdown.schema.json') { Assert-True ((Get-Item "$look\$f").Length -lt (Get-Item "$root\Client\$f").Length) "$f is smaller" }
+        $tags = { param($P) @(([xml][IO.File]::ReadAllText($P)).SelectNodes('//*') | ForEach-Object { "$($_.Name) $(@($_.Attributes | ForEach-Object OuterXml) -join ' ') $($_.'#text')" }) -join "`n" }; Assert-Equal (& $tags "$look\Touchdown.xaml") (& $tags "$root\Client\Touchdown.xaml")
+        # Every rule and every name of a setting is still there. Only the explanations are gone. Written down another way than the packer does it: as a list of paths.
+        $list = { param($Path) $out = [Collections.Generic.List[string]]::new(); $go = { param($x, $at) if ($x -is [Collections.IDictionary]) { foreach ($k in $x.Keys) { & $go $x[$k] "$at/$k" }; if (-not $x.Count) { $out.Add("$at={}") } } elseif ($x -is [array]) { for ($n = 0; $n -lt $x.Count; $n++) { & $go $x[$n] "$at/$n" } } else { $out.Add("$at=$($x | ConvertTo-Json -Compress)") } }; & $go (Get-Content $Path -Raw | ConvertFrom-Json -AsHashtable) ''; $out | Sort-Object }
+        $whole = @(& $list "$root\Client\touchdown.schema.json"); $small = @(& $list "$look\touchdown.schema.json"); $note = '(?<!/(properties|definitions))/(title|description)="'
+        Assert-Equal ($small -join "`n") (($whole | Where-Object { $_ -notmatch $note }) -join "`n"); Assert-True ($small.Count -lt $whole.Count); Assert-Equal @($small -match $note).Count 0
+        foreach ($p in 'brand', 'accept') { Assert-True (@($small -match "^/properties/$p/(.*/)?properties/title/type=").Count -ge 1) "the setting $p.title" }
+        Assert-Equal (Get-FileHash "$root\Client\touchdown.schema.json").Hash (Get-FileHash $schema).Hash 'the one of Settings stays whole'; Assert-True ((Get-Content $schema -Raw) -match '"description": "Name of the policy')
+        $n = [Text.Json.Nodes.JsonNode]::Parse('{"title":"a","required":["title"],"properties":{"title":{"description":"b"},"description":{"type":"object","title":"c","properties":{"properties":{"title":"d","enum":["title"]}}}},"oneOf":[{"description":"e"}]}'); Remove-TdSchemaNote $n
+        Assert-Equal $n.ToJsonString() '{"required":["title"],"properties":{"title":{},"description":{"type":"object","properties":{"properties":{"enum":["title"]}}}},"oneOf":[{}]}'
+        # The computer gives the same answers with the small one.
+        $ask = "$TestDrive\ask.ps1"; [IO.File]::WriteAllText($ask, @'
+param($Client, $Whole, $Small, $Good)
+. "$Client\Touchdown.Checks.ps1"; . "$Client\Touchdown.Config.ps1"
+$a = [IO.File]::ReadAllText($Whole) | ConvertFrom-Json; $b = [IO.File]::ReadAllText($Small) | ConvertFrom-Json; $text = [IO.File]::ReadAllText($Good)
+$bad = @({ }, { $c.brand.title = '' }, { $c.brand.title = 5 }, { $c.brand.title = 'x' * 90 }, { $c.brand.PSObject.Properties.Remove('title') }, { $c.brand | Add-Member description 'x' }, { $c | Add-Member title 'x' }, { $c | Add-Member accept ([pscustomobject]@{ title = ''; text = 'x' }) -Force }, { $c | Add-Member accept ([pscustomobject]@{ title = 'x'; description = 'y' }) -Force },
+    { $c.items = @() }, { $c.items[0].id = 'Not Good!' }, { $c.items[0].check.type = 'nope' }, { $c.items[0].PSObject.Properties.Remove('name') }, { $c.items[0] | Add-Member title 'x' }, { $c.items[0].check | Add-Member extra 1 }, { $c.timing.giveUpHours = 0 }, { $c.timing.giveUpHours = 'x' }, { $c.PSObject.Properties.Remove('brand') }, { $c | Add-Member words ([pscustomobject]@{ nope = 'x' }) -Force }, { $c | Add-Member help 7 -Force })
+foreach ($do in $bad) { $c = $text | ConvertFrom-Json; . $do; $x = @(Test-TdSchema $c $a $a) -join '|'; $y = @(Test-TdSchema $c $b $b) -join '|'; if ($x -cne $y) { "DIFFERENT: $do [$x] [$y]" } elseif ($x) { 'bad' } else { 'good' } }
+'@); $good = "$TestDrive\good.json"; [IO.File]::WriteAllText($good, $starter)
+        $said = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ask "$root\Client" "$root\Client\touchdown.schema.json" "$look\touchdown.schema.json" $good); Assert-Equal @($said -match 'DIFFERENT').Count 0 ($said -join ' '); Assert-Equal $said.Count 20; Assert-Equal $said[0] 'good'; Assert-Equal @($said -eq 'bad').Count 19 ($said -join ' ')
+        # A script from before the files were packed as one piece.
+        $z = "$TestDrive\old.zip"; [void](New-Item -ItemType Directory "$TestDrive\old"); [IO.File]::WriteAllText("$TestDrive\old\touchdown.json", '{"old":1}'); [IO.Compression.ZipFile]::CreateFromDirectory("$TestDrive\old", $z); [IO.File]::WriteAllText("$TestDrive\old.ps1", "`$data = '$([Convert]::ToBase64String([IO.File]::ReadAllBytes($z)))'`r`n"); Assert-Equal (Get-TdBuiltInText "$TestDrive\old.ps1") '{"old":1}'
     }
     It 'never gives a lower version, and a higher one only when something is different' {
         $v = { param($Release, $Text, $Built, $By) Get-TdScriptVersion -Release $Release -Text $Text -BuiltIn $Built -BuiltInRelease $By }; $other = $starter -replace 'Contoso', 'Fabrikam'; $on = { param($n) Set-TdChecklistValue $starter version $n }

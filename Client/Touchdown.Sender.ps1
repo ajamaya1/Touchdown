@@ -13,6 +13,8 @@ $script:MaxRunsPerDay = 3             # new runs one person may start in 24 hour
 $script:MaxDeclinesPerDay = 20
 $script:NoteName = '^\d{19}-\d{6}-[0-9a-f]{8}\.json$'      # what Write-TdDrop calls its files. Nothing else in the drop folder is ever read or deleted
 $script:DropBad = $false              # the drop folder was not safe the last time we looked
+$script:DropWhy = ''                  # why, and since when
+$script:DropSince = $null
 $script:TraceLeft = ''                # lines for Touchdown.log that go out together with the next one
 $script:NoteTries = @{}               # notes that could not be handled yet, and how often we tried
 $script:NoteDone = @{}                # notes that are handled but would not go away
@@ -72,11 +74,11 @@ function Get-TdTraceWords {
         'info' {
             $part = switch -Regex -CaseSensitive ($detail) {
                 "^(Health script|Script) '" { 'Script'; break } '^Setup screen' { 'Setup'; break } '^Health:' { 'Health'; break }
-                '^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)' { 'Person'; break } '^(Intune|A setting)' { 'Intune'; break }
+                '^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)' { 'Person'; break } '^Intune|not accepted by W' { 'Intune'; break }
                 '^(Windows (update|says|waits|measured)|The setup screen|Autopilot|Pre-provisioning|Reseal|The log where Windows|A restart|The computer (stopped|went|woke|restarted))' { 'Windows'; break }
                 '^(Computer|Windows:|Security chip|Secure Boot|Disk|Autopilot profile|Time zone|Network|Proxy|Local administrators|Touchdown|The computer is joined|Joining Microsoft Entra|Signing in to Microsoft Entra)' { 'Computer'; break } default { 'App' }
             }
-            if ($detail -cmatch 'FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|Nothing has moved|properly') { $type = 3 } elseif ($detail -match '^A setting was not accepted|ended with code (?!(?:0|3010|1641)\b)') { $type = 2 }
+            if ($detail -cmatch 'FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|Nothing has moved|properly') { $type = 3 } elseif ($detail -match 'not accepted by W|ended with code (?!(?:0|3010|1641)\b)') { $type = 2 }
             $detail
         }
         'check'     { $part = 'App'; "$($Data['itemId']): $(switch ($Data['status']) { 'ok' { 'done' } 'late' { $type = 3; 'late' } default { 'waiting again' } }).$more" }
@@ -404,7 +406,8 @@ function Open-TdDrop {
             elseif ([IO.Directory]::GetAccessControl($d, 'Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $Owners) { $why = 'It belongs to someone else.' }
         }
     } catch { $why = Limit-TdText $_.Exception.GetBaseException().Message 150 }
-    $script:DropBad = [bool]$why; if (-not $why) { return $h }
+    $script:DropBad = [bool]$why; $script:DropWhy = $why; if (-not $why) { $script:DropSince = $null; return $h }
+    if ($null -eq $script:DropSince) { $script:DropSince = $script:Clock.Elapsed.TotalSeconds }
     if ($h) { $h.Dispose() }
     if (-not $script:Told["drop:$why"]) { $script:Told["drop:$why"] = $true; Write-TdAudit $Paths 'ignored' @{ reason = "The drop folder was not safe to use. $why" } }
 }
@@ -492,7 +495,11 @@ function Receive-TdDrop {
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config)
     if (-not $script:DropBad) { try { if (-not @([IO.Directory]::GetFileSystemEntries($Paths.Drop)).Count) { return 0 } } catch { } }          # nothing there, like nearly always
     $good = 0; $hold = @{}; $before = 0; $reset = Get-TdResetToken
-    $open = Open-TdDrop $Paths; if (-not $open) { return 0 }          # held until every note is handled
+    $open = Open-TdDrop $Paths          # held until every note is handled
+    if (-not $open) {
+        if ($script:Clock.Elapsed.TotalSeconds - $script:DropSince -ge 120 -and -not $script:Told['dropwait']) { $script:Told['dropwait'] = $true; Add-TdNews $Paths $Config "The notes of the checklist window could not be read for 2 minutes. They wait, and nothing else does. $($script:DropWhy)" }
+        return 0
+    }
     try {
     foreach ($e in @(Read-TdDrop $Paths $Config -Keep)) {
         if (-not $e) { continue }
@@ -656,6 +663,13 @@ function Save-TdRunFile {
     Save-TdWithCopy (Get-TdRunFile $Paths $Run.runId) ($Run | ConvertTo-Json -Depth 5)
 }
 
+function Test-TdFollowed {
+    <# True while we still look at what was open when this setup finished. New: also when nobody looked yet. #>
+    param($Run, [switch]$New)
+    if ($Run.result -ne 'completed' -or -not (Get-TdProp $Run 'closedUtc')) { return $false }
+    $f = Get-TdProp $Run 'follow'; if ($f) { -not $f.ended } else { [bool]$New }
+}
+
 function Get-TdMainRun {
     <# The run that says how this computer did. Someone who signs in later and never finishes does not undo a finished setup. #>
     param([object[]]$Finished)
@@ -789,7 +803,8 @@ function Step-TdRun {
     <# Works out what one event does to a run, and changes both. False when the event does not count. Touches no files, so it can be tried with any run. #>
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Event, [DateTime]$NowUtc = [DateTime]::UtcNow)
     $set = { param($Name, $Value) $Run | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force }
-    if (-not (Test-TdStillCounts $Run $Event.type)) { return $false }
+    $own = (Get-TdProp $Event 'follow') -eq $true -and $Event.type -in 'check', 'info' -and $Run.result -eq 'completed'          # from Update-TdFollowUp. A note from the window never has this
+    if (-not $own -and -not (Test-TdStillCounts $Run $Event.type)) { return $false }
     if ($Event.type -in 'accepted', 'declined' -and (Get-TdProp $Run 'acceptedUtc')) { return $false }         # agreeing counts once, and settles it
     $policy = Get-TdProp $Event 'policy'; $declines = @(Get-TdDeclineTime $Run)
     if ($Event.type -eq 'declined') {
@@ -802,7 +817,7 @@ function Step-TdRun {
     if ($Event.type -eq 'started') { if (Get-TdProp $Run 'startedSeen') { $Event.type = 'resumed' } }     # and started once
     if ($Event.type -eq 'check' -and $Run.checks.($Event.itemId) -eq $Event.status) { return $false }      # already reported
     # What Windows says about pre-provisioning, a restart, and a part of the setup screen that failed: a few lines, and always room for them. Only our own log reader gives a key, a note from the window has none.
-    $windows = $Event.type -eq 'info' -and ($Event.itemId -like 'win:pre:*' -or ((Get-TdProp $Event 'key') -match '^(boot$|screen:)' -and $Event.detail -cmatch '^(The computer restarted at |Setup screen, [a-z ]+: FAILED\.)'))
+    $windows = $own -or ($Event.type -eq 'info' -and ($Event.itemId -like 'win:pre:*' -or ((Get-TdProp $Event 'key') -match '^(boot$|screen:)' -and $Event.detail -cmatch '^(The computer restarted at |Setup screen, [a-z ]+: FAILED\.)')))
     if ($Event.type -eq 'info' -and -not $windows -and ($Run.seq -ge $script:MaxEventsPerRun - 100 -or -not (Test-TdLogRoom $Run $Event.detail $NowUtc))) { return $false }      # a wordy log must not crowd out the checklist
     if ($Run.seq -ge $script:MaxEventsPerRun -and -not $windows -and $Event.type -notin 'completed', 'failed', 'accepted', 'declined', 'done') { return $false }
 
@@ -952,7 +967,7 @@ function Test-TdUnsentDecision {
     param([Parameter(Mandatory)]$Paths)
     $open = Open-TdDrop $Paths; if ($open) { $open.Dispose() }
     foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Queue -Filter *.json -File -Recurse -Force -ErrorAction SilentlyContinue) + @(if ($open) { Get-ChildItem -LiteralPath $Paths.Drop -Filter *.json -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $script:NoteName -and $_.Length -le $script:MaxDropBytes } })) {
-        try { if ((Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).type -in 'accepted', 'declined') { return $true } } catch { }
+        try { if ([IO.File]::ReadAllText($f.FullName) -match '"type":\s*"(accepted|declined)"') { return $true } } catch { }          # asked every round, and a full queue is hundreds of files. Inside a text a quote has a backslash
     }
     $false
 }
@@ -963,6 +978,7 @@ function Get-TdNextStep {
     <# What to do once setup is finished. Only used when one person's setup is all there is (firstUser).
        stay    the window may be open: keep going
        rest    the policy still needs an answer: stay installed for the next sign-in, but stop when nothing is going on
+       follow  everything is closed, but something was still open at the end: look now and then, see Update-TdFollowUp
        wait    everything is done but not sent yet
        tidy    done and sent
        giveup  done, and the relay could not be reached for 7 days, with the computer on for giveUpHours of them
@@ -984,6 +1000,7 @@ function Get-TdNextStep {
     }
     if ($stay) { return 'stay' }
     if ($open) { return 'rest' }
+    if (@($Finished | Where-Object { Test-TdFollowed $_ }).Count) { return 'follow' }
     if (Test-TdUnsentDecision $Paths) { return 'wait' }
     if ($Sent -and -not (Test-TdHeld $Paths)) { return 'tidy' }
     if (& $long $newest $last) { 'giveup' } else { 'wait' }
@@ -1007,7 +1024,7 @@ function Stop-TdOldRun {
        A computer that was away longer than that still gets an hour when it is back, so nothing fails while it starts. #>
     param($Paths, $Config, [DateTime]$NowUtc = [DateTime]::UtcNow)
     foreach ($r in @(Read-TdRun $Paths)) {
-        if (-not $r.result -or [double](Get-TdProp $r 'usedSeconds' 0) / 3600 -lt $Config.timing.giveUpHours) { Add-TdRunTime $Paths $r $NowUtc }
+        if (-not $r.result -or [double](Get-TdProp $r 'usedSeconds' 0) / 3600 -lt $Config.timing.giveUpHours -or (Test-TdFollowed $r)) { Add-TdRunTime $Paths $r $NowUtc }
         if ($r.result) { continue }
         # firstSeenUtc is ours. startedUtc came from the window, so it is not used here.
         $worn = $r.usedSeconds / 3600 -ge $Config.timing.giveUpHours
@@ -1033,23 +1050,23 @@ function New-TdReportBody {
     } | ConvertTo-Json -Depth 6 -Compress
 }
 
+$script:AnswerSeconds = 100          # the first call after the relay started again took 32 seconds. Azure itself stops after 230
+$script:Meanwhile = $null            # what the sender goes on with while the relay thinks
 function Send-TdReport {
-    <# Result is ok, retry or refused. #>
+    <# Result is ok, retry or refused. Waiting for the answer does not stop the rest: Meanwhile is called ten times a second. #>
     param([Parameter(Mandatory)][string]$RelayUrl, [Parameter(Mandatory)][string]$Json, $Certificate)
-    $a = @{ Uri = $RelayUrl.TrimEnd('/') + '/events'; Method = 'Post'; Body = [Text.Encoding]::UTF8.GetBytes($Json); ContentType = 'application/json; charset=utf-8'; UseBasicParsing = $true; TimeoutSec = 30 }
-    if ($Certificate) { $a.Certificate = $Certificate }
-    $script:LastPost = $script:Clock.Elapsed.TotalSeconds; $script:Beat.N++
-    $a.MaximumRedirection = 0          # our relay never sends us on. Following would show the certificate and the report to someone else
+    $script:LastPost = $script:Clock.Elapsed.TotalSeconds; $script:Beat.N++; $until = $script:LastPost + $script:AnswerSeconds
+    $ready = { param($Call) while (-not $Call.AsyncWaitHandle.WaitOne(100)) { if ($script:Clock.Elapsed.TotalSeconds -ge $until) { $q.Abort(); throw "No answer in $($script:AnswerSeconds) seconds." }; if ($script:Meanwhile) { & $script:Meanwhile } } }
     try {
-        $code = [int](Invoke-WebRequest @a -ErrorAction Stop).StatusCode
-        if ($code -ge 200 -and $code -lt 300) { return [pscustomobject]@{ Result = 'ok'; Why = '' } }
-        return [pscustomobject]@{ Result = 'retry'; Why = "HTTP $code" }
+        $q = [Net.HttpWebRequest]::Create($RelayUrl.TrimEnd('/') + '/events'); $q.Method = 'POST'; $q.ContentType = 'application/json; charset=utf-8'
+        $q.AllowAutoRedirect = $false          # our relay never sends us on. Following would show the certificate and the report to someone else
+        if ($Certificate) { [void]$q.ClientCertificates.Add($Certificate) }
+        $b = [Text.Encoding]::UTF8.GetBytes($Json); $c = $q.BeginGetRequestStream($null, $null); [void](& $ready $c); $s = $q.EndGetRequestStream($c); $s.Write($b, 0, $b.Length); $s.Close()
+        $c = $q.BeginGetResponse($null, $null); [void](& $ready $c); $r = $q.EndGetResponse($c)
     }
-    catch {
-        $code = 0
-        if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
-        [pscustomobject]@{ Result = $(if ($code -eq 400) { 'refused' } else { 'retry' }); Why = $(if ($code) { "HTTP $code" } else { Limit-TdText $_.Exception.Message 200 }) }
-    }
+    catch { $x = $_.Exception; while ($x.InnerException -and $x -isnot [Net.WebException]) { $x = $x.InnerException }; $r = Get-TdProp $x 'Response' }
+    $code = 0; if ($r) { $code = [int]$r.StatusCode; $r.Close() }
+    [pscustomobject]@{ Result = $(if ($code -ge 200 -and $code -lt 300) { 'ok' } elseif ($code -eq 400) { 'refused' } else { 'retry' }); Why = $(if ($code) { "HTTP $code" } else { Limit-TdText $x.Message 200 }) }
 }
 
 $script:HeldTries = @{}               # runs with something the relay refused: how often it was tried again, and when is the next time
@@ -1109,12 +1126,16 @@ function Send-TdQueue {
     <# Sends everything waiting, oldest first. Returns $true if nothing is left. #>
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, $Certificate, [switch]$Now)
     $script:OnlyHeld = $false; $left = $false; $more = $false; $hurry = [bool]$Now
-    foreach ($dir in @(Get-ChildItem -LiteralPath $Paths.Queue -Directory -ErrorAction SilentlyContinue | Sort-Object CreationTimeUtc)) {
+    Restore-TdPending $Paths; $waits = $false
+    # Within one run the order never changes, because the relay only takes higher numbers. Something urgent can only go before what is left of other runs.
+    :runs foreach ($dir in @(Get-ChildItem -LiteralPath $Paths.Queue -Directory -ErrorAction SilentlyContinue | Sort-Object CreationTimeUtc -Descending:$hurry)) {
+        if ($script:PendingRun -in '?', $dir.Name -and -not $script:PendingLate) { $waits = $true; continue }
         $held = Join-Path $dir.FullName 'Held'; Restore-TdHeldAnswer $Paths $dir; $no = 0
         $run = Read-TdRun $Paths | Where-Object { $_.runId -eq $dir.Name } | Select-Object -First 1; $take = $fit = 25
         # The run was reset or removed before this was sent. Send it anyway.
         if (-not $run) { try { $run = Get-Content -LiteralPath "$($dir.FullName).info" -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { } }
         while ($true) {
+            if ($script:PendingRun -in '?', $dir.Name -and -not $script:PendingLate) { $waits = $true; continue runs }          # a look while the relay was thinking broke off. Its lines go first
             $files = @(Get-ChildItem -LiteralPath $dir.FullName -Filter *.json -File | Sort-Object Name | Select-Object -First ([Math]::Min($take, $fit)))
             if (-not $files.Count) { break }
             $events = @(foreach ($f in $files) { try { Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Write-TdAudit $Paths 'ignored' @{ reason = "A waiting report was damaged: $($f.Name)." } } })
@@ -1151,6 +1172,7 @@ function Send-TdQueue {
         $script:HeldTries.Remove($dir.Name)
         Remove-Item -LiteralPath $dir.FullName, "$($dir.FullName).info" -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if ($waits) { $script:LastSendError = 'Lines of the log wait for their place in the queue.'; return $false }
     if ($left) { $script:OnlyHeld = $true; $script:LastSendError = 'Something the relay refused is kept and tried again.' }
     -not $left
 }

@@ -13,7 +13,7 @@
   Touchdown.Records.ps1 has the checklist and the policy records, Touchdown.Messages.ps1 the messages,
   Touchdown.Places.ps1 the places alerts go to and Touchdown.PlaceRules.ps1 the rules for them,
   Touchdown.Builder.ps1 who may do what on the live page, and the page that changes the checklist,
-  Touchdown.Metrics.ps1 the numbers for the Metrics page,
+  Touchdown.Metrics.ps1 the numbers for the Metrics page, Touchdown.List.ps1 the list behind Live,
   Touchdown.Sites.ps1 the group tag and the approximate place of a setup.
 
   The relay signs in to everything with its managed identity. No keys in code or settings.
@@ -71,6 +71,8 @@ $script:SmallColumns  = 'PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppV
 . (Join-Path $PSScriptRoot 'Touchdown.Metrics.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Sites.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.Tv.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.List.ps1')
+. (Join-Path $PSScriptRoot 'Touchdown.Warm.ps1')
 
 # ---------------------------------------------------------------- plumbing
 function Get-TdSetting {
@@ -1180,21 +1182,23 @@ function Invoke-TdConfig {
 }
 
 function Get-TdLiveRow {
-    <# Everything the live view shows: runs heard from in the last N days, without their logs. The relay's own clock decides, because a new computer's clock can be far off. #>
-    param([ValidateRange(1, 30)][int]$Days = 7, [string]$Select = $script:LiveColumns)
-    Read-TdRunRow "LastSeenUtc ge '$([DateTime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ'))'" $Select
+    <# Everything the live view shows: runs heard from in the last N days, without their logs. The relay's own clock decides, because a new computer's clock can be far off.
+       Where: only some of them. At: a [ref] that gets the time of the table's first answer, by its own clock. #>
+    param([ValidateRange(1, 30)][int]$Days = 7, [string]$Where, $At, [string]$Select = $script:LiveColumns)
+    Read-TdRunRow "LastSeenUtc ge '$([DateTime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ'))'$(if ($Where) { " and $Where" })" $Select $At
 }
 
-$script:LiveColumns = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account,NowJson,GroupTag,ImagedAt,Provisioned,ProvisionedUtc,ContinuedSeq,AwayMinutes,PreJson'
+$script:LiveColumns = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account,NowJson,GroupTag,ImagedAt,Provisioned,ProvisionedUtc,ContinuedSeq,AwayMinutes,PreJson,Timestamp'
 
 function Read-TdRunRow {
-    <# All rows that fit the filter, page after page. #>
-    param([Parameter(Mandatory)][string]$Filter, [Parameter(Mandatory)][string]$Select)
+    <# All rows that fit the filter, page after page. At: see Get-TdLiveRow. #>
+    param([Parameter(Mandatory)][string]$Filter, [Parameter(Mandatory)][string]$Select, $At)
     $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString($Filter) + '&' + $Select
     $next = ''
     do {
         $h = @{}
         $r = Invoke-RestMethod -Uri ($base + $next) -Headers (Get-TdStorageHeader) -ResponseHeadersVariable h -TimeoutSec 20
+        if ($At) { if ($h['Date']) { $At.Value = [DateTimeOffset]::Parse([string]@($h['Date'])[0], [cultureinfo]::InvariantCulture) }; $At = $null }
         $r.value
         $next = ''
         if ($h['x-ms-continuation-NextPartitionKey']) {
@@ -1267,7 +1271,7 @@ function Get-TdSharedList {
        Not for anything that decides who may see what: a removed person or TV must be gone at once. #>
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][double]$Seconds, [Parameter(Mandatory)][scriptblock]$Make)
     $store = Get-TdStore $Name; $max = [Math]::Max($Seconds, $script:LiveMaxSeconds)
-    $fresh = { param($d) $d -and $Seconds -gt 0 -and ([DateTime]::UtcNow - $d.ReadyUtc).TotalSeconds -le [Math]::Min($max, [Math]::Max($Seconds, $script:LiveTimes * ($d.ReadyUtc - $d.FromUtc).TotalSeconds)) }
+    $fresh = { param($d) $d -and $Seconds -gt 0 -and ([DateTime]::UtcNow - $d.ReadyUtc).TotalSeconds -le [Math]::Min($max, [Math]::Max($Seconds, $(if ($d['Hurry']) { 1 } else { $script:LiveTimes }) * ($d.ReadyUtc - $d.FromUtc).TotalSeconds)) }
     $data = $store.Data; if (& $fresh $data) { return $data }
     $mine = $store.Gate.Wait(0)
     if (-not $mine) {
@@ -1281,53 +1285,68 @@ function Get-TdSharedList {
     try {
         $data = $store.Data; if (& $fresh $data) { return $data }
         $start = $store.MakingUtc = [DateTime]::UtcNow; $data = & $Make
+        if (-not $mine -and $data['Epoch']) { $data.Epoch = [guid]::NewGuid().ToString('N') }          # made without its turn: the one that hangs can still come with another list and the same mark. So every page gets everything once
         $data.FromUtc = $start; $data.ReadyUtc = [DateTime]::UtcNow; $store.Data = $data; $data
     } finally { if ($mine) { [void]$store.Gate.Release() } }
 }
 
 function Get-TdLiveData {
     <# Every run as text, ready to send. All pages with the same role share it. FromUtc is when the reading began. The page gets its age, because an instant update can be newer.
-       Older: the runs last heard from 7 to 30 days ago instead. #>
+       The last 7 days are kept up to date, see Touchdown.List.ps1. Older: the runs last heard from 7 to 30 days ago instead, read anew each time. #>
     param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role, [switch]$Older)
     $name = if ($Older) { "Older.$Role" } else { "Live.$Role" }
     Get-TdSharedList $name $(if ($Older) { $script:SharedSeconds } else { $script:LiveSeconds }) {
-        $rows = @(Get-TdLiveRow -Days $(if ($Older) { 30 } else { 7 })); if (-not $Older) { $rows = @(Add-TdWaitingRow $rows) }; $gone = Find-TdReplaced $rows; $policy = Test-TdHasPolicy
-        # The older ones are read together with the new ones, because the setup that replaced one is usually newer.
-        if ($Older) { $week = [DateTime]::UtcNow.AddDays(-7).ToString('yyyy-MM-ddTHH:mm:ssZ'); $wait = @(Get-TdWaitingRow | ForEach-Object { $_.RowKey }); $rows = @($rows | Where-Object { (ConvertTo-TdUtc $_.LastSeenUtc) -lt $week -and $_.RowKey -notin $wait }) }          # those are in the normal list
-        # Most setups are the same as a few seconds ago. Their text is used again, but only when every column is exactly the same and time alone has not changed the status.
+        if (-not $Older) { New-TdList -Last (Get-TdStore $name).Data -Role $Role; return }
+        foreach ($r in 'admin', 'viewer') { $d = (Get-TdLiveStore $r).Data; if ($d -and $d.Todo -and ([DateTime]::UtcNow - $d.ReadyUtc).TotalSeconds -le 60) { throw [TimeoutException]::new('The newer setups come first. Try again in a moment.') } }
+        # Read together with the new ones, because the setup that replaced one is usually newer.
+        $rows = @(Get-TdLiveRow -Days 30); $gone = Find-TdReplaced $rows; $policy = Test-TdHasPolicy; $week = [DateTime]::UtcNow.AddDays(-7).ToString('yyyy-MM-ddTHH:mm:ssZ'); $wait = @(Get-TdWaitingRow | ForEach-Object { [string]$_.RowKey })
         $last = (Get-TdStore $name).Data; $known = if ($last) { $last.Known } else { @{} }; $now = [DateTimeOffset]::UtcNow; $keep = @{}
-        $runs = @(foreach ($row in $rows | Sort-Object StartedUtc -Descending) {
-            $id = [string]$row.RowKey; $by = [string]$gone[$id]; $key = (@($row.PSObject.Properties.Value) + $by + $policy) -join [char]0
-            $one = $known[$id]
-            if (-not $one -or $one.Key -cne $key -or $now -ge $one.Until) {
-                $r = ConvertTo-TdLiveRun $row -Replaced $gone -HasPolicy $policy -Now $now | Select-Object -First 1; if ($Role -cne 'admin') { $r = Hide-TdPrivate $r }
-                $flip = if ($r.lastSeenUtc) { ([DateTimeOffset]$r.lastSeenUtc).AddMinutes($(if ($r.state -eq 'paused') { 1440 } else { $script:QuietMinutes })) } else { [DateTimeOffset]::MaxValue }
-                $one = @{ Id = $r.runId; Device = $r.deviceId; By = $by; Key = $key; Until = $(if ($flip -gt $now) { $flip } else { [DateTimeOffset]::MaxValue }); Json = (ConvertTo-Json $r -Depth 30 -Compress) }
-            }
-            $keep[$id] = $one; $one
-        })
+        foreach ($row in $rows) {
+            if ((ConvertTo-TdUtc $row.LastSeenUtc) -ge $week -or [string]$row.RowKey -in $wait) { continue }          # those are in the normal list
+            # Most are the same as last time. Their text is used again.
+            $id = [string]$row.RowKey; $by = [string]$gone[$id]; $mark = "$(Get-TdRowMark $row)|$policy"; $one = $known[$id]
+            $keep[$id] = if ($one -and $one.Mark -ceq $mark -and $one.By -ceq $by -and $now -lt $one.Until) { $one } else { New-TdListItem $row $mark $by $Role $policy $now }
+        }
         $more = [ordered]@{ version = Get-TdSetting TOUCHDOWN_VERSION ''; trouble = Get-TdTrouble }; if (-not $policy) { $more.noPolicy = $true }
-        @{ Runs = $runs; Known = $keep; HasPolicy = $policy; More = (ConvertTo-Json $more -Depth 5 -Compress) }
+        $bad = 0; foreach ($x in $keep.Values) { if (-not $x.Json) { $bad++ } }; if ($bad) { $more.skipped = $bad }
+        @{ Known = $keep; HasPolicy = $policy; More = (ConvertTo-Json $more -Depth 5 -Compress) }
     }
 }
 
-function Get-TdLiveText {
-    <# What /live answers. Logs are big, so only the open one is in it. That one is read for each request and never shared. #>
-    param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role, [string]$LogRunId, [switch]$All, [switch]$Older)
-    $data = Get-TdLiveData $Role -Older:$Older; $list = $data.Runs
-    # An open run from before the last 7 days is added on its own. Only one that is in the older list, so a made-up number asks the table for nothing.
-    if ($LogRunId -and -not $Older -and -not @($list | Where-Object { $_.Id -eq $LogRunId }).Count) {
-        try { $list = @($list) + @((Get-TdLiveData $Role -Older).Runs | Where-Object { $_.Id -eq $LogRunId } | Select-Object -First 1) }
+function Get-TdLivePart {
+    <# What /live answers, in pieces, because the whole can be big. Logs are big too, so only the open one is in it. That one is read for each request and never shared.
+       Since: the mark (rev) from the last answer this page got. Then only what changed after it is in the answer, with the numbers of what is gone, and "delta" says so. #>
+    param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role, [string]$LogRunId, [switch]$All, [switch]$Older, [string]$Since)
+    $data = Get-TdLiveData $Role -Older:$Older; $known = $data.Known; $open = if ($LogRunId) { $known[$LogRunId] }
+    # An open run from before the last 7 days is added on its own. Only one that is in the older list, so a made-up number asks the table for nothing. Not while the newer days are still coming in.
+    if ($LogRunId -and -not $Older -and -not $open -and -not $data.Todo) {
+        try { $open = (Get-TdLiveData $Role -Older).Known[$LogRunId] }
         catch { Write-Warning "The older setups could not be read: $($_.Exception.Message)" }          # the live page itself goes on
     }
-    $runs = foreach ($r in $list) {
-        if (-not $LogRunId -or $r.Id -ne $LogRunId) { $r.Json; continue }
-        $one = ConvertTo-TdLiveRun @(Get-TdRun $r.Device $r.Id) $LogRunId -All:$All -Replaced @{ $r.Id = $r.By } -HasPolicy $data.HasPolicy | Select-Object -First 1
-        if ($one) { if ($Role -cne 'admin') { $one = Hide-TdPrivate $one }; ConvertTo-Json $one -Depth 30 -Compress }
+    $ids = if (-not $Older) { Get-TdListChange $data $Since }; $gone = @()
+    $runs = [Collections.Generic.List[string]]::new()
+    if ($null -ne $ids) {
+        $gone = @(foreach ($i in $ids) { if (-not $known.ContainsKey($i) -or -not $known[$i].Json) { $i } }); foreach ($i in $ids) { $x = $known[$i]; if ($x -and $x.Json -and $i -cne $LogRunId) { $runs.Add($x.Json) } }
+    } else { foreach ($x in $known.Values | Sort-Object StartedUtc -Descending) { if ($x.Json -and (-not $open -or $x.Id -cne $open.Id)) { $runs.Add($x.Json) } } }
+    if ($open) {
+        $row = @(Get-TdRun $open.Device $open.Id)
+        # One setup that cannot be read must not take the whole list away from who opened it. Then it is there without its log, or not at all when the list does not have it either.
+        try {
+            $one = ConvertTo-TdLiveRun $row $open.Id -All:$All -Replaced @{ $open.Id = $open.By } -HasPolicy $data.HasPolicy | Select-Object -First 1
+            if ($one) { if ($Role -cne 'admin') { $one = Hide-TdPrivate $one }; $runs.Add((ConvertTo-Json $one -Depth 30 -Compress)) }
+        } catch { Write-Warning "Setup $($open.Id) could not be opened: it could not be read ($($_.Exception.GetType().Name))." -WarningAction Continue; if ($open.Json) { $runs.Add($open.Json) } }
     }
     $push = if (Get-TdPushEndpoint) { '"push":true,' }          # tells the page it can ask for instant updates
-    $now = [DateTime]::UtcNow
-    "{`"serverUtc`":`"$($now.ToString('yyyy-MM-ddTHH:mm:ssZ'))`",`"ageMs`":$([Math]::Max(0, [int]($now - $data.FromUtc).TotalMilliseconds)),$push$($data.More.Substring(1, $data.More.Length - 2)),`"runs`":[$($runs -join ',')]}"
+    $mark = if ($data['Epoch']) { "`"rev`":`"$($data.Epoch).$($data.Rev)`"," }; if ($null -ne $ids) { $mark += "`"delta`":true,`"gone`":$(ConvertTo-Json $gone -Compress)," }
+    $now = [DateTime]::UtcNow; $out = [Collections.Generic.List[string]]::new()
+    $out.Add("{`"serverUtc`":`"$($now.ToString('yyyy-MM-ddTHH:mm:ssZ'))`",`"ageMs`":$([Math]::Max(0, [int]($now - $data.FromUtc).TotalMilliseconds)),$push$mark$($data.More.Substring(1, $data.More.Length - 2)),`"runs`":[")
+    $comma = ''; foreach ($r in $runs) { if ($comma) { $out.Add($comma) }; $out.Add($r); $comma = ',' }; $out.Add(']}'); , $out
+}
+
+function Get-TdLiveText {
+    <# The same as one text. #>
+    param([Parameter(Mandatory)][ValidateSet('admin', 'viewer')][string]$Role, [string]$LogRunId, [switch]$All, [switch]$Older, [string]$Since)
+    -join (Get-TdLivePart @PSBoundParameters)
 }
 
 function ConvertTo-TdLiveRun {
@@ -1378,5 +1397,9 @@ function ConvertTo-TdLiveRun {
         $out
     })
 }
+
+# One set of tokens for the whole process. Otherwise each of the copies of this module that run side by side asks for its own.
+$tokenStore = Get-TdStore 'Tokens'; [Threading.Monitor]::Enter($tokenStore)
+try { if (-not $tokenStore.Data) { $tokenStore.Data = [hashtable]::Synchronized(@{}) }; $script:Tokens = $tokenStore.Data } finally { [Threading.Monitor]::Exit($tokenStore) }
 
 Export-ModuleMember -Function *-Td*

@@ -880,8 +880,9 @@ Describe 'The detailed log' {
         try {
             $b | Add-Member Trace "$($b.Root)\Touchdown.log" -Force; $at = [DateTime]::UtcNow.AddMinutes(-5)
             Write-TdAudit $b 'info' @{ detail = 'Google Chrome FAILED to install (Error).' } $at; Write-TdAudit $b 'info' @{ detail = 'Health: processor 5%.' }; Write-TdAudit $b 'started'; Write-TdAudit $b 'sent' @{ events = 3 }; Write-TdAudit $b 'info' @{ detail = 'odd ]LOG]!> text' }
+            foreach ($t in 'A setting was not accepted by Windows: ./Device/x (HRESULT 0x80070032).', '12 settings were not accepted by Windows, in Policy (HRESULT 0x80070032). First: One.') { Write-TdAudit $b 'info' @{ detail = $t } }
             $l = @(Get-Content $b.Trace | ForEach-Object { if ($_ -notmatch $re) { throw "not CMTrace: $_" }; [pscustomobject]@{ Text = $Matches[1]; Time = "$($Matches[4]) $($Matches[2])"; Bias = [int]$Matches[3]; Part = $Matches[5]; Type = $Matches[6] } })
-            Assert-Equal (($l | ForEach-Object { "$($_.Part) $($_.Type)" }) -join '|') 'App 3|Health 1|Person 1|Touchdown 1|App 1'; Assert-Equal $l[3].Text 'Sent 3 lines to the relay.'
+            Assert-Equal (($l | ForEach-Object { "$($_.Part) $($_.Type)" }) -join '|') 'App 3|Health 1|Person 1|Touchdown 1|App 1|Intune 2|Intune 2'; Assert-Equal $l[3].Text 'Sent 3 lines to the relay.'
             $utc = [DateTime]::ParseExact($l[0].Time, 'MM-dd-yyyy HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture).AddMinutes($l[0].Bias); Assert-True ([Math]::Abs(($utc - $at).TotalSeconds) -lt 1) 'local time plus the bias is the real time'
         } finally { Remove-Item $b.Root -Recurse -Force }
     }
@@ -1037,7 +1038,7 @@ Describe 'Log lines that go out soon' {
     }
     It 'names the maker once, by the same rules as the relay' {
         foreach ($x in @('HP', 'HP EliteBook 840', 'HP EliteBook 840'), @('HP Inc.', 'HP EliteBook', 'HP EliteBook'), @('HP', 'HPE Server', 'HP HPE Server'), @('Contoso', 'Book 5', 'Contoso Book 5'), @('Contoso', '', 'Contoso'), @('', 'Book 5', 'Book 5'), @($null, $null, ''), @('A+ (B)', 'A+ (B) One', 'A+ (B) One')) { Assert-Equal (Get-TdModelName $x[0] $x[1]) $x[2] "$($x[0]) + $($x[1])" }
-        $code = { param($f) $t = [IO.File]::ReadAllText("$root\$f"); $i = $t.IndexOf('function Get-TdModelName'); $t.Substring($t.IndexOf('param(', $i), $t.IndexOf("`n}", $i) - $t.IndexOf('param(', $i)) }
+        $code = { param($f) $t = [IO.File]::ReadAllText("$root\$f"); $i = $t.IndexOf('function Get-TdModelName'); $t.Substring($t.IndexOf('param(', $i), $t.IndexOf("`n}", $i) - $t.IndexOf('param(', $i)).Replace("`r", '') }
         Assert-Equal (& $code 'Client\Touchdown.SetupLog.ps1') (& $code 'Relay\Modules\Touchdown.Relay\Touchdown.Messages.ps1') 'change both'
         Mock Get-CimInstance { [pscustomobject]@{ Manufacturer = 'HP'; Model = 'HP EliteBook'; TotalPhysicalMemory = 16GB } } -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' }
         Assert-True ((Get-TdComputerFact)['hardware'] -match '^Computer: HP EliteBook, 16 GB memory, .+\.$') 'the line itself'
@@ -1070,19 +1071,33 @@ Describe 'Log lines that go out soon' {
             $script:EventIds, $script:EventLogs, $script:ShellLog, $script:ShellIds, $script:ShellNames, $script:EventMark, $script:EventFrom, $script:NextAllEvents = $was
         }
     }
+    # How long the computer was held up between two moments: what each piece of work took longer than the best one.
+    $holdup = { param($Held, $From, $To) $best = @($Held | ForEach-Object { $_[1] } | Sort-Object)[0]; $sum = 0.0; foreach ($h in $Held) { if ($h[0] -ge $From -and $h[0] -le $To) { $sum += $h[1] - $best } }; [Math]::Round([Math]::Min($sum, ($To - $From).TotalSeconds), 2) }
+    It 'knows when the computer itself was slow, and does not excuse us when it was not' {
+        $t = [DateTime]::UtcNow; $calm = 0..39 | ForEach-Object { , @($t.AddSeconds($_ * 0.06), 0.06) }; Assert-Equal (& $holdup $calm $t $t.AddSeconds(2.4)) 0
+        $busy = @($calm[0..9]) + @(, @($t.AddSeconds(0.6), 0.86)) + @($calm[24..39]); Assert-Equal (& $holdup $busy $t $t.AddSeconds(2.4)) 0.8; Assert-Equal (& $holdup $busy $t.AddSeconds(1.5) $t.AddSeconds(2.4)) 0 'at another moment'
+    }
     It 'has a new event of the setup screens on its way within 2 seconds, also right after another report' {
         # The real loop and a real log of Windows. Only the log is another one: starting PowerShell makes Windows write event 400.
         $web = New-Web; $h = New-Home $web.Url; $box = $h.Root; $d = "$box\ime"; [void](New-Item -ItemType Directory $d); Copy-Item "$root\Client\*.ps1" $box; $web.Reply['/events'] = @{ Code = 200 }
         $x = [IO.File]::ReadAllText("$box\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'
-        $fake = '$script:TestFrom = [DateTime]::UtcNow; $script:ImeLogFolder = "$PSScriptRoot\ime"; $script:ShellLog = "Windows PowerShell"; $script:ShellIds = @(400); $script:EventIds[$script:ShellLog] = @(400); $script:EventLogs = @($script:EventIds.Keys); $script:ShellNames = [ordered]@{ "^Available$" = "x" }; function Get-TdShellFact { param($Seen, $Only) $f = [ordered]@{}; if ($script:ShellLog -notin $Only) { return $f }; $r = Read-TdShellEvent ([long]$Seen["shellat"]); $Seen["shellat"] = $r.Last; foreach ($e in $r.Events | Where-Object { $_.TimeUtc -ge $script:TestFrom }) { $k = "win:pre:x:$($e.RecordId)"; $f[$k] = "Seen $($e.RecordId)."; $script:FactTime[$k] = $e.TimeUtc; $script:FactExact[$k] = $true }; $f }; function Start-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }'
+        $fake = '$script:TestFrom = [DateTime]::UtcNow; $script:ImeLogFolder = "$PSScriptRoot\ime"; $script:ShellLog = "Windows PowerShell"; $script:ShellIds = @(400); $script:EventIds[$script:ShellLog] = @(400); $script:EventLogs = @($script:EventIds.Keys); $script:ShellNames = [ordered]@{ "^Available$" = "x" }; function Get-TdShellFact { param($Seen, $Only) $f = [ordered]@{}; if ($script:ShellLog -notin $Only) { return $f }; $r = Read-TdShellEvent ([long]$Seen["shellat"]); $Seen["shellat"] = $r.Last; foreach ($e in $r.Events | Where-Object { $_.TimeUtc -ge $script:TestFrom }) { $k = "win:pre:x:$($e.RecordId)"; $f[$k] = "Seen $($e.RecordId)."; $script:FactTime[$k] = $e.TimeUtc; $script:FactExact[$k] = $true }; $f }; function Test-TdNewDesktop { if (Test-Path "$PSScriptRoot\desk.txt") { Remove-Item "$PSScriptRoot\desk.txt"; $true } }; function Start-ScheduledTask { [IO.File]::WriteAllText("$PSScriptRoot\opened.txt", "x") }; function Enable-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }'
         [IO.File]::WriteAllText("$box\Send-Touchdown.ps1", $x.Replace($at, "$at; $fake"))
         $p = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$box\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
+        # Watches the computer itself: the same small piece of work again and again. What it takes longer than its best time is time that the computer had for nobody here.
+        $held = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); $stop = @{ Now = $false }; $watch = [PowerShell]::Create(); [void]$watch.AddScript({ param($Held, $Stop) while (-not $Stop.Now) { $at = [DateTime]::UtcNow; $w = [Diagnostics.Stopwatch]::StartNew(); [Threading.Thread]::Sleep(50); for ($i = 0; $i -lt 5000; $i++) { }; [void]$Held.Add(@($at, $w.Elapsed.TotalSeconds)) } }).AddArgument($held).AddArgument($stop); $job = $watch.BeginInvoke()
         try {
             $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt 60 -and -not (Test-Path "$box\Private\said.json")) { Start-Sleep -Milliseconds 200 }; Start-Sleep 6; $from = [DateTime]::UtcNow
             foreach ($n in 1..10) { [IO.File]::AppendAllText("$d\AppWorkload.log", (Line (& $go (& $id $n)))); Start-Sleep -Milliseconds (300 * ($n % 4)); & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command 1 | Out-Null; Start-Sleep -Milliseconds 900 }; Start-Sleep 4
-            $late = @(foreach ($r in $web.Seen.ToArray() | Where-Object Path -eq '/events') { foreach ($e in ($r.Body | ConvertFrom-Json).events) { if ($e.detail -match '^Seen (\d+)\.') { $t = (New-Object Diagnostics.Eventing.Reader.EventLogReader (New-Object Diagnostics.Eventing.Reader.EventLogQuery 'Windows PowerShell', 'LogName', "*[System[EventRecordID=$($Matches[1])]]")).ReadEvent(); if ($t -and ($t = $t.TimeCreated.ToUniversalTime()) -ge $from) { [Math]::Round(($r.At - $t).TotalSeconds, 2) } } } }) | Sort-Object
-            Write-Host "     from event to relay, in seconds: $($late -join ' ')"; Assert-True ($late.Count -ge 10) "$($late.Count) events"; Assert-True ($late[-1] -lt 2) "the slowest took $($late[-1]) seconds"
-        } finally { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) }; Stop-Web $web; Remove-Item $box -Recurse -Force -ErrorAction SilentlyContinue }
+            $late = @(foreach ($r in $web.Seen.ToArray() | Where-Object Path -eq '/events') { foreach ($e in ($r.Body | ConvertFrom-Json).events) { if ($e.detail -match '^Seen (\d+)\.') { $t = (New-Object Diagnostics.Eventing.Reader.EventLogReader (New-Object Diagnostics.Eventing.Reader.EventLogQuery 'Windows PowerShell', 'LogName', "*[System[EventRecordID=$($Matches[1])]]")).ReadEvent(); if ($t -and ($t = $t.TimeCreated.ToUniversalTime()) -ge $from) { [pscustomobject]@{ From = $t; To = $r.At; Took = [Math]::Round(($r.At - $t).TotalSeconds, 2) } } } } }) | Sort-Object Took
+            Write-Host "     from event to relay, in seconds: $(@($late | ForEach-Object Took) -join ' ')"; Assert-True ($late.Count -ge 10) "$($late.Count) events"; $middle = $late[[Math]::Floor($late.Count / 2)].Took; Assert-True ($middle -lt 2) "the middle one took $middle seconds"
+            $slow = @($late | Where-Object { $_.Took -ge 2 }); Assert-True ($slow.Count -le 1) "$($slow.Count) took 2 seconds or more"
+            if ($slow.Count) { $lost = & $holdup $held.ToArray() $slow[0].From $slow[0].To; Write-Host "     one took $($slow[0].Took) seconds, and the computer itself was held up for $lost of them"; Assert-True ($slow[0].Took - $lost -lt 2) "one took $($slow[0].Took) seconds, and the computer was held up for only $lost of them" }
+            # A relay that thinks for 15 seconds. Meanwhile a new event is read and saved, and nothing else is sent.
+            $ps = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"; $lines = { [regex]::Matches((Get-Content "$box\Logs\touchdown-audit.jsonl" -Raw), '"detail":"Seen \d+\.').Count }; $sent = { @($web.Seen.ToArray() | Where-Object Path -eq '/events').Count }
+            $web.Reply['/events'] = @{ Pick = 'Start-Sleep 15; @{ Code = 200 }' }; $posts = & $sent; $w = [Diagnostics.Stopwatch]::StartNew(); & $ps -NoProfile -Command 1 | Out-Null; while ($w.Elapsed.TotalSeconds -lt 20 -and (& $sent) -eq $posts) { Start-Sleep -Milliseconds 100 }; Assert-Equal (& $sent) ($posts + 1) 'the relay has it'; Start-Sleep 4
+            [IO.File]::WriteAllText("$box\desk.txt", 'x'); $had = & $lines; $w.Restart(); & $ps -NoProfile -Command 1 | Out-Null; while ($w.Elapsed.TotalSeconds -lt 9 -and (& $lines) -eq $had) { Start-Sleep -Milliseconds 100 }; Write-Host "     saved after $([Math]::Round($w.Elapsed.TotalSeconds, 2)) seconds, while the relay was thinking"; Assert-True ((& $lines) -gt $had) 'saved'; while ($w.Elapsed.TotalSeconds -lt 9 -and -not (Test-Path "$box\opened.txt")) { Start-Sleep -Milliseconds 100 }; Assert-True (Test-Path "$box\opened.txt") 'the window opens'; Assert-Equal (& $sent) ($posts + 1) 'the relay is still thinking'
+        } finally { $stop.Now = $true; [void]$watch.EndInvoke($job); $watch.Dispose(); if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) }; Stop-Web $web; Remove-Item $box -Recurse -Force -ErrorAction SilentlyContinue }
     }
     # Events shaped like the real ones of a pre-provisioned laptop that was switched on again. Every name, number and ID is made up.
     $apLog = 'Microsoft-Windows-ModernDeployment-Diagnostics-Provider/Autopilot'; $mdmLog = 'Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin'; $aadLog = 'Microsoft-Windows-AAD/Operational'; $regLog = 'Microsoft-Windows-User Device Registration/Admin'
@@ -1139,15 +1154,101 @@ Describe 'Log lines that go out soon' {
         $script:trouble = @(& $link826 1 0); Assert-Equal @(& $go 0.1).Count 1
         $script:trouble += 2..12 | ForEach-Object { & $link826 $_ ($_ / 10) }; Assert-Equal @(& $go 2).Count 0 'not yet'
         $x = @(& $go 6); Assert-Equal $x.Count 1; Assert-Equal $x[0] "Seen 12 times since $($troubleT.ToLocalTime().ToString($(if ($troubleT.ToLocalTime().Date -eq $troubleT.AddMinutes(6).ToLocalTime().Date) { 'HH:mm' } else { 'yyyy-MM-dd HH:mm' }))) (computer time): Autopilot: Windows did not get a device link address (error, PreassociationNotFound, status 404, MS-CV $cv). This can also come in a setup that goes well. No preassociations found."
-        Assert-Equal @(& $go 30).Count 0 'nothing new'; $script:trouble += & $link826 13 31; Assert-Equal @(& $go 31).Count 1; $script:trouble += & $link826 14 32; Assert-Equal @(& $go 40).Count 0 'the wait gets longer'; Assert-Equal @(& $go 52).Count 1
-        $script:trouble += & $link817 15 53; Assert-Equal @(& $go 53).Count 1 'something else is said at once'
+        Assert-Equal @(& $go 30).Count 0 'nothing new'; $script:trouble += & $link826 13 31; Assert-Equal @(& $go 31).Count 0 'the next time is at 100'; $script:trouble += 14..100 | ForEach-Object { & $link826 $_ 32 }; $x = @(& $go 40); Assert-Equal $x.Count 1; Assert-True ($x[0] -match '^Seen 100 times since ') $x[0]
+        $script:trouble += & $link817 115 53; Assert-Equal @(& $go 53).Count 1 'something else is said at once'
     }
     It 'names every policy that failed, and counts only what is really the same' {
         Mock Read-TdTrouble { & $fromLog $Log $After }; $script:EventMark = @{}; $n = 20
         $one = { param($Policy, $Code, $Minutes) $script:n826++; & $bad $script:n826 826 2 @($Policy, 'Area', $Code) "MDM PolicyManager: SLAPI data not found, Policy: ($Policy), Area: (Area), Result:($Code) The system cannot find the file specified." $Minutes $mdmLog }; $script:n826 = 20
         $script:trouble = @((& $one 'AllowCamera' '0x80070002' 0), (& $one 'AllowCortana' '0x80070002' 1), (& $one 'DeviceLock' '0x80070002' 2), (& $one 'AllowCamera' '0x80070002' 3)); $s = @{}
         $x = @((Get-TdTroubleFact $troubleT.AddHours(-1) $s @($mdmLog) $troubleT.AddMinutes(4)).Values); Assert-Equal $x.Count 3; foreach ($p in 'AllowCamera', 'AllowCortana', 'DeviceLock') { Assert-Equal @($x -match $p).Count 1 $p }
-        $x = @((Get-TdTroubleFact $troubleT.AddHours(-1) $s @($mdmLog) $troubleT.AddMinutes(9)).Values); Assert-Equal $x.Count 1; Assert-True ($x[0] -match '^Seen 2 times.+AllowCamera') $x[0]
+        $x = @((Get-TdTroubleFact $troubleT.AddHours(-1) $s @($mdmLog) $troubleT.AddMinutes(9)).Values); Assert-Equal $x.Count 0 'twice is no news'
+    }
+    $cmd = { param([long]$Record, $Csp, $Uri, $Code, [double]$Minutes = 0, $How = 'Add: from Replace or Add') & $bad $Record 454 2 @() "MDM ConfigurationManager: Command failure status. Configuraton Source ID: ($tenant), Enrollment Type: (MDMDeviceWithAAD), CSP Name: ($Csp), Command Type: ($How),$(if ($Uri) { " CSP URI: ($Uri)," }) Result: (Unknown Win32 Error code: $Code)." $Minutes $mdmLog }
+    Context 'real amounts of events' {
+    It 'says which setting was not accepted, and a dozen of them in one line' {
+        if ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -ne 'en') { return }
+        $say = { param($E) (Get-TdTroubleLine $mdmLog $E).Text }; $pre = './Device/Vendor/MSFT/LAPS/Policies'
+        Assert-Equal (& $say (& $cmd 1 'LAPS' "$pre/BackupDirectory" '0x86000011')) "A setting was not accepted by Windows: $pre/BackupDirectory (HRESULT 0x86000011)."
+        Assert-Equal (& $say (& $cmd 1 'LAPS' '' '0x86000011')) 'A setting was not accepted by Windows: LAPS, no path given (HRESULT 0x86000011).'
+        $e = & $cmd 1 'LAPS' ("$pre/" + 'x' * 30 + '/' + 'y' * 40) '0x80070032'; $e.Values = @(-2147024846); $e.Message = $e.Message -replace 'Unknown Win32 Error code: 0x80070032', 'The request is not supported.'; $x = & $say $e; Assert-Equal $x "A setting was not accepted by Windows: .../$('x' * 30)/$('y' * 40) (HRESULT 0x80070032, The request is not supported)."
+        Assert-Equal (& $say (& $cmd 1 'DMClient' './Device/Vendor/MSFT/DMClient/Provider' '0x82AA0002')) 'A setting was not accepted by Windows: ./Device/Vendor/MSFT/DMClient/Provider (HRESULT 0x82AA0002). This can also come in a setup that goes well.'
+        Mock Read-TdTrouble { & $fromLog $Log $After }; $script:EventMark = @{}; $s = @{}; $go = { param($Minutes) $script:FactRaw = @{}; @((Get-TdTroubleFact $troubleT.AddHours(-1) $s @($mdmLog) $troubleT.AddMinutes($Minutes)).Values) }
+        $script:trouble = @(& $cmd 1 'Defender' "$pre/Name1" '0x86000011'); Assert-Equal @(& $go 0.02).Count 0 'more can come in the same second'
+        $script:trouble += 2..12 | ForEach-Object { & $cmd $_ $(if ($_ -eq 12) { 'Policy' } else { 'Defender' }) "$pre/Name$_" '0x86000011' 0.01 }; Assert-Equal @(& $go 0.05).Count 0
+        $s = [hashtable](& { $h = @{}; ($s | ConvertTo-Json -Depth 5 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $h[$_.Name] = $_.Value }; $h })          # a restart in between
+        $x = @(& $go 0.2); Assert-Equal ($x -join '|') '12 settings were not accepted by Windows, in Defender, Policy (HRESULT 0x86000011). First: Name1, Name2, Name3, Name4 and more.'
+        $raw = @($script:FactRaw.Values)[0]; Assert-Equal $raw.record 1; foreach ($n in 2..12) { Assert-True ($raw.text -match "record $n \./Device/Vendor/MSFT/LAPS/Policies/Name$n\b") "$n $($raw.text)" }; Assert-Equal @($s.Keys -like 'rep:*').Count 12 'each one is counted by itself'
+        $s2 = @{}; $script:trouble = @($script:trouble); Assert-Equal @((Get-TdTroubleFact $troubleT.AddHours(-1) $s2 @($mdmLog) $troubleT.AddMinutes(0.02)).Values).Count 0; Assert-Equal @((Get-TdTroubleFact $troubleT.AddHours(-1) $s2 @() $troubleT.AddMinutes(0.02) -Now).Values).Count 1 'setup is over, so it does not wait'; Assert-Equal @($s2.Keys -like 'grp:*').Count 0
+        $script:trouble += & $cmd 13 'LAPS' "$pre/Name13" '0x80070032' 0.3; Assert-Equal (@(& $go 1) -join '|') "A setting was not accepted by Windows: $pre/Name13 (HRESULT 0x80070032)." 'another code is another line'
+        $script:trouble += 1..9 | ForEach-Object { $r = $_; 1..12 | ForEach-Object { & $cmd ($r * 100 + $_) $(if ($_ -eq 12) { 'Policy' } else { 'Defender' }) "$pre/Name$_" '0x86000011' 2 } }
+        $x = @(& $go 6); Assert-Equal $x.Count 1 'all of them ten times is one line too'; Assert-True ($x[0] -match '^Seen 10 times since [^()]* \(computer time\): 12 settings were not accepted') $x[0]; Assert-Equal @(& $go 7).Count 0
+    }
+    It 'calls an event harmless only when the number, the code and the words fit' {
+        $is = { param($Key, $Codes, $Text, $Seen = @{}) Test-TdNormalTrouble $Key $Codes $Text $Seen }; $aad = 'The cache has been partitioned successfully.'
+        foreach ($x in @('AP801', '0x800700CB', ''), @('AP817', '0x8103C00D', ''), @('AP826', 'PreassociationNotFound', ''), @('MS1005', '0x8007029C', ''), @('MS1005', '0x8103C001', ''), @('AP100', @(), 'Autopilot policy [DnsDeviceName] not found.'), @('AAD1097', '0x8AA500DB', $aad), @('REG204', '0x801C03F2', ''), @('ENR4022', '0x80070002', 'Failed to enroll MMP-C'), @('OP2545', '0x80004005', 'MDM Declared Configuration: x'), @('MDM454', '0x86000002', 'CSP Name: (NodeCache)')) {
+            Assert-Equal (& $is $x[0] $x[1] $x[2]) $true $x[0]; Assert-Equal (& $is $x[0] '0x80070005' $x[2]) $false "$($x[0]) with another code"; if ($x[1]) { Assert-Equal (& $is $x[0] @($x[1], '0x80070005') $x[2]) $false "$($x[0]) with one more code" }
+        }
+        $uri = { param($Csp, $Path) "CSP Name: ($Csp), Command Type: (Add: from Replace or Add), CSP URI: (./Device/Vendor/MSFT/$Path), Result: (x)." }
+        foreach ($x in @('0x82AA0002', 'Policy', 'Policy/Config/System/AllowOOBEUpdates', $true), @('0x86000009', 'Policy', 'Policy/ConfigOperations/ADMXInstall', $true), @('0x82AA0002', 'WindowsAdvancedThreatProtection', 'WindowsAdvancedThreatProtection/Configuration/AadDeviceId', $true), @('0x82AA0002', 'DMClient', 'DMClient/Provider/x/EntDMID', $true),
+            @('0x82AA0002', 'Policy', 'Policy/Config/Defender/AllowRealtimeMonitoring', $false), @('0x86000009', 'Policy', 'Policy/Config/Defender/AllowRealtimeMonitoring', $false), @('0x82AA0002', 'Policy', 'Policy/Config/DeviceLock/DevicePasswordEnabled', $false), @('0x82AA0002', 'WindowsAdvancedThreatProtection', 'WindowsAdvancedThreatProtection/Onboarding', $false),
+            @('0x86000009', 'Policy', 'Policy/ConfigOperations/ADMXInstall/Browser/Policy/x', $false), @('0x82AA0002', 'Policy', 'Policy/Config/System/AllowOOBEUpdates2', $false), @('0x86000009', 'Policy', 'Policy/Config/System/AllowOOBEUpdates', $false)) { Assert-Equal (& $is 'MDM454' $x[0] (& $uri $x[1] $x[2])) $x[3] "$($x[0]) $($x[2])" }
+        foreach ($x in @('MDM806', '0x80070534', 'Area: (LocalUsersAndGroups)'), @('MDM821', '0x800705B9', 'Area: (LocalUsersAndGroups)'), @('MDM454', '0x86000011', 'CSP Name: (LAPS)'), @('MDM404', '0x80070032', 'ConfigureRecoveryPasswordRotation'), @('MDM454', '0x86000009', 'CSP Name: (Policy), ./x/LocalUsersAndGroups'), @('AAD1097', '0x8AA500DB', 'It failed.')) { Assert-Equal (& $is $x[0] $x[1] $x[2]) $false "$($x[0]) $($x[1])" }
+        Assert-Equal (& $is 'SYN224' '0xCAA10001' '' @{ nobody = 'yes' }) $true; Assert-Equal (& $is 'SYN224' '0xCAA10001' '' @{ nobody = '' }) $false 'somebody signed in'
+        $disk = 'BitLocker CSP: OS Drive not protected.'; Assert-Equal (& $is 'MDM2914' @() $disk @{ bitlocker = 'Disk encryption (BitLocker): encrypting now.' }) $true; Assert-Equal (& $is 'MDM2914' @() $disk @{ bitlocker = 'Disk encryption (BitLocker): done, protection is on.' }) $false 'it was protected already'
+    }
+    It 'reads and cleans an event only once, however often it looks' {
+        $script:EventMark = @{ System = 50 }; $script:WinKnown = @{}; $script:asked = 0; $now = [DateTime]::UtcNow
+        Mock Get-WinEvent { $script:asked++; if ($FilterHashtable.ProviderName -eq 'User32') { [pscustomobject]@{ Id = 1074; LogName = 'System'; RecordId = 50; TimeCreated = [DateTime]::Now; Level = 4; ProviderName = 'User32'; Message = 'x'; Properties = @('C:\x\a.exe', 'PC', 'b', '0x0', 'restart' | ForEach-Object { [pscustomobject]@{ Value = $_ } }) } } }
+        $a = Get-TdWindowsFact $now @('System'); $n = $script:asked; Assert-True ($n -gt 0 -and $a.Count -eq 1); $script:cleaned = 0; $raw = ${function:New-TdEventRaw}; Mock New-TdEventRaw { $script:cleaned++ }; $script:FactTime = @{}; $script:FactRaw = @{}
+        $script:EventMark['System'] = 900000000; $script:WinKnown['windows']['at:System'] = [long]900000000; $b = Get-TdWindowsFact $now @('System'); Assert-Equal "$($script:asked) $($script:cleaned) $(@($b.Values) -join '|')" "$n 0 $(@($a.Values) -join '|')"; Assert-Equal $script:FactTime.Count 1 'with its time'; Assert-Equal @($script:FactRaw.Values)[0].record 50
+        $script:EventMark['System'] = 3; [void](Get-TdWindowsFact $now @('System')); Assert-Equal $script:asked ($n * 2) 'the log was cleared'; [void](Get-TdWindowsFact $now.AddHours(1) @('System')); Assert-Equal $script:asked ($n * 3) 'another setup'
+    }
+    It 'takes only the new events from the real log of this computer' {
+        $i = [Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.GetLogInformation('System', 'LogName'); $top = $i.OldestRecordNumber + $i.RecordCount - 1; $script:EventMark = @{ System = $top }; $k = @{ 'at:System' = [long]($top - 20) }
+        $x = @(Read-TdNewEvent 'System' @(@{ Id = 0..65535; Most = 9 }) ([DateTime]::Now) $k); Assert-True ($x.Count -ge 20 -and $x.Count -lt 200) "$($x.Count)"; Assert-Equal @($x | Where-Object { $_.RecordId -le $top - 20 }).Count 0; Assert-True ($k['at:System'] -ge $top); Assert-True ([bool]@($x | Where-Object { $_.Message }).Count)
+        $k = @{ 'at:Nope' = [long]5 }; Assert-Equal @(Read-TdNewEvent 'Nope' @(@{ Id = @(1); Most = 9 }) ([DateTime]::Now) $k).Count 0; Assert-Equal $k['at:Nope'] 5 'not read, so it starts there again'
+    }
+    It 'says once that the LAPS settings wait for joining, and calls the same error after joining an error' {
+        if ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -ne 'en') { return }
+        Mock Read-TdTrouble { & $fromLog $Log $After }; $script:EventMark = @{}; $s = @{ nobody = 'yes' }; $pre = './Device/Vendor/MSFT/LAPS/Policies'; $ev = { param($Id, $Minutes) [pscustomobject]@{ Id = $Id; TimeCreated = $troubleT.AddMinutes($Minutes).ToLocalTime() } }
+        $go = { param($Minutes) $script:LapsSaid = $null; @((Get-TdTroubleFact $troubleT.AddHours(-1) $s @($mdmLog) $troubleT.AddMinutes($Minutes)).Values) }; $script:lapsEvent = & $ev 20000 0; Mock Get-WinEvent { $x = @($script:lapsEvent | Where-Object { $_ -and $_.Id -in $FilterHashtable.Id } | Sort-Object TimeCreated -Descending:(-not $Oldest)); if ($x.Count) { $x[0] } }
+        $script:trouble = @(1..12 | ForEach-Object { & $cmd $_ 'LAPS' "$pre/Name$_" '0x86000011' 0 }); Assert-Equal (@(& $go 1) -join '|') 'The local administrator password settings (LAPS) wait until the computer is joined to Microsoft Entra ID.'
+        $script:trouble += 13..144 | ForEach-Object { & $cmd $_ 'LAPS' "$pre/Name$($_ % 12)" '0x86000011' 5 }; Assert-Equal @(& $go 20).Count 0 'never counted'
+        $script:trouble += & $cmd 145 'LAPS' "$pre/Name1" '0x80070005' 21; Assert-Equal (@(& $go 22) -join '|') "A setting was not accepted by Windows: $pre/Name1 (HRESULT 0x80070005)." 'another code is an error'
+        $script:lapsEvent = & $ev 10068 25; $script:trouble += 1..2 | ForEach-Object { & $cmd (145 + $_) 'LAPS' "$pre/Name$_" '0x86000011' 26 }; Assert-Equal (@(& $go 27) -join '|') '2 settings were not accepted by Windows, in LAPS (HRESULT 0x86000011). First: Name1, Name2.'
+        # Both read late, in one look: what came before joining was waiting, what came after is an error.
+        $s = @{ nobody = '' }; $script:EventMark = @{}; $script:lapsEvent = @((& $ev 10068 25), (& $ev 20000 0)); $script:trouble = @((& $cmd 1 'LAPS' "$pre/Name1" '0x86000011' 0), (& $cmd 2 'LAPS' "$pre/Name2" '0x86000011' 20), (& $cmd 3 'LAPS' "$pre/Name3" '0x86000011' 26)); Assert-Equal (@(& $go 300) -join '|') "The local administrator password settings (LAPS) wait until the computer is joined to Microsoft Entra ID.|A setting was not accepted by Windows: $pre/Name3 (HRESULT 0x86000011)."
+        # Windows writes again that it is joined. Only the first time says something about an error.
+        $script:lapsEvent = @((& $ev 10068 60), (& $ev 10068 25), (& $ev 20000 0)); $script:LapsSaid = $null; Assert-Equal (Test-TdLapsWait $troubleT.AddMinutes(24)) $true; Assert-Equal (Test-TdLapsWait $troubleT.AddMinutes(40)) $false 'between the first and the second'
+        $script:lapsEvent = @((& $ev 10070 1)); $script:LapsSaid = $null; Assert-Equal (Test-TdLapsWait $troubleT) $true 'joined to Active Directory, and the refusal is gone from the log'
+        $script:lapsEvent = & $ev 20000 0; $script:LapsSaid = $null; Assert-Equal (Test-TdLapsWait $troubleT.AddHours(3)) $false 'what Windows said hours ago'
+        $script:lapsEvent = $null; $script:LapsSaid = $null; Assert-Equal (Test-TdLapsWait $troubleT 'HKCU:\Software\TdNope') $true; Assert-Equal (Test-TdLapsWait $troubleT 'HKCU:\Software') $false
+    }
+    It 'says whether the LAPS settings are there and the password was saved, and never a name' {
+        $k = "HKCU:\Software\TdLaps-$PID"; Assert-Equal (Get-TdLapsPolicy $k) $null; [void](New-Item $k)
+        try {
+            Assert-Equal (Get-TdLapsPolicy $k) $null 'an empty key'; Set-ItemProperty $k AdministratorAccountName 'pat'; Assert-True ((Get-TdLapsPolicy $k) -match 'not saved anywhere')
+            foreach ($x in @(1, 'Microsoft Entra ID'), @(2, 'Active Directory')) { Set-ItemProperty $k BackupDirectory $x[0] -Type DWord; Assert-Equal (Get-TdLapsPolicy $k) "LAPS settings are in place. The password of the local administrator is set to go to $($x[1])." }
+        } finally { Remove-Item $k -Recurse }
+        $script:lapsPolicy = $null; Mock Get-TdLapsPolicy { $script:lapsPolicy }; Assert-Equal (Get-TdMachineFact @{} -Again)['laps'] $null 'a company without LAPS'; Assert-Equal (Get-TdMachineFact @{ lapswait = 'yes'; nobody = 'yes' } -Again)['laps'] $null 'nobody signed in yet'
+        Assert-Equal (Get-TdMachineFact @{ lapswait = 'yes' } -Again)['laps'] 'LAPS settings are not in place yet.'; $script:lapsPolicy = 'in place'; Assert-Equal (Get-TdMachineFact @{} -Again)['laps'] 'in place'
+        $lapsLog = 'Microsoft-Windows-LAPS/Operational'; $n = 0; $script:lapsEvents = foreach ($x in @(10028, @(-2147012889)), @(10013, @('pat', -2147023584)), @(10005, @(-2147024846)), @(10019, @('pat', 500, -2147024891)), @(10025, @(-2147012889)), @(10026, @(-2147012889)), @(10029, @())) { $n++; [pscustomobject]@{ Id = $x[0]; LogName = $lapsLog; RecordId = $n; Level = 4; ProviderName = 'x'; TimeCreated = [DateTime]::Now.AddSeconds($n); Message = 'Account name: pat'; Properties = @($x[1] | ForEach-Object { [pscustomobject]@{ Value = $_ } }) } }
+        $script:EventMark = @{}; $script:FactRaw = @{}; Mock Get-WinEvent { if ($FilterHashtable.LogName -like '*LAPS*') { $script:lapsEvents } }; $f = Get-TdWindowsFact ([DateTime]::UtcNow) @($lapsLog)
+        Assert-Equal (@($f.Values) -join '|') 'LAPS: the password of the local administrator could NOT be saved in Microsoft Entra ID (error 0x80072EE7).|LAPS: the local administrator account was NOT found (error 0x80070520).|LAPS: Windows could NOT carry out the settings (error 0x80070032).|LAPS: the new password could NOT be set on the local administrator account (error 0x80070005).|LAPS: Microsoft Entra ID could NOT be found (error 0x80072EE7).|LAPS: the computer could NOT sign in to Microsoft Entra ID (error 0x80072EE7).|LAPS: the password of the local administrator was saved in Microsoft Entra ID.'
+        Assert-True (-not (@($script:FactRaw.Values | ForEach-Object { $_.text }) -match '\bpat\b')) 'no name'
+    }
+    It 'does not read the logs of Intune again when nothing was written, and does after a look that broke off' {
+        $d = NewLogs; $f = "$d\AppWorkload.log"; $script:reads = 0; $real = ${function:Read-TdNewText}; Mock Read-TdNewText { $script:reads++; & $real $File $Seen }
+        try {
+            [IO.File]::WriteAllText($f, (Line '[Win32App] In EspPhase: DeviceSetup')); $s = @{}; $old = $s.Clone(); Assert-Equal @(Get-TdImeNews $named $s $d).Count 1; $n = $script:reads
+            Assert-Equal @(Get-TdImeNews $named $s $d).Count 0; Assert-Equal $script:reads $n 'not read again'; Assert-Equal @(Get-TdImeNews $named $old $d).Count 1 'nothing was saved, so it is read again'
+            [void]@(Get-TdImeNews $named $s $d); [IO.File]::AppendAllText($f, (Line '[Win32App] In EspPhase: AccountSetup')); $n = $script:reads; [void]@(Get-TdImeNews $named $s $d); Assert-True ($script:reads -gt $n) 'something new'
+        } finally { Remove-Item $d -Recurse -Force }
+    }
+    It 'looks up the names of people once a minute, not for every line' {
+        Mock Get-TdEnrolledUser { $script:lookups++; 'pat@contoso.example' }; $script:lookups = 0; $script:PersonWords = $null; 1..20 | ForEach-Object { [void](Hide-TdPerson 'a line') }; Assert-Equal $script:lookups 1; Assert-True (@(Get-TdPersonWord) -contains 'contoso'); $script:PersonWords = $null
+    }
     }
     It 'hides account names, VPN names and domains, and leaves paths alone' {
         $c = { param($Text, $Area = 'Device management') Get-TdRawText $Text $Area $true }
@@ -1157,6 +1258,73 @@ Describe 'Log lines that go out soon' {
         $x = & $c 'Logon failed for CONTOSO\pat.example with 0x5, and for contoso\pat too.' 'Autopilot'; Assert-True ($x -notmatch '(?i)contoso|\bpat\b' -and $x.Contains('0x5')) $x
         foreach ($p in 'HKLM\SOFTWARE\Microsoft\Enrollments', 'SOFTWARE\Microsoft\Windows', 'C:\Windows\System32\drivers\x.sys', 'C:\ProgramData\Microsoft\IntuneManagementExtension\Logs', 'SYSTEM32\config.exe', 'NT AUTHORITY\SYSTEM', './Device/Vendor/MSFT/Policy') { Assert-Equal (Hide-TdPerson "Error at $p now") "Error at $p now" }
         $l = (Get-TdTroubleLine $mdmLog (& $bad 1 4101 2 @() 'UserRights account add failed. UserRight: SeDenyLogon, account name: CONTOSO\pat.example, SID: S-1-5-21-1-2-3-4, Name resolution type: 1. Result:(0x80070534) No mapping.' 0 $mdmLog)).Text; Assert-True ($l -notmatch '(?i)contoso|pat\.example') $l
+    }
+    It 'takes out folders, shares and names however they are written' {
+        $w = 'contoso.example', 'contoso', 'pat.example', 'Pat Example'; $c = { param($Text) Hide-TdPerson $Text $w }
+        foreach ($x in 'C:\\Users\\pat\\AppData', 'C:/Users/pat/AppData', 'D:\Profiles\pat\x', '\\srv01\home$\pat\x.log', '\\\\srv01\\home$\\pat\\x.log', '//srv01/home$/pat/x', 'C:\x\OneDrive - Fabrikam\a', '"UserDisplayName":"Pat Smith"', '\"UserDisplayName\":\"Pat Smith\"', 'EnrolledUser = pat', 'EnrolledUser: Pat Smith', '<UserDisplayName>Pat Smith</UserDisplayName>', 'contoso\pat failed', 'Contoso\\pat.smith failed', 'by pat.example now', 'PAT EXAMPLE signed in', 'joined contoso.example today') {
+            $y = & $c $x; Assert-True ($y -notmatch '(?i)\bpat\b|smith|srv01|contoso|fabrikam') "$x gave $y"
+        }
+        foreach ($x in '\\?\C:\Windows\x.dll is missing', '\\.\pipe\x', 'C:\\Windows\\System32\\x.dll', 'contoso-like words', './Device/Vendor/MSFT/Policy/Config', 'path C:\Program Files\x') { Assert-Equal (& $c $x) $x }
+        Assert-Equal (& $c 'Open C:\Users\pat\x.log now') 'Open C:\Users\***\x.log now'; Assert-Equal (Get-TdOwnLog 'msiexec /l*v "C:\Users\pat\x.log"') 'C:\Users\***\x.log'
+        $k = "HKCU:\Software\TouchdownTest-$PID"; try {
+            [void](New-Item "$k\People\S-1-12-1-1-2-3-4" -Force); Set-ItemProperty $k LastLoggedOnUser 'AzureAD\PatExample'; Set-ItemProperty $k LastLoggedOnDisplayName 'Pat Example'; Set-ItemProperty $k Domain 'corp.contoso.example'; Set-ItemProperty "$k\People\S-1-12-1-1-2-3-4" ProfileImagePath 'C:\Users\pat.e'
+            Assert-Equal ((Get-TdPersonWord $k $k "$k\People" 'pat.smith@fabrikam.example' -Fresh | Sort-Object) -join '|') ((@('Pat Example', 'PatExample', 'corp.contoso.example', 'corp', 'pat.e', 'pat.smith', 'fabrikam.example', 'fabrikam') | Sort-Object) -join '|')
+            Set-ItemProperty $k LastLoggedOnUser '.\Administrator'; Set-ItemProperty $k LastLoggedOnDisplayName 'ab'; Set-ItemProperty $k Domain 'localdomain'; Assert-Equal @(Get-TdPersonWord $k $k "$k\nope" '' -Fresh).Count 0 'a name that Windows uses too, or a very short one, would spoil every line'
+        } finally { Remove-Item $k -Recurse -Force; $script:PersonWords = $null }
+    }
+    $fresh = { $script:DesktopNews = @(); $script:Said = $null; $script:EventMark = @{}; $script:PendingRun = '?'; $script:PendingSince = $null; $script:PendingLate = $false }
+    It 'sends nothing of a run while earlier lines still wait for their place, and not for good' {
+        & $fresh; $web = New-Web; $b = New-Box; $c = $config | ConvertTo-Json -Depth 8 | ConvertFrom-Json; $c.relayUrl = $web.Url; $d = NewLogs; $web.Reply['/events'] = @{ Code = 200 }; $state = [ordered]@{ one = 'One.'; two = 'Two.'; three = 'Three.' }; $look = { $state }.GetNewClosure()
+        $went = { @($web.Seen.ToArray() | Where-Object Path -eq '/events' | ForEach-Object { ($_.Body | ConvertFrom-Json).events }) }; $safe = ${function:Save-TdSafely}; $add = { Add-TdEvent $b $c ([pscustomobject]@{ runId = @(Read-TdRun $b)[0].runId; sid = $script:SetupSid; startedUtc = ''; type = 'check'; timeUtc = [DateTime]::UtcNow.ToString('o'); itemId = 'a'; status = 'ok'; detail = 'x' }) }
+        $full = { param($Do, [int]$After) $script:left = $After; & { function Save-TdSafely { param([string]$Path, [string]$Text, [switch]$Quick) if ($Path -like '*\Queue\*' -and $script:left-- -le 0) { throw 'disk full' }; & $safe $Path $Text -Quick:$Quick }; & $Do } }
+        try {
+            Start-TdSetupRun $b $c; & $full { try { Update-TdSetupLog $b $c $d $look } catch { } } 1; & $add
+            & $full { Assert-Equal (Send-TdQueue $b $c $null) $false } 0; Assert-Equal @(& $went).Count 0 'the check has a higher number, so it waits'
+            Assert-Equal (Send-TdQueue $b $c $null) $true; Assert-Equal ((& $went | ForEach-Object { "$($_.type)$($_.detail)" }) -join '|') "setup$(@(& $went)[0].detail)|infoOne.|infoTwo.|infoThree.|checkx"; $q = @(& $went | ForEach-Object seq); Assert-Equal ($q -join ',') (($q | Sort-Object) -join ',')
+            Update-TdSetupLog $b $c $d $look; Assert-Equal (Send-TdQueue $b $c $null) $true; Assert-Equal @(& $went).Count 5 'nothing twice'
+
+            # Five minutes later the disk still has no room for them. The rest goes on, and they get new numbers.
+            $state.one = 'Four.'; $state.two = 'Five.'; & $full { try { Update-TdSetupLog $b $c $d $look } catch { } } 1; & $full { [void](Send-TdQueue $b $c $null) } 0; $script:PendingSince = $script:Clock.Elapsed.TotalSeconds - 301; $e = [pscustomobject]@{ runId = @(Read-TdRun $b)[0].runId; sid = $script:SetupSid; startedUtc = ''; type = 'check'; timeUtc = [DateTime]::UtcNow.ToString('o'); itemId = 'b'; status = 'ok'; detail = 'y' }; Add-TdEvent $b $c $e
+            & $full { [void](Send-TdQueue $b $c $null) } 0; Assert-Equal (@(& $went)[-1].detail) 'y' 'the rest no longer waits'
+            Update-TdSetupLog $b $c $d $look; Assert-Equal (Send-TdQueue $b $c $null) $true; $all = @(& $went); Assert-Equal (($all | Select-Object -Skip 5 | ForEach-Object detail) -join '|') 'y|Four.|Five.'; $q = @($all | ForEach-Object seq); Assert-Equal ($q -join ',') (($q | Sort-Object -Unique) -join ',') 'always a higher number'
+        } finally { Stop-Web $web; Remove-Item $b.Root, $d -Recurse -Force; & $fresh }
+    }
+    It 'takes a list of what was said that is only locked for what it is, and only a damaged one for empty' {
+        & $fresh; $b = New-Box; $d = NewLogs; $f = "$($b.Root)\Private\said.json"; $state = @{ x = 'One.' }; $look = { $state }.GetNewClosure()
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look; Assert-Equal @(& $queued $b).Count 1; & $fresh; $script:DesktopNews = @('The desktop appeared.')
+            $lock = [IO.File]::Open($f, 'Open', 'ReadWrite', 'None'); $threw = $false; try { Update-TdSetupLog $b $config $d $look } catch { $threw = $true } finally { $lock.Dispose() }
+            Assert-Equal $threw $true; Assert-Equal @(& $queued $b).Count 1; Update-TdSetupLog $b $config $d $look; Assert-Equal ((& $queued $b | ForEach-Object detail) -join '|') 'One.|The desktop appeared.' 'nothing was said again'
+            & $fresh; [IO.File]::WriteAllText($f, '{"x":'); Update-TdSetupLog $b $config $d $look; Assert-Equal @(& $queued $b).Count 3 'damaged: it starts from empty'
+        } finally { Remove-Item $b.Root, $d -Recurse -Force; & $fresh }
+    }
+    It 'still says the restart and the sign-in when the first look could not be saved' {
+        & $fresh; $b = New-Box; $d = NewLogs; $f = "$($b.Root)\Private\said.json"; $safe = ${function:Save-TdSafely}; $was = $script:BootKnown; $boot = [DateTime]::UtcNow.AddMinutes(-2)
+        $look = { param($c, $s, $t, $seen) $x = [ordered]@{ x = 'One.' }; if (Test-TdRestart $seen $boot) { $x.boot = 'The computer restarted.' }; $x }
+        try {
+            Start-TdSetupRun $b $config; $script:BootKnown = $false; Update-TdSetupLog $b $config $d $look; $j = Get-Content $f -Raw | ConvertFrom-Json; $j.bootUtc = $boot.AddHours(-1).ToString('o'); $j | ConvertTo-Json | Set-Content $f
+            & $fresh; $script:BootKnown = $false; $script:DesktopNews = @([pscustomobject]@{ Key = 'k'; Text = 'Signed in to Windows.' })
+            $threw = $false; & { function Save-TdSafely { param([string]$Path, [string]$Text, [switch]$Quick) if ($Path -eq $f) { throw 'disk full' }; & $safe $Path $Text -Quick:$Quick }; try { Update-TdSetupLog $b $config $d $look } catch { $script:threw = $true } }; Assert-Equal $script:threw $true
+            foreach ($n in 1, 2) { Update-TdSetupLog $b $config $d $look }; $t = @(& $queued $b | ForEach-Object detail); foreach ($x in 'The computer restarted.', 'Signed in to Windows.') { Assert-Equal @($t -eq $x).Count 1 $x }
+        } finally { $script:BootKnown = $was; Remove-Item $b.Root, $d -Recurse -Force; & $fresh }
+    }
+    It 'reads on in the logs after a full look that never answered, also when nothing was said yet' {
+        & $fresh; $b = New-Box; $d = NewLogs; $n = @{ Part = @() }; $look = { $n.Part += $args[4]; $x = [ordered]@{ 'win:pre:failed:1' = 'Red.' }; if ($args[4] -eq 'all') { $x['prog:a'] = 'Program A is on the computer.' }; $x }.GetNewClosure()
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look -NoFull; Update-TdSetupLog $b $config $d $look -NoFull; Assert-Equal ($n.Part -join ',') 'events,events'; Assert-Equal ((& $queued $b | ForEach-Object { $_.detail -replace ' \(Log: .*' }) -join '|') 'Red.'
+            Update-TdSetupLog $b $config $d $look; Assert-Equal $n.Part[-1] 'all'; Assert-Equal @(& $queued $b).Count 1 'what was there at the first full look is not news'
+        } finally { Remove-Item $b.Root, $d -Recurse -Force; & $fresh }
+        # The real loop.
+        $web = New-Web; $h = New-Home $web.Url; $box = $h.Root; $d = "$box\ime"; [void](New-Item -ItemType Directory $d, "$box\Logs" -Force); Copy-Item "$root\Client\*.ps1" $box; $web.Reply['/events'] = @{ Code = 200 }; [IO.File]::WriteAllText("$box\Logs\sender-error.txt", '2026-12-31T08:00:00Z No answer for 10 minutes from: the detailed log.')
+        $x = [IO.File]::ReadAllText("$box\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'; $fake = '$script:ImeLogFolder = "$PSScriptRoot\ime"; function Get-TdSetupFact { [IO.File]::WriteAllText("$PSScriptRoot\full.txt", "x"); @{} }'
+        [IO.File]::WriteAllText("$box\Send-Touchdown.ps1", $x.Replace($at, "$at; $fake"))
+        $p = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$box\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
+        try {
+            $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt 60 -and -not (Test-Path "$box\Private\said.json")) { Start-Sleep -Milliseconds 200 }
+            [IO.File]::AppendAllText("$d\AppWorkload.log", (Line "[Win32App][ExecutionActionHandler] Handler invoked with execution type: Install for policy with id: 11111111-2222-3333-4444-555555555555.")); $w.Restart(); $got = $false
+            while ($w.Elapsed.TotalSeconds -lt 40 -and -not $got) { Start-Sleep -Milliseconds 300; $got = [bool]@($web.Seen.ToArray() | Where-Object { $_.Body -match 'App 11111111 is installing' }).Count }
+            Assert-Equal $got $true; Assert-Equal (Test-Path "$box\full.txt") $false 'the part that hung is left out for now'
+        } finally { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) }; Stop-Web $web; Remove-Item $box -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'loses no line and repeats none when the computer stops while they are being queued' {
         Mock Read-TdTrouble { & $fromLog $Log $After }; $script:trouble = @(1..40 | ForEach-Object { & $bad $_ (900 + $_) 2 @() "Problem with part $([char](65 + $_ % 26))$([char][int](65 + [Math]::Floor($_ / 26)))." ($_ / 10) })
@@ -1448,7 +1616,7 @@ Describe 'Log lines that go out soon' {
         # The real loop, in its own program. Everything that would touch this computer is taken out.
         $web = New-Web; $h = New-Home $web.Url; $box = $h.Root; $d = "$box\ime"; [void](New-Item -ItemType Directory $d); Copy-Item "$root\Client\*.ps1" $box; $web.Reply['/events'] = @{ Code = 200 }
         $x = [IO.File]::ReadAllText("$box\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'; Assert-True $x.Contains($at)
-        [IO.File]::WriteAllText("$box\Send-Touchdown.ps1", $x.Replace($at, "$at; $('$script:ImeLogFolder = "$PSScriptRoot\ime"; function Start-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }')"))
+        [IO.File]::WriteAllText("$box\Send-Touchdown.ps1", $x.Replace($at, "$at; $('$script:ImeLogFolder = "$PSScriptRoot\ime"; function Start-ScheduledTask { }; function Enable-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }')"))
         $p = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$box\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
         try {
             $got = { @($web.Seen.ToArray() | Where-Object Path -eq '/events' | ForEach-Object { $_.Body | ConvertFrom-Json }) }; $wait = { param($Until, $Max) $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt $Max -and -not (& $Until)) { Start-Sleep -Milliseconds 200 }; $w.Elapsed.TotalSeconds }
@@ -1917,7 +2085,7 @@ Describe 'Never losing an answer' {
         $web = New-Web; $web.Reply['/events'] = @{ Code = 200 }; $web.Listener.Stop(); $h = New-Box; $d = $h.Root; Copy-Item "$root\Client\*.ps1", "$root\Client\touchdown.schema.json" $d; [void](New-Item -ItemType Directory "$d\ime"); $again = $null
         $c2 = $config | ConvertTo-Json -Depth 9 | ConvertFrom-Json; $c2.relayUrl = $web.Url; [IO.File]::WriteAllText("$d\touchdown.json", ($c2 | ConvertTo-Json -Depth 9))
         $x = [IO.File]::ReadAllText("$d\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'; $long = '$wait       = 5'; Assert-True ($x.Contains($at) -and $x.Contains($long))
-        [IO.File]::WriteAllText("$d\Send-Touchdown.ps1", $x.Replace($long, '$wait = 300').Replace($at, "$at; $('$script:ImeLogFolder = "$PSScriptRoot\ime"; function Start-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }')"))
+        [IO.File]::WriteAllText("$d\Send-Touchdown.ps1", $x.Replace($long, '$wait = 300').Replace($at, "$at; $('$script:ImeLogFolder = "$PSScriptRoot\ime"; function Start-ScheduledTask { }; function Enable-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }')"))
         $p = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$d\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
         try {
             for ($i = 0; $i -lt 240 -and -not ((Test-Path $h.Audit) -and (Get-Content $h.Audit -Raw) -match 'send-delayed'); $i++) { Start-Sleep -Milliseconds 250 }; Assert-True ((Get-Content $h.Audit -Raw) -match 'send-delayed') 'the first try has to fail'
@@ -1925,6 +2093,32 @@ Describe 'Never losing an answer' {
             while ($w.Elapsed.TotalSeconds -lt 60 -and $path -ne '/events') { if ($ask.AsyncWaitHandle.WaitOne(500)) { $c = $again.EndGetContext($ask); $path = $c.Request.Url.AbsolutePath; $c.Response.StatusCode = $(if ($path -eq '/events') { 200 } else { 404 }); $c.Response.Close(); $ask = $again.BeginGetContext($null, $null) } }
             Assert-Equal $path '/events' 'still waiting after a minute'
         } finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }; if ($again) { $again.Close() }; Stop-Web $web; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'goes on with the events of Windows while the relay thinks, and gives up in the end' {
+        $l = New-Object Net.HttpListener; $probe = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0; $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop(); $l.Prefixes.Add("http://localhost:$port/"); $l.Start(); $url = "http://localhost:$port"; $box = New-Box; $b = $box; $c2 = $config | ConvertTo-Json -Depth 9 | ConvertFrom-Json; $c2.relayUrl = $url; $was = $script:AnswerSeconds; Assert-Equal $was 100
+        try {
+            $a = [guid]::NewGuid().ToString(); Add-TdEvent $b $c2 (Ev $a started); $script:seen = @(); $script:turn = 0
+            # While the relay has the first report, a new line is saved. It goes out right after it, with the next number.
+            $script:Meanwhile = { $script:turn++; if ($script:turn -eq 2) { $script:first = $l.GetContext(); Add-TdEvent $box $c2 (Ev $a info) } elseif ($script:turn -eq 5) { $script:first.Response.StatusCode = 200; $script:first.Response.Close(); $script:ask = $l.BeginGetContext($null, $null) } elseif ($script:turn -gt 5 -and $script:ask.IsCompleted) { $x = $l.EndGetContext($script:ask); $script:seen += (New-Object IO.StreamReader $x.Request.InputStream).ReadToEnd(); $x.Response.Close(); $script:ask = $l.BeginGetContext($null, $null) } }
+            Assert-Equal (Send-TdQueue $b $c2) $true; Assert-Equal ((($script:seen | ConvertFrom-Json).events | ForEach-Object { "$($_.type) $($_.seq)" }) -join '|') 'info 2'
+            # A look that broke off while the relay was thinking: its lines have the lower numbers, so nothing may go before them.
+            $script:turn = 0; Add-TdEvent $b $c2 (Ev $a info); $script:Meanwhile = { if (++$script:turn -eq 2) { $script:PendingRun = $a; Add-TdEvent $box $c2 (Ev $a info); $x = $l.EndGetContext($script:ask); $x.Response.Close(); $script:ask = $l.BeginGetContext($null, $null) } }
+            Assert-Equal (Send-TdQueue $b $c2) $false; Assert-Equal @(Get-ChildItem $b.Queue -Recurse -Filter *.json).Count 1 'it waits for its turn'; $script:PendingRun = ''
+            $script:AnswerSeconds = 2; $script:turn = 0; $script:Meanwhile = { $script:turn++ }; $w = [Diagnostics.Stopwatch]::StartNew(); $r = Send-TdReport $url '{}'; Assert-Equal "$($r.Result) $($r.Why)" 'retry No answer in 2 seconds.'; Assert-True ($w.Elapsed.TotalSeconds -lt 4 -and $script:turn -gt 10) "$($w.Elapsed.TotalSeconds) $($script:turn)"
+        } finally { $script:Meanwhile = $null; $script:AnswerSeconds = $was; $script:PendingRun = ''; $l.Close(); Remove-Item $b.Root -Recurse -Force }
+    }
+    It 'tries again within a minute when the relay is starting, and after 15 minutes as before' {
+        # The very lines of the loop, with a clock of our own.
+        $x = [IO.File]::ReadAllText("$root\Client\Send-Touchdown.ps1"); $m = [regex]::Match($x, '(?s)\$now = & \$tick; if \(-not \$slow\).*?\$wait = \[Math\]::Min\(\$wait \* 2, 300\)'); Assert-True $m.Success; $do = [scriptblock]::Create($m.Value)
+        $try = { param($Why, $Minutes) $script:LastSendError = $Why; $script:at = 0.0; $tick = { $script:at }; $slow = 0; $wait = 5; $script:at = 10.0; $gaps = @(); while ($script:at -lt $Minutes * 60) { . $do; $gaps += $nextSend - $now; $script:at = $nextSend }; $gaps }
+        try {
+            foreach ($why in 'HTTP 502', 'HTTP 503', 'HTTP 504', 'No answer in 100 seconds.') { $g = @(& $try $why 15); $top = ($g | Measure-Object -Maximum).Maximum; Assert-True ($top -le 60 -and $top -gt 47) "$why $top"; Assert-True (@($g | Select-Object -Last 8 | ForEach-Object { [Math]::Round($_, 3) } | Select-Object -Unique).Count -gt 4) 'not all computers at once'; Assert-True ((@(& $try $why 40) | Measure-Object -Maximum).Maximum -gt 239) 'then as before' }
+            foreach ($why in 'HTTP 500', 'HTTP 403', 'Unable to connect to the remote server') { Assert-True ((@(& $try $why 15) | Measure-Object -Maximum).Maximum -gt 239) $why }
+        } finally { $script:LastSendError = '' }
+    }
+    It 'finds an answer that waits in a full queue without taking every file apart' {
+        $b = New-Box; $a = [guid]::NewGuid().ToString(); Add-TdEvent $b $ask (Ev $a started); $e = Ev $a info; $e.detail = 'Somebody wrote "type":"accepted" here.'; Add-TdEvent $b $ask $e; Assert-Equal (Test-TdUnsentDecision $b) $false 'only words in a line'
+        Add-TdEvent $b $ask (Ev $a completed); Add-TdEvent $b $ask (Ev $a accepted $yes1); Assert-Equal (Test-TdUnsentDecision $b) $true; Remove-Item $b.Root -Recurse -Force
     }
     It 'a relay that does not know "declined" yet loses nothing' {
         $web = New-Web; $b = New-Box; $c2 = $ask | ConvertTo-Json -Depth 9 | ConvertFrom-Json; $c2.relayUrl = $web.Url; $web.Reply['/events'] = @{ Pick = 'param($b) @{ Code = $(if ($b -match ''"type":"(declined|junk)"'') { 400 } else { 200 }) }' }
@@ -2051,6 +2245,11 @@ Describe 'Someone filling the drop folder' {
             Assert-True (-not ((Get-Item $b.Drop -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'a real folder again'; Write-TdDrop $b.Drop (New-TdState $config) ([pscustomobject]@{ type = 'started' }); Assert-Equal (Receive-TdDrop $b $config) 1 'and it works'
             Write-TdDrop $b.Drop (New-TdState $config) ([pscustomobject]@{ type = 'started' }); Assert-Equal (Open-TdDrop $b @('S-1-5-18')) $null 'it belongs to someone else'; Assert-Equal (Test-TdNewNote $b) $false; Assert-Equal @(Get-ChildItem $b.Drop).Count 1
             Assert-Equal @(Get-Content $b.Audit | Where-Object { $_ -match 'drop folder was not safe' }).Count 2 'each reason once'
+            # Somebody keeps the folder open, so that nobody else can read it. IT hears about it once, after 2 minutes.
+            & { function Open-TdDrop { $script:DropBad = $true; $script:DropWhy = 'It could not be opened.'; if ($null -eq $script:DropSince) { $script:DropSince = $script:Clock.Elapsed.TotalSeconds } }
+                $r = [guid]::NewGuid().ToString(); Add-TdEvent $b $config ([pscustomobject]@{ runId = $r; sid = $me; startedUtc = ''; type = 'started'; timeUtc = [DateTime]::UtcNow.ToString('o'); itemId = ''; status = ''; detail = '' }); $said = { @(Get-ChildItem $b.Queue -Recurse -Filter *.json | Where-Object { (Get-Content $_.FullName -Raw) -match 'could not be read for 2 minutes. They wait' }).Count }
+                $script:DropSince = $null; [void](Receive-TdDrop $b $config); Assert-Equal (& $said) 0; $script:DropSince = $script:Clock.Elapsed.TotalSeconds - 121; foreach ($n in 1, 2) { [void](Receive-TdDrop $b $config) }; Assert-Equal (& $said) 1 }
+            $open = Open-TdDrop $b; Assert-Equal $script:DropSince $null; $open.Dispose()
             $open = Open-TdDrop $b; try { $moved = $true; try { [IO.Directory]::Move($b.Drop, "$($b.Drop)2") } catch { $moved = $false }; Assert-Equal $moved $false 'nobody can move it while it is used'; Write-TdDrop $b.Drop (New-TdState $config) ([pscustomobject]@{ type = 'started' }); Assert-Equal @(Get-ChildItem $b.Drop).Count 2 'and notes still come in' } finally { $open.Dispose() }
         } finally { $script:DropBad = $false; Remove-Item $b.Root, $far -Recurse -Force }
     }
@@ -2618,11 +2817,18 @@ Describe 'Updating Touchdown' {
         $t = Get-Content $src -Raw; Assert-True ($t.IndexOf("if (`$step -eq 'newer')") -gt 0 -and $t.IndexOf("if (`$step -eq 'newer')") -lt $t.IndexOf('-Name InstalledBy')) 'decided before anything is written'
     }
     $ast = [Management.Automation.Language.Parser]::ParseFile($src, [ref]$null, [ref]$null)
-    foreach ($n in 'Test-TdFinished', 'Test-TdFirstTime', 'Get-TdSignProblem') { . ([scriptblock]::Create($ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text)) }
+    foreach ($n in 'Test-TdFollowing', 'Test-TdFinished', 'Test-TdFirstTime', 'Get-TdSignProblem') { . ([scriptblock]::Create($ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text)) }
     It 'also updates a computer where only the policy is left' {
         $r = Join-Path $TestDrive 'policy left'; $one = [pscustomobject]@{ runFor = 'firstUser' }; $was = [pscustomobject]@{ Status = 'completed' }; [void](New-Item -ItemType Directory "$r\Logs" -Force)
         Assert-Equal (Test-TdFinished $one $was $r) $true 'tidied up: only the version is noted'; [void](New-Item -ItemType Directory "$r\Private\Runs"); Set-Content "$r\Send-Touchdown.ps1" 'x'; Assert-Equal (Test-TdFinished $one $was $r) $true 'a file that stayed behind is not a setup'
         Set-Content "$r\Private\Runs\a.json" '{}'; Assert-Equal (Test-TdFinished $one $was $r) $false 'the policy is still open'; Remove-Item "$r\Send-Touchdown.ps1"; Assert-Equal (Test-TdFinished $one $was $r) $true
+        # Closed for good, and only looked at now and then: an update does not start all over.
+        Set-Content "$r\Send-Touchdown.ps1" 'x'; $run = { param($File, $Sid, $Result, $Closed, $Accepted, $Seen = '2026-12-31T10:00:00Z') [IO.File]::WriteAllText("$r\Private\Runs\$File.json", ([pscustomobject]@{ sid = $Sid; result = $Result; closedUtc = $Closed; acceptedUtc = $Accepted; firstSeenUtc = $Seen } | ConvertTo-Json)) }; $at = '2026-12-31T11:00:00Z'
+        [IO.File]::WriteAllText("$r\touchdown.json", '{"accept":{"mustAnswer":true}}'); & $run 'a' 'S-1-12-1-1' 'completed' $at $at; Assert-Equal (Test-TdFinished $one $was $r) $true 'only being followed'
+        & $run 'c' 'S-1-5-18' '' '' ''; Assert-Equal (Test-TdFinished $one $was $r) $true 'the computer itself is nobody'; & $run 'a' 'S-1-12-1-1' 'completed' $at ''; Assert-Equal (Test-TdFinished $one $was $r) $false 'the policy has no answer'
+        [IO.File]::WriteAllText("$r\touchdown.online.json", '{"version":"2"}'); Assert-Equal (Test-TdFinished $one $was $r) $true 'the checklist in use has no policy'; & $run 'a' 'S-1-12-1-1' 'completed' '' $at; Assert-Equal (Test-TdFinished $one $was $r) $false 'the window is still open'
+        & $run 'a' 'S-1-12-1-1' 'completed' $at $at; & $run 'b' 'S-1-12-1-2' '' '' ''; Assert-Equal (Test-TdFinished $one $was $r) $false 'somebody else is being set up'; & $run 'b' 'S-1-12-1-1' '' '' '' '2026-12-31T12:00:00Z'; Assert-Equal (Test-TdFinished $one $was $r) $false 'started over'
+        Set-Content "$r\Private\Runs\b.json" '{broken'; Assert-Equal (Test-TdFinished $one $was $r) $false 'not sure'; Remove-Item "$r\Private\Runs\*.json", "$r\Send-Touchdown.ps1"
         foreach ($s in 'Installed', 'failed') { Assert-Equal (Test-TdFinished $one ([pscustomobject]@{ Status = $s }) $r) $false }; Assert-Equal (Test-TdFinished $one $null $r) $false; Assert-Equal (Test-TdFinished ([pscustomobject]@{ runFor = 'everyUser' }) $was $r) $false
         Assert-True ((Get-Content $src -Raw) -match 'if \(Test-TdFinished \$config \$was \$root\)')
     }
@@ -2681,6 +2887,7 @@ Describe 'The folders the installer makes' {
     It 'lets a second install wait, but not forever' {
         . ([scriptblock]::Create($ast.Find({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Get-TdInstallLock' }, $true).Extent.Text)); $name = "Local\TdTest-$PID"; $m = Get-TdInstallLock $name 1
         try { Assert-True ([bool]$m); $ps = [PowerShell]::Create(); [void]$ps.AddScript("function Get-TdInstallLock { ${function:Get-TdInstallLock} }; [string][bool](Get-TdInstallLock '$name' 1)"); Assert-Equal $ps.Invoke()[0] 'False' 'it goes on after the wait'; $ps.Dispose() } finally { $m.ReleaseMutex(); $m.Dispose() }
+        $main = [string]$ast.Extent.Text; Assert-True ($main.IndexOf('$lock = Get-TdInstallLock ') -gt 0 -and $main.IndexOf('$lock = Get-TdInstallLock ') -lt $main.LastIndexOf('if ($Cleanup) {')) 'tidying up waits for an install too'
         Assert-True ((Get-Content "$root\Client\Install-Touchdown.ps1" -Raw) -match '-Once -At \(Get-Date\)\.AddDays\(-1\) -RepetitionInterval') 'a clock that is set back does not stop the 15 minutes'
     }
 }
@@ -2729,7 +2936,7 @@ Describe 'Starting the way the scheduled tasks do' {
     It 'the sender carries on when parts of its work fail, and says so once' {
         $web = New-Web; $web.Reply['/events'] = @{ Code = 200 }; $h = New-Home $web.Url; $d = $h.Root; Copy-Item "$root\Client\*.ps1" $d; foreach ($x in 'Logs', 'ime') { [void](New-Item -ItemType Directory "$d\$x" -Force) }
         [IO.File]::WriteAllText("$d\Logs\sender-error.txt", "2026-12-26T19:00:00.0000000Z The disk was full.`r`nAt line 1"); $x = [IO.File]::ReadAllText("$d\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'
-        [IO.File]::WriteAllText("$d\Send-Touchdown.ps1", $x.Replace($at, "$at; $('$script:ImeLogFolder = "$PSScriptRoot\ime"; function Start-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }; function Stop-TdOldRun { throw "no time" }; function Update-TdSetupRun { throw "no apps" }; function Test-TdNewDesktop { throw "no desktop" }')"))
+        [IO.File]::WriteAllText("$d\Send-Touchdown.ps1", $x.Replace($at, "$at; $('$script:ImeLogFolder = "$PSScriptRoot\ime"; function Start-ScheduledTask { }; function Enable-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }; function Stop-TdOldRun { throw "no time" }; function Update-TdSetupRun { throw "no apps" }; function Test-TdNewDesktop { throw "no desktop" }')"))
         $p = Start-Process $ps "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$d\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
         try {
             $got = { @($web.Seen.ToArray() | Where-Object Path -eq '/events' | ForEach-Object { ($_.Body | ConvertFrom-Json).events } | Where-Object { $_.detail -match '^Touchdown (had|stopped)' } | ForEach-Object detail) }
@@ -2759,4 +2966,100 @@ Describe 'Starting the way the scheduled tasks do' {
         } finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
     }
     Remove-Item $box -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'What was still open at the finish' {
+    $list = $config | ConvertTo-Json -Depth 8 | ConvertFrom-Json; $list.items = @($list.items) + ('[{"id":"od","name":"OneDrive","required":false,"check":{"type":"onedrive"}},{"id":"z","name":"Zoom","required":false,"check":{"type":"app","name":"Zoom*"}}]' | ConvertFrom-Json)
+    $g1 = '11111111-2222-3333-4444-555555555555'; $g2 = 'aaaaaaaa-2222-3333-4444-555555555555'; $on = 'Disk encryption (BitLocker): done, protection is on.'
+    $finish = { param([string[]]$Waiting = @(), [hashtable]$Said = @{}, [string]$Result = 'completed')
+        $b = New-Box; $id = [guid]::NewGuid().ToString(); $script:FollowLooked = @{}; $ev = { param($Type, $Item = '', $Status = '') Add-TdEvent $b $list ([pscustomobject]@{ runId = $id; sid = 'S-1-12-1-1-2-3-4'; startedUtc = [DateTime]::UtcNow.ToString('o'); type = $Type; timeUtc = [DateTime]::UtcNow.ToString('o'); itemId = $Item; status = $Status; detail = '' }) }
+        & $ev 'started'; foreach ($i in $list.items) { if ($i.id -notin $Waiting) { & $ev 'check' $i.id 'ok' } }; & $ev $Result; & $ev 'done'; $Said.x = 'x'; [IO.File]::WriteAllText("$($b.Root)\Private\said.json", ($Said | ConvertTo-Json -Depth 5)); Get-ChildItem $b.Queue -Recurse -Filter *.json | Remove-Item; $b }
+    $new = { param($Box) @(Get-ChildItem $Box.Queue -Recurse -Filter *.json | Sort-Object Name | ForEach-Object { $e = Get-Content $_.FullName -Raw | ConvertFrom-Json; Remove-Item $_.FullName; $rest = if ($e.type -eq 'check') { " $($e.status)" } else { $e.detail -replace ' \(Log: .*' }; "$($e.type) $($e.itemId)$rest" }) -join '|' }
+    $state = @{ Facts = @{}; Items = @{}; Looks = 0 }; $look = { $state.Looks++; $state.Facts }; $item = { param($i, $s) [pscustomobject]@{ Look = $(if ($i.id -eq 'od') { 'unseen' } elseif ($state.Items[$i.id]) { 'ok' } else { 'open' }); Detail = '' } }
+    $go = { param($Box, [double]$Minutes = -1) if ($Minutes -ge 0) { Set-Used $Box ($Minutes / 60) }; Update-TdFollowUp $Box $list $look $item }
+    $fresh = { param($Facts = @{}) $state.Facts = $Facts; $state.Items = @{}; $state.Looks = 0 }
+    It 'changes nothing when all was right, or when the setup failed' {
+        & $fresh @{ bitlocker = $on; "app:$g1" = 'Zoom finished installing.'; "script:$g2" = "Script 'X' finished: Success." }
+        $b = & $finish; Assert-Equal (& $go $b) $false; Assert-Equal (& $new $b) ''; Assert-Equal (Get-TdNextStep $b $list @(Read-TdRun $b) $true) 'tidy'; [void](& $go $b 5); Assert-Equal $state.Looks 1 'looked once'; Remove-Item $b.Root -Recurse -Force
+        $b = & $finish @('a') @{} 'failed'; Assert-Equal (& $go $b) $false; Assert-Equal (& $new $b) ''; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'sends only what changed, then one line that all is right, and stops' {
+        & $fresh @{ bitlocker = 'Disk encryption (BitLocker): encrypting now.'; "app:$g1" = 'App 11111111 FAILED to install (state 5000, error 1603).'; "script:$g2" = "Script 'Script aaaaaaaa' finished: Failed." }
+        $b = & $finish @('c') @{ bitlocker = 'Disk encryption (BitLocker): encrypting now.'; "app:$g1" = 'App 11111111 FAILED to install.'; "log:$g1" = 'yes'; "script:$g2" = "Script 'Script aaaaaaaa' finished: Failed." }
+        Assert-Equal (& $go $b) $true; Assert-Equal (& $new $b) '' 'IT heard all of it before the finish'; Assert-Equal (Get-TdNextStep $b $list @(Read-TdRun $b) $true) 'follow'
+        [void](& $go $b 2); Assert-Equal (& $new $b) ''; $state.Facts["app:$g1"] = 'App 11111111 is downloading or installing.'; [void](& $go $b 4); Assert-Equal (& $new $b) '' 'trying again is no news'
+        $state.Facts["app:$g1"] = 'App 11111111 finished installing.'; $state.Items.c = $true; Assert-Equal (& $go $b 6) $true; Assert-Equal (& $new $b) 'check c ok|info App 11111111 finished installing.'
+        $state.Facts["app:$g2"] = 'App aaaaaaaa finished installing.'; $state.Facts["script:$g2"] = "Script 'Script aaaaaaaa' finished: Success."; [void](& $go $b 8); Assert-Equal (& $new $b) "info Script 'Script aaaaaaaa' finished: Success." 'an app that was never a problem is no news'
+        $state.Facts.Remove('bitlocker'); Assert-Equal (& $go $b 10) $true 'no answer is not a yes'; Assert-Equal (& $new $b) ''
+        $state.Facts.bitlocker = $on; Assert-Equal (& $go $b 12) $false; Assert-Equal (& $new $b) "info $on|info Everything that was still open is right now: $(@($list.items | Where-Object id -eq 'c')[0].name), App 11111111, Script aaaaaaaa and BitLocker."
+        Assert-Equal (Get-TdNextStep $b $list @(Read-TdRun $b) $true) 'tidy'; [void](& $go $b 20); Assert-Equal (& $new $b) ''; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'says an app that failed only after the finish, once' {
+        & $fresh @{ "app:$g1" = 'App 11111111 is downloading or installing.' }; $b = & $finish @() @{ "app:$g1" = 'App 11111111 is installing.' }; Assert-Equal (& $go $b) $true; Assert-Equal (& $new $b) ''
+        $state.Facts["app:$g1"] = 'App 11111111 FAILED to install (state 5000, error 1).'; [void](& $go $b 2); $state.Facts["app:$g1"] = 'App 11111111 FAILED to install (state 5000, error 2).'; [void](& $go $b 4); Assert-Equal (& $new $b) 'info App 11111111 FAILED to install (state 5000, error 1).'; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'looks every minute, then every 5, then every 30, and stops after 24 hours with the computer on' {
+        & $fresh; $b = & $finish @('a', 'od') @{ secureboot = 'Secure Boot is OFF.' }; [void](& $go $b)
+        $at = foreach ($m in 1..1439) { if ($m -gt 130 -and $m % 10) { continue }; $n = $state.Looks; [void](& $go $b $m); if ($state.Looks -gt $n) { $m } }
+        Assert-Equal (($at | Where-Object { $_ -lt 15 }) -join ',') ((1..14) -join ','); Assert-Equal (($at | Where-Object { $_ -ge 15 -and $_ -lt 120 }) -join ',') ((@(19..119) | Where-Object { $_ % 5 -eq 4 }) -join ','); $late = @($at | Where-Object { $_ -gt 180 }); Assert-Equal @(1..($late.Count - 1) | Where-Object { $late[$_] - $late[$_ - 1] -ne 30 }).Count 0 'every half hour'; Assert-Equal (& $new $b) '' 'quiet all day'
+        Assert-Equal (& $go $b 1441) $false; Assert-Equal (& $new $b) "info Still open 24 hours after the finish: Item A. Touchdown stops checking. Not checked, because only the person's own window can see it: OneDrive. Secure Boot is OFF."; Assert-Equal (Get-TdNextStep $b $list @(Read-TdRun $b) $true) 'tidy'; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'says at once what nobody can see without the person, and does not guess' {
+        & $fresh; $b = & $finish @('od'); Assert-Equal (& $go $b) $false; Assert-Equal (& $new $b) "info Not checked, because only the person's own window can see it: OneDrive."; Remove-Item $b.Root -Recurse -Force
+        $see = { param($Check, $Owner = @()) (Test-TdLateItem ([pscustomobject]@{ check = ($Check | ConvertFrom-Json) }) $me { $Owner }.GetNewClosure()).Look }
+        foreach ($x in '{"type":"onedrive"}', '{"type":"script","file":"a.ps1"}', '{"type":"process","name":"a","loaded":true}', '{"type":"file","path":"%LOCALAPPDATA%\\a"}', '{"type":"file","path":"%UserProfile%\\a"}') { Assert-Equal (& $see $x) 'unseen' $x }
+        Assert-Equal (& $see '{"type":"process","name":"a"}' $me) 'ok'; Assert-Equal (& $see '{"type":"process","name":"a"}' 'S-1-5-18') 'open' 'somebody else has it open'; Assert-Equal (& $see '{"type":"file","path":"%WINDIR%\\notepad.exe"}') 'ok'; Assert-Equal (& $see '{"type":"service","name":"EventLog"}') 'ok'; Assert-Equal (& $see '{"type":"app","name":"No such app 123"}') 'open'
+        $k = "TouchdownTest-$PID"; try { [void](New-Item "HKCU:\Software\$k"); Assert-Equal (& $see ('{"type":"registry","path":"HKCU:\\Software\\KEY"}'.Replace('KEY', $k))) 'ok' 'in their own part of the registry'; Assert-Equal (Test-TdLateItem ([pscustomobject]@{ check = [pscustomobject]@{ type = 'registry'; path = "HKCU:\Software\$k" } }) 'S-1-12-1-9-9-9-9').Look 'open' } finally { Remove-Item "HKCU:\Software\$k" }
+        $p = [Diagnostics.Process]::GetCurrentProcess().ProcessName; Assert-Equal (Test-TdLateItem ([pscustomobject]@{ check = [pscustomobject]@{ type = 'process'; name = $p } }) $me).Look 'ok' 'the real question to Windows'
+    }
+    It 'takes these lines only from ourselves, also in a full log, and counts the time after giveUpHours too' {
+        & $fresh; $b = & $finish @('a'); [void](& $go $b); $r = Read-TdRun $b; $note = { param($Json) ConvertFrom-TdDrop $Json $list }
+        $e = & $note "{`"schema`":1,`"runId`":`"$($r.runId)`",`"timeUtc`":`"2026-12-31T10:00:00Z`",`"startedUtc`":`"2026-12-31T10:00:00Z`",`"type`":`"check`",`"itemId`":`"a`",`"status`":`"ok`",`"follow`":true}"; $e | Add-Member sid $r.sid; Add-TdEvent $b $list $e; Assert-Equal (& $new $b) '' 'the window cannot say it'
+        $r.seq = 5000; Save-TdRunFile $b $r; $state.Items.a = $true; [void](& $go $b 2); Assert-Equal (& $new $b) 'check a ok|info Everything that was still open is right now: Item A.'; Remove-Item $b.Root -Recurse -Force
+        $b = & $finish @('a'); $state.Items = @{}; [void](& $go $b); Set-Used $b 50; $r = Read-TdRun $b; $r.lookedUtc = [DateTime]::UtcNow.AddMinutes(-2).ToString('o'); Save-TdRunFile $b $r; Stop-TdOldRun $b $list; Assert-True ((Read-TdRun $b).usedSeconds -gt 180000); Assert-Equal (Read-TdRun $b).result 'completed'; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'stops after one try when the last look never answers' {
+        & $fresh; $b = & $finish @('a'); [void](& $go $b); Set-Used $b 25; try { [void](Update-TdFollowUp $b $list { throw 'hung' } $item) } catch { }; Assert-Equal (& $new $b) ''; $script:FollowLooked = @{}
+        Assert-Equal (Update-TdFollowUp $b $list { throw 'hung' } $item) $false; Assert-Equal (& $new $b) 'info Still open 24 hours after the finish: Item A. Touchdown stops checking.'; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'sends a group of settings that still waited when the window closed, once' {
+        $raw = @{ log = 'x'; id = 454; record = 1; text = 'the event' }; $said = { @{ 'grp:G' = @(@{ t = [string][DateTime]::UtcNow.AddSeconds(-1).Ticks; n = 1; p = './Device/A/One'; a = 'Policy'; raw = $raw }, @{ t = [string][DateTime]::UtcNow.Ticks; n = 2; p = './Device/A/Two'; a = 'Policy'; raw = $null }); 'howgrp:G' = @('MDM454', 'error', '0x80070005', '', '0', 'a log'); 'sincegrp:G' = [string][DateTime]::UtcNow.Ticks } }; $line = '2 settings were not accepted by Windows, in Policy (HRESULT 0x80070005). First: One, Two.'
+        foreach ($waiting in @(), @('a')) {
+            & $fresh; $b = & $finish $waiting (& $said); $script:Said = $null; [void](& $go $b); $q = @(Get-ChildItem $b.Queue -Recurse -Filter *.json)[0]; $x = Get-Content $q.FullName -Raw | ConvertFrom-Json; Assert-Equal $x.raw.record 1; Assert-True ($x.raw.text -match 'record 2 \./Device/A/Two') $x.raw.text
+            Assert-Equal (& $new $b) "info $line"; $f = Read-TdSaid "$($b.Root)\Private\said.json"; Assert-Equal @($f.Keys -like 'grp:*').Count 0; Assert-Equal $f.x 'x' 'the rest is still there'; [void](& $go $b 5); Assert-Equal (& $new $b) '' 'once'; Remove-Item $b.Root -Recurse -Force
+        }
+        # What is only in memory yet counts too.
+        & $fresh; $b = & $finish; $script:Said = @{ Stamp = "$($b.Root)\Private\said.json 1 1"; Next = 0; Data = (& $said) }; [void](& $go $b); Assert-Equal (& $new $b) "info $line"; $script:Said = $null; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'leaves a closed window to the later looks, also when the policy is still open' {
+        & $fresh; $b = New-Box; $c = $list | ConvertTo-Json -Depth 8 | ConvertFrom-Json; $c | Add-Member accept ([pscustomobject]@{ title = 'x' }) -Force; $id = [guid]::NewGuid().ToString(); $script:FollowLooked = @{}; $script:Said = $null; $script:looked = 0
+        $ev = { param($Type, $Item = '', $Status = '') Add-TdEvent $b $c ([pscustomobject]@{ runId = $id; sid = 'S-1-12-1-1-2-3-4'; startedUtc = [DateTime]::UtcNow.ToString('o'); type = $Type; timeUtc = [DateTime]::UtcNow.ToString('o'); itemId = $Item; status = $Status; detail = '' }) }
+        & $ev 'started'; foreach ($i in $c.items) { & $ev 'check' $i.id 'ok' }; & $ev 'completed'; $k = "app:$g1"; $bad = 'App 11111111 FAILED to install (state 5000, error 1).'; $d = "$($b.Root)\ime"; [void](New-Item -ItemType Directory $d)
+        Update-TdSetupLog $b $c $d { $script:looked++; @{} }; Assert-Equal $script:looked 1 'the window is still open'; & $ev 'done'; Get-ChildItem $b.Queue -Recurse -Filter *.json | Remove-Item; Assert-Equal (Test-TdRunClosed $c (Read-TdRun $b)) $false 'the policy is open'
+        $script:Said = $null; Update-TdSetupLog $b $c $d { $script:looked++; @{ $k = $bad } }; Assert-Equal $script:looked 1 'not looked'; $state.Facts = @{ $k = $bad }; [void](Update-TdFollowUp $b $c $look $item); Assert-Equal (& $new $b) "info $bad" 'so IT hears it'; Remove-Item $b.Root -Recurse -Force
+    }
+    It 'switches the task of the window on again before it starts it' {
+        $x = [IO.File]::ReadAllText("$root\Client\Send-Touchdown.ps1"); $all = [Management.Automation.Language.Parser]::ParseInput($x, [ref]$null, [ref]$null).FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -like '*-ScheduledTask' -and $n.Extent.Text -match 'Touchdown Window' }, $true) | ForEach-Object { $_.GetCommandName() }
+        Assert-Equal (($all | Where-Object { $_ -ne 'Disable-ScheduledTask' }) -join ' ') 'Enable-ScheduledTask Start-ScheduledTask'; Assert-Equal ([regex]::Matches($x, '\. \$window\b').Count) 2 'both ways go through there'
+        # The real loop after IT started over: no runs, and somebody at the desktop.
+        $h = New-Home; $d = $h.Root; Copy-Item "$root\Client\*.ps1" $d; [void](New-Item -ItemType Directory "$d\ime"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'; $note = 'function NAME { [IO.File]::AppendAllText("$PSScriptRoot\calls.txt", "NAME ") }; '
+        $fake = '$script:ImeLogFolder = "$PSScriptRoot\ime"; function Test-TdNewDesktop { $true }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }; ' + $note.Replace('NAME', 'Start-ScheduledTask') + $note.Replace('NAME', 'Enable-ScheduledTask')
+        [IO.File]::WriteAllText("$d\Send-Touchdown.ps1", $x.Replace($at, "$at; $fake")); $p = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$d\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
+        try { $w = [Diagnostics.Stopwatch]::StartNew(); $did = ''; while ($w.Elapsed.TotalSeconds -lt 60 -and $did -notmatch 'Start-') { Start-Sleep -Milliseconds 300; $did = try { [IO.File]::ReadAllText("$d\calls.txt") } catch { '' } }; Assert-True $did.StartsWith('Enable-ScheduledTask Start-ScheduledTask ') $did } finally { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) }; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'goes on after a restart without a window, a heartbeat or a clean-up, and then tidies up' {
+        # The real loop. Everything that would touch this computer is a stand-in, also the installer.
+        & $fresh; $web = New-Web; $b = & $finish @('b'); $d = $b.Root; $web.Reply['/events'] = @{ Code = 200 }; Copy-Item "$root\Client\*.ps1", "$root\Client\touchdown.schema.json" $d; [void](New-Item -ItemType Directory "$d\ime"); [IO.File]::WriteAllText("$d\Install-Touchdown.ps1", 'param([switch]$Cleanup) [IO.File]::WriteAllText("$PSScriptRoot\cleaned.txt", "$Cleanup")')
+        $c = $config | ConvertTo-Json -Depth 8 | ConvertFrom-Json; $c.relayUrl = $web.Url; $c | Add-Member runFor firstUser; $c.items[1].check.path = "$d\late.txt"; [IO.File]::WriteAllText("$d\touchdown.json", ($c | ConvertTo-Json -Depth 8))
+        $x = [IO.File]::ReadAllText("$d\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'; Assert-True $x.Contains($at); $note = 'function NAME { [IO.File]::AppendAllText("$PSScriptRoot\calls.txt", "NAME ") }; '
+        $fake = '$script:ImeLogFolder = "$PSScriptRoot\ime"; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }; function Get-TdSetupFact { @{} }; function Get-TdDiskFact { }; ' + $note.Replace('NAME', 'Start-ScheduledTask') + $note.Replace('NAME', 'Disable-ScheduledTask') + 'function Enable-ScheduledTask { }; '
+        [IO.File]::WriteAllText("$d\Send-Touchdown.ps1", $x.Replace($at, "$at; $fake").Replace("'HKLM:\SOFTWARE\Touchdown'", "'HKLM:\SOFTWARE\Touchdown-not-here'"))
+        $start = { Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$d\Send-Touchdown.ps1`"" -PassThru -WindowStyle Hidden }; $wait = { param($What) $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt 60 -and -not (& $What)) { Start-Sleep -Milliseconds 300 }; [bool](& $What) }; $p = $null
+        try {
+            $p = & $start; Assert-Equal (& $wait { (Test-Path "$d\calls.txt") -and [IO.File]::ReadAllText("$d\calls.txt") -match 'Disable' }) $true 'it follows'; Start-Sleep 5; Assert-Equal $p.HasExited $false; Assert-True ([IO.File]::ReadAllText("$d\calls.txt").EndsWith('Disable-ScheduledTask ')) 'no window from here on'; Assert-Equal (Test-Path "$d\cleaned.txt") $false; Assert-Equal @($web.Seen.ToArray() | Where-Object Path -eq '/events').Count 0 'nothing to say, so nothing is sent'
+            $cpu = $p.TotalProcessorTime.TotalSeconds; Start-Sleep 20; $p.Refresh(); $used = $p.TotalProcessorTime.TotalSeconds - $cpu; Write-Host "     processor time in 20 seconds of waiting: $([Math]::Round($used, 2))"; Assert-True ($used -lt 1.5) "$used"
+            $p.Kill(); [void]$p.WaitForExit(5000); [IO.File]::WriteAllText("$d\late.txt", 'x'); Remove-Item "$d\calls.txt"; $p = & $start; Assert-Equal (& $wait { Test-Path "$d\cleaned.txt" }) $true 'tidied up'; Assert-Equal ([IO.File]::ReadAllText("$d\cleaned.txt")) 'True'; Assert-Equal ([bool]((Test-Path "$d\calls.txt") -and [IO.File]::ReadAllText("$d\calls.txt") -match 'Start')) $false 'no window after a restart'; Assert-Equal $p.WaitForExit(25000) $true 'the watcher looks every 15 seconds'
+            $e = @($web.Seen.ToArray() | Where-Object Path -eq '/events' | ForEach-Object { ($_.Body | ConvertFrom-Json).events }); Assert-Equal (($e | ForEach-Object { "$($_.type) $($_.itemId)$($_.status)$($_.detail)" }) -join '|') 'check bok|info Everything that was still open is right now: Item <B>.'
+        } finally { if ($p -and -not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) }; Stop-Web $web; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }

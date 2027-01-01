@@ -99,8 +99,10 @@ let t = 1e6; Date.now = () => t; const go = (c, s, wait, had, took = 0) => { t =
 const a = patience(); console.log([go(a, 0, 'server', true), go(a, 89, 'server', true), go(a, 91, 'server', true)].join()); a.ok(); console.log(go(a, 200, 'server', true));
 const b = patience(); console.log([go(b, 20, 'time', false, 20), go(b, 88, 'time', false, 20), go(b, 91, 'time', false, 20)].join());
 const c = patience(); console.log([go(c, 20, 'time', true, 20), go(c, 30, 'server', true), go(c, 50, 'time', true, 20), go(c, 51, undefined, true)].join());
+// As long as the server itself says that it is still making it. After its last word there are 90 seconds again.
+const say = (c, s) => { t = 1e6 + s * 1000; return c.look(Object.assign(new Problem('down'), { wait: 'server', data: { waiting: true } }), t, true).kind; }, e = patience(); console.log([say(e, 0), say(e, 100), say(e, 900), go(e, 980, 'time', true, 20), go(e, 991, 'server', true)].join());
 '@ | & $node -); Assert-Equal $LASTEXITCODE 0 "$said"
-        Assert-Equal ($said -join ' ') 'waiting,waiting,down waiting waiting,waiting,down down,waiting,waiting,down'
+        Assert-Equal ($said -join ' ') 'waiting,waiting,down waiting waiting,waiting,down down,waiting,waiting,down waiting,waiting,waiting,waiting,down'
     }
     It 'every page with a list waits' { foreach ($p in 'Page', 'Metrics', 'Wall') { $t = [IO.File]::ReadAllText("$root\LiveView\$p\index.html"); Assert-True ($t -match '(calm|patient)\.look\(') $p; Assert-True ($t -match '(calm|patient)\.ok\(\)') $p } }
 }

@@ -3,6 +3,7 @@
 $fakeCompany = 'aaaaaaaa-0000-0000-0000-000000000001'; $fakeSub = 'bbbbbbbb-0000-0000-0000-000000000001'; $fakeSub2 = 'bbbbbbbb-0000-0000-0000-000000000002'
 # The release of this folder, so that a new number needs no change in the tests. fakeRelX is for a pattern.
 $fakeRel = (Get-Content "$root\VERSION" -TotalCount 1).Trim(); $fakeRelX = [regex]::Escape($fakeRel)
+$fakeStart = "2027_01_01_x_docker.log:`n$([DateTime]::UtcNow.AddHours(-3).ToString('yyyy-MM-ddTHH:mm:ss')).1234567Z Site startup probe succeeded after 58.7 seconds."
 $fakeLink = 'https://prod-00.westeurope.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?sig=SECRETLINK'
 
 function New-FakeCa {
@@ -21,7 +22,7 @@ function Reset-Fake {
     $script:Rights = @(@{ actions = @('*'); notActions = @() }); $script:GroupRights = $null; $script:Off = @('Microsoft.Web'); $script:Roles = @(@{ displayName = 'Global Administrator'; roleTemplateId = '62e90394-69f5-4237-9190-012177145e10' }); $script:Taken = @(); $script:GoneVault = $null
     $script:Things = @(); $script:GroupThere = $false; $script:Code = $false; $script:Settings = @{}; $script:Blobs = @{}; $script:Places = @(); $script:Tests = @(); $script:SaveFails = 0; $script:Queues = @{}; $script:CertOn = $true
     $script:Deploys = @(); $script:DeployFails = @(); $script:DeployWarns = @(); $script:Report = @{ DeviceName = 'LAPTOP-7F3K'; Serial = '5CG1234567' }; $script:Refuse = $null; $script:Last = @{ Last = [DateTime]::UtcNow.AddHours(-2).ToString('o'); Setups = 14; Failed = 1 }
-    $script:Web = @{ relay = 403; live = 401 }; $script:IntuneScripts = $null; $script:InApp = @('id-sam'); $script:AppRights = @{ relay = @('read', 'tags'); live = @() }; $script:LeftRights = @(); $script:RecordLocks = @(); $script:OpenPaths = ''; $script:Dns = @{}; $script:TvRefused = $false; $script:Dead = @(); $script:Behind = @(); $script:NotThere = @(); $script:NewAlarm = $false; $script:TroubleEmail = 'it@contoso.com'; $script:Tags = @{}; $script:NoTags = $false; $script:Ran = $false; $script:MoreSettings = @{}; $script:People = @(@{ name = 'sam@contoso.com'; id = 'id-sam'; kind = 'user'; role = 'admin' })
+    $script:Web = @{ relay = 403; live = 401 }; $script:IntuneScripts = $null; $script:InApp = @('id-sam'); $script:AppRights = @{ relay = @('read', 'tags'); live = @() }; $script:LeftRights = @(); $script:StartLog = @{ relay = $fakeStart; live = $fakeStart }; $script:RecordLocks = @(); $script:OpenPaths = ''; $script:Dns = @{}; $script:TvRefused = $false; $script:Dead = @(); $script:Behind = @(); $script:NotThere = @(); $script:NewAlarm = $false; $script:TroubleEmail = 'it@contoso.com'; $script:Tags = @{}; $script:NoTags = $false; $script:Ran = $false; $script:MoreSettings = @{}; $script:People = @(@{ name = 'sam@contoso.com'; id = 'id-sam'; kind = 'user'; role = 'admin' })
     if ($Installed) {
         $script:Sfx = Get-TdSuffix $fakeSub2 'rg-touchdown'; Set-FakeBuilt $Version; $script:Off = @()
         $c = New-TdStarterText -Path "$root\touchdown.starter.json" -Company 'Contoso' -HelpDesk 'https://help.contoso.com' -RelayUrl "https://touchdown-relay-$script:Sfx.azurewebsites.net" -Version '1.1.9'
@@ -63,7 +64,7 @@ function Invoke-AzRestMethod {
     $say = { param($Code, $Data) [pscustomobject]@{ StatusCode = $Code; Content = ($Data | ConvertTo-Json -Depth 40) } }
     $at = ($Path -split '\?')[0]; $names = { param($Folder) @(Get-ChildItem "$root\$Folder" -Directory | Where-Object { Test-Path "$($_.FullName)\function.json" } | ForEach-Object { @{ name = "x/$($_.Name)" } }) }
     # Azure wants a POST for these, but they only read.
-    if ($Method -ne 'GET' -and $at -notmatch 'appsettings/list$|/query$|(?i:checknameavailability)$') { $script:Writes.Add("$Method $at") }
+    if ($Method -ne 'GET' -and $at -notmatch 'appsettings/list$|/query$|/containerlogs$|(?i:checknameavailability)$') { $script:Writes.Add("$Method $at") }
     switch -Regex ($at) {
         '^/tenants$' { return & $say 200 @{ value = @($script:Companies | ForEach-Object { @{ tenantId = $_.Id; displayName = $_.Name; defaultDomain = $_.Domain } }) } }
         '^/subscriptions$' { return & $say 200 @{ value = $script:Subs } }
@@ -92,6 +93,7 @@ function Invoke-AzRestMethod {
         '/actionGroups/touchdown-trouble$' { return $(if ($script:GroupThere -and $script:TroubleEmail) { & $say 200 @{ properties = @{ emailReceivers = @(@{ emailAddress = $script:TroubleEmail }) } } } else { & $say 404 @{} }) }
         '/immutabilityPolicies/default$' { return $(if ($script:GroupThere) { & $say 200 @{ properties = @{ immutabilityPeriodSinceCreationInDays = 365; state = 'Unlocked' } } } else { & $say 404 @{} }) }
         '^(.+)/providers/Microsoft\.Authorization/locks$' { $b = $Matches[1]; return & $say 200 @{ value = @($script:RecordLocks | ForEach-Object { @{ id = "$b/providers/Microsoft.Authorization/locks/$_"; name = $_; properties = @{ level = 'CanNotDelete' } } }) } }
+        '/sites/touchdown-(relay|live)-\w+/containerlogs$' { $l = $script:StartLog[$Matches[1]]; return [pscustomobject]@{ StatusCode = $(if ($null -eq $l) { 403 } else { 200 }); Content = [string]$l } }          # text, not JSON
         '/roleAssignments$' { return & $say 200 @{ value = @($script:LeftRights) } }
         '/query$' {
             $q = ($Payload | ConvertFrom-Json).query; $row = if ($q -match 'take 1 ') { if ($script:Ran) { @{ RunId = 'r' } } } elseif ($q -match 'Refused') { $script:Refuse } elseif ($q -match 'DeviceName') { $script:Report } else { $script:Last }

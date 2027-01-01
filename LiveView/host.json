@@ -1,9 +1,7 @@
 {
   "version": "2.0",
   "logging": { "logLevel": { "default": "Information", "Function.Tv": "Warning", "Function.TvData": "Warning", "Function.TvCode": "Information" } },
-  "extensionBundle": { "id": "Microsoft.Azure.Functions.ExtensionBundle", "version": "[4.*, 5.0.0)" },
   "extensions": {
-    "http": { "routePrefix": "", "maxConcurrentRequests": 20 },
-    "queues": { "maxDequeueCount": 8, "visibilityTimeout": "00:02:00", "batchSize": 8, "maxPollingInterval": "00:00:02" }
+    "http": { "routePrefix": "", "maxConcurrentRequests": 20 }
   }
 }

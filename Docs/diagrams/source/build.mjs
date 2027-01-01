@@ -147,6 +147,9 @@ ${body.join('\n')}
   phase('End', () => {
     go('C', 'R', 'Done');
     go('R', 'A', 'The result: all right, or finished with problems', { color: HOT });
+    self('C', 'Something still open? Looks again, for 24 hours with the computer on');
+    go('C', 'R', 'What is right now');
+    go('R', 'A', 'Ready to work, once all is right', { color: HOT });
     self('C', 'Cleans up. Logs and a few notes stay');
   });
   const end = y;

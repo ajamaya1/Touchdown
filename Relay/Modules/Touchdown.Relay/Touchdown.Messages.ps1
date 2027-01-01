@@ -838,7 +838,7 @@ function Split-TdNotification {
 }
 
 function Add-TdLateLine {
-    <# An alert that had to wait because Teams, Slack or email was down says first when it really happened. Otherwise people read it as something that happens now.
+    <# An alert that had to wait because Teams, Slack or email was down, or because the relay stopped with it, says first when it really happened. Otherwise people read it as something that happens now.
        The computer can be ready by the time that "Finished with problems" gets through. Then the same line says so. When that cannot be looked up, it is left out. #>
     param([Parameter(Mandatory)]$Message, [Parameter(Mandatory)]$Item, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
     $since = ConvertTo-TdUtc (Get-TdProp $Item 'WaitingSinceUtc'); if (-not $since -or ($Now - [DateTimeOffset]$since).TotalMinutes -le $script:LateMinutes) { return $Message }
@@ -853,8 +853,8 @@ function Add-TdLateLine {
 }
 
 function Send-TdNotification {
-    <# Throws on failure so the queue tries again. #>
-    param([Parameter(Mandatory)]$Item)
+    <# Throws on failure so the queue tries again. QueuedUtc: when the message was put in the queue, as the queue itself says. #>
+    param([Parameter(Mandatory)]$Item, [string]$QueuedUtc)
     $Item = $Item | ConvertTo-Json -Depth 8 | ConvertFrom-Json -DateKind String             # Functions hands over tables. This makes them the objects used everywhere else
     if ($Item.Type -eq 'daily') { return Send-TdDailyReport -Item $Item }             # its own road, in Touchdown.Report.ps1
     $test = $Item.Type -eq 'test'; if ($test) { $script:HookCache = $null }          # sent by Add-TouchdownAlerts.ps1 right after it saved the channel
@@ -872,6 +872,12 @@ function Send-TdNotification {
     $hook = Find-TdPlace $Item
     if (-not $hook) { Write-Warning "The alert place '$($Item.Webhook)' no longer exists. The alert was not sent."; return $false }
     if ((Get-TdProp $Item 'AnswerSeq') -and (Test-TdAnswerTold $Item $hook)) { Write-Host "'Ready to work' or 'Finished with problems' told '$($hook.name)' about the policy answer already. 'Policy accepted' was not sent."; return $false }
+    # When Azure stops the relay with an alert in its hands, the queue keeps that one hidden for 10 minutes. Then it was late without an outage, and has to say so too. "Policy accepted" can have waited on purpose first.
+    $queued = ConvertTo-TdUtc $QueuedUtc.Trim('"')
+    if ($queued -and -not $test -and -not $again -and -not (Get-TdProp $Item 'WaitingSinceUtc')) {
+        $from = ([DateTimeOffset]$queued).AddSeconds($(if (Get-TdProp $Item 'AnswerSeq') { $script:AnswerWaitSeconds } else { 0 }))
+        if (([DateTimeOffset]::UtcNow - $from).TotalMinutes -gt $script:LateMinutes) { $Item | Add-Member -Force WaitingSinceUtc $from.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    }
     $ask = if ($again) { $again } elseif ($Item.Type -eq 'quiet' -and -not (Get-TdProp $Item 'Run')) { $Item }          # the relay's watch may only say which run it is about
     if ($ask) {
         $device = [string](Get-TdProp $ask 'DeviceId'); $id = [string](Get-TdProp $ask 'RunId')

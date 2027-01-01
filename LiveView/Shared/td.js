@@ -258,13 +258,13 @@ const td = (() => {
     const down = new Problem('down', s, r.ok ? 'The answer could not be read.' : `The relay cannot be reached (HTTP ${s}).`, '', data); if (s === 503 && (!whole || data && data.waiting === true)) down.wait = 'server'; throw down;          // the list is still being made, or the web app itself is still starting
   }
   // <patience>
-  // After an update the first list takes a while to make. For 90 seconds that is a wait and not an error. Gives the problem to show: the wait, or p itself.
+  // After an update the first list takes a while to make. For 90 seconds, and for as long as the server itself says that it is still making it, that is a wait and not an error. Gives the problem to show: the wait, or p itself.
   // began: when the request went out. had: there is something on the page already. Then an answer that never came can also be a lost network, so it only counts after the server itself said to wait.
   function patience() {
     let since = 0, said = false;
     return { ok: () => { since = 0; said = false; }, look: (p, began, had) => {
       if (p.wait === 'server') said = true; else if (p.wait !== 'time' || (had && !said)) return p;
-      since ||= began; return Date.now() - since < 90000 ? getting() : p;
+      since = p.data && p.data.waiting === true ? Date.now() : since || began; return Date.now() - since < 90000 ? getting() : p;
     } };
   }
   const getting = () => new Problem('waiting', 503, 'Getting the list ready.', 'This can take a minute after an update.');

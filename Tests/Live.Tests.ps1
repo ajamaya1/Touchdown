@@ -16,7 +16,7 @@ $pki = New-TestIntunePki; $mod = Get-Module Touchdown.Relay
     function script:Get-TdUsage { param($DeviceId) }
     function script:Save-TdUsage { param($Usage) }
     function script:Add-TdQueueMessage { param($Queue, $Message) }
-    function script:Get-TdLiveRow { param($Days) $script:Reads++; if ($script:ReadDown) { throw 'the table is down' }; if ($script:OnRead) { & $script:OnRead }; $script:Db.Values }
+    function script:Get-TdLiveRow { param($Days, $Select) if ($Select -cne $script:ListKeys) { $script:Reads++ }; if ($script:ReadDown) { throw 'the table is down' }; if ($script:OnRead) { & $script:OnRead }; $script:Db.Values }
     function script:Get-TdWaitingRow { }          # see Metrics.Tests.ps1
     function script:Get-TdChecklist { $script:List }
     $script:LiveSeconds = 0; $script:Reads = 0; $script:ReadDown = $false; $script:OnRead = $null; $script:List = $null      # 0: every request reads for itself
@@ -313,7 +313,7 @@ console.log([r({ preProvisioned: true, status: 'ready', preparedAt: at(74.499) }
         Assert-Equal ($ask | & $node -) '30 min|3 h 0 min|2 h 0 min|1 h 0 min|3 d 3 h|less than 1 min'
     }
     It 'puts every computer under one tab, and never hides one that is still being set up' -Skip:(-not $node) {
-        Assert-True ($html -match "td\.ask\('live/data'") 'a request that never ends must not stop the page'; Assert-True ($kit -match 'AbortSignal\.timeout') 'td.ask gives up'
+        Assert-True ($html -match "td\.ask\(question\(") 'a request that never ends must not stop the page'; Assert-True ($kit -match 'AbortSignal\.timeout') 'td.ask gives up'
         $ask = (Get-TdPageCode needed, older, tabs) + @'
 const T = Object.keys(td.TABS), one = x => sorted([x])[0], R = (state, min, status, more) => one({ runId: '1', state, startedUtc: new Date(Date.now() - 3e6).toISOString(), lastSeenUtc: new Date(Date.now() - min * 60000).toISOString(), checks: [{ status: status || 'ok' }], ...more }), r = (...a) => groupOf(R(...a));
 const said = type => ({ closed: true, decision: { type } }), half = { checks: [{ status: 'waiting' }] };
@@ -438,7 +438,9 @@ console.log([['found a problem'], ['found a problem', 'fixed the problem'], ['fo
             @('The log where Windows writes about this no longer had its oldest events when it was read: device setup. Something can be missing here.', 'Touchdown/warn'), @('The log where Windows writes about this can be read again: device setup.', 'Touchdown/'), @('The log where Windows writes about pre-provisioning could NOT be read.', 'Windows/warn'),
             @("Autopilot: the profile could NOT be read. $usual Windows wrote: it FAILED.", 'Autopilot/'), @("Autopilot wrote an error (HRESULT 0x80180014). $usual", 'Autopilot/'), @("Seen 12 times since 14:05 (computer time): Autopilot wrote an error (HRESULT 0x80180014). $usual", 'Autopilot/'), @('Autopilot: joining FAILED.', 'Autopilot/bad'),
             @('Pre-provisioning started.', 'Autopilot/'), @('Windows says pre-provisioning FAILED (red screen): device setup failed at the apps.', 'Autopilot/bad'), @('Windows says pre-provisioning succeeded (green screen).', 'Autopilot/ok'), @('Windows measured 9 min 32 s for pre-provisioning.', 'Autopilot/'), @('Reseal was pressed.', 'Autopilot/'),
-            @('Setup screen, device setup: started.', 'Autopilot/'), @('Setup screen, device setup: finished.', 'Autopilot/'), @('Windows update is downloading.', 'Windows/'), @('The computer restarted at 08:00 (computer time).', 'Windows/')
+            @('Setup screen, device setup: started.', 'Autopilot/'), @('Setup screen, device setup: finished.', 'Autopilot/'), @('Windows update is downloading.', 'Windows/'), @('The computer restarted at 08:00 (computer time).', 'Windows/'),
+            @('A setting was not accepted by Windows: ./Device/Vendor/MSFT/LAPS/Policies/Name1 (HRESULT 0x86000011).', 'Intune/warn'), @('12 settings were not accepted by Windows, in Defender, Policy (HRESULT 0x86000011). First: Name1, Name2 and more.', 'Intune/warn'), @("2 settings were not accepted by Windows, in DMClient (HRESULT 0x82AA0002). $usual First: Name1.", 'Intune/'),
+            @('Seen 10 times since 14:05 (computer time): 12 settings were not accepted by Windows, in Policy (HRESULT 0x86000011). First: Name1.', 'Intune/warn')
         $ask = (Get-TdPageCode text, script, app, about, wanted) + "let show = 'bad'; for (const d of $(ConvertTo-Json @($lines | ForEach-Object { $_[0] }) -Compress)) { const e = { type: 'info', detail: d }, c = logText(e, { checks: [] })[1]; console.log(about(e) + '/' + c + '/' + wanted(e, { checks: [] })); }"
         $said = @($ask | & $node -); Assert-Equal $said.Count $lines.Count; for ($n = 0; $n -lt $lines.Count; $n++) { Assert-Equal $said[$n] "$($lines[$n][1])/$(($lines[$n][1] -match '/(bad|warn)$').ToString().ToLower())" $lines[$n][0] }
     }
@@ -477,7 +479,7 @@ const from = performance.now(), t = setInterval(() => { for (let i = 0; i < 20; 
     It 'shows nothing more to somebody who was taken off the list, and closes the connection' -Skip:(-not $node) {
         $ask = (Get-TdPageCode unlink, stop, push, load) + @'
 const box = {}, $ = id => box[id] ??= { kids: ['computer'], replaceChildren() { this.kids = []; }, append(x) { this.kids.push(x); }, removeAttribute() { } }, rows = $('rows'), gone = []; globalThis.document = { hidden: false, querySelectorAll: () => [], querySelector: s => ({ replaceChildren: () => gone.push(s), remove: () => gone.push(s) }) };
-const spread = new Set(), patient = td.patience(), lastGood = 1; let first = null, closed = 0, asks = 0, drawn = 0, sock = { close: () => closed++ }, linked = true, joining = 0, retryTimer = 0, timer = 0, gapTimer = 0, sleepTimer = 0, waiting = 0, stopped = false, turn = 0, runs = [{ runId: '1' }], older = [1], all = [1], hits = [1], openRun = '1', asked = '', spot = '', find = ''; byNumber.set('1', 1); const saves = new Map([[1, 1]]), owed = new Map(), told = [], draw = () => drawn++, splitSource = x => x;
+const spread = new Set(), question = () => 'live/data', patient = td.patience(), lastGood = 1; let base = null, partial = false, first = null, closed = 0, asks = 0, drawn = 0, sock = { close: () => closed++ }, linked = true, joining = 0, retryTimer = 0, timer = 0, gapTimer = 0, sleepTimer = 0, waiting = 0, stopped = false, turn = 0, runs = [{ runId: '1' }], older = [1], all = [1], hits = [1], openRun = '1', asked = '', spot = '', find = ''; byNumber.set('1', 1); const saves = new Map([[1, 1]]), owed = new Map(), told = [], draw = () => drawn++, splitSource = x => x;
 globalThis.fetch = async () => { asks++; return new Response('{}', { status: 403 }); }; td.trouble = p => p.title;
 (async () => { await load(); await load(); onPush({ version: 1, run: { runId: '2' } }); console.log([closed, asks, drawn, runs.length + older.length + all.length + hits.length + byNumber.size + saves.size, linked, ['counts', 'tools', 'foot', 'period', 'panel', 'rows'].map(id => box[id].kids.length).join(''), box.notes.kids.join(), gone.length].join(' ')); })();
 '@

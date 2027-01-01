@@ -1,6 +1,6 @@
 # Touchdown: tasks
 
-What is done, what is next, and what only a real run can prove. This is about version 1.3.0.
+What is done, what is next, and what only a real run can prove. This is about version 1.3.1.
 
 ## Done
 
@@ -89,6 +89,7 @@ This starts the cost, about $13 a month. If a step shows an error, stop there.
 - [ ] The OneDrive step with a real work account: signed in, backed up and syncing
 - [ ] Do security tools and the web filter leave Touchdown alone?
 - [ ] How long a line takes to reach Live
+- [ ] How long Live's search for what changed takes in a real Azure table. The log of the web app says it: `the search for what changed took`. Only when it regularly takes over 5 seconds: build an extra table for what changed
 - [ ] The original text of log lines (`raw`) reaches Live, and how many lines still have it after a long setup
 - [ ] Sleep and Modern Standby do not count as time
 - [ ] Standby on a real laptop gives the two standby lines (events 506 and 507)

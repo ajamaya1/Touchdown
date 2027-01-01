@@ -11,7 +11,7 @@ $env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12
 & $mod {
     $script:Blobs = @{}; $script:Tag = 0; $script:Down = $false; $script:Race = ''; $script:Asked = 0; $script:Rows = @()
     function script:Get-TdStorageHeader { @{} }
-    function script:Get-TdLiveRow { $script:Rows }
+    function script:Get-TdLiveRow { foreach ($r in $script:Rows) { foreach ($n in $script:SmallColumns -split ',') { if (-not $r.PSObject.Properties[$n]) { $r | Add-Member $n $null } }; $r } }
     function script:Get-TdWaitingRow { }
     function script:Test-TdHasPolicy { $true }
     function script:Start-Sleep { }
@@ -38,7 +38,7 @@ $page = @{ 'x-touchdown' = '1'; 'content-type' = 'application/json'; origin = 'h
 function Get-File { param($Uri) & $mod { param($u) if ($script:Blobs[$u]) { [Text.Encoding]::UTF8.GetString($script:Blobs[$u].Bytes) } } $Uri }
 function Set-File { param($Uri, $Text) & $mod { param($u, $t) Set-Fake $u ([Text.Encoding]::UTF8.GetBytes($t)) } $Uri $Text }
 # Another server: nothing in memory, the same storage.
-function Clear-Memory { & $mod { foreach ($n in 'Tvs', 'TvTries', 'Wall') { (Get-TdStore $n).Data = $null }; $script:AccessCache = $null } }
+function Clear-Memory { & $mod { foreach ($n in 'Tvs', 'TvTries', 'Wall', 'Live.admin', 'Live.viewer') { (Get-TdStore $n).Data = $null }; $script:AccessCache = $null } }
 function New-Row { param($Tag, $n) $t = { param($m) [DateTime]::UtcNow.AddMinutes(-$m).ToString('yyyy-MM-ddTHH:mm:ssZ') }; [pscustomobject]@{ PartitionKey = "PRIVATE-dev$Tag$n"; RowKey = "PRIVATE-run$Tag$n"; DeviceName = 'PRIVATE-PC-0001'; Serial = "PRIVATE-$Tag$n"; User = 'PRIVATE@contoso.example'; State = 'setup'; StartedUtc = (& $t 60); SetupUtc = (& $t 60); FirstSeenUtc = (& $t 60); LastSeenUtc = (& $t 1); FinishedUtc = ''; AcceptedUtc = ''; Decision = ''; ChecksJson = '[{"id":"PRIVATE","name":"PRIVATE","required":true,"setup":true,"status":"waiting"}]'; GroupTag = $Tag; ImagedAt = 'PRIVATE, Texas' } }
 function Reset-All {
     & $mod { $script:Blobs = @{}; $script:Down = $false; $script:Race = ''; $script:Asked = 0; $script:Queue = @() }; Clear-Memory; $env:TOUCHDOWN_TV = 'on'; $env:WEBSITE_AUTH_ENABLED = 'True'
@@ -178,7 +178,7 @@ Describe 'A TV that was added' {
     }
     It 'opens nothing else with its cookie' {
         Reset-All; $c = Add-Tv; $n = 0
-        foreach ($d in Get-ChildItem "$root\LiveView\*\function.json") { $f = $d.Directory.Name; if ($f -in 'Tv', 'TvCode', 'TvData') { continue }; $h = $page.Clone(); $h.cookie = $c; $a = Invoke-Function $f $h '{}'; $n++; if ($f -in 'Board', 'Home') { Assert-Equal "$($a.StatusCode) $($a.Headers['Location']) $($a.Body)" '302 /live ' $f } else { Assert-True ($a.StatusCode -in 401, 403) "$f says $($a.StatusCode)" } }; Assert-True ($n -ge 20) "$n"
+        foreach ($d in Get-ChildItem "$root\LiveView\*\function.json") { $f = $d.Directory.Name; if ($f -in 'Tv', 'TvCode', 'TvData') { continue }; $h = $page.Clone(); $h.cookie = $c; $a = Invoke-Function $f $h '{}'; $n++; if ($f -in 'Board', 'Home', 'Settings') { Assert-Equal "$($a.StatusCode) $($a.Headers['Location']) $($a.Body)" "302 $(if ($f -eq 'Settings') { '/builder' } else { '/live' }) " $f } else { Assert-True ($a.StatusCode -in 401, 403) "$f says $($a.StatusCode)" } }; Assert-True ($n -ge 20) "$n"
     }
     It 'stops when an admin removes it, and another server sees that within a minute' {
         Reset-All; $c = Add-Tv; Assert-Equal (Get-Data $c).StatusCode 200; $id = (Invoke-Function WallTvList (New-SignIn)).Json.tvs[0].id; Assert-Equal (Send-Admin WallTvRemove @{ id = $id }).StatusCode 200; Assert-True ($script:Log -match "AUDIT \S+ $sam tv-remove done, TV `"Front desk`" $id removed") $script:Log

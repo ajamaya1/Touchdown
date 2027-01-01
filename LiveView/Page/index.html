@@ -69,7 +69,7 @@ const early = (() => {
 const { el, STATUS } = td, $ = id => document.getElementById(id);
 const FEW = 25;           // finished computers shown before "Show all"
 let runs = [], older = [], olderAt = 0, olderNo = '', tab = 'now', allDone = false, lastGood = 0, openRun = '', timer = 0, turn = 0, show = 'all', jumped = false;
-let days = 7, spot = '', find = '', sites = false, trouble = {}, fails = 0, problem = null, stopped = false, noPolicy = false;          // noPolicy: the checklist online has no policy, so nobody waits for one
+let days = 7, spot = '', find = '', sites = false, trouble = {}, fails = 0, problem = null, stopped = false, noPolicy = false, skipped = 0, olderSkipped = 0;          // noPolicy: the checklist online has no policy, so nobody waits for one
 const longApps = new Set();           // computers whose table of apps is shown whole, and with "+" behind it whose table of scripts is
 // A link in an alert opens one computer: live?run=<number>. Anything that is not such a number is ignored. Copy link also makes live?tab=help&site=Austin.
 const link = new URLSearchParams(location.search);
@@ -143,7 +143,7 @@ const OWN = /^Touchdown (?:had a problem with |stopped by surprise )/;
 const USUAL = / This can also come in a setup that goes well\.(?: |$)/;
 // One log line in plain words, its color, and any extra detail. 1707, 3010 and 1641 are installer codes that mean it worked.
 function logText(e, r) {
-  if (e.type === 'info') return [e.detail, /^Group tag: /.test(e.detail) || USUAL.test(e.detail) || /^The log where Windows .* can be read again: /.test(e.detail) ? '' : OWN.test(e.detail) || /^The log where Windows/.test(e.detail) ? 'warn' : /FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|properly/.test(e.detail) ? 'bad' : /Nothing has moved|^A setting was not accepted|ended with code (?!(?:0|1707|3010|1641)\b)/.test(e.detail) ? 'warn' : /finished installing|is done\.|^All apps on the checklist are installed\.|\(green screen\)|set up and registered/.test(e.detail) ? 'ok' : '', ''];
+  if (e.type === 'info') return [e.detail, /^Group tag: /.test(e.detail) || USUAL.test(e.detail) || /^The log where Windows .* can be read again: /.test(e.detail) ? '' : OWN.test(e.detail) || /^The log where Windows/.test(e.detail) ? 'warn' : /FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|properly/.test(e.detail) ? 'bad' : /Nothing has moved|^(?:Seen \d+ times since [^()]* \(computer time\): )?(?:A setting was|\d+ settings were) not accepted|ended with code (?!(?:0|1707|3010|1641)\b)/.test(e.detail) ? 'warn' : /finished installing|is done\.|^All apps on the checklist are installed\.|\(green screen\)|set up and registered/.test(e.detail) ? 'ok' : '', ''];
   const item = (r.checks.find(c => c.id === e.itemId) || {}).name || e.itemId;
   const [text, cls] = {
     setup: ['Device setup started', ''], started: ['Signed in, checklist started', ''], resumed: ['Setup picked up again', ''], paused: ['Window closed', 'warn'],
@@ -160,7 +160,7 @@ function about(e) {
   if (e.type === 'check') return 'App'; if (e.type !== 'info') return 'Person';
   const d = e.detail.replace(/^Seen \d+ times since [^()]* \(computer time\): /, '');
   return OWN.test(d) ? 'Computer' : /^The log where Windows .* (?:no longer had its oldest events|can be read again)/.test(d) ? 'Touchdown' : /^(?:The setup screen started again|Setup screen|Autopilot|Pre-provisioning|Reseal|Windows (?:says|measured) .*pre-provisioning)/.test(d) ? 'Autopilot' : SCRIPT.test(d) ? 'Script' : /^Health:/.test(d) ? 'Health' : /^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)/.test(d) ? 'Person'
-    : /^(Intune|A setting)/.test(d) ? 'Intune' : /^(Windows (?:update|says|waits|measured)|The log where Windows|A (?:restart|shutdown)|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / are on the computer, version | download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|All apps on the checklist|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
+    : /^(Intune|A setting|\d+ settings were not accepted)/.test(d) ? 'Intune' : /^(Windows (?:update|says|waits|measured)|The log where Windows|A (?:restart|shutdown)|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / are on the computer, version | download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|All apps on the checklist|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
 }
 // Key steps leaves out the small print. Problems keeps only what went wrong.
 function wanted(e, r) {
@@ -455,7 +455,7 @@ async function exportLog(id) {
   const say = (text, busy) => { const s = { text, busy }; saves.set(id, s); paint(); setTimeout(() => { if (!busy && saves.get(id) === s) { saves.delete(id); draw(); } }, 10000); return s; };
   say('Getting the log', true);
   try {
-    const d = await td.ask('live/data?all=1&log=' + encodeURIComponent(id)), r = splitSource(sorted(d.runs).find(x => x.runId === id)); if (stopped) return;
+    const d = await td.ask(question('all=1', 'log=' + encodeURIComponent(id))), r = splitSource(sorted(d.runs).find(x => x.runId === id)); if (stopped) return;
     td.save('Touchdown-' + r.device + '-' + stamp(r.startedAt).slice(0, 16).replace(/[ :]/g, '-') + '.log', traceLog(r)); say('Exported');
   } catch { if (!stopped) say('Could not get the log. Try again'); }
 }
@@ -590,12 +590,14 @@ function healthNote() {
   const h = health(trouble), end = h.bad ? 'Tell the person who looks after Touchdown.' + (trouble.checkedUtc ? ' Checked ' + td.when(trouble.checkedUtc) + '.' : '') : ''; if (!h.list.length) return null;
   return h.list.length === 1 ? td.note(h.bad ? 'warn' : 'idle', h.list[0][0], h.list[0][1] + (end ? ' ' + end : '')) : td.note('warn', 'Touchdown itself needs a look', '', el('ul', '', h.list.map(([a, b]) => el('li', '', a + '. ' + b))), end);
 }
-const gone = () => lastGood > 0 && !!asked && !runs.some(r => r.runId === asked) && !older.some(r => r.runId === asked);
+const gone = () => lastGood > 0 && !partial && !!asked && !runs.some(r => r.runId === asked) && !older.some(r => r.runId === asked);
 function notes() {
   const out = [], put = (n, key) => { if (n) out.push(keyed(n, key)); };
   if (problem) { const n = td.trouble(problem); if (lastGood) n.lastChild.append(el('span', 'lost', 'Last update ' + td.when(lastGood) + '.')); put(n, 'problem-' + problem.kind); }
   if (lastGood) put(healthNote(), 'health');
   if (gone()) put(td.note('idle', 'The setup in this link is no longer here', 'It may be too old, or it was removed.'), 'gone');
+  if (partial) put(td.note('idle', 'Older setups are still loading', 'The newest ones and those in progress are here already.'), 'partial');
+  const bad = skipped + (days > 7 ? olderSkipped : 0); if (bad) put(td.note('warn', td.plural(bad, 'setup') + ' could not be read', 'Missing here and on Wall display. The log of the web app says which, after "left out of Live".'), 'skipped');
   if (days > 7 && olderNo) put(td.note('warn', olderNo, 'Trying again.'), 'older');
   fill($('notes'), out);
 }
@@ -619,6 +621,15 @@ function joinLog(a, b) {
 // Instant updates go to everyone, so they come without the number of a record and without what someone wrote. Keep what is known about the same answer.
 const sameAnswer = (a, b) => !!a && !!b && a.type === b.type && Date.parse(a.timeUtc) === Date.parse(b.timeUtc);
 const keepRecord = (r, from) => from && r.decision && !r.decision.recordId && from.recordId && sameAnswer(r.decision, from) ? { ...r, decision: { ...r.decision, recordId: from.recordId } } : r;
+// The server gives a mark (rev) with each answer. The next question says it, and the answer then has only what changed after it. This puts the whole list together again, without logs, because those are only right for a moment.
+// After a start of the server the older days come in piece by piece (partial). Until they are all there, what this page had before stays.
+function wholeList(base, d) {
+  const same = !!base && !!d.delta, all = same ? base.all : new Map(), logs = new Map();
+  const was = !d.partial ? null : same ? base.was : base && base.all.size ? new Map([...(base.was || []), ...base.all]) : null;
+  for (const i of d.gone || []) { all.delete(i); if (was) was.delete(i); }
+  for (const r of d.runs) { const { log, ...rest } = r; all.set(r.runId, rest); if (log) logs.set(r.runId, r); }
+  return { rev: d.rev || '', all, was, runs: [...[...(was || new Map()).values()].filter(r => !all.has(r.runId)), ...[...all.values()].map(r => logs.get(r.runId) || r)] };
+}
 function mergeLoad(have, loaded, since) {
   const old = new Map(have.map(r => [r.runId, r])), out = [];
   for (const n of loaded) {
@@ -641,8 +652,10 @@ function mergePush(have, m, at) {
 
 // ---------------------------------------------------------------- asking the relay
 const SLOW = 3000, BACKUP = 10000, RESTING = 30000, KEPT = 3000;
-// The server shares one answer for 2.5 to 30 seconds, longer when it was slow to make, and says how old it is. An instant update from that time is newer. To read what it left out we wait KEPT, and ask again until the answer is new enough.
+// The server shares one list for 2.5 to 30 seconds, longer when it was slow to make, and says how old it is. An instant update from that time is newer. To read what it left out we wait KEPT, and ask again until the answer is new enough.
 const patient = td.patience(), patientOlder = td.patience();
+let base = null, partial = false;          // what the server has told so far, see wholeList
+const question = (...more) => { const q = [...more, base && base.rev && 'since=' + base.rev].filter(Boolean).join('&'); return 'live/data' + (q ? '?' + q : ''); };
 const told = [];                     // when each instant update came in
 let tried = false;                   // instant updates are connected, or could not be
 let first = early.live, pushOn = early.push, linked = false, pushWorks = true, pushNo = 0, linkedAt = 0, caughtUp = false, tries = 0, gapTimer = 0, retryTimer = 0, sleepTimer = 0, sock = null, joining = 0;
@@ -653,7 +666,7 @@ const instant = () => linked && pushWorks;
 async function loadOlder() {
   if (days <= 7 || stopped || Date.now() - olderAt < 300000) return;
   olderAt = Date.now();
-  try { const d = await td.ask('live/older', { seconds: 30 }); if (stopped) return; older = d.runs; olderNo = ''; patientOlder.ok(); } catch (e) { const wait = patientOlder.look(e, olderAt, true).kind === 'waiting'; olderAt = Date.now() - (wait ? 295000 : 270000); olderNo = wait ? '' : 'Could not get the setups from more than 7 days ago'; }      // again in 30 seconds, or in 5 while the list is made
+  try { const d = await td.ask('live/older', { seconds: 30 }); if (stopped) return; older = d.runs; olderSkipped = +d.skipped || 0; olderNo = ''; patientOlder.ok(); } catch (e) { const wait = patientOlder.look(e, olderAt, true).kind === 'waiting'; olderAt = Date.now() - (wait ? 295000 : 270000); olderNo = wait ? '' : 'Could not get the setups from more than 7 days ago'; }      // again in 30 seconds, or in 5 while the list is made
   draw();
 }
 
@@ -666,14 +679,14 @@ function signedIn() { try { const t = sessionStorage.getItem(AGAIN); if (t && Da
 // Somebody who was taken off the list sees nothing more, also nothing that was already on the page.
 function stop(p) {
   unlink(); for (const t of [timer, gapTimer, sleepTimer, waiting]) clearTimeout(t); stopped = true; turn++;
-  runs = []; older = []; all = []; hits = []; byNumber.clear(); saves.clear(); spread.clear(); openRun = asked = spot = find = ''; document.querySelectorAll('dialog').forEach(d => d.close());
+  base = null; runs = []; older = []; all = []; hits = []; byNumber.clear(); saves.clear(); spread.clear(); openRun = asked = spot = find = ''; document.querySelectorAll('dialog').forEach(d => d.close());
   for (const id of ['counts', 'tools', 'foot', 'period', 'notes', 'panel']) $(id).replaceChildren(); rows.replaceChildren(); $('tools').hidden = $('foot').hidden = true; $('panel').removeAttribute('role'); $('about').textContent = ''; $('notes').append(td.trouble(p)); document.querySelector('header.top .who span')?.replaceChildren(); document.querySelector('header.top a[href="builder"]')?.remove();          // the name and Settings go too
 }
 
 async function load() {
   if (stopped) return; clearTimeout(timer); const mine = ++turn, going = first, began = going ? early.at : Date.now(), wasLinked = linked; first = null;
   try {
-    const d = await td.ask('live/data' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''), { began: going });          // gives up after 20 seconds, because a dropped network can leave a request waiting for minutes
+    const d = await td.ask(question(openRun && 'log=' + encodeURIComponent(openRun)), { began: going });          // gives up after 20 seconds, because a dropped network can leave a request waiting for minutes
     if (mine !== turn) return;          // a newer request is already on its way
     const read = began - (d.ageMs || 0), since = told.filter(t => t <= read).length;
     if (wasLinked && linked && caughtUp) for (const n of d.runs) {
@@ -681,7 +694,7 @@ async function load() {
       if (o && n.newsSeq > o.newsSeq && !owed.has(n.runId)) owed.set(n.runId, { seq: n.newsSeq, by: Date.now() + 8000 });
     }
     if (linked && read >= linkedAt) caughtUp = true;          // from here on, a change without its instant update is a real miss
-    d.runs.forEach(splitSource); runs = mergeLoad(runs, d.runs, since); noPolicy = !!d.noPolicy; td.setClock(d.serverUtc); lastGood = Date.now(); trouble = d.trouble || {};
+    d.runs.forEach(splitSource); base = wholeList(base, d); partial = !!d.partial; runs = mergeLoad(runs, base.runs, since); noPolicy = !!d.noPolicy; skipped = +d.skipped || 0; td.setClock(d.serverUtc); lastGood = Date.now(); trouble = d.trouble || {};
     if (problem) $('said').textContent = problem.kind === 'waiting' ? 'The list is ready' : 'Connected again'; problem = null; fails = 0; patient.ok(); signedIn();
     pushOn = !!d.push;
     if (!pushOn) unlink(); else if (!sock && !joining && !retryTimer && !document.hidden) join();

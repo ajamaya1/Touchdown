@@ -1,6 +1,6 @@
 # Touchdown architecture
 
-This describes Touchdown 1.3.0 **as it works today**, traced from the code. It is tested with made-up data. What only a real run can prove is listed in [TASKS.md](../TASKS.md).
+This describes Touchdown 1.3.1 **as it works today**, traced from the code. It is tested with made-up data. What only a real run can prove is listed in [TASKS.md](../TASKS.md).
 
 For an IT security review, start with [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md).
 
@@ -123,13 +123,14 @@ The History and Notify functions are part of the relay app. They are drawn on th
 |---|---|---|
 | Relay | `Events` and `EventsApi` | Take reports from computers, at `/events` and `/api/events`. Both run the same code. |
 | Relay | `Config` | Hands the online checklist to computers, at `/api/config` |
-| Relay | `History` | Moves events from the history queue to Log Analytics |
+| Relay | `Warm` | Gets the relay ready while it starts, at `/warm`. Azure asks for it before it sends computers. It answers OK, and nothing else | from the history queue to Log Analytics |
 | Relay | `Notify` | Sends the alerts in the alert queue. It looks for new ones at least every 2 seconds (`maxPollingInterval` in `host.json`), so an alert leaves right after the report that caused it. Each of the three queues runs at most 3 messages at a time (`batchSize` 2 plus `newBatchThreshold` 1), so a slow Teams cannot hold up the reports |
 | Relay | `TestAlert` | Sends the test an admin asks for in Settings. It takes only the ID of a place and a time from the queue, and drops anything older than 10 minutes |
 | Relay | `Watch` | Every 15 minutes: checks the health of Touchdown itself, queues an alert for each setup that went quiet, and removes old setups |
 | Relay | `Report` | Every 15 minutes: checks whether a daily summary is due, and puts it in the alert queue |
 | Web app | `Page` | Live, at `/live` |
 | Web app | `Board`, `Home` | `/board`, the address Live had before, and `/` both go to `/live` and keep what comes after the `?`. So links in older alerts keep working |
+| Web app | `Settings` | `/settings` goes to `/builder`, because the page is called Settings |
 | Web app | `Live` | The data for Live, at `/live/data` |
 | Web app | `LiveOlder` | The setups last heard from 7 to 30 days ago, at `/live/older`. No logs |
 | Web app | `Metrics` | Metrics, at `/metrics` |
@@ -221,9 +222,9 @@ The platform script must be set to run as SYSTEM, in 64-bit PowerShell, with the
 3. If the scripts inside are signed, it puts each signature back at the end of its script. The files are then exactly the signed ones.
 4. It runs `Install-Touchdown.ps1`, then deletes the folder.
 
-**Size.** Intune takes a platform script of less than 200 KB. Unsigned it is about 130 KB. Three things keep a signed one below the limit:
+**Size.** Intune takes a platform script of less than 200 KB. Unsigned it is about 135 KB. Three things keep a signed one below the limit:
 
-- **The comments come out.** The build takes the comments, empty lines and the spaces at the start of a line (also in the XAML and the schema) out of Touchdown's own scripts before it signs them (`Compress-TdClient` and `Remove-TdComment` in `Lib\Touchdown.Build.ps1`). It stops when that would change the code. Your own scripts in `Checks`, and scripts that are signed already, stay as they are. The scripts with comments are in the `Client` folder.
+- **The comments come out.** The build takes the comments, empty lines and the spaces that only people need (also in the XAML and the schema, and the explanations in the schema) out of Touchdown's own scripts before it signs them (`Compress-TdClient` and `Remove-TdComment` in `Lib\Touchdown.Build.ps1`). It stops when that would change the code. Your own scripts in `Checks`, and scripts that are signed already, stay as they are. The scripts with comments are in the `Client` folder.
 - **The signatures travel together.** Each one is 13 to 17 KB of text and nearly the same as the others, but as text a zip cannot see that. So the build keeps them in one file, `signatures.bin`, inside the package.
 - **The files are made smaller as one piece.** They go into the zip as they are, and the whole zip is compressed after that. The scripts look alike, so this saves about 6% more than each file by itself.
 
@@ -235,7 +236,7 @@ The build says how much room is left. If the script is still too big, it warns y
 
 1. Switches to 64-bit PowerShell if needed.
 2. Closes off logs that an older version left readable.
-3. If the first person already finished, it only updates the version number and stops. It repairs the files when the sender or the progress of a setup is gone. The version number never goes down.
+3. If the first person already finished, it only updates the version number and stops. That is also so while the sender only still looks at what was open at the finish, see [After the finish](#after-the-finish). It repairs the files when the sender or the progress of a setup is gone. The version number never goes down.
 4. Checks that the computer is new. New means nobody has signed in yet, or the first person did so less than 24 hours ago. The accounts Windows uses during setup and the built-in Administrator do not count. A computer that is not new gets `Status = skipped` and `Version`, and nothing else.
 5. If the same version is already there and whole, or a newer one is, it leaves it alone.
 6. If the new scripts are signed and this computer does not trust the publisher (`LocalMachine\TrustedPublisher`), it stops here with code 1. The Touchdown that was there keeps running.
@@ -387,7 +388,7 @@ These lines are about Touchdown itself. On Live they have the warning color and 
 
 **Windows events come in live** (`Start-TdEventWatch`). Windows tells the sender about each event with a number we use, the moment it is written. That message arrives on another thread and waits in a queue of PowerShell. The sender looks in that queue ten times a second, and only then reads the log in the normal way, from the number of the last event it read. So a message that gets lost does no harm: the sender also asks each log about once a second, and searches all of them every 5 minutes and after a restart. A full look stops early when the setup screens wrote something.
 
-Measured with the real loop, a real Windows log and a pretend relay on the same computer: 0.1 to 0.3 seconds from the event to the relay. It can take longer when the sender is in the middle of something: a slow part of a full look (about 1 second), a report that gets no answer (30 seconds at most), or the online checklist (15 seconds at most). Without a network the line waits on the disk and keeps its own time. Not measured on a computer in Windows setup yet.
+Measured with the real loop, a real Windows log and a pretend relay on the same computer: 0.1 to 0.3 seconds from the event to the relay. It can take longer when the sender is in the middle of something: a slow part of a full look (about 1 second), or the online checklist (15 seconds at most). While the relay answers late, a line is saved and goes out with the next report. Without a network the line waits on the disk and keeps its own time. Not measured on a computer in Windows setup yet.
 
 **From the relay to Live.** With [instant updates](Instant-Updates.md) the line goes to every open page at the end of the same report. Without them the page finds it when it asks again: 3 seconds, and up to 2.5 more because the answer is shared for that long. With many setups it is shared longer, up to 30 seconds. See [Live](#live).
 
@@ -412,8 +413,8 @@ Measured with the real loop, a real Windows log and a pretend relay on the same 
 - A line starts with plain words or Windows' own, then the level, server error code, HRESULT, HTTP status, and the MS-CV or correlation ID. Those come first, because a long line loses its end: "Autopilot: Windows did not get a device link address (error, PreassociationNotFound, status 404, MS-CV ...). This can also come in a setup that goes well. No preassociations found."
 - The same event with the same code and the same words is said once. Numbers, IDs and times in the words do not count, so three policies that fail give three lines, and one policy that fails three times gives one. It is said again only when it was seen 10 times, 100 times and so on, and not in the first 5 minutes: "Seen 12 times since 21:57 (computer time): ...".
 - Events 404 and 454 (a setting that Windows refused) say which setting, the code and Windows' reason: "A setting was not accepted by Windows: ./Device/Vendor/MSFT/... (HRESULT 0x80070032, The request is not supported)." Event 454 often comes a dozen times in a second. Settings with the same code then share one line: "12 settings were not accepted by Windows, in Policy (HRESULT ...). First: ...". It waits until no more came for 5 seconds, so it can be up to 30 seconds late. Details has the first event in full, and the record number and path of the others. Each setting is still counted by itself. "Autopilot policy [...] not found" (event 100) works the same way.
-- **LAPS** (the password of the local administrator): Windows refuses these settings until the computer is joined, and says so in its own log (`Microsoft-Windows-LAPS/Operational`, event 20000). That is one line: "The local administrator password settings (LAPS) wait until the computer is joined to Microsoft Entra ID." The same error after joining (event 10068) is a real one. After sign-in a line says whether the settings are in place, and "not in place yet" only when we saw them coming. Events 10029 and 10018 say that the password was saved in Microsoft Entra ID or Active Directory, 10028 and 10017 that it was not, and 10013 that the account is missing. The password and the account name are never sent. A few good events are read too: 170, 306, 72 and 75.
-- Some of these are written in good setups too. Windows even logs some things that went well as a warning. Touchdown gives the level Windows gave. The ones that came in a real pre-provisioning that ended green are in `$script:NormalTrouble`. Their lines say "This can also come in a setup that goes well." The log, the event number, every code and the deciding words all have to fit; the number alone is never enough. Two kinds count only for a while: a missing sign-in token until somebody signed in, and "OS Drive not protected" until BitLocker is on. Local users and groups, and the rotation of the recovery password, are never on that list.
+- **LAPS** (the password of the local administrator): Windows refuses these settings until the computer is joined, and says so in its own log (`Microsoft-Windows-LAPS/Operational`, event 20000). That is one line: "The local administrator password settings (LAPS) wait until the computer is joined to Microsoft Entra ID." The computer joining Microsoft Entra ID (event 10068) or Active Directory (10070) at or after the error means that it was waiting, also when we read all of it later. Only the first such event counts. An error after that is a real one. After sign-in a line says whether the settings are in place, and "not in place yet" only when we saw them coming. Events 10029 and 10018 say that the password was saved in Microsoft Entra ID or Active Directory, 10028 and 10017 that it was not, and 10013 that the account is missing. Four more say what went wrong: Windows could not carry out the settings (10005), could not set the new password (10019), could not find Microsoft Entra ID (10025) or could not sign in to it (10026). The password and the account name are never sent. A few good events are read too: 170, 306, 72 and 75.
+- Some of these are written in good setups too. Windows even logs some things that went well as a warning. Touchdown gives the level Windows gave. The ones that came in a real pre-provisioning that ended green are in `$script:NormalTrouble`. Their lines say "This can also come in a setup that goes well." The log, the event number, every code and the deciding words all have to fit; the number alone is never enough. For a setting that Windows refused (event 454), only the areas `NodeCache`, `EnrollmentStatusTracking` and `DMClient` count as a whole. In Policy and Defender for Endpoint only these addresses do, and nothing under them: `Policy/Config/System/AllowOOBEUpdates`, `Policy/ConfigOperations/ADMXInstall` and `WindowsAdvancedThreatProtection/Configuration/AadDeviceId`. Two kinds count only for a while: a missing sign-in token until somebody signed in, and "OS Drive not protected" until BitLocker is on. Local users and groups, and the rotation of the recovery password, are never on that list.
 - These lines do not count as progress, and neither do the facts about the computer. So a setup that only repeats an error still counts as stuck.
 - "One line says so" means: after the second time in a row that the log cannot be read. Another line says when it can be read again.
 - When the oldest events of a log are gone before Touchdown read them, one line says that something can be missing.
@@ -474,6 +475,8 @@ When everything was right, nothing of this happens and it cleans up at once. It 
 
 Only the time that the computer is on counts. What is open is kept with the setup, so a restart or a sign-out changes nothing. It sends only what changed, in the same words as during setup. Nobody sees anything: the task of the window is switched off, and there is no "still here", no health line and no new online checklist. With nothing to do, it used less than 1.5 seconds of processor time in 20 seconds in the test.
 
+Settings that Windows refused and that still waited for more of their kind are sent at the first look. A new version of Touchdown that arrives in this time only notes its version number. When IT starts the setup over, the task of the window is switched on again.
+
 It ends with one line, and then it cleans up:
 
 - "Everything that was still open is right now: Zoom and BitLocker."
@@ -482,7 +485,7 @@ It ends with one line, and then it cleans up:
 
 TPM and Secure Boot are not followed, because nobody turns them on from Windows. When one is off, the last line says so. An item never goes back from done to open.
 
-While the policy still has to be answered, the window and its task stay, and both go on side by side.
+While the policy still has to be answered, the window and its task stay. The detailed log stops when the window closes, and from then on only these looks go on.
 
 **What the detailed log leaves out or says differently.** These four keep it from sounding worse than it is:
 
@@ -596,13 +599,15 @@ A note with a policy answer that cannot be handled is tried again and never thro
 | `400`, not readable, or over the limit for policy records | Sends them one by one. A refused event that says how the setup is doing (started, a check, finished, a policy answer and so on) is set aside in `Held`, and the rest goes on. It is tried again right away, then after 5 minutes, up to an hour apart, and not anymore when newer news has replaced it. Detailed log lines, opened links and box clicks are deleted. Both are in the audit log as `refused`. The sender does not clean up while something is set aside, for 7 days at most. |
 | `409`, a report format this relay does not know yet | Keeps everything and tries again later. Update the relay. |
 | A redirect | Never followed. Tried again like no answer. |
-| Anything else, or no answer | Keeps them. Waits 5 seconds, then doubles the wait each time, up to 5 minutes. Each wait is up to a fifth shorter by chance, so computers do not all try at the same moment. New notes from the window are tried at once. When the network was cut, see below. |
+| Anything else, or no answer | Keeps them. Waits 5 seconds, then doubles the wait each time, up to 5 minutes. After `502`, `503`, `504` or 100 seconds without an answer the relay is probably starting, so for the first 15 minutes of such trouble a wait is a minute at most. Each wait is up to a fifth shorter by chance, so computers do not all try at the same moment. New notes from the window are tried at once. When the network was cut, see below. |
 
 **When the network comes back.** After a report that got no answer at all, the sender checks every 15 to 20 seconds whether the relay's address takes a connection (`Test-TdNetBack`). It opens a TCP connection to the relay's own address and port (443), sends nothing, and closes it. That takes 1.5 seconds at most. When the address was out of reach and now takes a connection, the waiting reports go out within about 10 seconds, and the next wait is 20 seconds at most. So reports are on their way about half a minute after the network works again, not up to 5 minutes later. Whether the cable or Wi-Fi says it is connected does not matter.
 
 - After an answer from the relay, also a "no" like `403` or `503`, there is no check. The normal wait counts.
 - When the address takes connections but gives no good answer, nothing is sped up. The relay itself has the problem.
 - The check goes straight to the relay, not through a proxy. Where only a proxy may go out, it never succeeds, and the normal wait counts. The same on a network with only IPv6.
+
+**While the relay thinks.** Its first call after a start can take more than 30 seconds, so the sender waits 100 seconds for an answer. In that time it still reads what Windows tells about its events, saves those lines, and opens the window for somebody who reaches the desktop. They go out with the next report. Notes from the window, full looks and the online checklist wait until the answer is there.
 
 Rounds of reports start at least 2 seconds apart. More lines waiting than fit in one report (25) follow right behind it.
 
@@ -640,6 +645,14 @@ Azure requires a client certificate on the relay, but does not check who issued 
 Certificate revocation lists are not checked. The Intune lookup does that job.
 
 `/api/config` does steps 1 to 3 as well, so only your own computers get the online checklist.
+
+#### Getting ready
+
+The first report after a start is slow: PowerShell prepares every command at its first use, and the relay has no tokens and no connections. On the small server that took 32 to 55 seconds. So Azure asks for `/warm` during the start (`Relay\Warm`, `Touchdown.Warm.ps1`). The first call gets the tokens, reads the table, the queues and the list of alert places once, and takes a made-up report through the code. It writes nothing. Calls that come at the same time wait for it, up to 20 seconds, and later ones get OK right away. When something does not work, the log says so, the answer is still OK, and the first report does that part.
+
+Azure's own warm-up trigger is not used, because it only runs when a server is added and not at a restart. `profile.ps1` is not used either: it runs at the first call, so a computer would wait for it. Any answer counts as ready for Azure, so this cannot stop a start.
+
+Up to 16 calls run side by side. They are not made in advance: the first call that finds no free place makes one. Only the first one in the process is slow, because the others use what it prepared. They share their tokens.
 
 **What is proven, and what is not.** The device ID is proven. The computer name and serial number come from Intune when Intune has them. **The user name, event times and results come from the computer.** A normal user cannot report as someone else, but a local administrator could. A policy record shows the reported name next to the primary user Intune has for the computer, and says whether they match. The alert about a policy answer has the line "Check the name" when they do not. Nothing else compares the two.
 
@@ -847,6 +860,11 @@ When the window stays open for more than 10 minutes after the answer, both alert
 
 An alert that waited more than 10 minutes this way says first when it happened: "Delayed: this happened at 9:14 AM", with the date when that was another day. When "Finished with problems" comes late and the computer is ready by then, the same line says so. No place can hide it.
 
+**When Azure stops the relay while it sends an alert,** that alert is not lost. Azure keeps its message hidden for 10 minutes and then gives it out again. That time cannot be changed. The alert then has the same "Delayed" line. Two things can go wrong:
+
+- **Another order.** Alerts are sent on their own and do not wait for each other. So "Autopilot enrollment started" can arrive after "Pre-provisioning completed".
+- **Twice.** When the stop came after Teams, Slack or the mailbox took the alert, but before the queue heard of it, it is sent again. That is a very short moment.
+
 Waiting does not count as a failed try. After 6 days in total it does, because the queue keeps nothing longer than 7 days. This holds for every alert, also one that has the answer to the policy in it. The answer itself is always safe in the records.
 
 When an alert can be queued for one place and not for another, only the other one is tried again. An alert whose place has no link, or one that is not allowed, is not sent. It is counted, and Live says so. A test is never sent later and never counted.
@@ -975,6 +993,8 @@ App settings both apps get, among others:
 | `TOUCHDOWN_TIMEZONE` | The time zone you chose | Both apps show and count days the same way |
 | `TOUCHDOWN_VERSION` | The version of the code | Shown on the pages and by `-Check` |
 | `FUNCTIONS_REQUEST_BODY_SIZE_LIMIT` | 1,048,576 bytes (1 MB) | Azure's own limit is about 210 MB. The largest real request is about 300 KB |
+| `WEBSITES_CONTAINER_START_TIME_LIMIT` | 600 seconds, for both apps | How long Azure waits for a start before it breaks it off and tries again. Azure's own limit is 230, and 1,800 is the most. On B1 both apps start on one processor: good starts took 14 to 189 seconds, and three of the relay were broken off at 230. It stays under the 12 minutes that the deploy script waits |
+| `WEBSITE_WARMUP_PATH` | `/warm`, only for the relay | The address Azure asks for during a start, see [Getting ready](#getting-ready) |
 | `PSWorkerInProcConcurrencyUpperBound` | 16 for the relay, 8 for Live | How many requests and queue messages run side by side. The rest waits its turn. Azure's own limit is 1,000, and everything then gets slow together |
 
 ### 6.5 Encryption
@@ -1035,6 +1055,9 @@ The deployment makes the person who runs it the first admin, but only when there
    Before this change `/live` was the data. A page that was open during the update still asks there. It gets 401, takes that as a sign-in that ended, and loads itself again.
 2. The page asks `/live/data` for data every 3 seconds, or every 30 seconds when its tab is in the background. With [instant updates](Instant-Updates.md) connected, it asks every 10 seconds and changes as soon as news comes in.
 3. `/live/data` reads the `Runs` table with the app's own identity, which can read that table but not change it. It returns setups **heard from** in the last 7 days, and the pre-provisioned computers that wait longer than that. The prepared answer stays in memory after it is ready, for 5 times as long as it took to make, with 2.5 seconds at least and 30 at most (`Get-TdSharedList`). So many open pages cost one reading, and making it takes at most about a sixth of the time for each role, as long as it takes 6 seconds or less. While one request makes a new one, the others get the last one at once. They never make it themselves. The last one is only given while its reading began less than 2 minutes ago, so **the list on a page is at most about 2 minutes old**, plus the time until the page asks again. (Only when making it takes more than 90 seconds can it be older: that time plus 30 seconds.) Normally it is the time to make it twice plus the time it is shared. Without a last one that is new enough they wait up to 10 seconds, and then hear "try again" (503, with `waiting`). Live, Metrics, Wall display and the TV page then say "Getting the list ready. This can take a minute after an update." and keep asking. They show an error after about 90 seconds. The last numbers stay on the page. The log of the open setup is always read fresh. When the answer is made again, the text of a setup that did not change is used again. Admins and viewers each have their own answer. It says how old it is (`ageMs`), so the page never puts it over a newer instant update. Policy records are never kept this way. A browser that can read gzip gets the answer as gzip when it is longer than 4,000 characters, because Azure does not do that by itself.
+   **The list stays in memory, and only what changed is read and made again** (`Touchdown.List.ps1`). After a start the relay reads the keys of the 7 days, then the setups that are not finished and the newest 500, and answers. The rest is read in one search and made in pieces of 500, newest first, with each new list. Until then the page says "Older setups are still loading". After that it asks the table only for rows that changed since the last reading, by the table's own `Timestamp` and clock, and 60 seconds further back for writes that were still under way. Every 5 minutes it reads the keys again: removed rows go, and a missed one is found. So a removed setup can stay on the page for about 5 minutes. The pre-provisioned computers that wait longer than 7 days are added to it, and go when they stop waiting. Their list is shared for a minute, so an older copy never takes the place of a newer row. A row that cannot be read is left out of Live and of the wall display's totals. Live then says "1 setup could not be read" (`skipped` in the answer), and the log names the setup. **Only one list is filled at a time,** because after an update the small server is busy with everything at once: the second role gets its newest 500, and the rest when the first role has everything. Older setups ("30 days") wait for that too, and Wall display counts from the list that is there or is being filled. Nobody begins a list again while the one who makes it still shows signs of life, however long that takes. When nobody looked for 6 hours, or the checklist gets or loses its policy, it starts over. Each role and each copy of the app has a list of its own.
+>    **The log says how long the search for changes took,** because `Timestamp` has no index and the search goes over everything that is kept: a line when it took over 1 second and was the slowest of its hour so far, and one line an hour with the number of searches and the slowest. Look for `searches for what changed` and `the search for what changed took` in the traces of the web app. What a TV alone causes shows only the slow ones there.
+   **The page gets only what changed too.** Each answer has a mark (`rev`). The page says it in its next question (`since`), and the answer is then only the setups that changed (`"delta":true`) and the numbers of those that are `gone`. A page that was away for more than 3 minutes, or asks another copy of the app, gets everything. The mark says nothing about who may see what: the role is checked each time.
 4. Log lines are only sent for the setup that is open, up to 600, with `gotUtc` and `raw`. An instant update has the new lines without `raw`, to stay small, so `raw` comes with the next answer of `/live/data`. They are read for each request and not shared. **Export log** gets every line the table still has, in CMTrace format. What the log itself said about a line (`raw`) and when the relay got it (`gotUtc`) are under that line, indented, with the times in UTC. A very long log loses its oldest lines. The page and the file both say how many.
 5. For an admin, a setup with a policy answer has a link to its record, which opens at `/record/<number>`. The page asks `/api/me` for the role once. An admin also gets Settings in the header. If `/api/me` does not answer, Settings stays hidden and records still show a link. The server refuses what is not allowed.
 6. Instant updates go to every open page, so they never contain a record number or what a person wrote about declining. The page keeps the ones it already has for the same answer, and an admin's page asks `/live/data` for the rest.
@@ -1120,7 +1143,7 @@ Setups from before this was kept still count. They have a total time, and someti
 
 `/wall` is made for a screen on the wall. It reads only `/wall-data`, every 15 seconds, and does not use instant updates.
 
-- **Totals only:** how many computers are in progress, need attention and finished today, how many are in each stage, the typical duration of the last 7 days, and the same three counts for each site. Pre-provisioned computers are not in progress: they are a number of their own, below that count, by the same rule as the tab on Live. The names of computers, people, models and locations are never in it. The totals are shared for 30 seconds. When they are being made again, others get the last ones at once.
+- **Totals only:** how many computers are in progress, need attention and finished today, how many are in each stage, the typical duration of the last 7 days, and the same three counts for each site. Pre-provisioned computers are not in progress: they are a number of their own, below that count, by the same rule as the tab on Live. The names of computers, people, models and locations are never in it. The totals are shared for 30 seconds. When they are being made again, others get the last ones at once. They are counted from the list Live keeps in memory (`Get-TdListFact`), which holds five facts for each setup: what it counts as, the minutes, when it ended, the stage and the group tag. So a screen on the wall costs the relay almost nothing more, and a setup that was removed can still count for about 5 minutes. After a start there are no totals until the whole list is there, because totals of a part would be wrong.
 - **Sites** are named by their group tag, and only when at least 3 of the counted computers have that tag: those of the last 7 days, and pre-provisioned ones that wait longer. All others count under Other. So does a tag with an @ or a comma in it. The typical duration is there from 3 computers up.
 - **`/wall?site=Austin`** shows one site, with its three counts. **`/wall?theme=light`** is the light look. Dark is the default. Escape or a click on the logo goes to Live.
 - **`/wall` needs the same sign-in as the other pages.** The page loads itself again after 4 AM. When the sign-in ends, the screen says "Sign in again to keep this display going". The sign-in session in Entra decides how long that takes.
@@ -1246,7 +1269,7 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | The location cannot be looked up | Computers without a tag have no site. Everything else works | Nothing |
 | The web app is down | Nothing else is affected | Nothing |
 | The numbers cannot be read | Metrics says so and shows nothing, never the numbers of another period. Live goes on | Nothing |
-| The relay is down | Computers keep their reports and try again. Live says that no check was made for 45 minutes. Azure sends an email, if you turned on `-TroubleEmail` | Nothing for 7 days, as with no network |
+| Azure moves the apps to another server, or starts them again | The relay and the pages are away until they started, mostly 1 to 4 minutes. Reports wait on the computers, alerts come late. `-Check` warns for 7 days when a start was broken off | Nothing | that no check was made for 45 minutes. Azure sends an email, if you turned on `-TroubleEmail` | Nothing for 7 days, as with no network |
 
 ### Known weak points
 
@@ -1273,7 +1296,7 @@ For the Azure side, start with `.\Start-TouchdownSetup.ps1 -Check`. It shows OK,
 | Installed, but no window | `%LOCALAPPDATA%\Touchdown\error.txt`, and both tasks under `\Touchdown\` | The setup screens may still be up, or it is waiting for `waitForProcess`. If the tasks are missing, install again. |
 | The window never finishes | The item that is still open | The item is `required` but not assigned to this computer, or its name in the checklist does not match the installed app |
 | The computer is not on Live | `touchdown-audit.jsonl`: look for `send-delayed` | See the next three rows. If the audit log says `sent`, pick 30 days: it may have been heard from more than 7 days ago. More than 200 new setups from one computer in 24 hours are dropped: search `FunctionAppLogs` for "DROPPED". |
-| `send-delayed` with `HTTP 403` | `touchdown-logs`, table `FunctionAppLogs`, search "Refused" | It gives the reason. For an unknown issuer, run `Azure\Export-IntuneCa.ps1` on that computer, add the result to `intune-ca.pem` and deploy again. For "not in this tenant's Intune", check that the computer is enrolled there. |
+| `send-delayed` with `HTTP 403` | `touchdown-logs`, table `FunctionAppLogs`, search "Refused" | It gives the reason. For an unknown issuer, run `Azure\Export-IntuneCa.ps1` on that computer, add the result to `intune-ca.pem` and deploy again. For "not in this tenant's Intune": a computer that was just wiped can still use its old Intune record for a moment, and that is harmless. If it goes on, check that the computer is enrolled there. |
 | `send-delayed` with another message | Network and proxy | Turn off SSL inspection for the relay address. If `hasCertificate` is `false`, Intune enrollment is not finished. |
 | `send-delayed` with `HTTP 503` | `FunctionAppLogs`, search "Report failed" and "HELD BACK" | "Report failed": the relay could not reach Intune or storage. "HELD BACK": the computer reached a [daily limit](#53-how-the-relay-checks-the-computer), and sends the rest later. |
 | Live says "No contact" | Is the computer on and online? | It is off, asleep, offline or was reset |
@@ -1299,7 +1322,7 @@ For the Azure side, start with `.\Start-TouchdownSetup.ps1 -Check`. It shows OK,
 | Times say UTC | The time zone in the settings of the relay is not known | Run `Deploy-TouchdownRelay.ps1` with `-TimeZone` |
 | The deployment says a place cannot be moved | One of your alerts has a link or a setting the new list does not take | Nothing was changed, and alerts still work. Repair or remove that place with `Set-TouchdownWebhook.ps1`, then run it again |
 | The deployment warns that Azure does not list a function. It waited 12 minutes for that | That app in the Azure portal, under Functions | Restart the app and wait a minute |
-| `-Check` says that Azure answers, but Touchdown in the app is not running | That app in the Azure portal, under Overview and Log stream | Restart the app and wait 5 minutes. If it stays, choose Update or Repair in Setup |
+| `-Check` says that Azure broke off a start | That app in the Azure portal, under Log stream: "Site startup probe failed" | Nothing when it was once, or before an update. If it goes on, give `touchdown-plan` a larger size, such as B2 with two processors | That app in the Azure portal, under Overview and Log stream | Restart the app and wait 5 minutes. If it stays, choose Update or Repair in Setup |
 | One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Waiting reports are kept and sent first. |
 | Do not disturb stays on | `%LOCALAPPDATA%\AutopilotDND\Disable-DND-Once.log` | The log has each try. It stops after 3 sign-ins. |
 

@@ -266,10 +266,10 @@ function Test-TdOneDrive {
 }
 
 function Test-TdInstalledApp {
-    param([string]$Name, [string]$MinVersion)
+    param([string]$Name, [string]$MinVersion, [string]$Mine = 'HKCU:\SOFTWARE')          # Mine: the person's own part of the registry
     $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            "$Mine\Microsoft\Windows\CurrentVersion\Uninstall\*"
     $hits = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { (Get-TdProp $_ 'DisplayName' '') -like $Name })
     if (-not $hits.Count) { return New-TdResult $false 'Not installed yet.' }
     foreach ($h in $hits) { if (Test-TdVersion (Get-TdProp $h 'DisplayVersion' '') $MinVersion) { $v = Get-TdProp $h 'DisplayVersion' ''; return New-TdResult $true $(if ($v) { "Version $v" } else { '' }) } }
@@ -289,8 +289,8 @@ function Test-TdAppx {
 
 function Test-TdMsi {
     # The product code Intune shows for an MSI, like {1234ABCD-...}.
-    param([string]$Code, [string]$MinVersion)
-    $found = foreach ($r in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE') {
+    param([string]$Code, [string]$MinVersion, [string]$Mine = 'HKCU:\SOFTWARE')
+    $found = foreach ($r in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', $Mine) {
         Get-ItemProperty -LiteralPath "$r\Microsoft\Windows\CurrentVersion\Uninstall\$Code" -ErrorAction SilentlyContinue
     }
     if (-not $found) { return New-TdResult $false 'Not installed yet.' }

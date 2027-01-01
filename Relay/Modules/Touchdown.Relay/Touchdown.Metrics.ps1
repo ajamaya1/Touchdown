@@ -177,10 +177,11 @@ function Get-TdRunNow {
 }
 
 # ---------------------------------------------------------------- one run, without names
+$script:NoSerial = '\A(0+|none|n/?a|unknown|invalid|not (specified|applicable|available)|default ?string|system serial number|to be filled.*)\z'          # says nothing about which computer it is
 function Find-TdReplaced {
     <# The runs of a computer that was set up again later, each with the number of the newest one that took its place. The same rule as findReplaced on the live page: by the Intune device or the serial number, never by the name. #>
     param([object[]]$Row)
-    $none = '\A(0+|none|n/?a|unknown|invalid|not (specified|applicable|available)|default ?string|system serial number|to be filled.*)\z'; $out = @{}; $when = @{}; $byId = @{}; $bySerial = @{}
+    $none = $script:NoSerial; $out = @{}; $when = @{}; $byId = @{}; $bySerial = @{}
     foreach ($r in $Row) {
         $sn = ([string](Get-TdProp $r 'Serial')).Trim().ToLowerInvariant(); if ($sn -match $none) { $sn = '' }; $seen = ConvertTo-TdUtc (Get-TdProp $r 'FirstSeenUtc'); if (-not $seen) { $seen = ConvertTo-TdUtc (Get-TdProp $r 'StartedUtc') }
         $x = @{ Run = [string]$r.RowKey; At = [string]$seen; Id = [string](Get-TdProp $r 'PartitionKey'); User = [string](Get-TdProp $r 'User'); Setup = [bool](Get-TdProp $r 'SetupUtc') }
@@ -387,27 +388,39 @@ function Get-TdMiddle {
 }
 
 # ---------------------------------------------------------------- the wall display
+function ConvertTo-TdWallFact {
+    <# What one setup adds to the totals. The list behind Live keeps this next to each setup, so the wall display does not have to read and work it out again. $null when it cannot be counted.
+       Nothing about a person or a computer: what it is (Is), the minutes, when it ended, the stage and the group tag. Only the time of day is left for Get-TdWallTotal. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)
+    try {
+        $r = $Run; $f = Get-TdRunFact -Run $r -Check @([string](Get-TdProp $r 'ChecksJson') | ConvertFrom-Json -DateKind String) -Now $Now; $status = Get-TdRunStatus -Fact $f; $m = $ended = $stage = $null
+        $is = if ($status -eq 'finished') {
+            $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $m = Get-TdMinutes $t.Began $t.Ended -Less (Get-TdOffMinutes $r); if ($t.Ended) { $ended = [DateTimeOffset]$t.Ended }
+            'finished'
+        } elseif (Test-TdNeedsAttention $f $status) { 'needsAttention' } elseif (Test-TdPreProvisioned $r $status) { 'preProvisioned' } else { $stage = (Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy).Name; 'inProgress' }
+        [pscustomobject]@{ Is = $is; Minutes = $m; Ended = $ended; Stage = $stage; Tag = ([string](Get-TdProp $r 'GroupTag')).Trim() }
+    } catch { Write-Warning "Setup $($r.RowKey) could not be read for the totals ($($_.Exception.GetType().Name))." -WarningAction Continue }
+}
+
 function Get-TdWallTotal {
     <# Rows in, only totals out, for a screen that visitors can see. The answer is written out here field by field. Nothing from a row goes in it as text, with one exception:
-       a group tag that at least 3 computers have. A tag with fewer, an approximate place and no tag at all are counted under Other, so nobody can be found by a rare one. #>
-    param([object[]]$Row, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)
-    $rows = @($Row | Where-Object { $_ }); $gone = Find-TdReplaced $rows; $zone = Get-TdReportZone; $today = [TimeZoneInfo]::ConvertTime($Now, $zone).Date
+       a group tag that at least 3 computers have. A tag with fewer, an approximate place and no tag at all are counted under Other, so nobody can be found by a rare one.
+       Fact: the answers of ConvertTo-TdWallFact instead of rows, without setups that were replaced. #>
+    param([object[]]$Row, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true, [object[]]$Fact)
+    if ($Row) { $rows = @($Row | Where-Object { $_ }); $gone = Find-TdReplaced $rows; $Fact = @(foreach ($r in $rows) { if (-not $gone.Contains([string]$r.RowKey)) { ConvertTo-TdWallFact $r $Now $HasPolicy } }) }
+    $zone = Get-TdReportZone; $today = [TimeZoneInfo]::ConvertTime($Now, $zone).Date
     $go = $help = $done = $box = 0; $took = [Collections.Generic.List[double]]::new(); $sites = @{}
     $stages = [ordered]@{}; foreach ($n in $script:StageNames) { $stages[$n] = 0 }
-    foreach ($r in $rows) {
-        try {
-            if ($gone.Contains([string]$r.RowKey)) { continue }
-            $f = Get-TdRunFact -Run $r -Check @([string](Get-TdProp $r 'ChecksJson') | ConvertFrom-Json -DateKind String) -Now $Now; $status = Get-TdRunStatus -Fact $f; $kind = ''
-            if ($status -eq 'finished') {
-                $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $m = Get-TdMinutes $t.Began $t.Ended -Less (Get-TdOffMinutes $r); if ($null -ne $m) { $took.Add($m) }
-                if ($t.Ended -and [TimeZoneInfo]::ConvertTime([DateTimeOffset]$t.Ended, $zone).Date -eq $today) { $done++; $kind = 'finishedToday' }
-            }
-            elseif (Test-TdNeedsAttention $f $status) { $help++; $kind = 'needsAttention' }
-            elseif (Test-TdPreProvisioned $r $status) { $box++ }
-            else { $go++; $kind = 'inProgress'; $stages[(Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy).Name]++ }
-            $tag = ([string](Get-TdProp $r 'GroupTag')).Trim(); if (-not $sites.ContainsKey($tag)) { $sites[$tag] = @{ all = 0; inProgress = 0; needsAttention = 0; finishedToday = 0 } }      # upper and lower case are the same
-            $sites[$tag].all++; if ($kind) { $sites[$tag][$kind]++ }
-        } catch { Write-Warning "A setup could not be counted for the wall display ($($_.Exception.GetType().Name))." -WarningAction Continue }
+    foreach ($f in $Fact) {
+        if (-not $f) { continue }; $kind = ''
+        switch ($f.Is) {
+            'finished' { if ($null -ne $f.Minutes) { $took.Add($f.Minutes) }; if ($null -ne $f.Ended -and [TimeZoneInfo]::ConvertTime($f.Ended, $zone).Date -eq $today) { $done++; $kind = 'finishedToday' } }
+            'needsAttention' { $help++; $kind = $_ }
+            'preProvisioned' { $box++ }
+            default { $go++; $kind = $_; $stages[$f.Stage]++ }
+        }
+        if (-not $sites.ContainsKey($f.Tag)) { $sites[$f.Tag] = @{ all = 0; inProgress = 0; needsAttention = 0; finishedToday = 0 } }      # upper and lower case are the same
+        $sites[$f.Tag].all++; if ($kind) { $sites[$f.Tag][$kind]++ }
     }
     $line = { param($Name, $From) [ordered]@{ name = $Name; inProgress = [int]$From.inProgress; needsAttention = [int]$From.needsAttention; finishedToday = [int]$From.finishedToday } }
     $other = @{ inProgress = 0; needsAttention = 0; finishedToday = 0 }; $named = [Collections.Generic.List[object]]::new()
@@ -424,9 +437,12 @@ function Get-TdWallTotal {
 }
 
 function Get-TdWallText {
-    <# What /wall-data answers: setups heard from in the last 7 days, and the pre-provisioned computers that wait longer than that. Of the first, names of computers and people are not even read from the table, except the two that are needed to see that a computer was set up again. #>
+    <# What /wall-data and /tv-data answer: setups heard from in the last 7 days, and the pre-provisioned computers that wait longer than that.
+       Counted from the list Live already keeps (Touchdown.List.ps1). That list has names, so only the facts for the wall are taken from it, and the answer is written out field by field in Get-TdWallTotal.
+       After a start the list comes in piece by piece. Totals of a part would be wrong, so until then there are none ("waiting"). #>
     (Get-TdSharedList 'Wall' $script:WallSeconds {
-        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag,Provisioned,ContinuedSeq,AwayMinutes,PreJson'); $rows = @(Add-TdWaitingRow $rows)
-        @{ Text = (ConvertTo-Json (Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy)) -Depth 5 -Compress) }
+        $role = Get-TdListRole
+        $watch = [Diagnostics.Stopwatch]::StartNew(); while (($list = Get-TdLiveData $role).Todo) { if ($watch.Elapsed.TotalSeconds -gt $script:WaitSeconds) { throw [TimeoutException]::new('The list is still being made. Try again in a moment.') }; Start-Sleep -Milliseconds 200 }
+        @{ Text = (ConvertTo-Json (Get-TdWallTotal -Fact (Get-TdListFact $list) -Now ([DateTimeOffset]::UtcNow)) -Depth 5 -Compress) }
     }).Text
 }

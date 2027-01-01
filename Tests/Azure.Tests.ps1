@@ -376,6 +376,17 @@ Describe 'The whole deploy script, with a pretend Azure' {
         foreach ($a in @('relay', 'storage'), @('live', 'liveStorage')) { $v = ($t.resources | Where-Object { $_.type -eq 'Microsoft.Web/sites' -and $_.name -eq "[variables('$($a[0])')]" }).properties.siteConfig.appSettings; Assert-True ($v.Contains("variables('commonSettings')") -and $v.Contains("'AzureWebJobsStorage__accountName', 'value', variables('$($a[1])')")) $a[0] }
         Set-Azure; Reset-SignIn; [void](& $run); Assert-Equal (& $sent).parameters.version.value (Get-Content "$root\VERSION" -TotalCount 1).Trim(); Assert-True ((Get-TdVersion $root) -match '\A\d+\.\d+\.\d+\z')
     }
+    It 'gives a slow start of both apps more time than the 230 seconds of Azure, and less than the deploy script waits' {
+        $c = @{}; foreach ($x in (Get-Template).variables.commonSettings) { $c[$x.name] = $x.value }; $n = [int]$c.WEBSITES_CONTAINER_START_TIME_LIMIT
+        Assert-True ($n -ge 400 -and $n -lt 720 -and $n -le 1800) "$n seconds: the longest good start took 189, the script waits 12 minutes, and Azure takes 1800 at most"
+    }
+    It 'loads the extension bundle only in the app that has queues' {
+        # HTTP and timers are part of the Functions host itself. Anything else needs the bundle.
+        foreach ($a in 'Relay', 'LiveView') {
+            $kinds = @(Get-ChildItem "$root\$a" -Recurse -Filter function.json | ForEach-Object { (Get-Content $_.FullName -Raw | ConvertFrom-Json).bindings.type } | Where-Object { $_ -notin 'http', 'httpTrigger', 'timerTrigger' })
+            Assert-Equal ([bool](Get-Content "$root\$a\host.json" -Raw | ConvertFrom-Json).extensionBundle) ($kinds.Count -gt 0) $a
+        }
+    }
     It 'keeps older versions of the records account, and never a shorter time than somebody chose' {
         $t = Get-Template; $d = $t.parameters.recordsBlobSettings.defaultValue; Assert-Equal "$($d.isVersioningEnabled) $($d.deleteRetentionPolicy.enabled) $($d.deleteRetentionPolicy.days) $($d.containerDeleteRetentionPolicy.days)" 'True True 30 30'
         Assert-Equal @($t.resources | Where-Object type -eq 'Microsoft.Storage/storageAccounts/blobServices')[0].properties "[parameters('recordsBlobSettings')]"

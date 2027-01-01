@@ -186,7 +186,8 @@ const server = http.createServer(async (q, r) => {
     if (q.method === 'GET' && path === '/cases') return send(200, caseList(), 'text/html; charset=utf-8', PAGE);
     if (/^\/(live\/data|live\/older|metrics\/data|wall-data|tv-data)$/.test(path) && as !== 'out' && (path !== '/tv-data' || q.headers.cookie) && (which === 'stuck' || (which === 'getting' && Date.now() - since < 25000))) return send(503, { message: 'Could not read this.', waiting: true });
     if (await tvAnswer(q, url, { send, role: as, totals: wallTotals, page: f => send(200, pageText(f), 'text/html; charset=utf-8', PAGE) })) return;
-    if (q.method === 'GET' && ['/', '/board', '/live/'].includes(path)) { r.writeHead(302, { Location: '/live' + url.search, 'Cache-Control': 'no-store' }); return r.end(); }          // where the live page was before
+    if (q.method === 'GET' && path === '/settings') { r.writeHead(302, { Location: '/builder' + url.search, 'Cache-Control': 'no-store' }); return r.end(); }
+  if (q.method === 'GET' && ['/', '/board', '/live/'].includes(path)) { r.writeHead(302, { Location: '/live' + url.search, 'Cache-Control': 'no-store' }); return r.end(); }          // where the live page was before
     if (path === '/live' && q.headers['sec-fetch-dest'] === 'empty') return send(401, { message: 'This page is from before an update. Refresh it.' });          // a page from before asks here for its data
     if (q.method === 'GET' && Object.hasOwn(PAGES, path)) {
       const p = url.searchParams; if (p.has('case')) pick(p.get('case')); if (p.has('start')) fresh(p.get('start')); if (['admin', 'viewer', 'nobody', 'out'].includes(p.get('as'))) as = p.get('as'); if (p.has('alerts')) places(p.get('alerts')); if (p.has('next')) next = Number(p.get('next')) || 0;

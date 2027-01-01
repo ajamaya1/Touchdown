@@ -360,7 +360,7 @@ Describe 'The wall display' {
     It 'never says anything private, whatever is in the table' {
         $all = & $mod { $script:SmallColumns -split ',' }; Assert-True ($all.Count -gt 30)
         foreach ($state in 'setup', 'active', 'paused', 'overdue', 'completed', 'failed', 'PRIVATE') {
-            $r = & $busy; foreach ($n in $all) { $r | Add-Member $n "PRIVATE $n" -Force }; foreach ($n in 'StartedUtc', 'BeganUtc', 'FirstSeenUtc') { $r.$n = Ago 60 }; $r.LastSeenUtc = Ago 1; $r.FinishedUtc = $r.EndedUtc = Ago 2; $r.State = $state; $r.DoneSeq = 5
+            $r = & $busy; foreach ($n in $all) { $r | Add-Member $n "PRIVATE $n" -Force }; $r.LastSeq = $r.NewsSeq = 5; $r.DeclineCount = $r.ContinuedSeq = 0; $r.AboutJson = '{"manufacturer":"PRIVATE","model":"PRIVATE"}'; $r.NowJson = '{"wrong":[],"doing":["PRIVATE"]}'; foreach ($n in 'StartedUtc', 'BeganUtc', 'FirstSeenUtc') { $r.$n = Ago 60 }; $r.LastSeenUtc = Ago 1; $r.FinishedUtc = $r.EndedUtc = Ago 2; $r.State = $state; $r.DoneSeq = 5
             $r.ChecksJson = '[{"id":"PRIVATE","name":"PRIVATE app","required":true,"setup":true,"status":"PRIVATE","timeUtc":"PRIVATE"}]'; $r.Decision = 'accepted'; $r | Add-Member LogJson 'PRIVATE'
             Reset-Fake; Add-Row $r; $a = Invoke-Function WallData; Assert-Equal $a.StatusCode 200; Assert-True ($a.Body -notmatch 'PRIVATE') "$state $($a.Body)"
             $t = $a.Body | ConvertFrom-Json; Assert-Equal ($t.inProgress + $t.needsAttention + $t.finishedToday) 1 $state          # it was read, and counted
@@ -415,7 +415,7 @@ Describe 'The wall display' {
     }
     It 'asks for the same sign-in as the live page, and says nothing about why when the table is down' {
         Reset-Fake; Assert-Equal (Invoke-Function WallData (New-SignIn $lee)).StatusCode 403; Assert-Equal (Invoke-Function WallData @{}).StatusCode 401; Assert-Equal (Get-Reads) 0; $env:WEBSITE_AUTH_ENABLED = 'False'; try { Assert-Equal (Invoke-Function WallData (New-SignIn $sam)).StatusCode 401 } finally { $env:WEBSITE_AUTH_ENABLED = 'True' }
-        $a = (Invoke-Function WallData (New-SignIn $sam)).Body; Assert-Equal (Invoke-Function WallData (New-SignIn $kim)).Body $a; Assert-Equal (Get-Reads) 1 'shared'
+        $a = (Invoke-Function WallData (New-SignIn $sam)).Body; Assert-Equal (Invoke-Function WallData (New-SignIn $kim)).Body $a; Assert-Equal (Get-Reads) 2 'the keys and the rows, and then shared'
         Reset-Fake; & $mod { $script:TableDown = $true }; $a = Invoke-Function WallData; Assert-Equal $a.StatusCode 503; Assert-True ("$($a.Body)" -notmatch 'table'); & $mod { $script:TableDown = $false }
         Assert-Equal (Get-Content "$root\LiveView\WallData\function.json" -Raw | ConvertFrom-Json).bindings[0].route 'wall-data'
     }
@@ -425,7 +425,7 @@ Describe 'Older setups for the live page' {
     $fill = { Reset-Fake; foreach ($r in $new, $old, $gone) { Add-Row $r } }; $ids = { param($a) (($a.Body | ConvertFrom-Json).runs.runId | Sort-Object) -join ',' }
     It 'gives the ones from 7 to 30 days ago, without logs, in the same shape' {
         . $fill; $a = Invoke-Function LiveOlder; Assert-Equal $a.StatusCode 200; Assert-Equal (& $ids $a) $old.RowKey; Assert-Equal (& $ids (Invoke-Function Live)) $new.RowKey; Assert-True ($a.Body -notmatch '"log"')
-        Assert-Equal (((Invoke-Function Live).Body | ConvertFrom-Json).PSObject.Properties.Name -join ',') (($a.Body | ConvertFrom-Json).PSObject.Properties.Name -join ',')
+        Assert-Equal (@(((Invoke-Function Live).Body | ConvertFrom-Json).PSObject.Properties.Name | Where-Object { $_ -ne 'rev' }) -join ',') (($a.Body | ConvertFrom-Json).PSObject.Properties.Name -join ',')
     }
     It 'keeps the record number for admins, whoever asks first, and shares for a minute' {
         foreach ($order in @($sam, $kim), @($kim, $sam)) { . $fill; $said = @{}; foreach ($p in $order + $order) { $said[$p] = (Invoke-Function LiveOlder (New-SignIn $p)).Body }; Assert-True ($said[$sam] -match 'TD-202612'); Assert-True ($said[$kim] -notmatch 'TD-202612'); Assert-Equal (Get-Reads) 2 }

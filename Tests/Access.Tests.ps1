@@ -355,7 +355,7 @@ Describe 'The pages' {
         $a = Invoke-Function Builder -From $site; Assert-Equal $a.StatusCode 200; Assert-True ($a.Headers['Content-Security-Policy'] -match "default-src 'none'.*connect-src 'self';.*; img-src data: blob:$")
     }
     It 'has the addresses from the plan' {
-        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
+        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; Settings = 'get settings'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
         foreach ($n in $want.Keys) { $b = (Get-Content "$root\LiveView\$n\function.json" -Raw | ConvertFrom-Json).bindings[0]; Assert-Equal "$($b.methods) $($b.route)" $want[$n] }
         Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
     }
@@ -370,6 +370,9 @@ Describe 'The short addresses' {
             foreach ($bad in '//evil.example', "x`r`nSet-Cookie: a=b", '#@evil.example') { Assert-True ((Invoke-Function $f -Query @{ $bad = $bad }).Headers['Location'] -cmatch '\A/live\?[A-Za-z0-9%._~-]+=[A-Za-z0-9%._~-]+\z') $bad }
         }
         $a = Invoke-Function Page -Url "$app/live/?run=$run" -Query @{ run = $run }; Assert-Equal "$($a.StatusCode) $($a.Headers['Location'])" "302 /live?run=$run" 'the links in the page count from /live'
+    }
+    It 'send /settings to the page that is called Settings' {
+        Reset-Azure; $a = Invoke-Function Settings; Assert-Equal "$($a.StatusCode) $($a.Headers['Location']) $($a.Body)" '302 /builder '; Assert-Equal $a.Headers['Cache-Control'] 'no-store'; Assert-Equal (Invoke-Function Settings -Query @{ tab = '//evil.example' }).Headers['Location'] '/builder?tab=%2F%2Fevil.example'
     }
     It 'let a page that was open during an update load itself again, and show a person the page' {
         Reset-Azure; $with = { param($More) $h = New-SignIn; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; Invoke-Function Page $h -Url "$app/live" }

@@ -128,10 +128,20 @@ function Get-TdInstallLock {
     $m.Dispose()
 }
 
+function Test-TdFollowing {
+    <# Everybody is done and their windows are closed for good. The sender only still looks at what was open at the finish. A file that cannot be read, or a policy without an answer, is a no. #>
+    param([string]$Path)
+    try {
+        $f = "$Path\touchdown.online.json"; if (-not (Test-Path -LiteralPath $f)) { $f = "$Path\touchdown.json" }; $c = [IO.File]::ReadAllText($f) | ConvertFrom-Json          # the one that is in use, not the new one
+        $all = @(foreach ($f in [IO.Directory]::GetFiles("$Path\Private\Runs", '*.json')) { [IO.File]::ReadAllText($f) | ConvertFrom-Json }) | Where-Object { $_.sid -ne 'S-1-5-18' }          # that one is the computer itself
+        $last = @($all | Group-Object sid | ForEach-Object { @($_.Group | Sort-Object { [string]$_.firstSeenUtc })[-1] })
+        $last.Count -and -not @($last | Where-Object { $_.result -ne 'completed' -or -not $_.closedUtc -or ($c.accept -and -not $_.acceptedUtc) }).Count
+    } catch { $false }
+}
 function Test-TdFinished {
-    <# Set up and tidied up. While the policy still needs an answer, the program and its runs are here, and then an update goes on as usual. #>
+    <# Set up, and tidied up or only being followed. While the policy still needs an answer, the program and its runs are here, and then an update goes on as usual. #>
     param($Config, $Was, [string]$Path)
-    $Config.runFor -eq 'firstUser' -and (Get-TdProp $Was 'Status') -eq 'completed' -and -not ((Test-Path -LiteralPath "$Path\Send-Touchdown.ps1") -and (Test-Path "$Path\Private\Runs\*.json"))
+    $Config.runFor -eq 'firstUser' -and (Get-TdProp $Was 'Status') -eq 'completed' -and (-not ((Test-Path -LiteralPath "$Path\Send-Touchdown.ps1") -and (Test-Path "$Path\Private\Runs\*.json")) -or (Test-TdFollowing $Path))
 }
 function Test-TdFirstTime {
     <# Nothing on this computer says Touchdown was here. Someone's old progress can still be, from before an uninstall. #>
@@ -147,7 +157,7 @@ function Get-TdSignProblem {
 }
 
 try {
-    $lock = if (-not $Cleanup) { Get-TdInstallLock }
+    $lock = Get-TdInstallLock          # also when tidying up, so that never happens in the middle of an install
     if ($Uninstall) {
         Remove-TdTask; Stop-TdProcess
         $left = Remove-TdRoot $root; if ($left) { Write-Output $left }

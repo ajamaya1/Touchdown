@@ -93,7 +93,8 @@
       { "name": "TOUCHDOWN_TIMEZONE", "value": "[parameters('timeZone')]" },
       { "name": "TOUCHDOWN_VERSION", "value": "[parameters('version')]" },
       { "name": "TOUCHDOWN_TV", "value": "[if(parameters('wallTv'), 'on', 'off')]" },
-      { "name": "FUNCTIONS_REQUEST_BODY_SIZE_LIMIT", "value": "1048576" }
+      { "name": "FUNCTIONS_REQUEST_BODY_SIZE_LIMIT", "value": "1048576" },
+      { "name": "WEBSITES_CONTAINER_START_TIME_LIMIT", "value": "600" }
     ],
     "troubleRules": [
       { "name": "touchdown-relay-quiet", "text": "The relay of Touchdown stopped its regular work. Its timer runs every 15 minutes, and it did not run for an hour. Look in the Azure portal if the relay is running, and restart it.", "query": "[concat('FunctionAppLogs | where _ResourceId endswith \"/', variables('relay'), '\" and (FunctionName has \"Watch\" or Message has \"Functions.Watch\") | summarize Runs = count() | where Runs == 0')]" },
@@ -202,7 +203,7 @@
         "httpsOnly": true, "clientCertEnabled": true, "clientCertMode": "Required", "clientCertExclusionPaths": "",
         "siteConfig": {
           "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "http20Enabled": false, "minTlsVersion": "1.2", "ftpsState": "Disabled",
-          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'PSWorkerInProcConcurrencyUpperBound', 'value', '16'), createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'AzureWebJobsStorage__accountName', 'value', variables('storage')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', variables('liveAt')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId), createObject('name', 'TOUCHDOWN_WORKSPACE', 'value', reference(resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace')), '2022-10-01').customerId)), variables('placeSettings'), variables('reportSettings'), variables('signalrSettings'))]"
+          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'PSWorkerInProcConcurrencyUpperBound', 'value', '16'), createObject('name', 'WEBSITE_WARMUP_PATH', 'value', '/warm'), createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'AzureWebJobsStorage__accountName', 'value', variables('storage')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', variables('liveAt')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId), createObject('name', 'TOUCHDOWN_WORKSPACE', 'value', reference(resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace')), '2022-10-01').customerId)), variables('placeSettings'), variables('reportSettings'), variables('signalrSettings'))]"
         }
       }
     },

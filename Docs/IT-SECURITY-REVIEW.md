@@ -1,6 +1,6 @@
 # Touchdown: IT Security review
 
-For a reviewer with 15 minutes. It describes version 1.3.0. The details are in [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md).
+For a reviewer with 15 minutes. It describes version 1.3.1. The details are in [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md).
 
 ## 1. What it is, and what it is not
 
@@ -79,6 +79,8 @@ Personal data goes out of your Azure only to the alert places you choose. Alerts
 - **Who sees the original text:** admins and viewers, on Live and in the file from **Export log**. It is not in Log Analytics, alerts, the daily summary or instant updates.
 - This lowers the risk. It cannot promise to catch every name.
 
+**After the finish.** When all was right, Touchdown removes itself from the computer and leaves its logs and a small registry note. When an item, an app, a script or BitLocker was still open, its background part stays, as SYSTEM, until that is right or the computer was on for 24 more hours. It then sends only what changed, such as "Zoom finished installing". It keeps asking for a policy answer as long as there is none. The window itself does not open again for anything else.
+
 The approximate location comes from the internet address, and is on by default. Live shows it, and Metrics uses it as the site when a computer has no group tag.
 
 ## 5. How computers and people prove who they are
@@ -114,8 +116,15 @@ The steps of one setup are in a [picture of their own](diagrams/one-setup.svg).
 | A webhook link leaks | Anyone can post in that channel | Delete it in Teams or Slack first, then save a new one |
 | Somebody guesses a TV code, or copies the cookie of a TV | They see the totals | The limits above. Remove the TV, or turn it off with `-WallTv:$false` |
 | A stranger uses up the 20 tries | Nobody can add a TV in that hour. Nothing else is affected | Try again in the next hour |
-| Azure is down | Live stops | Computers keep their reports and send them later |
+| Azure is down, or starts the relay again | Live stands still and alerts come late | Nothing is lost. Computers keep their reports and try again at least every 5 minutes. See below |
 | Teams, Slack or email is down or busy | Alerts come late | They wait for up to 6 days. One that is refused 8 times is put aside for up to 7 days, and Live says so |
+
+**While the relay is away.** Azure can move both apps to another server at any time, without a change by you. Each part runs once, so the relay is then away for some minutes: about 7 in one test, when a first start was broken off. Since 1.3.1 a start gets 10 minutes instead of under 4. In that time:
+
+- A setup goes on. The checklist and the policy work without the relay.
+- A computer keeps its reports on its disk, in order, and sends them when the relay answers. It gives up 7 days after the result, with the computer on for 48 hours of them, and never while a policy answer is unsent.
+- Alerts that were already in the queue wait there. Others are made when the report arrives. So they come late, and "No contact" is not sent in the first turn after the relay was away.
+- `-Check` warns for 7 days when Azure broke off a start.
 
 ## 7. What you have to decide or do
 
@@ -162,4 +171,4 @@ Nothing here changes a setting. Everything that gets built is in [azuredeploy.js
 | Storage keys are off | `az storage account list -g <group> --query "[].[name, allowSharedKeyAccess]" -o table` gives False for all three |
 | Records are protected | Azure portal, storage `touchdownrec<suffix>`, container `policy-records`, Access policy. It shows the days, and whether the rule is locked |
 | Only assigned people get in | Entra, Enterprise applications, Touchdown live view, Properties: assignment required is Yes |
-| All of it at once | `.\Start-TouchdownSetup.ps1 -Check` looks at 15 things. It may ask to give your account the right to read the lists while it runs |
+| All of it at once | `.\Start-TouchdownSetup.ps1 -Check` looks at 16 things. It may ask to give your account the right to read the lists while it runs |

@@ -291,7 +291,10 @@ function Connect-TdCompany {
     else {
         Write-Host "`nSigning in. A browser window opens once."
         for ($n = 1; ; $n++) {
-            try { $c = Connect-TdSetup $S.Tenant } catch { Stop-TdSetup (Get-TdPlainError $_.Exception.Message).Plain 'Start Setup again and sign in with the account you use for Azure and Intune.' }
+            try { $c = Connect-TdSetup $S.Tenant } catch {
+                if ($_.Exception.Message -match 'window handle') { Stop-TdSetup 'Setup cannot open the sign-in from here, because there is no window.' "Start Setup in a normal PowerShell window. Or check with the Azure sign-in you have already: .\Start-TouchdownSetup.ps1 -Check -Yes -TenantId $(if ($S.Tenant) { $S.Tenant } else { '<ID of your company>' })" }
+                Stop-TdSetup (Get-TdPlainError $_.Exception.Message).Plain 'Start Setup again and sign in with the account you use for Azure and Intune.'
+            }
             $S.CompanyText = Get-TdCompanyText $c.Tenant.Id; Write-Host "  You are $($c.Account.Id) in $($S.CompanyText)."
             if (Read-TdYes 'Is this the right account and company?') { break }
             if ($n -ge 2) { Stop-TdSetup 'This is not the right account or company.' 'Start Setup again with the ID of the right company: Setup -TenantId <ID>. You find the ID in the Entra admin center, on the Overview page.' }

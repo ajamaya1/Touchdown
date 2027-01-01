@@ -638,10 +638,10 @@ function New-TdLostAnswer {
 }
 
 function New-TdMoveAnswer {
-    <# Sends the browser to the live page and keeps what came after the ?. Always to our own /live, and every part is written anew, so a made-up link cannot send anyone somewhere else. Never kept: a browser would remember it for good. #>
-    param([Parameter(Mandatory)]$Request)
+    <# Sends the browser to the live page, or to Settings, and keeps what came after the ?. Always to one of our own pages, and every part is written anew, so a made-up link cannot send anyone somewhere else. Never kept: a browser would remember it for good. #>
+    param([Parameter(Mandatory)]$Request, [ValidateSet('/live', '/builder')][string]$To = '/live')
     $q = @(if ($Request.Query) { foreach ($k in $Request.Query.Keys) { "$([uri]::EscapeDataString("$k"))=$([uri]::EscapeDataString("$($Request.Query[$k])"))" } }) -join '&'
-    $a = New-TdAnswer 302 '' 'text/plain; charset=utf-8'; $a.Headers['Location'] = "/live$(if ($q) { "?$q" })"; $a
+    $a = New-TdAnswer 302 '' 'text/plain; charset=utf-8'; $a.Headers['Location'] = "$To$(if ($q) { "?$q" })"; $a
 }
 
 function Test-TdOldPage {

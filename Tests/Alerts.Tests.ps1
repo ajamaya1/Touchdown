@@ -295,6 +295,16 @@ Describe 'When Teams or Slack is busy' {
         # A place cannot hide this line, and it comes first.
         $m = & $mod { param($i) Add-TdLateLine (Hide-TdGroup (Get-TdMessage -Run $i.Run -Type failed -TimeUtc $i.TimeUtc) @('overview', 'timing')) $i } (& $make failed $at 2800); Assert-Equal "$(@($m.Groups)[0].Key) $(@($m.Groups)[0].Rows.Keys)" 'attention Delayed'
     }
+    It 'says when it happened when the relay was stopped with the alert in its hands' {
+        # The first try ends without an answer and without a mark. The queue gives out the same message again, 10 minutes later.
+        $now = [DateTimeOffset]::UtcNow; $at = $now.AddMinutes(-11.6); $i = New-Item1 -Type started; $i.TimeUtc = $at.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $notify = { param($Item, $Queued) Set-Start; (Get-Var Posts).Clear(); $path = $env:PSModulePath; $env:PSModulePath = "$root\Relay\Modules;$path"; try { $l = Use-Relay { & "$root\Relay\Notify\run.ps1" -Item $Item -TriggerMetadata @{ InsertionTime = $Queued } } } finally { $env:PSModulePath = $path }; Assert-True ($l -notmatch 'THROWN') $l; @(Get-Var Posts).Count; (Get-Var Posts)[0].Body -match '\*\*Delayed:\*\* this happened (at|on) ' }
+        foreach ($t in $at, $at.UtcDateTime, $at.ToString('o'), ('"' + $at.ToString('o') + '"')) { Assert-Equal ((& $notify $i $t) -join ' ') '1 True' "$($t.GetType().Name) $t" }
+        foreach ($t in $now.AddMinutes(-2), $null, 'no time') { Assert-Equal ((& $notify $i $t) -join ' ') '1 False' "$t" }
+        # This one waited 10 minutes on purpose.
+        $i = New-Item1 -Type accepted; $i.TimeUtc = $at.ToString('yyyy-MM-ddTHH:mm:ssZ'); $i.AnswerSeq = 4; $was = & $mod { ${function:script:Test-TdAnswerTold} }
+        try { & $mod { function script:Test-TdAnswerTold { $false } }; Assert-Equal ((& $notify $i $at) -join ' ') '1 False'; Assert-Equal ((& $notify $i $now.AddMinutes(-21)) -join ' ') '1 True' } finally { & $mod { param($w) Set-Item function:script:Test-TdAnswerTold $w } $was }
+    }
     It 'does not send a test later' { Set-Start; Set-Var PostCode 429; $l = Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item @{ id = 'teams-it'; whenUtc = [DateTime]::UtcNow.ToString('o') } }; Assert-True ($l -match 'was not sent') $l; Assert-Equal (Get-Var Queue).Count 0 }
 }
 Describe 'Alerts that are never sent' {

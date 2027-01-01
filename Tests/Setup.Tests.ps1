@@ -100,6 +100,11 @@ Describe 'Setup, when something is not right' {
         Assert-Equal $script:Exit 1; Assert-Shown 'STOP\s+Azure: you need Owner on the subscription Contoso Test'; Assert-Shown 'STOP\s+Entra: '; $t = (Get-Shown) -replace '\s+', ' '; Assert-True ($t -match 'Missing now: Cloud Application Administrator\. Active now: Privileged Role Administrator' -and $t -match 'PIM') $t
         Assert-Equal $script:Writes.Count 0; Assert-Shown 'Nothing was changed'
     }
+    It 'says how to check without a window to sign in with' {
+        Reset-Fake -Installed; function Connect-TdSetup { throw 'InteractiveBrowserCredential authentication failed: A window handle must be configured. See https://aka.ms/msal-net-wam' }
+        Start-Fake 'check'; Assert-Equal $script:Exit 1; Assert-Shown 'there is no window'; Assert-True (((Get-Shown) -replace '\s+', ' ') -match '-Check -Yes -TenantId <ID of your company>') (Get-Shown); Assert-Equal $script:Writes.Count 0
+        Start-Fake 'check' @{ TenantId = $fakeCompany }; Assert-True (((Get-Shown) -replace '\s+', ' ') -match "-Check -Yes -TenantId $fakeCompany")
+    }
     It 'stops without Intune certificates, before anything is made' { $real = ${function:Get-TdCaCheck}; function Get-TdCaCheck { param($Root, $Saved, $Tenant, $Company) & $real "$TestDrive\none" $Saved $Tenant $Company }          # this folder can have an intune-ca.pem of its own
         Reset-Fake 'y', '2', '', '', '', ''; $script:Pem = ''; Start-Fake; Assert-Shown 'no\s+intune-ca\.pem'; Assert-Shown 'Export-IntuneCa'; Assert-Equal $script:Writes.Count 0 }
     It 'stops when a name is taken' { Reset-Fake 'y', '2', '', '', '', ''; $script:Off = @(); $script:Taken = "touchdown-relay-$(Get-TdSuffix $fakeSub2 'rg-touchdown')"; Start-Fake; Assert-Shown 'names are taken'; Assert-Equal $script:Writes.Count 0 }
