@@ -329,7 +329,7 @@ Describe 'The pages' {
         foreach ($k in 'If-None-Match', 'if-none-match') { $h = New-SignIn $kim 'kim@contoso.com'; $h[$k] = $tag; $a = Invoke-Function Page $h -From $site; Assert-Equal $a.StatusCode 304 $k; Assert-Equal $a.Body ''; Assert-Equal $a.Headers['ETag'] $tag 'the same for every role'; Assert-True ($a.Headers['Content-Security-Policy'] -match "default-src 'none'") }
         $h = New-SignIn; $h['If-None-Match'] = 'W/"0"'; Assert-Equal (Invoke-Function Page $h -From $site).StatusCode 200
         $h = New-SignIn $lee 'lee@contoso.com'; $h['If-None-Match'] = $tag; $a = Invoke-Function Page $h -From $site; Assert-Equal $a.StatusCode 403 'who may see it comes first'; Assert-Equal $a.Headers['Cache-Control'] 'no-store'
-        $set = Invoke-Function Builder -From $site; Assert-Equal $set.Headers['Cache-Control'] 'no-store' 'Settings is never kept'; Assert-True (-not $set.Headers['ETag']); $of = [regex]::Match((& $mod { param($p) (Get-TdPagePack $p (Get-TdPageHeader)['Content-Security-Policy']).ETag } "$site\Builder\index.html"), '"[^"]+"').Value
+        $set = Invoke-Function Builder -From $site; Assert-Equal $set.Headers['Cache-Control'] 'no-store' 'the Configurator is never kept'; Assert-True (-not $set.Headers['ETag']); $of = [regex]::Match((& $mod { param($p) (Get-TdPagePack $p (Get-TdPageHeader)['Content-Security-Policy']).ETag } "$site\Builder\index.html"), '"[^"]+"').Value
         $h = New-SignIn; $h['If-None-Match'] = "W/$of"; Assert-Equal (Invoke-Function Builder $h -From $site).StatusCode 200 'never "still the same"'
         [IO.File]::WriteAllText("$site\Shared\td.css", 'new{}'); (Get-Item "$site\Shared\td.css").LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(1); $h = New-SignIn; $h['If-None-Match'] = $tag; $a = Invoke-Function Page $h -From $site; Assert-Equal $a.StatusCode 200 'a new version'; Assert-True ($a.Headers['ETag'] -cne $tag)
     }
@@ -357,7 +357,7 @@ Describe 'The pages' {
     It 'has the addresses from the plan' {
         $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; Settings = 'get settings'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
         foreach ($n in $want.Keys) { $b = (Get-Content "$root\LiveView\$n\function.json" -Raw | ConvertFrom-Json).bindings[0]; Assert-Equal "$($b.methods) $($b.route)" $want[$n] }
-        Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
+        Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvExtend', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
     }
 }
 Describe 'The short addresses' {
@@ -371,7 +371,7 @@ Describe 'The short addresses' {
         }
         $a = Invoke-Function Page -Url "$app/live/?run=$run" -Query @{ run = $run }; Assert-Equal "$($a.StatusCode) $($a.Headers['Location'])" "302 /live?run=$run" 'the links in the page count from /live'
     }
-    It 'send /settings to the page that is called Settings' {
+    It 'send the old address /settings to the Configurator' {
         Reset-Azure; $a = Invoke-Function Settings; Assert-Equal "$($a.StatusCode) $($a.Headers['Location']) $($a.Body)" '302 /builder '; Assert-Equal $a.Headers['Cache-Control'] 'no-store'; Assert-Equal (Invoke-Function Settings -Query @{ tab = '//evil.example' }).Headers['Location'] '/builder?tab=%2F%2Fevil.example'
     }
     It 'let a page that was open during an update load itself again, and show a person the page' {

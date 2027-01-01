@@ -52,7 +52,7 @@ Describe 'Package' {
         $whole = @(& $list "$root\Client\touchdown.schema.json"); $small = @(& $list "$look\touchdown.schema.json"); $note = '(?<!/(properties|definitions))/(title|description)="'
         Assert-Equal ($small -join "`n") (($whole | Where-Object { $_ -notmatch $note }) -join "`n"); Assert-True ($small.Count -lt $whole.Count); Assert-Equal @($small -match $note).Count 0
         foreach ($p in 'brand', 'accept') { Assert-True (@($small -match "^/properties/$p/(.*/)?properties/title/type=").Count -ge 1) "the setting $p.title" }
-        Assert-Equal (Get-FileHash "$root\Client\touchdown.schema.json").Hash (Get-FileHash $schema).Hash 'the one of Settings stays whole'; Assert-True ((Get-Content $schema -Raw) -match '"description": "Name of the policy')
+        Assert-Equal (Get-FileHash "$root\Client\touchdown.schema.json").Hash (Get-FileHash $schema).Hash 'the one of the Configurator stays whole'; Assert-True ((Get-Content $schema -Raw) -match '"description": "Name of the policy')
         $n = [Text.Json.Nodes.JsonNode]::Parse('{"title":"a","required":["title"],"properties":{"title":{"description":"b"},"description":{"type":"object","title":"c","properties":{"properties":{"title":"d","enum":["title"]}}}},"oneOf":[{"description":"e"}]}'); Remove-TdSchemaNote $n
         Assert-Equal $n.ToJsonString() '{"required":["title"],"properties":{"title":{},"description":{"type":"object","properties":{"properties":{"enum":["title"]}}}},"oneOf":[{}]}'
         # The computer gives the same answers with the small one.

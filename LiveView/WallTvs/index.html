@@ -5,16 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wall display - Touchdown</title>
 <style>/*td-shared-css*/
-.two{display:flex;flex-wrap:wrap;align-items:flex-start;gap:0 var(--s5)}.two .f{flex:1 1 240px;max-width:360px}.two .btn{margin-top:23px}.names{flex:1 0 100%;margin-bottom:var(--s3)}
+.two{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 var(--s5);max-width:1100px}.two .f .field{max-width:none}.names{grid-column:1/-1;margin-bottom:var(--s3)}.two .btn{justify-self:start}
+.soon{color:var(--warn)}.acts2{display:flex;justify-content:flex-end}
 .code{display:block;font-size:44px;line-height:1.2;letter-spacing:.04em;font-variant-numeric:tabular-nums;margin:var(--s2) 0}
 .give{display:grid;grid-template-columns:auto 1fr;gap:var(--s2) var(--s4);align-items:center;margin:var(--s3) 0}.give>span:nth-child(odd){color:var(--soft)}.give .do{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);overflow-wrap:anywhere}
 .tbl td{vertical-align:middle}.tbl td .btn{white-space:nowrap}#made:empty{display:none}#made{margin-top:var(--s3)}
-@media (max-width:640px){.two .btn{margin-top:0;order:2}.give{grid-template-columns:1fr;gap:0}.give .do{margin-bottom:var(--s3)}.code{font-size:36px;margin:0}}
+@media (max-width:640px){.two{grid-template-columns:minmax(0,1fr)}.give{grid-template-columns:1fr;gap:0}.give .do{margin-bottom:var(--s3)}.code{font-size:36px;margin:0}}
 </style>
 </head>
 <body>
 <main class="page" id="page">
-  <div class="head"><div><h1>TVs</h1><p class="soft">Show the wall display on a TV without a Microsoft sign-in. It shows totals only.</p></div><a class="btn" href="wall">Open the wall display</a></div>
+  <div class="head"><div><h1>TVs</h1><p class="soft">Show the wall display on a TV without a Microsoft sign-in. A TV never shows a person, an email address, a policy answer or a log.</p></div><a class="btn" href="wall">Open the wall display</a></div>
   <div id="trouble"></div>
   <div id="all"></div>
 </main>
@@ -25,22 +26,31 @@ const { el } = td, $ = id => document.getElementById(id), LINK = new URL('tv', l
 const spaced = code => code.slice(0, 4) + ' ' + code.slice(4);
 
 const name = el('input', { class: 'field', maxlength: '40', placeholder: 'Front desk', autocomplete: 'off' }), site = el('input', { class: 'field', maxlength: '40', list: 'sites', placeholder: 'All sites', autocomplete: 'off' }), sites = el('datalist', { id: 'sites' });
-const nameField = td.field('Name of the TV', name, 'So you know which one it is.'), siteField = td.field('Site', site, 'A group tag. Leave it empty for all sites.');
+const nameField = td.field('Name of the TV', name, 'So you know which one it is.'), siteField = td.field('Site', site, 'A group tag from the list. Leave it empty for all sites. A TV for one site always shows that site and its computers, also when there is only one.');
 const hours = el('select', { class: 'field' }, el('option', { value: '24' }, '24 hours'), el('option', { value: '1' }, '1 hour')), hoursField = td.field('The code works for', hours, 'Choose 1 hour when somebody is at the TV now.');
-const names = td.check('Show the names of sites', false, () => { }, 'Off: the TV shows only the totals of all sites together. A TV for one site always shows its name.');
+const names = td.check('Show the names of sites', true, () => { }, 'A site with fewer than 3 computers is not named. A TV for one site always shows its name.');
+// How long the TV keeps access, counted from the moment it is added. The server checks it with every request.
+const DAYS = [[1, '24 hours'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']], pickDays = chosen => el('select', { class: 'field' }, DAYS.map(([v, t]) => el('option', { value: v, selected: v === chosen }, t)));
+const days = pickDays(30), daysField = td.field('The TV keeps access for', days, 'Counted from the moment the TV is added. You can extend it or remove the TV at any time.');
+const SHOWS = { serials: 'Serial numbers', names: 'Computer names', counts: 'Counters only', totals: 'Totals, as before the update' }, HINT = { serials: 'The safe choice. Says nothing about a person.', names: 'Only when your computer names never say who uses them, like PC-0001. A name with the user name in it becomes the serial number, but Touchdown cannot see a nickname or initials, or compare anything before somebody signs in.', counts: 'No line for each computer. For a place where visitors can see the screen.' };
+const what = el('select', { class: 'field' }, Object.entries(SHOWS).filter(([v]) => HINT[v]).map(([v, t]) => el('option', { value: v }, t))), whatField = td.field('What it shows', what, HINT.serials); what.onchange = () => { whatField.querySelector('small').textContent = HINT[what.value]; };
 const go = td.button('Add a TV', () => form.requestSubmit(), { kind: 'main' }), trouble = el('div'), made = el('div', { id: 'made' }), tvBox = el('div'), codeBox = el('div');
-const form = el('form', { class: 'two', onsubmit: e => { e.preventDefault(); add(); } }, nameField, siteField, hoursField, go, el('div', 'names', names), sites);
+const form = el('form', { class: 'two', onsubmit: e => { e.preventDefault(); add(); } }, nameField, siteField, whatField, daysField, hoursField, el('div', 'names', names), go, sites);
 name.oninput = () => nameField.wrong();
 
-const shows = x => x.site || (x.names ? 'All sites, with names' : 'All sites, totals only');
+const span = n => (DAYS.find(d => d[0] === n) || [0, n + ' days'])[1];
+// totals: a TV from before an admin could choose. An update never shows more on a TV, so that one keeps what it had.
+const shows = x => SHOWS[x.show] + ', ' + (x.site || (x.names ? 'all sites' : 'without sites'));
+// The end of the access, marked when it is near. The server says when that is, so the TV and this list agree.
+const until = x => el('span', x.soon ? 'st soon' : null, x.soon ? td.icon('late') : null, new Date(x.endsUtc).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
 const copier = (text, what) => { const b = td.button('Copy', async () => td.toast(await td.copy(text) ? what + ' copied' : 'Copying did not work. Select it and copy it yourself.'), { label: 'Copy the ' + what.toLowerCase() }); return b; };
 function show(d) {
   const t = d.tvs, c = d.codes;
-  tvBox.replaceChildren(td.panel('TVs', '', t.length ? td.table(['Name', 'Shows', 'Added by', 'Added', 'Works until', 'Last seen', ['', 'r']], t.map(x => [el('b', '', x.name), shows(x), x.addedBy, td.time(x.addedUtc), td.time(x.endsUtc), td.time(x.seenUtc), td.button('Remove', () => drop(x, true), { kind: 'text danger', label: 'Remove ' + x.name })]), { label: 'TVs' }) : el('p', 'soft', 'No TV is added yet.'), t.length ? el('p', 'soft small', 'Last seen can be 15 minutes behind. A TV needs a new code after a year, and when it was off for 90 days.') : null));
-  codeBox.replaceChildren(...(c.length ? [td.panel('Codes that wait', '', td.table(['Name', 'Shows', 'Made by', 'Works until', ['', 'r']], c.map(x => [el('b', '', x.name), shows(x), x.addedBy, td.time(x.untilUtc), td.button('Cancel', () => drop(x, false), { kind: 'text danger', label: 'Cancel the code for ' + x.name })]), { label: 'Codes that wait' }))] : []));
+  tvBox.replaceChildren(td.panel('TVs', '', t.length ? td.table(['Name', 'Shows', 'Added by', 'Added', 'Access ends', 'Last seen', ['', 'r']], t.map(x => [el('b', '', x.name), shows(x), x.addedBy, td.time(x.addedUtc), until(x), td.time(x.seenUtc), el('span', 'acts2', td.button('Extend', () => extend(x), { kind: 'text', label: 'Extend ' + x.name }), td.button('Remove', () => drop(x, true), { kind: 'text danger', label: 'Remove ' + x.name }))]), { label: 'TVs' }) : el('p', 'soft', 'No TV is added yet.'), t.length ? el('p', 'soft small', 'Last seen can be 15 minutes behind. A TV needs a new code when its access has ended, and when it was off for 90 days.') : null));
+  codeBox.replaceChildren(...(c.length ? [td.panel('Codes that wait', '', td.table(['Name', 'Shows', 'Made by', 'Access for', 'Code works until', ['', 'r']], c.map(x => [el('b', '', x.name), shows(x), x.addedBy, span(x.days), td.time(x.untilUtc), td.button('Cancel', () => drop(x, false), { kind: 'text danger', label: 'Cancel the code for ' + x.name })]), { label: 'Codes that wait' }))] : []));
 }
 function give(d) {
-  made.replaceChildren(td.note('ok', 'Send the link and the code to the person at the TV', 'The code is shown only now. It works once, until ' + td.when(d.untilUtc) + '.',
+  made.replaceChildren(td.note('ok', 'Send the link and the code to the person at the TV', 'The code is shown only now. It works once, until ' + td.when(d.untilUtc) + '. Then the TV keeps access for ' + span(d.days) + '.',
     el('div', 'give', el('span', '', 'Link'), el('span', 'do', el('b', '', LINK), copier(LINK, 'Link')), el('span', '', 'Code'), el('span', 'do', el('b', 'code num', spaced(d.code)), copier(spaced(d.code), 'Code'))),
     el('p', 'soft small', 'Open the link in the browser of the TV and type the code. Make it the start page, and the display comes back after the TV was off.')));
   td.arrive(made, 0, 6);
@@ -48,8 +58,14 @@ function give(d) {
 async function add() {
   const n = name.value.trim(); if (!n) { nameField.wrong('Give the TV a name first.'); name.focus(); return; }
   td.busy(go, 'Making a code'); trouble.replaceChildren();
-  try { const d = await td.ask('api/wall-tvs/add', { body: { name: n, site: site.value.trim(), names: names.querySelector('input').checked, hours: +hours.value } }); name.value = site.value = ''; names.querySelector('input').checked = false; give(d); show(d); }
+  try { const d = await td.ask('api/wall-tvs/add', { body: { name: n, site: site.value.trim(), names: names.querySelector('input').checked, show: what.value, days: +days.value, hours: +hours.value } }); name.value = site.value = ''; give(d); show(d); }
   catch (p) { trouble.replaceChildren(td.trouble(p)); } finally { td.busy(go); }
+}
+async function extend(x) {
+  const pick = pickDays(DAYS.some(d => d[0] === x.days) ? x.days : 30), box = el('dialog', { class: 'dialog', 'aria-label': 'Extend ' + x.name }), close = () => { box.close(); box.remove(); };
+  const ok = td.button('Extend', async () => { trouble.replaceChildren(); td.busy(ok, 'Extending'); try { show(await td.ask('api/wall-tvs/extend', { body: { id: x.id, days: +pick.value } })); td.toast('Extended'); } catch (p) { trouble.replaceChildren(td.trouble(p)); } close(); }, { kind: 'main' });
+  box.append(el('h2', '', 'Extend ' + x.name), td.field('From now, the TV keeps access for', pick, 'Nobody has to go to the TV. This can also make the time shorter.'), el('div', 'acts', td.button('Cancel', close), ok)); box.oncancel = e => { e.preventDefault(); close(); };
+  document.body.append(box); box.showModal();
 }
 async function drop(x, isTv) {
   if (!await td.confirm(isTv ? 'Remove ' + x.name + '?' : 'Cancel the code for ' + x.name + '?', isTv ? 'The TV stops showing the wall display within a minute and asks for a code again.' : 'Nobody can use this code anymore.', isTv ? 'Remove' : 'Cancel the code', { no: isTv ? 'Cancel' : 'Keep it' })) return;

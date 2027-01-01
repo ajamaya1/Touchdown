@@ -9,7 +9,7 @@ Built, and tested with made-up data and a pretend Azure, Entra, Intune and Teams
 - [x] The window: steps, apps, policy, problems, light and dark, see-through on Windows 11
 - [x] The sender: keeps working when a part fails or hangs, counts only the time the computer is on, and never loses a policy answer
 - [x] The relay: daily limits, a check of its own health, and the alert "No contact"
-- [x] The pages: Live, Metrics, Settings and Wall display, with one shared look
+- [x] The pages: Live, Metrics, Configurator and Wall display, with one shared look
 - [x] Live changes only what is new, and the first load does less: the page is sent compressed and kept for 5 minutes, and the first questions go out together. How much faster that is in Azure still has to be measured
 - [x] All pages have rounded white or dark surfaces, without blur, shadows or boxes in boxes. Green is done, blue runs, yellow might be an issue, red failed, grey has not started, the same everywhere
 - [x] The log on Live shows every line and colors it like CMTrace, instead of a filter. The downloaded file was not opened in CMTrace itself yet
@@ -26,6 +26,7 @@ Built, and tested with made-up data and a pretend Azure, Entra, Intune and Teams
 - [x] "Ready to work" only for a clean setup, otherwise "Finished with problems". Alerts wait when Teams, Slack or email is down. Not tried with a real outage yet
 - [x] The computer says what was repaired after the finish, for 24 hours with the computer on, so "Ready to work" can follow. Not tried on a real computer yet
 - [x] Wall display on a TV with an 8-digit code, without a Microsoft sign-in. Off by default. Not tried in a real Azure yet
+- [x] Wall display has a line for each computer and one sentence when several fail. A TV keeps access for 1 to 365 days, and an admin can extend it. TVs from before keep their totals. Not tried in a real Azure or on a real TV yet
 - [x] The deployment checks more: it waits for answers, finds the right sign-in app, updates the pages before the relay, and reports access that was left behind. An own name for the pages and a delete lock for the records are options. Not tried in a real Azure yet
 - [x] Setup: one command to build, update, check and remove everything
 - [x] The web app has its own storage. No person keeps rights on files or links

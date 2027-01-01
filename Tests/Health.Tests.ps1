@@ -79,7 +79,7 @@ Describe 'Health' {
     }
     It 'looks at the checklist the way a computer does' {
         Reset-Fake -Installed; $script:Blobs.Remove('touchdown.json'); Assert-Finding 'no checklist online\. Computers use the one inside' 'WARN' 'Make the script'; $script:Tags['touchdown-setup'] = 'started'; Assert-Finding 'first setup did not finish' 'FAIL' 'continues'
-        Reset-Fake -Installed; $c = Get-FakeText 'touchdown.json' | ConvertFrom-Json; $c.items[0].fix.open = @('C:\Windows\System32\calc.exe'); Set-FakeBlob 'touchdown.json' ($c | ConvertTo-Json -Depth 30); Assert-Finding 'Computers refuse the online checklist' 'FAIL' 'Settings page'
+        Reset-Fake -Installed; $c = Get-FakeText 'touchdown.json' | ConvertFrom-Json; $c.items[0].fix.open = @('C:\Windows\System32\calc.exe'); Set-FakeBlob 'touchdown.json' ($c | ConvertTo-Json -Depth 30); Assert-Finding 'Computers refuse the online checklist' 'FAIL' 'Configurator'
         Reset-Fake -Installed; $script:Blobs.Remove('builtin.json'); Assert-Finding 'built-in one to compare it with is not' 'WARN'
     }
     It 'sees missing alert places, links that are gone and messages that are stuck' {

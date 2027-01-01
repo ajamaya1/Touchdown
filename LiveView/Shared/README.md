@@ -1,6 +1,6 @@
 # The shared parts of every page
 
-`td.css` and `td.js` are the one source for how Live, Metrics, Settings and the wall display look and behave. The server pastes both into a page when it sends it, so a page stays one file and loads nothing else.
+`td.css` and `td.js` are the one source for how Live, Metrics, Configurator and the wall display look and behave. The server pastes both into a page when it sends it, so a page stays one file and loads nothing else.
 
 To try the pages with made-up data: `node Dev/Start-DevBuilder.mjs`, then open `/cases`. Every part at once is on `/parts` (and `/parts?wall`). Pictures: `node Dev/design/shoot.mjs <folder> <address>`. The code of that page, `Dev/design/parts.html`, is the longer example for everything below.
 
@@ -29,7 +29,7 @@ td.header('live').then(me => { /* me.name, me.role: 'admin', 'viewer' or '' */ }
 Rules, checked by `Tests/Design.Tests.ps1`:
 
 - Each mark exactly once. No `<link>`, no `<script src>`, no web address.
-- No colors of its own: no `#rrggbb`, no `--bg:` and so on. Use `var(--accent)`. Only Settings may have some, for the window and the alert examples it draws: put them between the comments `/* <own-colors> */` and `/* </own-colors> */`.
+- No colors of its own: no `#rrggbb`, no `--bg:` and so on. Use `var(--accent)`. Only the Configurator may have some, for the window and the alert examples it draws: put them between the comments `/* <own-colors> */` and `/* </own-colors> */`.
 - Do not use `innerHTML`. Every helper puts text on the page as text.
 - Do not name a variable `td`.
 
@@ -128,7 +128,7 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 
 | Function | What it does | Example |
 |---|---|---|
-| `td.panel(title, text, ...parts)` | A card with a heading, for Settings and Metrics | `td.panel('Sites', '', table)` |
+| `td.panel(title, text, ...parts)` | A card with a heading, for the Configurator and Metrics | `td.panel('Sites', '', table)` |
 | `td.line(name, small, ...right)` | One line of a list. `small` is a text or a list of them | `td.line('IT alerts', 'Teams', button)` |
 | `td.side([[id, name, count], null], picked)` | The sections at the left. `null` is a thin line. The links go to `#id` | `td.side([['look', 'Look']], 'look')` |
 | `td.note(kind, title, text, ...parts)` | A note. bad is read out loud at once | `td.note('warn', '2 alerts could not be sent')` |
@@ -142,7 +142,7 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 
 | Function | What it does | Example |
 |---|---|---|
-| `await td.header(current, began)` | The header and the title. current: live, metrics or settings. Shows Settings to admins only. Gives back `{ name, role }` | `const me = await td.header('live')` |
+| `await td.header(current, began)` | The header and the title. current: live, metrics or settings. Shows the Configurator to admins only. Gives back `{ name, role }` | `const me = await td.header('live')` |
 | `await td.ask(url, { body, seconds, post, began })` | An answer as data. `began` is a request for the same address that is on its way already. With `body` it is a POST with the headers the server asks for. A problem is thrown as `td.Problem` with `kind` (offline signedout denied missing conflict refused limit down), `status`, `title`, `text`, `data` | `const d = await td.ask('live')` |
 | `const calm = td.patience()`, `calm.look(problem, began, had)`, `calm.ok()`, `td.getting()` | For 90 seconds "the list is still being made" is a wait and not an error. `look` gives the problem to show: one with the kind `waiting`, or the same one. `ok` after every good answer. `getting` is that wait itself | `p = calm.look(p, began, !!data)` |
 | `td.trouble(problem, retry)` | The note for a problem, with the right button. Without `retry` it says "Trying again." | `catch (p) { box.replaceChildren(td.trouble(p, load)) }` |
@@ -160,10 +160,10 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 - Counters: `counts` around tabs and one box; `counts even` for four equal boxes.
 - Card (parts page only; Live lists computers as rows that open): `<ul class="cards">`, `<li class="pc">`, `pc open` for the full width. Inside: `pc-head` with icon, a div with `pc-name` and `pc-sub`, and the pill. A button inside `pc-name` makes the whole head clickable. Then `meters`, `facts` (one `span` each, the last with class `end`), and `detail` for two columns, `sec` for a heading with buttons.
 - List: `<div class="wrapx"><table class="rows">`. Cells: `state` (pill), `name`, `grow` (bar), `go` (chevron button), `hide` for what a phone leaves out. An open row is followed by `<tr class="inside"><td colspan="...">`. To leave out a column on a wider screen, do not make its cells. Hiding them with CSS breaks the `colspan`.
-- Settings: `set` (sections and content), `cols` (form and preview), `form`, `preview`, `line` with `what` and `do`, `hold` and `hold dk` (a picture on white or dark), `swatch` with `aria-pressed`, `acts` (buttons at the right).
+- Forms: `swatch` with `aria-pressed`, `hold` and `hold dk` (a picture on white or dark), `acts` (buttons at the right). The Configurator has its own layout in its own file. `set` (sections and content), `cols` (form and preview), `form`, `preview` and `line` are for the parts page only.
 - Metrics: `duo` (two columns of panels, `wide` for both).
 - Links that look like buttons: `btn`, `btn main`, `btn text`, `btn danger`. A link-like button: `more`.
 
 ## The wall display
 
-`<html class="wall" data-theme="dark">` makes every part larger and lets sizes follow the width of the screen. No `td.header` there. Its own classes: `w-top` with `mark` and `w-clock`, `w-stages` (rows of name, `td.bar`, `b`), `w-sites` with `w-site` (an `h3` and a `dl`), `w-pages` (dots, `on` for this one), `w-full` (one message in the middle).
+`<html class="wall">` makes every part larger and lets sizes follow the width of the screen. No `td.header` there. Its own classes: `w-top` with `mark` and `w-clock`, `w-stages` (rows of name, `td.bar`, `b`), `w-sites` with `w-site` (an `h3` and a `dl`), `w-pages` (dots, `on` for this one), `w-full` (one message in the middle).

@@ -1,9 +1,9 @@
-// A pretend live app for trying Live, Metrics, Settings and the wall display on this PC. Everything is made up and kept in memory.
+// A pretend live app for trying Live, Metrics, the Configurator and the wall display on this PC. Everything is made up and kept in memory.
 // Listens on 127.0.0.1 only. It does not check who you are and does not check a checklist the way the real one does.
 //
 //   node Dev/Start-DevBuilder.mjs [port] [viewer]       then open http://127.0.0.1:8797/cases, a list of everything to try
 //
-// Pages: /live, /metrics, /builder (Settings), /wall and /parts (every shared part). The shared styles and script are pasted in the way the server does it.
+// Pages: /live, /metrics, /builder (Configurator), /wall and /parts (every shared part). The shared styles and script are pasted in the way the server does it.
 // Add these to the address of a page, one or more at a time. They stay until something else is picked:
 //   ?case=normal    a computer in every status, and everything starts over
 //   ?case=one | many | failed | empty     one computer, 40 computers, one that did not finish with its whole log, or none
@@ -12,13 +12,14 @@
 //   ?case=first                           no checklist is online yet
 //   ?as=admin | viewer | nobody | out     who you are from now on. "out" means the sign-in has ended
 //   ?next=400 | 401 | 403 | 409 | 503     what the next POST answers, once. 409 also publishes something from "someone else" first
-//   ?start=fresh | builtin | none         start over: with a published checklist, only the built-in one, or none online yet
+//   ?start=fresh | builtin | none | new   start over: with a published checklist, only the built-in one, none online yet, or the very first day with the starter checklist
 //   ?alerts=some | empty | old | notready | full | down     the alert places: a few, none, only from before this page, no vault, 20 of them, or an error
 // Nothing is ever sent to Teams or Slack. A pasted link is checked, then only the word "saved" is kept.
 import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tvAnswer } from './dev-tvs.mjs';          // /tv and /wall-tvs
+import { wallBoard } from './wall-data.mjs';          // /wall?board= calm | fifty | many | failing | long | empty
 
 const root = new URL('../', import.meta.url), port = Number(process.argv.find(a => /^\d+$/.test(a))) || 8797;
 const at = 'http://127.0.0.1:' + port, id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -47,6 +48,7 @@ function fresh(kind = 'fresh') {
   places();
   const c = builtIn(); history = []; now = null;
   access = { people: [{ name: PEOPLE.admin, id: id(1), kind: 'user', role: 'admin' }, { name: 'marcus.webb@contoso.example', id: id(2), kind: 'user', role: 'admin' }, { name: PEOPLE.viewer, id: id(3), kind: 'user', role: 'viewer' }, { name: 'Help desk', id: id(50), kind: 'group', role: 'viewer' }] };
+  if (kind === 'new') { const s = JSON.parse(readFileSync(new URL('touchdown.starter.json', root), 'utf8')); s.relayUrl = c.relayUrl; now = { checklist: s, builtIn: true, first: true }; places('empty'); return; }
   if (kind === 'none' || kind === 'builtin') { now = { checklist: c, builtIn: true, first: true }; return; }
   const old = structuredClone(c); old.brand.accent = '#5b3fd6'; old.brand.title = 'Welcome to Contoso'; old.items = old.items.slice(0, 5);
   history = [{ checklist: old, whenUtc: '2026-12-09T15:32:00Z', who: id(2) }]; now = { checklist: c, whenUtc: '2026-12-18T19:10:00Z', who: id(1) };
@@ -94,12 +96,12 @@ function pageText(path) {
   return text;
 }
 const PAGES = { '/live': 'LiveView/Page/index.html', '/metrics': 'LiveView/Metrics/index.html', '/builder': 'LiveView/Builder/index.html', '/wall': 'LiveView/Wall/index.html', '/parts': 'Dev/design/parts.html' };
-const CASES = { normal: 'A computer in every status', one: 'One computer', many: '40 computers', failed: 'One that did not finish, with its whole log', empty: 'Nothing yet', loading: 'Loading, for ever', getting: 'The list is still being made, for 25 seconds', stuck: 'The list is never ready', error: 'An error from the server', out: 'Signed out', viewer: 'A viewer', nobody: 'Somebody who is not on the list', first: 'No checklist online yet' };
+const CASES = { normal: 'A computer in every status', one: 'One computer', many: '40 computers', failed: 'One that did not finish, with its whole log', empty: 'Nothing yet', loading: 'Loading, for ever', getting: 'The list is still being made, for 25 seconds', stuck: 'The list is never ready', error: 'An error from the server', out: 'Signed out', viewer: 'A viewer', nobody: 'Somebody who is not on the list', first: 'No checklist online yet', new: 'The very first day, with nothing set up' };
 function pick(name) {
   if (!Object.hasOwn(CASES, name)) return; since = Date.now();
-  as = ['out', 'viewer', 'nobody'].includes(name) ? name : 'admin'; which = ['out', 'viewer', 'nobody', 'first'].includes(name) ? 'normal' : name; next = 0; fresh(name === 'first' ? 'none' : 'fresh'); if (name === 'empty') places('empty');
+  as = ['out', 'viewer', 'nobody'].includes(name) ? name : 'admin'; which = ['out', 'viewer', 'nobody', 'first', 'new'].includes(name) ? 'normal' : name; next = 0; fresh(name === 'first' ? 'none' : name === 'new' ? 'new' : 'fresh'); if (name === 'empty') places('empty');
 }
-const caseList = () => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Things to try - Touchdown</title><style>/*td-shared-css*/</style></head><body><main class="page"><div class="head"><div><h1>Things to try</h1><p class="soft">Everything here is made up. What you pick stays until you pick something else.</p></div></div><div class="wrapx"><table class="rows"><tbody>${Object.entries(CASES).map(([k, t]) => `<tr><td class="name"><b>${t}</b><small>?case=${k}</small></td>${[['live', 'Live'], ['metrics', 'Metrics'], ['builder', 'Settings'], ['wall', 'Wall display']].map(([p, n]) => `<td><a href="${p}?case=${k}">${n}</a></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="foot"><span>Also: <a href="parts">every shared part</a> and <a href="parts?wall">the parts of the wall display</a></span></div></main></body></html>`.replace('/*td-shared-css*/', () => file('LiveView/Shared/td.css'));
+const caseList = () => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Things to try - Touchdown</title><style>/*td-shared-css*/</style></head><body><main class="page"><div class="head"><div><h1>Things to try</h1><p class="soft">Everything here is made up. What you pick stays until you pick something else.</p></div></div><div class="wrapx"><table class="rows"><tbody>${Object.entries(CASES).map(([k, t]) => `<tr><td class="name"><b>${t}</b><small>?case=${k}</small></td>${[['live', 'Live'], ['metrics', 'Metrics'], ['builder', 'Configurator'], ['wall', 'Wall display']].map(([p, n]) => `<td><a href="${p}?case=${k}">${n}</a></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="foot"><span>Also: <a href="parts">every shared part</a> and <a href="parts?wall">the parts of the wall display</a></span></div></main></body></html>`.replace('/*td-shared-css*/', () => file('LiveView/Shared/td.css'));
 // ---- setups in the shape of /live/data. state is what the computer last said, status is the word for it.
 const ago = m => new Date(Date.now() - m * 60000).toISOString().slice(0, 19) + 'Z', APPS = ['Company Portal', 'Microsoft 365 Apps', 'Microsoft Teams', 'Zscaler Client Connector', 'OneDrive', 'Windows Hello'];
 const MODELS = [['Dell Inc.', 'Latitude 5450', 'Laptop'], ['LENOVO', 'ThinkPad T14 Gen 5', 'Laptop'], ['HP', 'EliteDesk 800 G9', 'Desktop'], ['HP', 'EliteBook 840 G11', 'Laptop']], SITES = ['Austin', 'Lyon', 'Chicago', ''], WHO = ['jordan.lee', 'alex.kim', 'casey.moore', 'sam.rivera', 'morgan.diaz', 'taylor.nguyen', 'robin.haas'];
@@ -191,7 +193,8 @@ function metrics(days) {
     ...(days <= 7 && all > 1 ? { before: { all: 52, finished: 48, minutes: 58, average: 63.4, fine: 44, sites: { 0: { all: 30, finished: 28, minutes: 55, average: 60, fine: 25 }, 1: { all: 22, finished: 20, minutes: 61, average: 66, fine: 19 } } } } : {}),
     setups: Array.from({ length: all }, (_, n) => { const bad = n % 9 === 0; return { day: days === 1 ? 0 : (n * 5) % days, done: which === 'failed' || n % 17 === 16 ? 0 : 1, problems: bad && n % 2 && which !== 'failed' ? 1 : 0, site: n % 7 === 6 ? -1 : n % 3, maker: [0, 1, 2, 2][n % 4], model: n % 4, min: 30 + (n * 37) % 70, down: 20 + (n * 13) % 180, up: 5 + (n * 7) % 40, stages: [8 + n % 6, 18 + n % 25, n % 4 ? null : 6, 4 + n % 3, 5 + n % 4, 2 + n % 9], answer: n % 11 === 1 ? 'd' : n % 13 === 1 ? 'n' : 'a', issues: bad ? [n % 5] : [], apps: APPS.map((_, i) => [i, 1 + (n * (i + 3)) % (i === 1 ? 30 : 8), bad && i === 3 ? 1 : 0]) }; }) };
 }
-// ---- the shape of /wall-data: totals only
+// ---- the names of sites, and the totals of a TV from before the lines for each computer. /wall-data is in wall-data.mjs
+let board = 'calm';
 function wallTotals() {
   const site = (name, inProgress, needsAttention, finishedToday) => ({ name, inProgress, needsAttention, finishedToday }), names = ['Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy', 'Finished'];
   const sites = which === 'empty' ? [] : which === 'one' ? [site('Other', 1, 0, 0)] : which === 'failed' ? [site('Other', 0, 1, 0)] : [site('Austin', 9, 2, 7), site('Chicago', 6, 0, 4), site('Lyon', 4, 1, 3), ...(which === 'many' ? Array.from({ length: 20 }, (_, i) => site('Site ' + (i + 1), i % 5, i % 7 === 0 ? 1 : 0, i % 4)) : []), site('Other', 1, 0, 1)];
@@ -214,7 +217,8 @@ const server = http.createServer(async (q, r) => {
     if (q.headers.host !== `127.0.0.1:${port}` && q.headers.host !== `localhost:${port}`) return plain(403, 'Only from this computer.');
     if (q.method === 'GET' && path === '/cases') return send(200, caseList(), 'text/html; charset=utf-8', PAGE);
     if (/^\/(live\/data|live\/older|metrics\/data|wall-data|tv-data)$/.test(path) && as !== 'out' && (path !== '/tv-data' || q.headers.cookie) && (which === 'stuck' || (which === 'getting' && Date.now() - since < 25000))) return send(503, { message: 'Could not read this.', waiting: true });
-    if (await tvAnswer(q, url, { send, role: as, totals: wallTotals, page: f => send(200, pageText(f), 'text/html; charset=utf-8', PAGE) })) return;
+    if (['/wall', '/tv'].includes(path) && url.searchParams.has('board')) board = url.searchParams.get('board');
+    if (await tvAnswer(q, url, { send, role: as, totals: wallTotals, board: o => wallBoard(board, o), page: f => send(200, pageText(f), 'text/html; charset=utf-8', PAGE) })) return;
     if (q.method === 'GET' && path === '/settings') { r.writeHead(302, { Location: '/builder' + url.search, 'Cache-Control': 'no-store' }); return r.end(); }
   if (q.method === 'GET' && ['/', '/board', '/live/'].includes(path)) { r.writeHead(302, { Location: '/live' + url.search, 'Cache-Control': 'no-store' }); return r.end(); }          // where the live page was before
     if (path === '/live' && q.headers['sec-fetch-dest'] === 'empty') return send(401, { message: 'This page is from before an update. Refresh it.' });          // a page from before asks here for its data
@@ -234,7 +238,7 @@ const server = http.createServer(async (q, r) => {
     if (path === '/live/data') return send(200, { serverUtc: utc(), ageMs: 0, version: RELEASE, trouble: trouble2(), runs: liveRuns(url.searchParams.get('log')) });
     if (path === '/live/older') return send(200, { serverUtc: utc(), ageMs: 0, version: RELEASE, trouble: trouble2(), runs: which === 'normal' ? [21, 22, 23].map(n => setup(n, 'finished', { start: 1440 * (n - 10) })) : [] });
     if (path === '/metrics/data') return send(200, metrics([1, 7, 30].includes(+url.searchParams.get('days')) ? +url.searchParams.get('days') : 30));
-    if (path === '/wall-data') return send(200, wallTotals());
+    if (path === '/wall-data') return send(200, wallBoard(board, { site: url.searchParams.get('site') || '', people: url.searchParams.get('people') === '1' }));
     if (path.startsWith('/record/')) return as === 'admin' ? plain(200, 'A policy record would be here.') : plain(403, 'Only admins can open policy records.');
     if (!path.startsWith('/api/builder')) return plain(404, 'Nothing here.');
     if (as !== 'admin') return send(403, { message: 'Only admins can do this.' });

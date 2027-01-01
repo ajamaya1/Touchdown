@@ -148,7 +148,7 @@ A browser window opens. Sign in with the account that has the roles from part 2.
 | `Type a region near you, like West Europe or East US` Only when Setup has no suggestion | The name of the region nearest to most of your computers |
 | `Press Enter to keep it, or type another, like America/Chicago` This is the time zone for alerts | **Enter**, when it is yours |
 | `Email address, or Enter for none` Azure sends an email there when Touchdown itself has a problem, also when it cannot send alerts. About $1.50 a month | One address, like `it@contoso.example`. Or **Enter** for none |
-| `Turn that on? Enter is no (Y or N)` This is for a TV on the wall, with totals and no names. Three addresses then open without a Microsoft sign-in | **Enter**. You can turn it on [later](#put-totals-on-a-tv) |
+| `Turn that on? Enter is no (Y or N)` This is for a TV on the wall, with the computers and how far they are, and no names of people. Three addresses then open without a Microsoft sign-in | **Enter**. You can turn it on [later](#put-the-wall-display-on-a-tv) |
 
 - **`Your account has no Azure subscription`:** ask for Owner on one, or sign in with another account.
 
@@ -179,7 +179,7 @@ The build has 6 parts and takes about 6 to 15 minutes.
 
 ### 3.7 Connect Teams
 
-You can skip this with Enter and do it later in Settings.
+You can skip this with Enter and do it later in the Configurator.
 
 First make the link, in Teams:
 
@@ -215,7 +215,7 @@ You now have the starter checklist: Company Portal, OneDrive, Microsoft 365 Apps
    | Page | Address, with your own ending |
    |---|---|
    | **Live** | `https://touchdown-live-ab12cd34.azurewebsites.net/live` |
-   | **Settings** | `https://touchdown-live-ab12cd34.azurewebsites.net/builder` |
+   | **Configurator** | `https://touchdown-live-ab12cd34.azurewebsites.net/builder` |
 4. `Press Enter to open the live view`: press **Enter**. Right after the first build the pages can take up to 10 minutes to open.
 
 ## 4. Add the script in Intune
@@ -270,12 +270,12 @@ Skip this if you do not use pre-provisioning. Touchdown also works with normal A
 
 ### 5.1 Make the checklist fit
 
-Do this before the test. Open **Settings** and go to **Apps and steps**.
+Do this before the test. Open the **Configurator**. The first time, it goes through six short steps. Nothing reaches a computer until you publish at the end.
 
-- **Do you back up Desktop, Documents and Pictures to OneDrive?** If not, the OneDrive step turns red after 60 minutes. Choose **Edit** next to **OneDrive** and turn off **Folders have to be backed up too**.
-- **Is an app on the list that you do not use?** Choose **Edit** next to it, then **Remove from the window**.
+- **Do you back up Desktop, Documents and Pictures to OneDrive?** If not, the OneDrive step turns red after 60 minutes. In step 3, **Sign-ins**, clear **Also wait until Desktop, Documents and Pictures are backed up** under **OneDrive**.
+- **Is an app on the list that you do not use?** In step 2, **Apps**, clear the box before it.
 
-Did you change something? Choose **Review and publish**, then **Publish to computers**, then **Publish**. **It worked when** it says `Published. New setups use it from now on.`
+You can skip the policy and the alerts for now. In the last step, check the list and choose **Publish**. **It worked when** it says `Published. New computers get it within about 15 minutes.`
 
 ### 5.2 The part IT does
 
@@ -348,17 +348,21 @@ On **Live**, choose the computer. Its row opens and shows the apps, the scripts 
 
 ## 6. Make it yours
 
-Open **Settings** from the top of any page, or with the address from [3.9](#39-the-script-is-ready-and-where-your-pages-are). Only admins can.
+Open the **Configurator** from the top of any page, or with the address from [3.9](#39-the-script-is-ready-and-where-your-pages-are). Only admins can.
 
-**What goes live when:** people and alerts count as soon as you save them. Everything that changes the window needs **Review and publish**, then **Publish to computers**, then **Publish**. New computers get it within about 15 minutes. You do not need a new script.
+**What goes live when:** people and alerts count as soon as you save them. Everything that changes the window needs **Review and publish**, and then **Publish**. New computers get it within about 15 minutes. You do not need a new script.
+
+Choose **Change** next to a part to open it. Settings you rarely need are under **More options** there.
+
+![Configurator: everything on one page, with a preview of the window](settings.png)
 
 ### Add people
 
 You are the first admin. Everyone else has to be added in **two** places.
 
-**In Settings:**
+**In the Configurator:**
 
-1. Open **People**. Under **Add someone**, choose **A person** or **A group**.
+1. Open **People**, then **Add a person or a group**, and choose which one it is.
 2. For a person, type the work email, for example `sam@contoso.example`. For a group, type a name you will recognize and its **Object ID**. To find that ID, open the [Entra admin center](https://entra.microsoft.com), **Groups**, and the group. Copy **Object ID**.
 3. Choose the role: **Viewer** (may look) or **Admin** (may change things and open policy records).
 4. Choose **Add to the list**, then **Save people**.
@@ -374,7 +378,7 @@ Only direct members of a group get in, not people in a group inside it. An admin
 ### Connect Teams or Slack
 
 1. Make a link in the channel. For Teams, see [3.7](#37-connect-teams). For Slack, make an incoming webhook. Its link starts with `https://hooks.slack.com/`.
-2. In **Settings**, **Alerts**, choose **Add an alert place**. Pick Teams or Slack, paste the link and give it a name.
+2. In the **Configurator**, **Alerts**, choose **Add a channel**. Pick Teams or Slack and paste the link. A name for it is under **More options**.
 3. Choose which alerts it gets. Save, then **Send a test**.
 
 ### Connect email
@@ -411,12 +415,12 @@ At the end it sends a test.
 
 ### Change the look
 
-In **Settings**, open **Look** for the logo, color and background, and **Wording** for the texts. A preview shows the window while you work. Then publish.
+In the **Configurator**, open **Company** for the name, logo and color, and **Words and help** for the texts. A preview shows the window while you work. You can also click something in the preview to change it. Then publish.
 
 ### Add an app
 
 1. In Intune, assign the app to the computers or the people.
-2. In **Settings**, **Apps and steps**, choose **Add an app**.
+2. In the **Configurator**, **Apps**, choose **Add another app**.
 3. Type the name people see. Choose what to look for, and type its exact name.
 
    | What to look for | Its exact name |
@@ -425,32 +429,38 @@ In **Settings**, open **Look** for the logo, color and background, and **Wording
    | Microsoft Store app | The package name, for example `MSTeams`. On a computer that has the app, run `Get-AppxPackage *teams*` in Windows PowerShell and copy **Name** |
    | Windows service | The **Service name** from Services. The display name does not work |
    | Open program | The name from Task Manager, **Details**, without `.exe` |
-4. Leave **Required** on if the setup must wait for it. Choose **Add**, then publish.
+4. Leave **Setup waits for this** on if it has to be there before setup is finished. Choose **Add**, then publish.
 
-**Is it wrong?** Open **History**, choose the version before, then **Use this one**, and publish.
+**Is it wrong?** Open **History**, choose the version before, then **Go back to this one**, and publish.
 
 ### Turn on the policy
 
-1. In **Settings**, **Policy**, turn on **Ask people to accept a policy**.
-2. Choose **A link** or **Type it**.
-3. Turn on **Show a Decline button** if people may say no. Then publish.
+1. In the **Configurator**, **Policy**, turn on **Ask people to accept a policy**.
+2. Choose **Paste a link** or **Write it here**. A text file (.txt) can be read into the box.
+3. Choose **Accept or decline** if people may say no. Then publish.
 
 **They have to answer** and **Sign them out if they decline** do not work with the script from Setup. They must be in the script itself as well. Signing out loses unsaved work. To use them, read [the policy](../README.md#the-policy) first.
 
-### Put totals on a TV
+### Put the wall display on a TV
 
-The TV shows how many setups are going on, need attention or are finished. It never shows people or computers. It needs no Microsoft sign-in, only a code.
+The TV shows how many setups are going on, need attention or are finished, and a line for each computer. It never shows a person, an email address or a policy answer. It needs no Microsoft sign-in, only a code.
+
+![Wall display: four counters, one sentence about what fails now, and a line for each computer](wall-display.png)
 
 **Turn it on,** if you did not do that in Setup. Three addresses of the live view then open without a Microsoft sign-in: `/tv`, `/tv-code` and `/tv-data`. Ask your security team first. Then [change it in Setup](#change-the-tv-page-the-address-or-the-email).
 
 **Add the TV:**
 
 1. Open **Wall display**, then **Add a TV**. Only admins see that button.
-2. Give the TV a name. Choose one site, or leave it empty for all sites. Choose how long the code works: 24 hours or 1 hour.
-3. Choose **Add a TV**. Copy the link and the code now, because the code is shown only once.
-4. Open the link in the browser of the TV and type the code. Make it the start page.
+2. Give the TV a name. Choose one site from the list, or leave it empty for all sites. A TV for one site always shows that site and its computers, also when there is only one.
+3. Choose **What it shows**: serial numbers, computer names, or counters only. Take computer names only if they never say who uses the computer, like `PC-0001`. Take counters only if visitors can see the screen.
+4. Choose how long **the TV keeps access**: 24 hours, 7, 30 or 90 days, or 1 year. And how long **the code works**: 24 hours or 1 hour.
+5. Choose **Add a TV**. Copy the link and the code now, because the code is shown only once. A copied link alone opens nothing.
+6. Open the link in the browser of the TV and type the code. Make it the start page.
 
-On the same page you can remove a TV. It then stops within a minute. A TV needs a new code after a year, or when it was off for 90 days.
+On the same page you can **Extend** a TV, which can also make the time shorter, or **Remove** it. It then stops within a minute. A TV needs a new code when its access has ended, or when it was off for 90 days. It says so on the screen when the end is near.
+
+A TV from before this choice keeps showing totals only. Remove it and add it again to see computers there.
 
 ## 7. Going live
 
@@ -536,13 +546,15 @@ Your checklist, alerts, people and records stay.
 
 ### Go back
 
+**With TVs on the wall:** first remove them on the Wall display page, or close the TV page with `-WallTv:$false`. A version from before the end date does not know it, so a TV would keep access for a year after it was added.
+
 This puts the earlier code back in Azure. Run it in the **old** folder. Look in `Output\Deployed` there for the name of the folder to put back. It has the version, the date and the time:
 
 ```powershell
 .\Azure\Deploy-TouchdownRelay.ps1 -TenantId 00000000-0000-0000-0000-000000000000 -SubscriptionId 00000000-0000-0000-0000-000000000000 -Package .\Output\Deployed\1.3.0_2027-01-15_142530
 ```
 
-The tenant ID is on the overview page of Entra. The subscription ID is on the page of the subscription in Azure. Settings, records and alerts do not change. Put the old script back in Intune too. To undo only a change of the window, use **History** in Settings.
+The tenant ID is on the overview page of Entra. The subscription ID is on the page of the subscription in Azure. Settings, records and alerts do not change. Put the old script back in Intune too. To undo only a change of the window, use **History** in the Configurator.
 
 ### Remove everything
 
@@ -578,7 +590,7 @@ The tenant ID is on the overview page of Entra. The subscription ID is on the pa
 |---|---|---|
 | The pages do not open right after the build | New rights in Azure need time | Wait 10 minutes |
 | Microsoft says you have no access to the app | You are missing in Entra | [Add people](#add-people), the part in Entra |
-| `You are not on the list of people who can open this` | You are missing in Settings | [Add people](#add-people), the part in Settings |
+| `You are not on the list of people who can open this` | You are missing in the Configurator | [Add people](#add-people), the part in the Configurator |
 | `Nobody can open this page yet, because Touchdown has no admin` | The list is empty | Run the command below this table |
 
 ```powershell
@@ -636,7 +648,7 @@ Azure sometimes moves Touchdown to another server by itself. The relay and the p
 |---|---|---|
 | `That is the address of the channel, not a webhook link` | The wrong link was copied | Make it with Workflows, see [3.7](#37-connect-teams) |
 | `Microsoft has stopped this older kind of Teams link` | It is an old connector | Make a new one with Workflows |
-| No alert comes | The place does not get that alert, or its link stopped working | In **Settings**, **Alerts**, look at its choices and send a test |
+| No alert comes | The place does not get that alert, or its link stopped working | In the **Configurator**, **Alerts**, look at its choices and send a test |
 | Live says alerts were dropped | Teams, Slack or email gave no clear answer 3 times, or the place has no good link | Look in the channel first, because it can be there. Then send a test |
 | Alerts come late | Teams, Slack or email was down or busy, or the relay was away | Nothing. Alerts wait for up to 6 days and then go out by themselves |
 | Live says alerts could not be sent | The link was refused 8 times. They are kept for up to 7 days | Repair the link. Look at them with `.\Azure\Restore-TouchdownQueue.ps1`, then send them with `-Restore` |
@@ -667,7 +679,7 @@ More is in [troubleshooting](ARCHITECTURE.md#10-troubleshooting). For your secur
 - [ ] Relay address sent to the network team: ______________________
 - [ ] Plan read, `Build it now?` answered with Y, six times `done`
 - [ ] Test message arrived in Teams
-- [ ] Addresses of Live and Settings kept: ______________________
+- [ ] Addresses of Live and the Configurator kept: ______________________
 
 **Intune**
 
@@ -692,7 +704,7 @@ More is in [troubleshooting](ARCHITECTURE.md#10-troubleshooting). For your secur
 
 **Going live**
 
-- [ ] A second admin added, in Settings **and** in Entra
+- [ ] A second admin added, in the Configurator **and** in Entra
 - [ ] Staff told about the approximate location, or it is off
 - [ ] Production tenant: second new folder, certificates from production
 - [ ] Signed script, or signature check left on **No**

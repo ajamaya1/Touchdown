@@ -7,13 +7,13 @@ $css = [IO.File]::ReadAllText("$root\LiveView\Shared\td.css"); $js = [IO.File]::
 $names = @([regex]::Match($js, '(?s)\n  return \{(.*?)\};\s*\}\)\(\);').Groups[1].Value -split ',' | ForEach-Object { ($_ -split ':')[0].Trim() } | Where-Object { $_ -match '^\w+$' })
 $relay = @(Get-ChildItem "$root\Relay\Modules\Touchdown.Relay" -Include *.ps1, *.psm1 -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
 
-# What is wrong with a page. Nothing means fine. Settings draws the window and the alerts of Teams and Slack, which have colors of their own: those stand between <own-colors> and </own-colors>.
+# What is wrong with a page. Nothing means fine. The Configurator draws the window and the alerts of Teams and Slack, which have colors of their own: those stand between <own-colors> and </own-colors>.
 function Get-PageProblem {
     param([string]$Text, [string]$Name)
     foreach ($k in 'css', 'js') { $n = [regex]::Matches($Text, "/\*td-shared-$k\*/").Count; if ($n -ne 1) { "td-shared-$k is there $n times" } }
     if ($Text -match '(?i)<link|<script[^>]+src|@import|https?://') { "loads something: $($Matches[0])" }
     if ($Text -match '(?i)\.(innerHTML|outerHTML)\b|insertAdjacentHTML|document\.write|\beval\(') { "puts HTML on the page: $($Matches[0])" }
-    $own = [regex]::Matches($Text, '(?s)<own-colors>.*?</own-colors>'); if ($own.Count -and $Name -ne 'Builder') { 'only Settings may have colors of its own' }
+    $own = [regex]::Matches($Text, '(?s)<own-colors>.*?</own-colors>'); if ($own.Count -and $Name -ne 'Builder') { 'only the Configurator may have colors of its own' }
     $rest = [regex]::Replace($Text, '(?s)<own-colors>.*?</own-colors>', '')
     foreach ($m in [regex]::Matches($rest, '(?i)#(?:[0-9a-f]{8}|[0-9a-f]{6})\b')) { "a color of its own: $($m.Value)" }
     foreach ($s in [regex]::Matches($rest, '(?s)<style>(.*?)</style>')) { foreach ($m in [regex]::Matches($s.Groups[1].Value, '(?i)[:,(\s]#[0-9a-f]{3,4}\b(?=[\s;,)}])|\b(?:rgba?|hsla?|oklch)\(|--(?:bg|card|raise|line|edge|field|track|ink|soft|faint|accent|on-accent|ok|warn|warn-bar|bad|info|idle|\w+-wash)\s*:')) { "a color of its own: $($m.Value.Trim())" } }
@@ -174,7 +174,7 @@ Describe 'The design tools' {
             foreach ($k in 'status', 'stage', 'stagePercent', 'startedAt', 'endedAt', 'replacedBy') { foreach ($r in $l.runs) { Assert-True ($r.PSObject.Properties.Name -contains $k) $k } }; Assert-True $l.version; Assert-True ($l.trouble.PSObject.Properties.Name -contains 'caExpiresUtc')
             foreach ($c in @{ n = 'one'; many = 1 }, @{ n = 'many'; many = 40 }, @{ n = 'failed'; many = 1 }, @{ n = 'empty'; many = 0 }) { [void](& $ask "/live?case=$($c.n)"); Assert-Equal @((& $data '/live/data').runs).Count $c.many $c.n }
             [void](& $ask '/live?case=failed'); $id = (& $data '/live/data').runs[0].runId; Assert-True (-not (& $data '/live/data').runs[0].log); Assert-Equal @((& $data "/live/data?log=$id").runs[0].log).Count 27
-            [void](& $ask '/live?case=many'); $w = (& $ask '/wall-data').Content; Assert-True ($w -notmatch 'LT-|DT-|contoso|serial|user|imagedAt') 'totals only'; Assert-Equal (($w | ConvertFrom-Json).PSObject.Properties.Name -join ' ') 'inProgress needsAttention finishedToday preProvisioned typicalMinutes typicalFrom stages sites'
+            [void](& $ask '/live?case=many'); $w = (& $ask '/wall-data').Content; Assert-True ($w -notmatch 'contoso|serial|person|user|imagedAt|declin|@') 'no person'; $w = $w | ConvertFrom-Json; Assert-Equal (($w.PSObject.Properties.Name | Sort-Object) -join ' ') 'computers failed finished finishedToday inProgress most needsAttention pattern preProvisioned site' 'the fields of Get-TdWallBoard'; Assert-Equal ($w.computers[0].PSObject.Properties.Name -join ' ') 'name site status pre stage percent minutes sinceUtc'
             [void](& $ask '/live?case=error'); foreach ($p in '/live/data', '/metrics/data', '/wall-data', '/api/builder') { Assert-Equal (& $ask $p).StatusCode 503 $p }; Assert-Equal (& $ask '/api/me').StatusCode 200
             [void](& $ask '/live?case=out'); Assert-Equal (& $ask '/live/data').StatusCode 302
             [void](& $ask '/live?case=viewer'); Assert-Equal (& $data '/api/me').role 'viewer'; Assert-Equal (& $ask '/builder').StatusCode 302; Assert-Equal (& $ask '/metrics').StatusCode 200

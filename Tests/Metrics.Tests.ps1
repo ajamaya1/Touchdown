@@ -291,7 +291,7 @@ Describe 'Where a setup stands, decided once' {
         $r = Send-Run @((Rep $first), (Rep $rest)) -Start (Ago 4500); $r | Add-Member AwayMinutes 4320 -Force; $l = & $one $r; Assert-Equal "$($l.status) $($l.awayMinutes) $($l.preparedAt)" 'finished 4320 '
         $m = & $mod { param($r) ConvertTo-TdMetric -Run $r -Now ([DateTimeOffset]::UtcNow) } $r; Assert-Equal "$($m.Minutes) $($m.Stage[3]) $($m.Stage[4])" '50 0 25'
         $r.AwayMinutes = 0; $m = & $mod { param($r) ConvertTo-TdMetric -Run $r -Now ([DateTimeOffset]::UtcNow) } $r; Assert-Equal "$($m.Minutes)$($m.Stage[3])" '' 'three days are no duration'
-        Reset-Fake; foreach ($i in 1..3) { $x = $r.PSObject.Copy(); $x.RowKey = "$i"; $x.PartitionKey = "$i"; $x.Serial = "$i"; $x.AwayMinutes = 4320; Add-Row $x }; Assert-Equal ((Invoke-Function WallData).Body | ConvertFrom-Json).typicalMinutes 50
+        Reset-Fake; foreach ($i in 1..3) { $x = $r.PSObject.Copy(); $x.RowKey = "$i"; $x.PartitionKey = "$i"; $x.Serial = "$i"; $x.AwayMinutes = 4320; Add-Row $x }; $w = (Invoke-Function WallData).Body | ConvertFrom-Json; Assert-Equal (($w.computers.minutes | Select-Object -Unique) -join ',') '50'; Assert-Equal ((& $mod { Get-TdWallText }) | ConvertFrom-Json).typicalMinutes 50
         foreach ($f in 'Live', 'MetricsData') { $a = (Invoke-Function $f -Query @{ days = '7' }).Body; Assert-True ($a -match $(if ($f -eq 'Live') { '"awayMinutes":4320' } else { '"min":50(\.0)?[,}]' })) $f }
     }
     It 'says which setup took the place of an older one, also when the new one is not in the same answer' {
@@ -365,17 +365,66 @@ Describe 'The period before' {
 Describe 'The wall display' {
     $total = { param([object[]]$Rows, $At = [DateTimeOffset]::UtcNow) & $mod { param($r, $a) Get-TdWallTotal -Row $r -Now $a } $Rows $At | ConvertTo-Json -Depth 6 | ConvertFrom-Json }
     $busy = { param($More = @{}) $h = @{ State = 'setup'; LastSeenUtc = (Ago 1); FinishedUtc = ''; AcceptedUtc = ''; SetupUtc = (Ago 60); ChecksJson = '[{"id":"a","name":"A","required":true,"setup":true,"status":"waiting"}]' }; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; New-OldRow $h }
-    It 'never says anything private, whatever is in the table' {
+    It 'says nothing private, whatever is in the table. Behind the sign-in it has the name of a computer' {
         $all = & $mod { $script:SmallColumns -split ',' }; Assert-True ($all.Count -gt 30)
         foreach ($state in 'setup', 'active', 'paused', 'overdue', 'completed', 'failed', 'PRIVATE') {
             $r = & $busy; foreach ($n in $all) { $r | Add-Member $n "PRIVATE $n" -Force }; $r.LastSeq = $r.NewsSeq = 5; $r.DeclineCount = $r.ContinuedSeq = 0; $r.AboutJson = '{"manufacturer":"PRIVATE","model":"PRIVATE"}'; $r.NowJson = '{"wrong":[],"doing":["PRIVATE"]}'; foreach ($n in 'StartedUtc', 'BeganUtc', 'FirstSeenUtc') { $r.$n = Ago 60 }; $r.LastSeenUtc = Ago 1; $r.FinishedUtc = $r.EndedUtc = Ago 2; $r.State = $state; $r.DoneSeq = 5
-            $r.ChecksJson = '[{"id":"PRIVATE","name":"PRIVATE app","required":true,"setup":true,"status":"PRIVATE","timeUtc":"PRIVATE"}]'; $r.Decision = 'accepted'; $r | Add-Member LogJson 'PRIVATE'
+            $r.ChecksJson = '[{"id":"PRIVATE","name":"PRIVATE app","required":true,"setup":true,"status":"PRIVATE","timeUtc":"PRIVATE"}]'; $r.Decision = 'accepted'; $r | Add-Member LogJson 'PRIVATE'; $r.DeviceName = 'PC-0001'; $r.Serial = 'SN0001'; $r.User = 'PRIVATE@contoso.example'
             Reset-Fake; Add-Row $r; $a = Invoke-Function WallData; Assert-Equal $a.StatusCode 200; Assert-True ($a.Body -notmatch 'PRIVATE') "$state $($a.Body)"
-            $t = $a.Body | ConvertFrom-Json; Assert-Equal ($t.inProgress + $t.needsAttention + $t.finishedToday) 1 $state          # it was read, and counted
+            $t = $a.Body | ConvertFrom-Json; Assert-Equal ($t.inProgress + $t.needsAttention + $t.finished) 1 $state          # it was read, and counted
         }
         # The fields, and nothing else.
-        Assert-Equal ($t.PSObject.Properties.Name -join ',') 'inProgress,needsAttention,finishedToday,preProvisioned,typicalMinutes,typicalFrom,stages,sites'
+        Assert-Equal ($t.PSObject.Properties.Name -join ',') 'inProgress,preProvisioned,needsAttention,failed,finished,finishedToday,site,most,pattern,computers'; Assert-Equal ($t.computers[0].PSObject.Properties.Name -join ',') 'name,site,status,pre,stage,percent,minutes,sinceUtc'; Assert-Equal $t.computers[0].name 'PC-0001'
+        $t = (& $mod { Get-TdWallText }) | ConvertFrom-Json; Assert-Equal ($t.PSObject.Properties.Name -join ',') 'inProgress,needsAttention,finishedToday,preProvisioned,typicalMinutes,typicalFrom,stages,sites' 'for a TV from before the lines'
         Assert-Equal ($t.stages[0].PSObject.Properties.Name -join ',') 'name,count'; Assert-Equal ($t.stages.name -join ',') ((Get-TdStageName) -join ','); Assert-Equal ($t.sites[0].PSObject.Properties.Name -join ',') 'name,inProgress,needsAttention,finishedToday'; Assert-Equal $t.sites[0].name 'Other'
+    }
+    It 'has the names of people only when somebody asks, and never in the stored answer of anybody else' {
+        Reset-Fake; Add-Row (& $busy @{ User = 'jordan.lee@contoso.example'; DeviceName = 'PC-0001' }); Add-Row (& $busy @{ User = ''; DeviceName = 'PC-0002' }); $off = (Invoke-Function WallData).Body; Assert-True ($off -notmatch 'jordan|person')
+        $on = (Invoke-Function WallData -Query @{ people = '1' }).Body; Assert-True ($on -match '"person":"jordan.lee"' -and $on -notmatch '@'); $p = ($on | ConvertFrom-Json).computers; Assert-Equal "$(($p | Where-Object name -eq 'PC-0001').person) $(($p | Where-Object name -eq 'PC-0002').person)" 'jordan.lee '
+        Assert-Equal (Invoke-Function WallData).Body $off; foreach ($x in '0', 'true', 'yes', '') { Assert-Equal (Invoke-Function WallData -Query @{ people = $x }).Body $off "[$x]" }; Assert-True ((& $mod { (Get-TdWallPart -Show names -Names $true).Text; (Get-TdWallPart -Show names -Names $true -People).Text }) -join ' ' -notmatch 'jordan') 'without the sign-in the switch does nothing'
+    }
+    It 'shows one site when the address asks for it, and takes no address of a person for a site' {
+        Reset-Fake; foreach ($i in 1..3) { Add-Row (& $busy @{ GroupTag = 'Austin' }) }; Add-Row (& $busy @{ GroupTag = 'Lyon' }); $w = (Invoke-Function WallData -Query @{ site = 'austin' }).Body | ConvertFrom-Json; Assert-Equal "$($w.inProgress) $($w.site) $($w.computers.Count)" '3 Austin 3'
+        Assert-Equal ((Invoke-Function WallData -Query @{ site = 'Lyon' }).Body | ConvertFrom-Json).inProgress 1; foreach ($x in 'pat@contoso.example', 'Austin, Texas', '') { $w = (Invoke-Function WallData -Query @{ site = $x }).Body | ConvertFrom-Json; Assert-Equal "$($w.inProgress)[$($w.site)]" '4[]' $x }
+    }
+    It 'keeps no answer for a site that is not there, and a viewer cannot take the room of the TVs' {
+        Reset-Fake; foreach ($i in 1..70) { Add-Row (& $busy @{ GroupTag = "Site$i" }) }; [void](Invoke-Function WallData); $kept = { & $mod { (Get-TdStore 'Wall').Data.Parts.Count } }; $n = & $kept
+        foreach ($i in 1..5) { Assert-Equal ((Invoke-Function WallData -Query @{ site = "made up $i" }).Body | ConvertFrom-Json).inProgress 0 }; Assert-Equal (& $kept) $n
+        & $mod { foreach ($i in 1..70) { [void](Get-TdWallPart -Site "site$i" -Names $true -Show names -SignedIn) } }; Assert-Equal (& $kept) 60; & $mod { [void](Get-TdWallPart -Names $true -Show serials) }; Assert-Equal (& $kept) 61 'there is still room for a TV'
+    }
+    It 'says the same about each computer as Live: the status, the stage, how far and how long' {
+        $ok = '[{"id":"a","name":"A","required":true,"setup":true,"status":"ok"}]'; $green = '{"by":"windows","start":"","done":"DONE","failed":"","why":"","reseal":"","back":"","boot":""}'; $red = '{"by":"windows","start":"","done":"","failed":"RED","why":"apps","reseal":"","back":"","boot":""}'
+        foreach ($c in @('progress', @{}), @('paused', @{ State = 'paused' }), @('late', @{ State = 'overdue' }), @('late', @{ ChecksJson = '[{"id":"a","name":"A","required":true,"setup":true,"status":"late","timeUtc":"LATE"}]' }), @('quiet', @{ State = 'active'; LastSeenUtc = (Ago 50) }), @('failed', @{ State = 'failed'; EndedUtc = (Ago 5) }), @('failed', @{ PreJson = $red.Replace('RED', (Ago 12)); User = '' }), @('ready', @{ PreJson = $green.Replace('DONE', (Ago 20)); User = ''; Provisioned = 'done'; ProvisionedUtc = (Ago 20); ChecksJson = $ok }),
+            @('finished', @{ State = 'completed'; EndedUtc = (Ago 9); DoneSeq = 5; AcceptedUtc = (Ago 9); ChecksJson = $ok }), @('finished', @{ State = 'completed'; EndedUtc = (Ago 9); DoneSeq = 5; AcceptedUtc = (Ago 9); ChecksJson = $ok; Finish = 'problems' }), @('progress', @{ State = 'completed'; EndedUtc = (Ago 9); ChecksJson = $ok; DoneSeq = 0 })) {
+            Reset-Fake; $m = $c[1]; $m.BeganUtc = Ago 60; $m.DeviceName = 'PC-0001'; if ($m.ChecksJson) { $m.ChecksJson = $m.ChecksJson.Replace('LATE', (Ago 7)) }; Add-Row (& $busy $m); $w = ((Invoke-Function WallData).Body | ConvertFrom-Json -DateKind String).computers[0]; $l = ((Invoke-Function Live).Body | ConvertFrom-Json -DateKind String).runs[0]; $at = "$($c[0]) $($m.Keys)"
+            Assert-Equal "$($w.status) $($w.stage) $($w.percent) $([bool]$w.problems)" "$($l.status) $($l.stage) $($l.stagePercent) $([bool]$l.PSObject.Properties['problems'])" $at; Assert-Equal $w.status $c[0] $at
+            $end = if ($l.preProvisioned) { $l.preparedAt } elseif ($l.endedAt) { $l.endedAt } elseif ($l.status -eq 'quiet') { $l.lastSeenUtc } else { Ago 0 }; $long = ([DateTimeOffset]$end - [DateTimeOffset]$l.startedAt).TotalMinutes; Assert-True ([Math]::Abs($w.minutes - $long) -le 1) "$at $($w.minutes) $long"
+        }
+    }
+    It 'knows since when only where that was written down, and leaves it empty otherwise' {
+        $of = { param($More) Reset-Fake; $More.BeganUtc = Ago 60; Add-Row (& $busy $More); ((Invoke-Function WallData).Body | ConvertFrom-Json -DateKind String).computers[0].sinceUtc }
+        $t = Ago 5; Assert-Equal (& $of @{ State = 'failed'; EndedUtc = $t }) $t; Assert-Equal (& $of @{ State = 'failed'; EndedUtc = '' }) '' 'a run from before the end was kept'; Assert-Equal (& $of @{ State = 'failed'; EndedUtc = (Ago 90) }) '' 'before it began'
+        $pre = '{"by":"windows","start":"","done":"","failed":"RED","why":"apps","reseal":"","back":"","boot":""}'; Assert-Equal (& $of @{ User = ''; PreJson = $pre.Replace('RED', $t) }) $t; Assert-Equal (& $of @{ User = ''; PreJson = $pre.Replace('RED', (Ago -60)) }) '' 'a wrong clock on the computer'; $seen = Ago 2; Assert-Equal (& $of @{ User = ''; PreJson = $pre.Replace('RED', (Ago 1)); LastSeenUtc = $seen }) $seen 'a clock that is a minute ahead'
+        $seen = Ago 50; Assert-Equal (& $of @{ State = 'active'; LastSeenUtc = $seen }) $seen; $item = '[{"id":"a","name":"A","required":true,"setup":true,"status":"late","timeUtc":"LATE"},{"id":"b","name":"B","required":true,"setup":true,"status":"late","timeUtc":"NEXT"}]'; Assert-Equal (& $of @{ ChecksJson = $item.Replace('LATE', $t).Replace('NEXT', (Ago 3)) }) $t 'the first one'
+        Assert-Equal (& $of @{ State = 'overdue' }) '' 'overdue alone has no time'
+    }
+    It 'says one sentence about several computers with the same trouble, and nothing otherwise' {
+        $now = [DateTimeOffset]'2027-01-01T12:00:00Z'; $one = { param($What, $Min, $At = 'Apps', $Site = 'Austin') [pscustomobject]@{ What = $What; At = $At; Since = $(if ($null -eq $Min) { '' } else { $now.AddMinutes(-$Min).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }); Site = $Site } }
+        $say = { param($Line) $p = & $mod { param($l, $n) Get-TdWallPattern -Line $l -Now $n } $Line $now; if ($p) { "$($p.what) $($p.at) $($p.count) $($p.hours) $($p.site) $($p.atSite)" } else { 'nothing' } }; $many = { param($n, $b) @(foreach ($i in 0..($n - 1)) { & $b $i }) }
+        Assert-Equal (& $say @()) 'nothing'; Assert-Equal (& $say (& $many 2 { & $one failed 5 })) 'nothing' 'two'; Assert-Equal (& $say (& $many 3 { & $one failed 5 })) 'failed Apps 3 2 Austin 3'
+        Assert-Equal (& $say (& $many 6 { param($i) & $one failed (10 + $i) pre $(if ($i) { 'Austin' } else { 'Lyon' }) })) 'failed pre 6 2 Austin 5'; Assert-Equal (& $say (& $many 3 { & $one failed 121 })) 'nothing' 'too long ago'; Assert-Equal (& $say (& $many 3 { & $one failed -5 })) 'nothing' 'still to come'
+        Assert-Equal (& $say (& $many 3 { param($i) & $one failed 5 ('Apps', 'Policy', 'Desktop')[$i] })) 'nothing' 'not the same step'; Assert-Equal (& $say (& $many 3 { & $one late $null })) 'nothing' 'no time, so not counted'; Assert-Equal (& $say (@(& $many 2 { & $one late 5 }) + @(& $many 9 { & $one late $null }))) 'nothing'
+        Assert-Equal (& $say (& $many 3 { param($i) & $one failed 5 Apps "S$i" })) 'failed Apps 3 2  0' 'no site'; Assert-Equal (& $say (& $many 8 { param($i) & $one failed 5 Apps $(if ($i -lt 3) { 'Austin' } else { "S$i" }) })) 'failed Apps 8 2  0' 'three, but not half'; Assert-Equal (& $say (& $many 4 { & $one failed 5 Apps '' })) 'failed Apps 4 2  0'
+        Assert-Equal (& $say (@(& $many 9 { & $one late 5 }) + @(& $many 4 { & $one quiet 5 '' }) + @(& $many 3 { & $one failed 5 }))) 'failed Apps 3 2 Austin 3' 'failed comes first'; Assert-Equal (& $say (@(& $many 9 { & $one late 5 }) + @(& $many 4 { & $one quiet 5 '' }))) 'quiet  4 2 Austin 4'; Assert-Equal (& $say (& $many 9 { & $one late 5 Checklist })) 'late Checklist 9 2 Austin 9'
+        Assert-Equal (& $say (@(& $many 3 { & $one failed 5 Apps }) + @(& $many 4 { & $one failed 60 Policy }))) 'failed Policy 4 2 Austin 4' 'the most'; Assert-Equal (& $say (@(& $many 3 { & $one failed 60 Apps }) + @(& $many 3 { & $one failed 5 Policy }))) 'failed Policy 3 2 Austin 3' 'then the newest'
+    }
+    It 'counts a computer that was set up again once, and only its newest setup' {
+        $bad = { param($n, $More = @{}) $h = @{ State = 'failed'; BeganUtc = (Ago 60); EndedUtc = (Ago 10); Serial = "SN$n"; GroupTag = 'Austin' }; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; & $busy $h }; $ask = { ((Invoke-Function WallData).Body | ConvertFrom-Json) }
+        Reset-Fake; foreach ($i in 1..3) { Add-Row (& $bad $i) }; $w = & $ask; Assert-Equal "$($w.pattern.what) $($w.pattern.count) $($w.pattern.site) $($w.failed)" 'failed 3 Austin 3'
+        Add-Row (& $busy @{ Serial = 'SN1'; StartedUtc = (Ago 4); FirstSeenUtc = (Ago 4); GroupTag = 'Austin' }); & $mod { foreach ($n in 'Live.admin', 'Live.viewer', 'Wall') { (Get-TdStore $n).Data = $null } }; $w = & $ask; Assert-Equal "$($w.pattern) $($w.failed) $($w.computers.Count)" ' 2 3' 'repaired, so the sentence goes'
+    }
+    It 'leaves out only the ones that finished longest ago when there are very many, and still counts them' {
+        $was = & $mod { $script:WallLines; $script:WallLines = 5 }; try { Reset-Fake; foreach ($i in 1..4) { Add-Row (& $busy) }; foreach ($i in 1..4) { Add-Row (New-OldRow @{ FinishedUtc = (Ago (10 * $i)); EndedUtc = (Ago (10 * $i)); LastSeenUtc = (Ago (10 * $i)); DeviceName = "PC-000$i" }) }; $w = (Invoke-Function WallData).Body | ConvertFrom-Json; Assert-Equal "$($w.computers.Count) $($w.finished) $($w.inProgress) $(($w.computers | Where-Object status -eq 'finished').name)" '5 4 4 PC-0001' } finally { & $mod { param($n) $script:WallLines = $n } $was }
     }
     It 'names a site only by a group tag that 3 computers have, and never by an approximate place' {
         $rows = @(1..3 | ForEach-Object { & $busy @{ GroupTag = 'Austin'; ImagedAt = 'Round Rock, Texas' } }) + @(1..2 | ForEach-Object { & $busy @{ GroupTag = 'Pat-Laptop' } }) + @(1..4 | ForEach-Object { & $busy @{ GroupTag = ''; ImagedAt = 'Denver, Colorado' } }) + @(& $busy)

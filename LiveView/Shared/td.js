@@ -292,9 +292,9 @@ const td = (() => {
   globalThis.addEventListener?.('pageshow', e => { if (e.persisted) location.reload(); });
 
   // ---------------------------------------------------------------- the header
-  const PAGES = [['live', 'Live', 'live'], ['metrics', 'Metrics', 'metrics'], ['settings', 'Settings', 'builder'], ['wall', 'Wall display', 'wall']];
+  const PAGES = [['live', 'Live', 'live'], ['metrics', 'Metrics', 'metrics'], ['settings', 'Configurator', 'builder'], ['wall', 'Wall display', 'wall']];
   let me = { name: '', role: '' };
-  // Puts the header at the top of the page. Gives back who is signed in: { name, role }. Settings is for admins, and the server decides that again. Without an answer the role is empty and Settings stays hidden. began: a request for api/me that is on its way already.
+  // Puts the header at the top of the page. Gives back who is signed in: { name, role }. The Configurator is for admins, and the server decides that again. Without an answer the role is empty and the Configurator stays hidden. began: a request for api/me that is on its way already.
   async function header(current, began) {
     const title = (PAGES.find(p => p[0] === current) || [])[1], links = PAGES.map(([id, name, href]) => el('a', { href, 'aria-current': id === current ? 'page' : null, hidden: id === 'settings' && current !== 'settings' }, name)), who = el('span'), main = document.querySelector('main');
     if (title) document.title = title + ' - Touchdown'; if (main) { main.id ||= 'main'; main.tabIndex = -1; main.style.outline = 'none'; }

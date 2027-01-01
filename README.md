@@ -75,10 +75,10 @@ Setup makes `Output\Touchdown-PlatformScript.ps1`. It never puts it in Intune an
 
 Each person who may open the pages has to be added in two places:
 
-1. In **Settings**, under **People**, as an admin or a viewer.
+1. In the **Configurator**, under **People**, as an admin or a viewer.
 2. In the Microsoft Entra admin center, under **Enterprise applications**, **Touchdown live view**, **Users and groups**.
 
-A viewer sees how setups are going. An admin can also open policy records and change everything in Settings. Adding an admin by address is an invitation: it works at the first sign-in within 7 days. If it runs out, set the role again under People.
+A viewer sees how setups are going. An admin can also open policy records and change everything in the Configurator. Adding an admin by address is an invitation: it works at the first sign-in within 7 days. If it runs out, set the role again under People.
 
 ## The pages
 
@@ -88,42 +88,42 @@ One sign-in opens all four. The links are at the top of each page.
 |---|---|
 | **Live** | Every setup of the last 7 days (or 1 or 30), under In progress, Pre-provisioned, Needs attention and Finished. Open a computer for its stages, details, apps, scripts and log. Export the list or a log, or copy a link to what you see |
 | **Metrics** | The last 1, 7 or 30 days: typical duration, setups without problems, the top problems, slow stages and apps, sites and policy answers. No names of people or computers |
-| **Settings** | Admins only. Change what new computers show, choose who gets alerts, and say who may open the pages |
-| **Wall display** | Totals for a screen on the wall. No names of people, computers, models or locations |
+| **Configurator** | Admins only. Change what new computers show, choose who gets alerts, and say who may open the pages |
+| **Wall display** | For a screen on the wall: four counters, a line for each computer, and one sentence when several fail. No names of people |
 
 A **site** is the Autopilot group tag of a computer. Without a tag it is the approximate location where the setup started, like "Austin, Texas". You do not have to set up anything for that.
 
 ![Metrics: typical duration, top problems, stages, apps and sites](Docs/metrics.png)
 
-### Settings
+### Configurator
 
-Change the look, the wording, the apps and steps, the policy and the timing. A preview shows the window while you work. Then choose **Review and publish**. New computers get the change within about 15 minutes, without a new script. **History** keeps the earlier versions, so you can go back.
+The first time, it asks six things, one after another: your company, the apps, the sign-ins, the policy, where alerts go, and whether to publish. After that it opens on one page with everything, and you change only what you need. A preview shows the window while you work. Then choose **Review and publish**. New computers get the change within about 15 minutes, without a new script. **History** keeps the earlier versions, so you can go back. You can also download your settings as a file and import them again. An import shows what would change and publishes nothing by itself.
 
 An online checklist has less power than the one built into the script. It cannot open a program, start a task or run a script that the built-in one does not have. When you need that, change the built-in one: see [the online checklist](Docs/ARCHITECTURE.md#45-the-online-checklist).
 
-![Settings: the look of the window, with a preview](Docs/settings.png)
+![Configurator: everything on one page, with a preview of the window](Docs/settings.png)
 
 ### Wall display
 
 Open `/wall` on the screen, or choose **Wall display** on another page.
 
-- **On a TV:** this is off by default, because three addresses then open without a Microsoft sign-in. Turn it on with `.\Setup.cmd -Update`. Then choose **Add a TV** and give it a name. Send the address and the 8-digit code to somebody. They open it on the TV and type the code. The TV needs no Microsoft sign-in and shows only totals. The code works once, for 24 hours or 1 hour. You can remove a TV at any time.
+- **On a TV:** this is off by default, because three addresses then open without a Microsoft sign-in. Turn it on with `.\Setup.cmd -Update`. Then choose **Add a TV** and give it a name. Send the address and the 8-digit code to somebody. They open it on the TV and type the code. The TV needs no Microsoft sign-in, and never shows a person. You choose what it shows (serial numbers, computer names or counters only) and how long it keeps access, from 24 hours to 1 year. The code works once, for 24 hours or 1 hour. You can extend or remove a TV at any time.
 - On your own screen, `/wall` needs the same sign-in as the other pages. Your sign-in settings in Microsoft Entra ID decide how long a screen can run before somebody has to sign in again.
-- `/wall?site=Austin` shows one site. `/wall?theme=light` is the light look.
-- A site is named only when 3 or more computers of the last 7 days have that group tag. The rest is under Other. Do not put the name of a person in a group tag.
+- `/wall?site=Austin` shows one site. `/wall?theme=light` or `dark` is always that look. Without it, the setting of the screen counts.
+- A site is named only when 3 or more computers of the last 7 days have that group tag. The rest has no site on the screen. A wall display or TV for one site always shows that site. Do not put the name of a person in a group tag.
 - Press Escape or click the logo to go to Live.
 
-![Wall display: totals, stages and sites](Docs/wall-display.png)
+![Wall display: four counters, one sentence about what fails now, and a line for each computer](Docs/wall-display.png)
 
 ## Alerts
 
 There are nine: **Autopilot enrollment started**, **Pre-provisioning completed**, **Setup resumed**, **Ready to work**, **Running late**, **Setup failed**, **No contact**, **Policy accepted** and **Policy declined**. Each alert place gets the ones you choose.
 
-- **Teams and Slack:** in **Settings**, under **Alerts**. You paste a link that you make in the channel, and send a test. Setup can add the first Teams channel too. Touchdown gets no permissions in Teams or Slack.
+- **Teams and Slack:** in the **Configurator**, under **Alerts**. You paste a link that you make in the channel, and send a test. Setup can add the first Teams channel too. Touchdown gets no permissions in Teams or Slack.
 - **Email:** run `.\Azure\Add-TouchdownAlerts.ps1` and answer the questions. You need to be an Exchange Administrator. Touchdown can only send from the one mailbox you choose.
 - **The daily summary:** one email at 7 AM with every setup of the day before, and the same rows as a file for Excel. Run the same script, choose email, then the daily summary. It has names and computer details in it, so think about who gets it.
-- **Pre-provisioning completed** means that Autopilot set up a computer before anyone signed in. Press Reseal, then hand it over. **Setup resumed** follows when that computer is switched on again. A place you already have gets them after you turn them on in **Settings**, under **Alerts**.
-- **No contact** means that a computer stopped reporting during setup. A new place gets it when you choose every alert or problems. For a place from before 1.2.0, turn it on in **Settings**, under **Alerts**.
+- **Pre-provisioning completed** means that Autopilot set up a computer before anyone signed in. Press Reseal, then hand it over. **Setup resumed** follows when that computer is switched on again. A place you already have gets them after you turn them on in the **Configurator**, under **Alerts**.
+- **No contact** means that a computer stopped reporting during setup. A new place gets it when you choose every alert or problems. For a place from before 1.2.0, turn it on in the **Configurator**, under **Alerts**.
 - **Ready to work** comes only when nothing is wrong. Otherwise that alert says **Finished with problems**, with what is wrong and what to do. Places that get only problems get it too, and hear when it is solved.
 - **Policy accepted** is left out at a place that gets **Ready to work** within 10 minutes, because that has the answer in it.
 
@@ -133,7 +133,7 @@ More in [alerts](Docs/ARCHITECTURE.md#62-alerts) and [the daily summary](Docs/AR
 
 The window can ask the person to accept a policy, typed in or behind a link. You can allow declining and ask for a reason. Each answer becomes a policy record that admins can open and print. Azure protects it for 365 days by default.
 
-The starter checklist has no policy. Add one in **Settings**, under **Policy**.
+The starter checklist has no policy. Add one in the **Configurator**, under **Policy**.
 
 Two choices are strict, so they work only when the checklist inside the script has them on as well:
 
@@ -152,7 +152,7 @@ Start Setup again. It finds Touchdown and shows a menu.
 |---|---|
 | Update to a newer Touchdown | Unpack the new ZIP and start Setup there, or `.\Start-TouchdownSetup.ps1 -Update`. Then replace the file of the platform script in Intune. Your checklist, alerts, people, records and Azure settings stay |
 | Check that everything works | `.\Start-TouchdownSetup.ps1 -Check` |
-| Add or test alerts in Teams | The menu, or **Settings** |
+| Add or test alerts in Teams | The menu, or the **Configurator** |
 | Make the script for Intune again | The menu. The checklist that is online goes inside. If there is none, Setup asks. If Azure has an older version, Setup updates it first |
 | Remove Touchdown | `.\Start-TouchdownSetup.ps1 -Remove`. It shows what goes and what stays, and asks for the name of your company. **Policy records are never deleted.** Stopped halfway? Run it again |
 
@@ -166,7 +166,7 @@ Start Setup again. It finds Touchdown and shows a menu.
 .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <tenant> -SubscriptionId <id> -Package .\Output\Deployed\<folder>
 ```
 
-Only the code in Azure goes back. Settings, records, alerts and computers do not change. There is no saved copy of versions before 1.2.0.
+Only the code in Azure goes back. Settings, records, alerts and computers do not change. **With TVs on the wall:** first remove them on the Wall display page, or close the TV page with `-WallTv:$false`. A version from before the end date does not know it, so a TV would keep access for a year after it was added. There is no saved copy of versions before 1.2.0.
 
 **Coming from a version before 1.2.0?** Run the update once. The lists of people and alert places move to a storage place of their own, and nothing is lost. The pages can take up to 10 minutes to open, because new access in Azure needs that time. Is there no checklist online? Then your computers keep the one inside their script, unless you choose another in Setup.
 
@@ -184,7 +184,7 @@ Production gets its own Azure side, pages, alerts and history. Nothing is shared
    ```powershell
    .\Build-TouchdownPackage.ps1 -ConfigPath .\touchdown.production.json -OutputFolder .\Output\Production -Bump None -RelayUrl <production relay> -CertificateThumbprint <thumbprint>
    ```
-4. **Publish that checklist.** This also tells Settings what the new script allows:
+4. **Publish that checklist.** This also tells the Configurator what the new script allows:
    ```powershell
    .\Azure\Set-TouchdownChecklist.ps1 -StorageName <production records account> -Path .\touchdown.production.json -BuiltInPath .\Output\Production\Touchdown-PlatformScript.ps1
    ```
@@ -192,7 +192,7 @@ Production gets its own Azure side, pages, alerts and history. Nothing is shared
 6. **Assign it in steps:** IT staff first, then a small group, then everyone. Give each step a week.
 7. **Add the remediation.** Put the two scripts in `Remediation` in Intune as one remediation (run as SYSTEM, in 64-bit PowerShell). The [setup guide](Docs/SETUP-GUIDE.md#add-the-remediation) has the clicks and the licenses it needs. It finds a setup that is stuck and starts its checklist over.
 
-**For the next release,** start from the checklist that is in use, because somebody may have changed it in Settings. It is the file `touchdown.json` in the container `touchdown-config` of the records account. To download it in the Azure portal you need the role Storage Blob Data Reader there.
+**For the next release,** start from the checklist that is in use, because somebody may have changed it in the Configurator. It is the file `touchdown.json` in the container `touchdown-config` of the records account. To download it in the Azure portal you need the role Storage Blob Data Reader there.
 
 ## Good to know
 
@@ -200,7 +200,7 @@ Production gets its own Azure side, pages, alerts and history. Nothing is shared
 - **The approximate location is on by default.** It comes from the internet address, so it is a guess. A VPN shows another place. For somebody at home it shows the area they live in. Tell your staff about it, or turn it off: the command is in the [setup guide](Docs/SETUP-GUIDE.md#from-one-group-to-everybody).
 - **When it is done, Touchdown removes itself.** Only the logs and a small registry note stay. With a policy it stays until the policy is accepted.
 - **Where the logs are:** `C:\ProgramData\Touchdown\Logs`. Open `Touchdown.log` in CMTrace as an administrator.
-- **Your own logo, color and words** are in Settings. On Windows 11 the wallpaper shows through the window softly. You can turn that off under Look.
+- **Your own logo, color and words** are in the Configurator. On Windows 11 the wallpaper shows through the window softly. You can turn that off under Look.
 
 ### See it without Azure
 
@@ -222,7 +222,7 @@ With [Node.js](https://nodejs.org) you can also try all pages with made-up data.
 | No window on a computer | Look at `Status` in `HKLM\SOFTWARE\Touchdown`. `skipped` means that the computer was already in use. No such key means that Intune did not install it yet |
 | A computer is not on Live | Look for `send-delayed` in `C:\ProgramData\Touchdown\Logs\touchdown-audit.jsonl`. `HTTP 403` means that the certificate was refused. No code means the network or the web filter |
 | Live says that reports were refused | The note says why. For an unknown issuer, run `Azure\Export-IntuneCa.ps1` on that computer, copy the file here and update |
-| An alert did not arrive | Send a test in Settings, under Alerts. After 8 tries an alert waits for 7 days, and Live says how many wait. Repair the reason, then run `Azure\Restore-TouchdownQueue.ps1`. It shows them, and sends them again with `-Restore` |
+| An alert did not arrive | Send a test in the Configurator, under Alerts. After 8 tries an alert waits for 7 days, and Live says how many wait. Repair the reason, then run `Azure\Restore-TouchdownQueue.ps1`. It shows them, and sends them again with `-Restore` |
 | Nobody can open the pages | `.\Azure\Set-TouchdownAdmin.ps1 -StorageName <records account>` makes you an admin |
 | Times are in UTC | Azure does not know the time zone. Run `Azure\Deploy-TouchdownRelay.ps1` with `-TimeZone` |
 

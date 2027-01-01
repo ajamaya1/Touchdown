@@ -37,7 +37,7 @@ Describe 'Setup, a first run' {
         Assert-True ('started' -in $script:SavedTypes -and 'failed' -in $script:SavedTypes -and 'daily' -notin $script:SavedTypes)
     }
     It 'skips the alert on Enter, and saves no place and sends no test' {
-        Reset-Fake 'y', '2', '', '', '', '', 'y', '', '', '', '', ''; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Equal $script:Tests.Count 0; Assert-Equal $script:Places.Count 0; Assert-Shown 'Skipped\. You can add it later on the Settings page'; Assert-Shown 'Alerts\s+none yet'
+        Reset-Fake 'y', '2', '', '', '', '', 'y', '', '', '', '', ''; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Equal $script:Tests.Count 0; Assert-Equal $script:Places.Count 0; Assert-Shown 'Skipped\. You can add it later in the Configurator'; Assert-Shown 'Alerts\s+none yet'
     }
     It 'asks again for a wrong link, region, time zone and help desk address' {
         Reset-Fake 'y', '9', '2', 'Atlantis', 'East US', 'Mars/Base', 'America/New_York', '', '', 'y', 'https://teams.microsoft.com/l/channel/x', '', '', 'no spaces please', 'https://help.contoso.com', '', ''; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown)
@@ -58,7 +58,7 @@ Describe 'Setup, a first run' {
         Reset-Fake $first; Start-Fake; Assert-True (-not $script:Deploys[0].ContainsKey('WallTv') -and -not $script:Deploys[0].ContainsKey('TroubleEmail')); Assert-Shown 'three addresses of the live view \(/tv, /tv-code and /tv-data\) open for everybody, without a Microsoft sign-in'
         Reset-Fake 'y', '2', '', '', 'nobody', 'a@contoso.com, b@contoso.com', 'it@contoso.com', 'y', 'n'; Start-Fake; Assert-Shown 'not one email address'; $t = Get-Content "$out\Touchdown-plan.txt" -Raw; Assert-True ($t -match 'an email to it@contoso\.com' -and $t -match 'without a Microsoft sign-in' -and $t -match '14\.50 a month') $t; Assert-Equal $script:Writes.Count 0
         $a = @($first); $a[4] = 'it@contoso.com'; $a[5] = 'y'; Reset-Fake $a; Start-Fake; Assert-Equal "$($script:Deploys[0].TroubleEmail) $($script:Deploys[0].WallTv)" 'it@contoso.com True'
-        Reset-Fake $first; Start-Fake; Assert-Shown 'totals of your setups, no names'
+        Reset-Fake $first; Start-Fake; Assert-Shown 'how far their setup is, no names of people'
         Reset-Fake -Installed; $script:TroubleEmail = ''; Start-Fake 'update' @{ Yes = $true; TenantId = $fakeCompany }; Assert-Equal $script:Exit 0 (Get-Shown)
     }
     It 'says after a no that the test did not arrive' { $a = @($first); $a[9] = 'n'; Reset-Fake $a; Start-Fake; Assert-Shown 'the link is the most likely reason'; Assert-Shown 'the test was sent, but not seen yet' }

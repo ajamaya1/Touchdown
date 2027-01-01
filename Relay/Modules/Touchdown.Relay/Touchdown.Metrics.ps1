@@ -15,7 +15,10 @@ $script:MaxStatApps   = 40                    # apps kept on one run
 $script:MaxStageMinutes = 720                 # longer than half a day is waiting, for example a computer that was set up in advance, or a clock that jumped
 $script:MaxStatScripts = 60                   # setup scripts counted on one run
 $script:WallSeconds   = 30                    # how long the totals of the wall display are shared
-$script:FewComputers  = 3                     # the wall display names no site and no duration for fewer computers than this
+$script:FewComputers  = 3                     # the wall display names no site and no duration for fewer computers than this, and its one sentence needs as many with the same trouble
+$script:PatternHours  = 2                     # that sentence is only about what happened this recently
+$script:WallLines     = 500                   # computers in one answer. Only the ones that finished longest ago are left out. The counters still count them
+$script:WallParts     = 60                    # different answers kept at the same time, each for one choice of site, names and people. So many for TVs, and so many for signed-in pages
 # The words for a stage and a status. Where an alert means the same, it is the same word as in $script:TypeNames, and a test compares the two. The pages have their own copy, and a test compares it with Get-TdStageName and Get-TdStatusWord.
 $script:StageNames    = 'Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy', 'Finished'
 $script:Stages        = $script:StageNames[1..6]          # the ones that take time
@@ -401,22 +404,75 @@ function Get-TdMiddle {
 }
 
 # ---------------------------------------------------------------- the wall display
+function Get-TdPlainName {
+    <# A name in small letters without accents, to compare it. Twice when there are two ways to write it, such as muller and mueller. #>
+    param([string]$Text)
+    $low = $Text.Normalize([Text.NormalizationForm]::FormC).ToLowerInvariant(); $long = $low -creplace '\u00e4', 'ae' -creplace '[\u00f6\u00f8]', 'oe' -creplace '\u00fc', 'ue' -creplace '\u00e5', 'aa'
+    foreach ($x in @($low, $long) | Select-Object -Unique) { ($x -creplace '\u00df', 'ss' -creplace '\u00e6', 'ae' -creplace '\u0153', 'oe' -creplace '\u00f8', 'o' -creplace '\u0142', 'l' -creplace '[\u0111\u00f0]', 'd' -creplace '\u00fe', 'th' -creplace '\u0131', 'i').Normalize([Text.NormalizationForm]::FormD) -creplace '\p{M}' }
+}
+
+function Get-TdWallName {
+    <# A computer name or a serial number as a screen without a sign-in may show it, or '' when it may not.
+       Only letters, digits and a few signs, so never an address. Person: the user name and the email address of this setup. It is not shown when it has the user name in it, or one part of it (pat.smith: SMITH-LT), with or without accents.
+       A short name or part only counts when it stands apart (PAT-LAPTOP), because three letters are in many words. Nobody can see here that a nickname or initials are a person, or anything while no user is known. #>
+    param([string]$Text, [string[]]$Person)
+    $t = Limit-TdText $Text 120; if ($t -notmatch '\A[\p{L}\p{M}\p{N} ._/#()+-]+\z') { return '' }
+    $there = @(foreach ($x in Get-TdPlainName $t) { @{ Bare = $x -replace '[^\p{L}\p{N}]'; Parts = @($x -split '[^\p{L}\p{N}]+') + @($x -split '[^\p{L}]+') | Where-Object { $_ }; Last = ($x -split '[^\p{L}]+')[-1] } }); if (-not $there[0].Bare) { return '' }
+    foreach ($p in $Person) {
+        $p = Limit-TdText $p 320; if (-not $p) { continue }
+        $local = ((($p -split '\\')[-1]) -split '@')[0] -creplace '(?<=\p{Ll})(?=\p{Lu})', '.'; $all = (Get-TdPlainName $p) -replace '[^\p{L}\p{N}]'
+        foreach ($x in Get-TdPlainName $local) {
+            $who = $x -replace '[^\p{L}\p{N}]'; if (-not $who) { continue }; $parts = @($x -split '[^\p{L}]+' | Where-Object Length -ge 2) + $who
+            foreach ($i in $there) {
+                if ($i.Bare -in $all -or $i.Bare -eq $who -or ($i.Bare.Length -ge 12 -and $who.StartsWith($i.Bare, [StringComparison]::Ordinal))) { return '' }
+                foreach ($w in $parts) { if ($w -in $i.Parts -or ($w.Length -ge 4 -and ($i.Bare.Contains($w) -or ($t.Length -ge 15 -and $i.Last.Length -ge 4 -and $w.StartsWith($i.Last, [StringComparison]::Ordinal))))) { return '' } }          # a computer name stops after 15 characters
+            }
+        }
+    }
+    if ($t.Length -gt 24) { [char]0x2026 + $t.Substring($t.Length - 20) } else { $t }          # the long number of a virtual machine. Its end is what differs
+}
+
+function Get-TdWallSince {
+    <# Since when a setup is in trouble, or '' when nobody wrote that down. Never a guess, because the sentence on the wall display counts what happened in the last hours.
+       failed: the red screen, or the end of the setup. quiet: the last report. late: when the first item on the checklist that is late now became late. A setup that is only overdue has no time. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Fact, [Parameter(Mandatory)][string]$Status, [object[]]$Check, [string]$Began)
+    $at = switch ($Status) {
+        'quiet' { return $Fact.Seen }
+        'failed' { if ($Fact.State -eq 'failed') { Get-TdProp $Run 'EndedUtc' } else { (Read-TdPre $Run).failed } }
+        'late' { $Check | Where-Object { $_ -and $_.status -eq 'late' } | ForEach-Object { [string](ConvertTo-TdUtc (Get-TdProp $_ 'timeUtc')) } | Where-Object { $_ } | Sort-Object | Select-Object -First 1 }
+    }
+    $at = [string](ConvertTo-TdUtc $at); if (-not $at -or -not $Fact.Seen -or $at -lt $Began) { return '' }
+    if ($at -le $Fact.Seen) { $at } elseif (([DateTimeOffset]$at - [DateTimeOffset]$Fact.Seen).TotalMinutes -le 5) { $Fact.Seen } else { '' }          # a clock that is a little ahead. Further off, the time says nothing
+}
+
 function ConvertTo-TdWallFact {
-    <# What one setup adds to the totals. The list behind Live keeps this next to each setup, so the wall display does not have to read and work it out again. $null when it cannot be counted.
-       Nothing about a person or a computer: what it is (Is), the minutes, when it ended, the stage and the group tag. Only the time of day is left for Get-TdWallTotal. #>
+    <# What the wall display needs of one setup. The list behind Live keeps this next to each setup, so the wall display does not have to read and work it out again. $null when it cannot be counted.
+       Nothing about a person. Name and Serial are safe to show already: see Get-TdWallName. Only the time of day is left for later.
+       Declined is not for a TV. Plain is: the same setup, worked out as if nobody had answered the policy yet, so a screen without a sign-in cannot tell the two apart, whatever happens later. Empty when there is no answer, and when it is finished. See Get-TdWallBoard. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)
     try {
-        $r = $Run; $f = Get-TdRunFact -Run $r -Check @([string](Get-TdProp $r 'ChecksJson') | ConvertFrom-Json -DateKind String) -Now $Now; $status = Get-TdRunStatus -Fact $f; $m = $ended = $stage = $null
+        $r = $Run; $checks = @([string](Get-TdProp $r 'ChecksJson') | ConvertFrom-Json -DateKind String); $f = Get-TdRunFact -Run $r -Check $checks -Now $Now; $status = Get-TdRunStatus -Fact $f; $m = $ended = $null
+        $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $stage = Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy; $help = Test-TdNeedsAttention $f $status; $prep = Test-TdPreProvisioned $r $status; $done = [string](ConvertTo-TdUtc (Get-TdProp $r 'ProvisionedUtc'))
         $is = if ($status -eq 'finished') {
-            $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $m = Get-TdMinutes $t.Began $t.Ended -Less (Get-TdOffMinutes $r); if ($t.Ended) { $ended = [DateTimeOffset]$t.Ended }
+            $m = Get-TdMinutes $t.Began $t.Ended -Less (Get-TdOffMinutes $r); if ($t.Ended) { $ended = [DateTimeOffset]$t.Ended }
             'finished'
-        } elseif (Test-TdNeedsAttention $f $status) { 'needsAttention' } elseif (Test-TdPreProvisioned $r $status) { 'preProvisioned' } else { $stage = (Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy).Name; 'inProgress' }
-        [pscustomobject]@{ Is = $is; Minutes = $m; Ended = $ended; Stage = $stage; Tag = ([string](Get-TdProp $r 'GroupTag')).Trim() }
+        } elseif ($help) { 'needsAttention' } elseif ($prep) { 'preProvisioned' } else { 'inProgress' }
+        $who = @([string](Get-TdProp $r 'User'); if ([string](Get-TdProp $r 'AboutJson') -match '"email":\s*"([^"]+)"') { $Matches[1] })
+        $plain = if ($f.Answer -and -not $f.Done) { $x = $r | Select-Object *; foreach ($n in 'Decision', 'AcceptedUtc', 'DeclinedUtc', 'DeclineCount') { $x | Add-Member $n '' -Force }; $x = ConvertTo-TdWallFact $x $Now $HasPolicy; if (-not $x) { return }; $x }
+        [pscustomobject]@{
+            Is = $is; Minutes = $m; Ended = $ended; Stage = $stage.Name; Tag = ([string](Get-TdProp $r 'GroupTag')).Trim()
+            Status = $status; Declined = $help -and $status -eq 'progress'; Pre = if ($status -eq 'failed') { $f.State -ne 'failed' } else { $prep }; Problems = $status -eq 'finished' -and (Get-TdProp $r 'Finish') -eq 'problems'; Percent = $stage.Percent
+            # How long it takes: the same rule as endOf on the live page. The clock stands still in the box, and stops at the end or at the last report.
+            Began = $t.Began; Until = if ($prep -and $done -ge $t.Began) { $done } elseif ($t.Ended) { $t.Ended } elseif ($status -in 'quiet', 'failed') { $f.Seen } else { '' }; Off = Get-TdOffMinutes $r
+            Since = if ($status -in 'failed', 'quiet', 'late') { Get-TdWallSince -Run $r -Fact $f -Status $status -Check $checks -Began $t.Began } elseif ($prep) { $done } elseif ($status -eq 'finished') { $t.Ended } else { '' }
+            Name = Get-TdWallName (Get-TdProp $r 'DeviceName') $who; Serial = $(if (([string](Get-TdProp $r 'Serial')).Trim() -match $script:NoSerial) { '' } else { Get-TdWallName (Get-TdProp $r 'Serial') $who }); Plain = $plain
+        }
     } catch { Write-Warning "Setup $($r.RowKey) could not be read for the totals ($($_.Exception.GetType().Name))." -WarningAction Continue }
 }
 
 function Get-TdWallTotal {
-    <# Rows in, only totals out, for a screen that visitors can see. The answer is written out here field by field. Nothing from a row goes in it as text, with one exception:
+    <# What a TV from before the lines for each computer still gets, word for word. An update never shows more on a TV than its admin chose.
+       Rows in, only totals out, for a screen that visitors can see. The answer is written out here field by field. Nothing from a row goes in it as text, with one exception:
        a group tag that at least 3 computers have. A tag with fewer, an approximate place and no tag at all are counted under Other, so nobody can be found by a rare one.
        Fact: the answers of ConvertTo-TdWallFact instead of rows, without setups that were replaced. #>
     param([object[]]$Row, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true, [object[]]$Fact)
@@ -449,13 +505,96 @@ function Get-TdWallTotal {
     }
 }
 
+function Get-TdWallPattern {
+    <# The one sentence at the top: several computers with the same trouble, or $null. Only facts go out, and the page has the words.
+       Line: What (failed, quiet or late), At (the stage, or 'pre'), Since and Site. Each computer once, because setups that were replaced are not in the list.
+       Said from 3 computers on, of the last 2 hours. In this order, and only the first: failed at the same step (pre-provisioning is one step), no contact, late at the same step. The largest group, then the newest.
+       A site is named when at least 3 of them and at least half of them are there. What has no time of its own does not count. #>
+    param([object[]]$Line, [Parameter(Mandatory)][DateTimeOffset]$Now)
+    $to = $Now.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ'); $from = $Now.AddHours(-$script:PatternHours).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ'); $near = @($Line | Where-Object { $_ -and $_.Since -and $_.Since -ge $from -and $_.Since -le $to })
+    foreach ($what in 'failed', 'quiet', 'late') {
+        $best = $near | Where-Object What -eq $what | Group-Object At | Where-Object Count -ge $script:FewComputers | Sort-Object Count, { ($_.Group.Since | Sort-Object)[-1] } -Descending | Select-Object -First 1; if (-not $best) { continue }
+        $there = $best.Group | Where-Object Site | Group-Object Site | Sort-Object Count -Descending | Select-Object -First 1; $named = $there -and $there.Count -ge $script:FewComputers -and 2 * $there.Count -ge $best.Count
+        return [ordered]@{ what = $what; at = $best.Name; count = $best.Count; hours = $script:PatternHours; site = $(if ($named) { $there.Group[0].Site } else { '' }); atSite = $(if ($named) { $there.Count } else { 0 }) }
+    }
+}
+
+function Get-TdWallBoard {
+    <# The wall display: four counters, the sentence, and a line for each computer. Every line is written out here from a list of allowed fields, so something new on a setup never reaches a TV by itself.
+       Fact: the answers of ConvertTo-TdWallFact, without setups that were replaced. Show: names, serials, or counts for no lines at all. Names: whether sites are named. Site: only the setups with this group tag.
+       SignedIn: for /wall, behind the Microsoft sign-in. Only there a declined policy is called that. On a TV an answer to the policy changes nothing until the setup is finished: see Plain in ConvertTo-TdWallFact. Person: the user names in the same order as Fact, only for /wall and only when somebody asked for them.
+       A group tag is named from 3 computers on, and never one with an @ (a person) or a comma (an approximate place). With Site it is always named, also for one computer, because somebody asked for that site. #>
+    param([object[]]$Fact, [Parameter(Mandatory)][DateTimeOffset]$Now, [string]$Site, [bool]$Names, [ValidateSet('names', 'serials', 'counts')][string]$Show = 'counts', [switch]$SignedIn, [string[]]$Person)
+    if ($null -eq $Fact) { $Fact = @() }; $zone = Get-TdReportZone; $today = [TimeZoneInfo]::ConvertTime($Now, $zone).Date; $n = @{ inProgress = 0; preProvisioned = 0; needsAttention = 0; finished = 0; failed = 0; today = 0 }; $each = $Show -ne 'counts'
+    $tags = @{}; $label = @{}; if ($Names -and -not $Site) { foreach ($f in $Fact) { if ($f -and $f.Tag) { $tags[$f.Tag]++; if (-not $label.ContainsKey($f.Tag)) { $label[$f.Tag] = if ($f.Tag -match '[@,]') { '' } else { Limit-TdText $f.Tag 40 } } } } }
+    $busy = @{}; $trouble = [Collections.Generic.List[object]]::new(); $lines = [Collections.Generic.List[object]]::new(); $old = [Collections.Generic.List[object]]::new()
+    for ($i = 0; $i -lt $Fact.Count; $i++) {
+        $f = $Fact[$i]; if (-not $f -or ($Site -and (Limit-TdText $f.Tag 40) -ne $Site)) { continue }
+        if (-not $SignedIn -and $f.Plain) { $f = $f.Plain }; $is = $f.Is; $status = if ($f.Declined) { 'declined' } else { $f.Status }
+        $where = if ($Site) { $Site } elseif ($f.Tag -and $tags[$f.Tag] -ge $script:FewComputers) { $label[$f.Tag] } else { '' }
+        $n[$is]++; if ($status -eq 'failed') { $n.failed++ } elseif ($is -eq 'finished' -and $null -ne $f.Ended -and [TimeZoneInfo]::ConvertTime($f.Ended, $zone).Date -eq $today) { $n.today++ }
+        if ($is -eq 'inProgress' -and $where) { $busy[$where]++ }
+        if ($status -in 'failed', 'quiet', 'late') { $trouble.Add([pscustomobject]@{ What = $status; At = $(if ($status -eq 'quiet') { '' } elseif ($status -eq 'failed' -and $f.Pre) { 'pre' } else { $f.Stage }); Since = $f.Since; Site = $where }) }
+        if (-not $each) { continue }
+        $minutes = 0; if ($f.Began) { $to = if ($f.Until) { [DateTimeOffset]$f.Until } else { $Now }; $minutes = [int][Math]::Min(999999, [Math]::Max(0, [Math]::Round(($to - [DateTimeOffset]$f.Began).TotalMinutes) - $f.Off)) }
+        $line = [ordered]@{ name = $(if ($Show -eq 'names' -and $f.Name) { $f.Name } else { $f.Serial }); site = $where; status = $status; pre = [bool]$f.Pre; stage = $f.Stage; percent = [int]$f.Percent; minutes = $minutes; sinceUtc = $f.Since }
+        if ($f.Problems) { $line.problems = $true }; if ($SignedIn -and $Person -and $Person[$i]) { $line.person = $Person[$i] }
+        if ($is -eq 'finished') { $old.Add($line) } else { $lines.Add($line) }
+    }
+    $most = if ($Names -and -not $Site) { $busy.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1 | Where-Object { $_.Value -ge $script:FewComputers -and 2 * $_.Value -ge $n.inProgress } }
+    $out = [ordered]@{
+        inProgress = $n.inProgress; preProvisioned = $n.preProvisioned; needsAttention = $n.needsAttention; failed = $n.failed; finished = $n.finished; finishedToday = $n.today; site = $Site
+        most = $(if ($most) { [ordered]@{ site = $most.Key; count = $most.Value } }); pattern = (Get-TdWallPattern -Line $trouble.ToArray() -Now $Now)
+    }
+    if ($each) {
+        $room = [Math]::Max(0, $script:WallLines - $lines.Count); if ($old.Count -gt $room) { $old = @($old | Sort-Object { $_.sinceUtc } -Descending | Select-Object -First $room) }
+        $out.computers = @($lines) + @($old)
+    }
+    $out
+}
+
+function Get-TdWallPart {
+    <# The answer for one choice, as text and as gzip. TVs with the same choice share it, and it is made from the list that is in memory, so more TVs cost next to nothing.
+       A site that no computer has is answered, and not kept: anybody who is signed in can write any word in the address. TVs and signed-in pages have room of their own, so one cannot fill that of the other. #>
+    param([string]$Site, [bool]$Names, [string]$Show = 'counts', [switch]$SignedIn, [switch]$People)
+    $wall = Get-TdWallData; $known = -not $Site -or $wall.Sites.ContainsKey($Site); if ($Site -and $known) { $Site = $wall.Sites[$Site] }; $key = "$([int][bool]$SignedIn)$([int][bool]$People)$([int]$Names)|$Show|$($Site.ToLowerInvariant())"; $part = $wall.Parts[$key]; if ($part) { return $part }
+    $a = @{ Fact = $wall.Fact; Now = [DateTimeOffset]::UtcNow; Site = $Site; Names = $Names; Show = $Show; SignedIn = $SignedIn }; if ($SignedIn -and $People) { $a.Person = $wall.Person }
+    $text = ConvertTo-Json (Get-TdWallBoard @a) -Depth 5 -Compress; $part = @{ Text = $text; Gzip = (ConvertTo-TdGzip $text) }
+    if ($known -and @($wall.Parts.Keys -like "$($key[0])*").Count -lt $script:WallParts) { $wall.Parts[$key] = $part }; $part
+}
+
+function Get-TdWallSite {
+    <# The sites there are: every group tag in the list that may be shown, also of one computer. For an admin who adds a TV. #>
+    @((Get-TdWallData).Sites.Values | Sort-Object)
+}
+
+function ConvertTo-TdGzip {
+    param([Parameter(Mandatory)][string]$Text)
+    $out = [IO.MemoryStream]::new(); $zip = [IO.Compression.GZipStream]::new($out, [IO.Compression.CompressionLevel]::Fastest); $raw = [Text.Encoding]::UTF8.GetBytes($Text); $zip.Write($raw, 0, $raw.Length); $zip.Dispose(); , $out.ToArray()
+}
+
+function Set-TdWallBody {
+    <# Puts the answer in, made smaller for a browser that can read that. It goes out every 15 seconds to every screen. #>
+    param([Parameter(Mandatory)]$Answer, [Parameter(Mandatory)]$Part, $Headers)
+    $accept = foreach ($k in $Headers.Keys) { if ($k -eq 'Accept-Encoding') { $Headers[$k] } }
+    if ("$accept" -match '\bgzip\b' -and $Part.Text.Length -gt 4000) { $Answer.Body = [byte[]]$Part.Gzip; $Answer.Headers['Content-Encoding'] = 'gzip'; $Answer.Headers['Vary'] = 'Accept-Encoding' } else { $Answer.Body = $Part.Text }
+    $Answer
+}
+
 function Get-TdWallText {
-    <# What /wall-data and /tv-data answer: setups heard from in the last 7 days, and the pre-provisioned computers that wait longer than that.
-       Counted from the list Live already keeps (Touchdown.List.ps1). That list has names, so only the facts for the wall are taken from it, and the answer is written out field by field in Get-TdWallTotal.
+    <# The totals alone, for a TV from before the lines for each computer, and for the names of sites. #>
+    (Get-TdWallData).Text
+}
+
+function Get-TdWallData {
+    <# What the wall display is made from: setups heard from in the last 7 days, and the pre-provisioned computers that wait longer than that.
+       Made from the list Live already keeps (Touchdown.List.ps1), so a screen on the wall reads nothing from storage by itself. Fact: what may be shown, see ConvertTo-TdWallFact. Person: the user names, apart from that, only for /wall. Sites: the group tags that may be shown, each as it is written first. Parts: the answers that were made from it.
        After a start the list comes in piece by piece. Totals of a part would be wrong, so until then there are none ("waiting"). #>
-    (Get-TdSharedList 'Wall' $script:WallSeconds {
+    Get-TdSharedList 'Wall' $script:WallSeconds {
         $role = Get-TdListRole
         $watch = [Diagnostics.Stopwatch]::StartNew(); while (($list = Get-TdLiveData $role).Todo) { if ($watch.Elapsed.TotalSeconds -gt $script:WaitSeconds) { throw [TimeoutException]::new('The list is still being made. Try again in a moment.') }; Start-Sleep -Milliseconds 200 }
-        @{ Text = (ConvertTo-Json (Get-TdWallTotal -Fact (Get-TdListFact $list) -Now ([DateTimeOffset]::UtcNow)) -Depth 5 -Compress) }
-    }).Text
+        $items = @(Get-TdListFact $list -Item | Where-Object Wall); $fact = @(foreach ($x in $items) { $x.Wall })
+        $sites = @{}; foreach ($f in $fact) { $s = Limit-TdText $f.Tag 40; if ($s -and $s -notmatch '[@,]' -and -not $sites.ContainsKey($s)) { $sites[$s] = $s } }
+        @{ Sites = $sites; Fact = $fact; Person = [string[]]@(foreach ($x in $items) { Limit-TdText ($x.User -split '@')[0] 60 }); Parts = [hashtable]::Synchronized(@{}); Text = (ConvertTo-Json (Get-TdWallTotal -Fact $fact -Now ([DateTimeOffset]::UtcNow)) -Depth 5 -Compress) }
+    }
 }

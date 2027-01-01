@@ -136,7 +136,7 @@ button.count{cursor:pointer}button.count:hover{border-color:var(--edge)}button.c
 .dialog{width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:var(--s5);border:1px solid var(--edge);border-radius:var(--r-card);background:var(--card);color:var(--ink);box-shadow:0 24px 60px -12px #00000066}.dialog.big{width:min(720px,calc(100vw - 32px))}
 .dialog::backdrop{background:#00000073}.dialog h2{margin-bottom:var(--s2)}.dialog p{color:var(--soft)}.acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s2);margin-top:var(--s5)}
 
-/* Settings: sections at the left, panels, a preview at the right */
+/* Forms: sections at the left, panels, a preview at the right */
 .set{display:grid;grid-template-columns:200px minmax(0,1fr);gap:var(--s5);align-items:start}
 .side{position:sticky;top:76px;display:grid;gap:2px}.side a{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);padding:7px 10px;border-radius:var(--r-ctl);color:var(--soft);text-decoration:none;white-space:nowrap}.side a:hover{color:var(--ink)}.side a[aria-current]{background:var(--card);color:var(--ink);font-weight:600}
 .side hr{width:100%;border:0;border-top:1px solid var(--line);margin:6px 0}

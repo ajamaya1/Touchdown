@@ -1,4 +1,4 @@
-# The Settings page, where an admin changes Touchdown. Run with PowerShell 7. The page's own rules run in Node, and what they make is checked with the code computers use.
+# The Configurator, where an admin changes Touchdown. Run with PowerShell 7. The page's own rules run in Node, and what they make is checked with the code computers use.
 # The server behind it is in Builder.Tests.ps1.
 $root = Split-Path $PSScriptRoot
 . "$PSScriptRoot\Assert.ps1"; . "$root\Client\Touchdown.Checks.ps1"; . "$root\Client\Touchdown.Config.ps1"
@@ -53,7 +53,7 @@ function Test-Made {
 }
 function New-Root { New-Item "$TestDrive\Checks" -ItemType Directory -Force | Out-Null; Set-Content "$TestDrive\Checks\Test-Contoso.ps1" '$true'; Copy-Item "$root\Client\touchdown.schema.json" "$TestDrive" }
 
-Describe 'Settings page: what it does not show stays as it was' {
+Describe 'Configurator: what it does not show stays as it was' {
     New-Root
     It 'gives back the shipped checklist, a full one and one from the future exactly, when nothing was changed' -Skip:(-not $node) {
         foreach ($c in $builtIn, $fullText, $futureText) {
@@ -88,7 +88,7 @@ put(S, live, 'accept.allowDecline', false); said.push('allowDecline' in S.accept
     }
 }
 
-Describe 'Settings page: words' {
+Describe 'Configurator: words' {
     New-Root
     It 'knows exactly the words the window knows' -Skip:(-not $node) {
         Assert-Equal ((Invoke-Rule 'return Object.keys(OURS)' | ConvertFrom-Json) -join ' ') ($wordNames -join ' ')
@@ -112,7 +112,7 @@ Describe 'Settings page: words' {
     }
 }
 
-Describe 'Settings page: apps' {
+Describe 'Configurator: apps' {
     New-Root
     It 'adds every kind, in a form computers accept' -Skip:(-not $node) {
         $code = @'
@@ -142,7 +142,7 @@ const by = l => Object.fromEntries(l.map(i => [i.id, i])), was = by(live.items);
     }
 }
 
-Describe 'Settings page: limits' {
+Describe 'Configurator: limits' {
     It 'has the same limits as the checklist file' -Skip:(-not $node) {
         $limit = Invoke-Rule 'return { MAX, RANGE, MOST, picture: PICTURE.source }' | ConvertFrom-Json
         $find = {
@@ -173,7 +173,7 @@ return [problems(live).length, ...tries.map(t => { const o = copy(live); t(o); r
     }
 }
 
-Describe 'Settings page: list of changes' {
+Describe 'Configurator: list of changes' {
     It 'says what changes in plain words' -Skip:(-not $node) {
         $code = @'
 put(S, live, 'brand.title', 'Hello'); put(S, live, 'brand.theme', 'light'); put(S, live, 'words.accept', ''); put(S, live, 'words.close', 'Shut'); put(S, live, 'accept.allowDecline', false); put(S, live, 'timing.checkSeconds', 9); put(S, live, 'brand.logo', '');
@@ -189,7 +189,7 @@ S.items[0].required = false; S.items.pop(); addApp(S, 'Chrome', 'app', 'Google C
     }
 }
 
-Describe 'Settings page: two admins, and going back' {
+Describe 'Configurator: two admins, and going back' {
     New-Root
     It 'keeps both when someone else published first' -Skip:(-not $node) {
         $code = @'
@@ -214,7 +214,7 @@ const m = merge(live, S, now); return { title: m.brand.title, support: m.brand.s
     }
 }
 
-Describe 'Settings page: people' {
+Describe 'Configurator: people' {
     It 'needs one person who is an admin' -Skip:(-not $node) {
         $code = "const p = (kind, role, name = 'a') => ({ kind, role, name }); return [[p('user', 'admin')], [p('group', 'admin')], [p('user', 'viewer')], [], [p('user', 'admin'), p('group', 'viewer', ' ')], Array(201).fill(p('user', 'admin'))].map(people => peopleProblems({ people }).length)"
         Assert-Equal (Invoke-Rule $code) '[0,1,1,1,1,1]'
@@ -246,7 +246,7 @@ function ConvertTo-Message {
     $m = $From | Select-Object *; $m.Links = & $table $m.Links
     $m.Groups = @($m.Groups | Where-Object { $_.Key -eq 'attention' -or $_.Key -notin $Hide } | ForEach-Object { [pscustomobject]@{ Title = $_.Title; Rows = (& $table $_.Rows); More = $_.More } }); $m
 }
-Describe 'Settings page: alerts' {
+Describe 'Configurator: alerts' {
     It 'sees a wrong link before it is sent, and never repeats it' -Skip:(-not $node) {
         $code = @'
 const t = 'https://prod-0.westus.logic.azure.com:443/workflows/made-up/triggers/manual/paths/invoke?sig=made-up', s = 'https://hooks.slack.com/services/T000/B000/made-up';
@@ -350,7 +350,7 @@ const begin = () => { takeAlerts({ places: [], etag: '1' }); openPlace(newPlace(
     }
 }
 
-Describe 'Settings page: see-through window' {
+Describe 'Configurator: see-through window' {
     It 'writes only off, and never on' -Skip:(-not $node) {
         $code = "const a = 'glass' in S.brand; put(S, live, 'brand.glass', false); const b = S.brand.glass, said = changes(S, live); put(S, live, 'brand.glass', true); return [a, b, said, 'glass' in S.brand, 'glass' in noTrue({ brand: { glass: true } }).brand, noTrue({ brand: { glass: false } }).brand.glass]"
         Assert-Equal (Invoke-Rule $code $builtIn) '[false,false,[["See-through window","on \u2192 off"]],false,false,false]'
@@ -358,14 +358,14 @@ Describe 'Settings page: see-through window' {
     }
 }
 
-Describe 'Settings page: invitations' {
+Describe 'Configurator: invitations' {
     It 'shows them, and sends renew only when the role is set again' {
         foreach ($m in 'Invited, waiting for the first sign-in', 'The invitation ran out. Set the role again.', "if (p.expired && v === 'admin') p.renew = true; else delete p.renew;", 'has 7 days to sign in') { Assert-True ($page.Contains($m)) $m }
         Assert-Equal ([regex]::Matches($page, 'renew = true').Count) 1
     }
 }
 
-Describe 'Settings page: changes that wait in the browser' {
+Describe 'Configurator: changes that wait in the browser' {
     It 'keeps those of every tab, and offers what a closed one left' -Skip:(-not $node) {
         $code = @'
 const box = () => { const o = {}; for (const [k, f] of Object.entries({ getItem: k => k in o ? o[k] : null, setItem: (k, v) => { o[k] = String(v); }, removeItem: k => { delete o[k]; } })) Object.defineProperty(o, k, { value: f, configurable: true }); return o; };
@@ -400,7 +400,7 @@ function open(online, sessionStorage = box()) {
     }
 }
 
-Describe 'Settings page: the server' {
+Describe 'Configurator: the server' {
     It 'never waits longer than a minute, and says what is sure and what is not' -Skip:(-not $node) {
         $code = @'
 let seconds = 0, kind = 'offline', data = null, noStore = false; class Problem extends Error { constructor() { super('x'); this.kind = kind; this.data = data; } } const td = { Problem, ask: async (u, o) => { seconds = o.seconds; throw new Problem(); } };
@@ -425,11 +425,94 @@ let seconds = 0, kind = 'offline', data = null, noStore = false; class Problem e
     It 'loads people and alerts on their own, so one error does not close the page' { foreach ($m in "ask('builder/access')", "ask('builder/alerts')", 'waiting(peopleBad, loadPeople)', 'waiting(listBad, loadList)', 'loadList(); loadAlerts();') { Assert-True ($page.Contains($m)) $m } }
 }
 
-Describe 'Settings page: safety' {
+Describe 'Configurator: safety' {
     It 'loads nothing, and puts text from the server on the page only as text' {
         Assert-True ($page -notmatch '(?i)<script[^>]+src|<link|<img|<iframe|@import|https?://' -and $page -cnotmatch '[:\s]url\('); Assert-True ($page -notmatch '(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|DOMParser|srcdoc|createContextualFragment')
         foreach ($k in 'css', 'js') { Assert-Equal ([regex]::Matches($page, "/\*td-shared-$k\*/").Count) 1 $k }
     }
     It 'has an address for every section' { foreach ($k in 'look', 'words', 'apps', 'policy', 'timing', 'alerts', 'people', 'history') { Assert-True ($page.Contains("['$k', ")) $k }; Assert-True ($page.Contains("addEventListener('hashchange'")) }
     It 'has a script without mistakes' -Skip:(-not $node) { $f = "$TestDrive\page.js"; [IO.File]::WriteAllText($f, [regex]::Match($page, '(?s)<script>(.*)</script>').Groups[1].Value); $said = & $node --check $f 2>&1; Assert-Equal $LASTEXITCODE 0 "$said" }
+}
+
+# ---- the steps, a settings file, and that no setting is lost
+$firstPart = Get-Part 'first'
+$starter = [IO.File]::ReadAllText("$root\touchdown.starter.json")
+function Invoke-First {
+    <# What the page opens: the part, whether it shows the steps, the company name, and whether anything counts as changed. #>
+    param([string]$Checklist, [bool]$First, [int]$Versions, [string]$Who = 'priya.shah@contoso.example', [string]$Hash = '')
+    $code = @"
+const isStep = t => ['look', 'apps', 'signins', 'policy', 'alerts', 'review'].includes(t), STEPS = [['look']], first = $("$First".ToLower()), versions = Array($Versions).fill({}), me = { name: '$Who' }, fromHash = () => '$Hash';
+let steps = false, guessed = '', tab = fromHash() || 'all'; const before = copy(live); return ((live) => { let S; $firstPart
+begin(); S = copy(live); const rest = o => JSON.stringify({ ...o, brand: { ...o.brand, company: 0 } }); return [tab, steps, live.brand.company, same(S, live), rest(live) === rest(before)]; })(live);
+"@
+    Invoke-Rule $code $Checklist
+}
+Describe 'Configurator: the first time' {
+    It 'opens the steps only when nothing was ever published' -Skip:(-not $node) {
+        Assert-Equal (Invoke-First $starter $true 0) '["look",true,"Contoso",true,true]'          # the guessed name is not a change yet, and nothing else is touched
+        Assert-Equal (Invoke-First $fullText $false 2) "[`"all`",false,`"$($full.brand.company)`",true,true]"
+        Assert-Equal (Invoke-First $starter $true 1) '["all",false,"Your company",true,true]'          # published before, and the newest one is gone: no steps, no guessing
+        Assert-Equal (Invoke-First $starter $false 0) '["all",false,"Your company",true,true]'
+    }
+    It 'keeps the settings of a company that has them in the package already' -Skip:(-not $node) {
+        $own = $fullText | ConvertFrom-Json; $own.brand.company = 'Fabrikam'
+        Assert-Equal (Invoke-First ($own | ConvertTo-Json -Depth 20) $true 0) '["look",true,"Fabrikam",true,true]'
+    }
+    It 'goes to the part an old link asks for' -Skip:(-not $node) {
+        Assert-Equal (Invoke-First $starter $true 0 -Hash 'people') '["people",false,"Contoso",true,true]'; Assert-Equal (Invoke-First $starter $true 0 -Hash 'policy') '["policy",true,"Contoso",true,true]'
+        Assert-Equal (Invoke-First $fullText $false 2 -Hash 'policy') "[`"policy`",false,`"$($full.brand.company)`",true,true]"
+    }
+    It 'only guesses a name the address really says' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Rule "return ['a@contoso.com', 'a@mail.contoso.co.uk', 'a@sub.contoso.example', '', null, 'priya', 'a@localhost', 'a@10.0.0.1'].map(companyFrom)") '["Contoso","Contoso","Contoso","","","","",""]'
+        Assert-True ($page -match "if \(first && /\^\\s\*your company\\s\*\`$/i\.test\(S\.brand\.company\)\)") 'nobody may publish "Your company"'
+    }
+    It 'asks for a policy link, or leaves the policy out' { foreach ($m in 'choose Skip for now', 'if (offered && same(S.accept, offered)) delete S.accept', "if (from === 'policy' && t !== 'policy') noOffer()") { Assert-True ($page.Contains($m)) $m } }
+}
+Describe 'Configurator: a settings file' {
+    New-Root
+    It 'reads back exactly what it downloaded, and keeps settings it does not know' -Skip:(-not $node) {
+        foreach ($c in $builtIn, $fullText, $futureText) { Assert-Equal (Invoke-Rule 'const r = fromFile(JSON.stringify(S, null, 2) + "\n", live), o = copy(live); delete o.linkSites; return [!!r.list, JSON.stringify(r.list) === JSON.stringify(o)]' $c) '[true,true]' }
+    }
+    It 'keeps the relay address and version of now, and computers accept the result' -Skip:(-not $node) {
+        $r = Invoke-Rule "S.relayUrl = 'https://other.contoso.example'; S.version = '0.0.1'; S.linkSites = ['other.contoso.example']; S.brand.title = 'New'; const r = fromFile('\ufeff' + JSON.stringify(S), live).list; return { list: r, kept: r.relayUrl === live.relayUrl && r.version === live.version && !('linkSites' in r), what: changes(r, { ...live, linkSites: undefined }).map(c => c[0]) }" | ConvertFrom-Json
+        Assert-True $r.kept; Assert-Equal ($r.what -join '|') 'Heading while installing'; Test-Made ($r.list | ConvertTo-Json -Depth 20)
+    }
+    It 'refuses everything else without taking a part of it' -Skip:(-not $node) {
+        $r = Invoke-Rule "const not = f => { const o = copy(live); f(o); return JSON.stringify(o); }; return ['', 'x', 'null', '[]', '{}', '{`"brand`":{}}', not(o => { o.items = {}; }), not(o => { o.items[1].id = o.items[0].id; }), not(o => { o.items[0].check = 'app'; }), not(o => { o.items[0].name = { a: 1 }; }), not(o => { o.brand.title = 5; }), not(o => { o.accept = []; }), not(o => { o.words = { accept: {} }; }), not(o => { delete o.timing; }), ' '.repeat(5 * MOST.checklist)].map(t => { const r = fromFile(t, live); return !r.list && r.bad.length > 10; })" | ConvertFrom-Json
+        Assert-Equal @($r).Count 15; Assert-Equal @($r | Where-Object { -not $_ }).Count 0
+    }
+    It 'only loads it here. Nothing is sent, and nothing is published' {
+        $f = [regex]::Match($page, '(?s)async function importing\(\) \{.*?\n\}').Value; Assert-True ($f.Contains('differences(r.list, S)') -and $f.Contains("goTo('review')")); Assert-True ($f -notmatch '\bask\(|publish\(|savePlace|savePeople') 'the file is never sent by this'
+        Assert-Equal ([regex]::Matches($page, "ask\('builder/publish'").Count) 1
+    }
+    It 'has no links and no people in the download' { $f = [regex]::Match($page, '(?s)function download\(\) \{.*?\n').Value; Assert-True ($f.Contains('JSON.stringify(S, null, 2)')); Assert-True ($f -notmatch 'alerts\.|hook|liveA|\bA\b') }
+    It 'reads a text file with a policy, and nothing that is not text' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Rule "const b = (...x) => new Uint8Array(x).buffer; return [fileText(b(0xef, 0xbb, 0xbf, 65, 0xc3, 0xa9)), fileText(b(0xff, 0xfe, 65, 0, 0xe9, 0)), fileText(b(0xfe, 0xff, 0, 65)), fileText(b(65, 0xe9)), fileText(b(37, 80, 0, 1)), fileText(b())]") '["A\u00e9","A\u00e9","A","A\u00e9",null,""]'
+        Assert-True ($page.Contains("accept: '.txt,text/plain'")); Assert-True ($page -notmatch '\.docx|\.pdf|application/pdf') 'PDF and Word are not offered'
+    }
+}
+Describe 'Configurator: nothing is lost' {
+    It 'still has a box for every setting the page before it could change' {
+        foreach ($p in 'brand.company', 'brand.title', 'brand.subtitle', 'brand.support', 'brand.ticketUrl', 'brand.doneTitle', 'brand.doneText', 'brand.stuckTitle', 'brand.stuckText', 'accept.title', 'accept.text', 'accept.linkUrl', 'accept.linkLabel') { Assert-True ($page.Contains("text('$p'")) $p }
+        foreach ($p in 'accept.declineReasonMin', 'timing.overdueMinutes', 'timing.openAnywayMinutes', 'timing.openDelaySeconds', 'timing.checkSeconds', 'timing.giveUpHours') { Assert-True ($page.Contains("number('$p'")) $p }
+        foreach ($p in 'brand.theme', 'brand.glass', 'runFor', 'timing.waitForProcess', 'accept.allowDecline') { Assert-True ($page.Contains("set('$p'")) $p }
+        foreach ($p in 'accept.mustAnswer', 'accept.signOutOnDecline') { Assert-True ($page.Contains("tick('$p'")) $p }
+        foreach ($p in 'logo', 'logoDark', 'icon') { Assert-True ($page.Contains("picture('$p'")) $p }
+        foreach ($p in "text(p + 'name'", "text(p + 'help'", "text(p + 'fix.label'", "text(p + 'fix.open.0'", "text(p + 'check.name'", "text(p + 'slowNote'", "number(p + 'timeoutMinutes'", "number(p + 'slowAfterMinutes'", "tick(p + 'required'", 'check.backup`', "change('brand.accent'", "text('words.' + k") { Assert-True ($page.Contains($p)) $p }
+        Assert-Equal ([regex]::Matches($page, 'WORDS\.map\(\(\[g, l\]').Count) 1          # every word the window knows, and the list itself is compared with the window above
+    }
+    It 'still does everything else: undo, discard, history, people, alerts, the checklist itself' {
+        foreach ($p in 'past.pop()', "'Discard all changes'", 'useVersion(v)', "'builder/access'", "'builder/alerts/test'", "'builder/alerts/remove'", "'Keep the old link'", "'Show the checklist this page makes'", "'See their changes'", "'Keep mine'", 'Update Touchdown on your computers first', 'Both must be in the package first', "'Move up'", "'Move down'", "'ArrowUp'", 'setPointerCapture') { Assert-True ($page.Contains($p)) $p }
+    }
+    It 'moves apps among the apps, and leaves the sign-ins where they are' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Rule "const l = 'aXbcY'.split('').map(id => ({ id })); return [reorder(l, ['c', 'a', 'b']), reorder(l, ['Y', 'X']), reorder(l, ['a', 'b', 'c'])].map(x => x.map(i => i.id).join(''))") '["cXabY","aYbcX","aXbcY"]'
+    }
+    It 'knows the part of every setting it has a box for, so each change has a way back to it' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Rule "return Object.keys(NAMES).filter(k => /^(brand|accept|timing)\.|^runFor$/.test(k) && !partOf(k))") '[]'
+        Assert-Equal (Invoke-Rule "S.brand.company = 'A'; S.items[0].name = 'B'; S.items.pop(); S.timing.overdueMinutes = 5; delete S.accept; const d = differences(S, live); return [d.every(x => x.part && x.what && x.was && x.now), d.length === changes(S, live).length]") '[true,true]'
+    }
+    It 'calls itself the Configurator everywhere' {
+        Assert-True ($page.Contains('<title>Configurator - Touchdown</title>')); Assert-True ($page -match '<h1[^>]*>Configurator</h1>'); Assert-True ($page -notmatch 'Settings page|>Settings<')
+        Assert-True ([IO.File]::ReadAllText("$root\LiveView\Shared\td.js").Contains("['settings', 'Configurator', 'builder']"))
+    }
 }

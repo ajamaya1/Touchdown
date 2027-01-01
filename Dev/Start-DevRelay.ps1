@@ -80,7 +80,8 @@ try {
                 }
                 '^GET /wall-data$' {
                     $rows = @(Get-ChildItem $DataFolder -Filter 'run-*.json' | Where-Object Name -ne 'run-trouble.json' | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json -DateKind String })
-                    $out = Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) | ConvertTo-Json -Depth 5 -Compress; break
+                    $now = [DateTimeOffset]::UtcNow; $facts = @($rows | ForEach-Object { ConvertTo-TdWallFact $_ $now } | Where-Object { $_ })
+                    $out = Get-TdWallBoard -Fact $facts -Now $now -Site $ctx.Request.QueryString['site'] -Names $true -Show names -SignedIn | ConvertTo-Json -Depth 5 -Compress; break
                 }
                 '^POST /negotiate$' { $ticket = Get-TdLiveTicket; if ($ticket) { $out = $ticket | ConvertTo-Json -Compress } else { $code = 404; $out = '{}' }; break }
                 '^GET /(board)?$' { $code = 302; $type = 'text/plain'; $out = ''; $headers = @{ Location = "/live$($ctx.Request.Url.Query)" }; break }

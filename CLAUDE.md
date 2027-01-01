@@ -7,7 +7,7 @@
 - They talk by voice dictation, so messages may have typos.
 
 ## What Touchdown is
-A checklist window that opens after Autopilot when the person reaches the desktop. It checks apps (Company Portal, OneDrive, Microsoft 365 Apps, Teams, and so on), reports to an Azure relay with the Intune device certificate (no secrets on the computer), and sends alerts to Teams, Slack or email from Azure. IT has four pages: Live, Metrics, Settings and Wall display. See README.md and TASKS.md.
+A checklist window that opens after Autopilot when the person reaches the desktop. It checks apps (Company Portal, OneDrive, Microsoft 365 Apps, Teams, and so on), reports to an Azure relay with the Intune device certificate (no secrets on the computer), and sends alerts to Teams, Slack or email from Azure. IT has four pages: Live, Metrics, Configurator and Wall display. See README.md and TASKS.md.
 
 ## Order of work
 User experience (mostly done) -> testing in Hyper-V -> security -> Azure (notifications and logging).
@@ -19,8 +19,8 @@ Production uses classic Autopilot with group tags. Testing happens in the test t
 - Setup: `Setup.cmd` (or `Start-TouchdownSetup.ps1`) builds, updates, checks and removes everything with one sign-in. It never puts the script in Intune and never assigns it.
 - Window: one page with every step in view (the person's steps, then apps, then the policy). On Windows 11 the wallpaper shows through softly (`brand.glass`). A red row says why an app failed when Intune's logs say so.
 - Policy: typed or behind a link. Accept, or decline with a reason. `touchdown.json` ships with `mustAnswer` and `signOutOnDecline` both on (the owner asked for it). `touchdown.starter.json`, which Setup uses, has no policy. An online checklist can turn either on only when the built-in one has it on.
-- Checklist: changed online in Settings, or with `Azure\Set-TouchdownChecklist.ps1`. The built-in copy limits what an online one may do. `linkSites` is never put online.
-- Alerts: nine kinds, plus the daily summary. Teams and Slack only through a pasted link. Set up in Setup, Settings or with `Azure\Add-TouchdownAlerts.ps1`. Instant updates on Live (SignalR) are optional and off by default.
+- Checklist: changed online in the Configurator, or with `Azure\Set-TouchdownChecklist.ps1`. The built-in copy limits what an online one may do. `linkSites` is never put online.
+- Alerts: nine kinds, plus the daily summary. Teams and Slack only through a pasted link. Set up in Setup, the Configurator or with `Azure\Add-TouchdownAlerts.ps1`. Instant updates on Live (SignalR) are optional and off by default.
 - Lines that start with "Touchdown had a problem with" or "Touchdown stopped by surprise" are about Touchdown itself, never a failed app.
 - The build takes the comments out of Touchdown's own scripts before signing, because of Intune's 200 KB limit. The full scripts are in `Client`.
 - Only works on brand-new computers (`newDevicesOnly`). As a Windows app it must be required, and the Enrollment Status Page must wait for it.

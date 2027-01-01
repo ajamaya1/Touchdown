@@ -1,4 +1,4 @@
-# The pretend server for the pages, its made-up alerts, and news on the live page. Run with PowerShell 7. The Settings page itself is tested in BuilderPage.Tests.ps1.
+# The pretend server for the pages, its made-up alerts, and news on the live page. Run with PowerShell 7. The Configurator itself is tested in BuilderPage.Tests.ps1.
 $root = Split-Path $PSScriptRoot
 . "$PSScriptRoot\Assert.ps1"
 Set-StrictMode -Off

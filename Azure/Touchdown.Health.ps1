@@ -9,14 +9,15 @@
 # ---------------------------------------------------------------- asking
 function Get-TdRawAnswer {
     <# The HTTP code of a path exactly as it is written here, and whether our own code gave that answer. A browser and .NET would first turn /tv/../live into /live.
-       Made-up sign-in headers of somebody who does not exist go along. Our own code says 403 when it believes them, and "You are not signed in" when it does not get them. Azure's sign-in says neither. Code 0: no answer. #>
-    param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][string]$Path)
+       Made-up sign-in headers of somebody who does not exist go along. Our own code says 403 when it believes them, and "You are not signed in" when it does not get them. Azure's sign-in says neither. Code 0: no answer.
+       Post: for an address that only takes that. It can never change anything, also when the address is open: nothing is sent along, it does not say that it comes from our page, and the person does not exist. Each of the three alone is refused. #>
+    param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][string]$Path, [switch]$Post)
     $id = '99999999-9999-4999-8999-999999999999'; $who = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ auth_typ = 'aad'; claims = @(@{ typ = 'oid'; val = $id }) } | ConvertTo-Json -Depth 4 -Compress)))
     $tcp = [Net.Sockets.TcpClient]::new(); $text = [Text.StringBuilder]::new()
     try {
         if ($tcp.ConnectAsync($Server, 443).Wait(15000)) {
             $tcp.ReceiveTimeout = 60000; $tcp.SendTimeout = 15000; $tls = [Net.Security.SslStream]::new($tcp.GetStream()); $tls.AuthenticateAsClient($Server)
-            $ask = [Text.Encoding]::ASCII.GetBytes("GET $Path HTTP/1.1`r`nHost: $Server`r`nUser-Agent: Touchdown-Check`r`nX-MS-CLIENT-PRINCIPAL-ID: $id`r`nX-MS-CLIENT-PRINCIPAL: $who`r`nConnection: close`r`n`r`n"); $tls.Write($ask, 0, $ask.Length); $tls.Flush()
+            $ask = [Text.Encoding]::ASCII.GetBytes("$(if ($Post) { 'POST' } else { 'GET' }) $Path HTTP/1.1`r`nHost: $Server`r`n$(if ($Post) { "Content-Length: 0`r`n" })User-Agent: Touchdown-Check`r`nX-MS-CLIENT-PRINCIPAL-ID: $id`r`nX-MS-CLIENT-PRINCIPAL: $who`r`nConnection: close`r`n`r`n"); $tls.Write($ask, 0, $ask.Length); $tls.Flush()
             $read = [IO.StreamReader]::new($tls); $part = [char[]]::new(4096); while ($text.Length -lt 20000 -and ($n = $read.Read($part, 0, $part.Length)) -gt 0) { [void]$text.Append($part, 0, $n) }
         }
     } catch { } finally { $tcp.Dispose() }
@@ -24,12 +25,16 @@ function Get-TdRawAnswer {
 }
 
 function Get-TdOpenHealth {
-    <# Only the pages for a TV may open without a sign-in, and no other page may open by way of them. #>
+    <# Only the pages for a TV may open without a sign-in, and no other page may open by way of them.
+       Each address is asked in the way it takes, because our app answers 404 to another way, and that looked closed. On a real address 400 and 404 are answers of our app too, so it is open. Only a path that does not exist may say that. #>
     param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][bool]$On)
-    $closed = '/', '/board', '/wall', '/wall-data', '/wall-tvs', '/live', '/live/data', '/live/older', '/metrics', '/metrics/data', '/record/x', '/builder', '/api/me', '/api/builder', '/api/wall-tvs', '/tv/../live', '/tv/%2e%2e/live', '/tv/..%2flive', '/tv;/../live', '/tv/live', '/TV/../live', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '//live'
+    $get = '/', '/board', '/wall', '/wall-data', '/wall-tvs', '/live', '/live/data', '/live/older', '/metrics', '/metrics/data', '/record/x', '/builder', '/settings', '/api/me', '/api/builder', '/api/builder/version', '/api/builder/access', '/api/builder/alerts', '/api/wall-tvs'
+    $post = '/negotiate', '/api/builder/publish', '/api/builder/access', '/api/builder/alerts', '/api/builder/alerts/test', '/api/builder/alerts/remove', '/api/wall-tvs/add', '/api/wall-tvs/extend', '/api/wall-tvs/remove'
+    $trick = '/tv/../live', '/tv/%2e%2e/live', '/tv/..%2flive', '/tv;/../live', '/tv/live', '/TV/../live', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '//live'
     $code = (Get-TdRawAnswer $Server '/tv').Code; if ($code -eq 403) { throw 'The web app refuses this network (HTTP 403).' }
-    $open = @(foreach ($p in $closed) { $a = Get-TdRawAnswer $Server $p; if ($a.Code -eq 0 -or $a.Code -ge 500) { throw "No good answer for $p ($($a.Code))." }; if ($a.Own -or $a.Code -notin 301, 302, 400, 401, 404) { "$p (HTTP $($a.Code))" } })
-    if ($open.Count) { return New-TdFinding FAIL "These pages can be reached without the Microsoft sign-in: $($open -join ', ')." 'Run Deploy-TouchdownRelay.ps1 with -WallTv:$false now. It sets the sign-in right and closes the open addresses for TVs. Then tell the people who make Touchdown.' }
+    $look = { param($p, $a, $fine) if ($a.Code -eq 0 -or $a.Code -ge 500) { throw "No good answer for $p ($($a.Code))." }; if ($a.Own -or $a.Code -notin $fine) { "$p (HTTP $($a.Code))" } }
+    $open = @(foreach ($p in $get) { & $look $p (Get-TdRawAnswer $Server $p) (301, 302, 401) }; foreach ($p in $post) { & $look $p (Get-TdRawAnswer $Server $p -Post) (301, 302, 401) }; foreach ($p in $trick) { & $look $p (Get-TdRawAnswer $Server $p) (301, 302, 400, 401, 404) }) | Select-Object -Unique
+    if ($open) { return New-TdFinding FAIL "These pages can be reached without the Microsoft sign-in: $($open -join ', ')." 'Run Deploy-TouchdownRelay.ps1 with -WallTv:$false now. It sets the sign-in right and closes the open addresses for TVs. Then tell the people who make Touchdown.' }
     if (-not $On) { if ($code -in 301, 302, 401, 404) { return New-TdFinding OK 'The wall display on a TV is off, and every page asks for a sign-in.' }; return New-TdFinding FAIL "The wall display on a TV is off, but /tv answers (HTTP $code)." 'Start Setup again and choose Update or Repair.' }
     if ($code -ne 200) { return New-TdFinding WARN "A TV cannot open the wall display (HTTP $code)." 'Start Setup again and choose Update or Repair. If it stays, restart the web app in the Azure portal.' }
     $data = (Get-TdRawAnswer $Server '/tv-data').Code; if ($data -ne 401) { return New-TdFinding FAIL "/tv-data should refuse a TV that was not added, but it does not (HTTP $data)." 'Run Deploy-TouchdownRelay.ps1 with -WallTv:$false, and look at FunctionAppLogs.' }
@@ -156,21 +161,21 @@ function Get-TdHealth {
         }
         $b = Get-TdOnlineFile "touchdownrec$sfx" 'builtin.json'; if (-not $b) { return New-TdFinding WARN "The checklist is online, published $(Get-TdDayText $c.Modified). The built-in one to compare it with is not." 'Start Setup again and choose Make the script for Intune again.' }
         $p = @(Test-TdConfigText $c.Text "$Root\touchdown.schema.json" "$Root\Client\Checks" $b.Text)
-        if ($p.Count) { return New-TdFinding FAIL "Computers refuse the online checklist and use the one inside the script. $($p[0])" 'Repair it on the Settings page and publish.' }
+        if ($p.Count) { return New-TdFinding FAIL "Computers refuse the online checklist and use the one inside the script. $($p[0])" 'Repair it in the Configurator and publish.' }
         New-TdFinding OK "The checklist is online, published $(Get-TdDayText $c.Modified)."
     }
     & $try 'The alert places' {
         $set = & $settings; $places = @(Get-TdAlert $set.TOUCHDOWN_VAULT $set.TOUCHDOWN_RECORDS | Where-Object { $_ })
-        if (-not $places.Count) { return New-TdFinding WARN 'No alert places are set up, so nobody gets an alert.' 'Add one on the Settings page, under Alerts, or start Setup again and choose Add or test alerts.' }
+        if (-not $places.Count) { return New-TdFinding WARN 'No alert places are set up, so nobody gets an alert.' 'Add one in the Configurator, under Alerts, or start Setup again and choose Add or test alerts.' }
         $bad = @(foreach ($a in $places | Where-Object kind -ne 'email') { try { [void](Get-TdAlertLink $set.TOUCHDOWN_VAULT $a) } catch { $a.name } })
-        if ($bad.Count) { return New-TdFinding FAIL "$(Get-TdCount $bad.Count 'alert place has' 'alert places have') no link that works: $($bad -join ', ')." 'Make a new link in Teams or Slack, and replace it on the Settings page, under Alerts.' }
+        if ($bad.Count) { return New-TdFinding FAIL "$(Get-TdCount $bad.Count 'alert place has' 'alert places have') no link that works: $($bad -join ', ')." 'Make a new link in Teams or Slack, and replace it in the Configurator, under Alerts.' }
         New-TdFinding OK "Alert places: $(@($places | ForEach-Object { "$($_.name) ($($_.kind))" }) -join ', ')."
     }
     & $try 'Waiting messages' {
         $count = { param($q) $r = Invoke-Arm GET "$group/providers/Microsoft.Storage/storageAccounts/touchdown$sfx/queueServices/default/queues/${q}?api-version=2023-05-01" -Allow 404; if ($r.Code -eq 200) { [int]$r.Data.properties.approximateMessageCount } else { 0 } }
         $n = & $count 'touchdown-notify-poison'; $h = & $count 'touchdown-history-poison'; $w = (& $count 'touchdown-notify') + (& $count 'touchdown-history')
         $say = @(if ($n) { "$(Get-TdCount $n 'alert') could not be sent" }; if ($h) { "$(Get-TdCount $h 'batch' 'batches') of history could not be saved" })
-        if ($say.Count) { New-TdFinding FAIL "$($say -join ', and '). They are kept for 7 days." $(if (Test-Path -LiteralPath "$Root\Azure\Restore-TouchdownQueue.ps1") { 'Repair the alert places first, then run Azure\Restore-TouchdownQueue.ps1 -Restore to try them again.' } else { 'Look at the alert places on the Settings page.' }) }
+        if ($say.Count) { New-TdFinding FAIL "$($say -join ', and '). They are kept for 7 days." $(if (Test-Path -LiteralPath "$Root\Azure\Restore-TouchdownQueue.ps1") { 'Repair the alert places first, then run Azure\Restore-TouchdownQueue.ps1 -Restore to try them again.' } else { 'Look at the alert places in the Configurator.' }) }
         elseif ($w -gt 50) { New-TdFinding WARN "$w messages are waiting. That is more than usual." 'Check again in 10 minutes. If the number does not go down, restart the relay in the Azure portal.' }
         else { New-TdFinding OK 'No messages are stuck.' }
     }

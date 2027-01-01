@@ -615,7 +615,7 @@ function health(w) {
   if (w.refused > 0) out.push([td.plural(w.refused, 'report') + ' from computers ' + were(w.refused, 'was', 'were') + ' refused', w.refusedWhy || 'The reason is in the log of the relay.']);
   const left = Date.parse(w.caExpiresUtc) - n;
   if (left < 60 * 864e5) out.push(left <= 0 ? ['A certificate has ended', 'Touchdown uses it to know the computers from Intune. It ended on ' + td.when(w.caExpiresUtc) + '. Computers can be refused.'] : ['A certificate ends in ' + (left < 864e5 ? 'less than a day' : td.plural(Math.floor(left / 864e5), 'day')), 'Touchdown uses it to know the computers from Intune. After ' + td.when(w.caExpiresUtc) + ', computers can be refused.']);
-  if (w.droppedAlerts > 0) out.push([td.plural(w.droppedAlerts, 'alert') + ' ' + were(w.droppedAlerts, 'was', 'were') + ' dropped', 'Teams, Slack or the email did not take ' + were(w.droppedAlerts, 'it', 'them') + '. Check the alert places in Settings.']);
+  if (w.droppedAlerts > 0) out.push([td.plural(w.droppedAlerts, 'alert') + ' ' + were(w.droppedAlerts, 'was', 'were') + ' dropped', 'Teams, Slack or the email did not take ' + were(w.droppedAlerts, 'it', 'them') + '. Check the channels in the Configurator, under Alerts.']);
   if (w.notify > 0) out.push([td.plural(w.notify, 'alert') + ' could not be sent', were(w.notify, 'It is', 'They are') + ' kept for up to 7 days.']);
   if (w.history > 0) out.push(['Some log lines could not be saved', 'They are kept for up to 7 days. Batches: ' + w.history + '.']);
   if (since(w.checkedUtc) > 45 * 60000) out.push(['Touchdown has not checked itself since ' + td.when(w.checkedUtc), 'It does that every 15 minutes, so its relay may have stopped.']);
@@ -718,7 +718,7 @@ function signedIn() { try { const t = sessionStorage.getItem(AGAIN); if (t && Da
 function stop(p) {
   unlink(); for (const t of [timer, gapTimer, sleepTimer, waiting]) clearTimeout(t); stopped = true; turn++;
   base = null; runs = []; older = []; all = []; hits = []; byNumber.clear(); saves.clear(); spread.clear(); openRun = asked = spot = find = ''; document.querySelectorAll('dialog').forEach(d => d.close());
-  for (const id of ['counts', 'tools', 'foot', 'period', 'notes', 'panel']) $(id).replaceChildren(); rows.replaceChildren(); $('tools').hidden = $('foot').hidden = true; $('panel').removeAttribute('role'); $('about').textContent = ''; $('notes').append(td.trouble(p)); document.querySelector('header.top .who span')?.replaceChildren(); document.querySelector('header.top a[href="builder"]')?.remove();          // the name and Settings go too
+  for (const id of ['counts', 'tools', 'foot', 'period', 'notes', 'panel']) $(id).replaceChildren(); rows.replaceChildren(); $('tools').hidden = $('foot').hidden = true; $('panel').removeAttribute('role'); $('about').textContent = ''; $('notes').append(td.trouble(p)); document.querySelector('header.top .who span')?.replaceChildren(); document.querySelector('header.top a[href="builder"]')?.remove();          // the name and the Configurator go too
 }
 
 async function load() {

@@ -1,85 +1,91 @@
 <!DOCTYPE html>
-<html lang="en" class="wall" data-theme="dark">
+<html lang="en" class="wall">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wall display - Touchdown</title>
 <style>/*td-shared-css*/
-/* Sizes follow the width and the height, so one page fits a TV lying down, a TV standing up and a small screen. Bigger than the shared size: it is read from across a room. */
-:root.wall{overflow:hidden;font-size:clamp(11px,min(1.2vw,2.13vh),64px);--t-xs:1rem;--t-sm:1.1rem;--t-md:1.15rem;--t-lg:1.35rem;--t-xl:1.7rem;--icon:1.25rem;--bar:.7rem}
+/* Sizes follow the width and the height, so one page fits any TV. Bigger than the shared size: it is read from across a room. */
+:root.wall{overflow:hidden;font-size:clamp(11px,min(1.2vw,2.13vh),64px);--t-xs:1rem;--t-sm:1.1rem;--t-md:1.15rem;--t-lg:1.35rem;--t-xl:1.7rem;--icon:1.25rem}
 .wall body{height:100vh;min-height:0;overflow:hidden}.wall body.idle{cursor:none}
 /* Moves by a few pixels every minute, so no part of the screen shows the same thing for months. */
-.wall .page{min-height:0;padding:.6rem;gap:1rem;transition:transform 3s ease}.wall .page>*{flex:none}
+.wall .page{min-height:0;margin:0 auto;width:100%;max-width:none;padding:1.1rem 1.5rem;gap:.9rem}.wall .page>*{flex:none}.page>div:empty{display:none}
 .w-top{min-height:0}.w-top .mark small{font-size:var(--t-xl);font-weight:400;color:var(--soft);padding-left:var(--s3);margin-left:var(--s1);border-left:1px solid var(--edge);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.w-clock{white-space:nowrap;line-height:1.25}.w-clock b{font-size:2.2rem;line-height:1}
-.wall .panel{padding:.7rem 1.5rem}.wall .panel>h2{color:var(--soft);font-weight:400;font-size:var(--t-sm);margin:0 0 .5rem}
-.show{display:contents}.show>*{flex:none}.show>.sites{flex:1}
-/* The big numbers, and under them the same numbers as one bar. --n is the size of a number, --w the room it has, --len how many characters it is. */
-.big{--n:4.4rem;--w:16rem;display:grid;grid-template-columns:repeat(4,1fr);gap:1rem}.big.three{grid-template-columns:repeat(3,1fr)}
-.big>div{padding:.8rem 1.5rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card)}
-.big span{display:flex;align-items:center;gap:.5rem;font-size:var(--t-lg);color:var(--c,var(--soft));white-space:nowrap}.big b{display:block;font-size:min(var(--n),calc(var(--w)/(var(--len)*.58)));line-height:calc(var(--n)*1.1);letter-spacing:-.02em;white-space:nowrap}.big small{display:block;color:var(--soft);font-size:var(--t-sm);line-height:1.2}
-.none{color:var(--faint)}
-.split{display:flex;gap:max(2px,.12rem);height:.9rem;border-radius:1rem;overflow:hidden}.split i{background:var(--c);transition:flex-grow 1.2s ease;flex:0 0 0;min-width:.5rem}.split:empty{background:var(--track)}
-/* The stages, one after the other: the count, a bar that shows its part of all computers in progress, the name */
-.flow{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.9rem;list-style:none;margin:0;padding:0}
-.flow li{display:grid;gap:.3rem}.flow b{font-size:2.3rem;line-height:1.1}.flow span:last-child{font-size:var(--t-lg);line-height:1.3;color:var(--soft);white-space:nowrap}
-/* The sites, one row each. Two lists beside each other when there are many. */
-.sites{display:flex;flex-direction:column;min-height:0}.lists{flex:1;display:grid;grid-template-rows:minmax(0,1fr);gap:0 3.5rem;min-height:0}.lists.two{grid-template-columns:1fr 1fr}
-.list{display:grid;--row:2.6rem;--high:4.2rem;grid-template-rows:2rem repeat(var(--rows),minmax(var(--row),var(--high)));align-content:start}
-.sites .r{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,1fr) 8.5rem 11rem 9.5rem;gap:0 1.5rem;align-items:center;border-top:1px solid var(--line)}
-.sites .two .r{grid-template-columns:minmax(0,1fr) 7.3rem 9.5rem 8.6rem;gap:0 .6rem}.sites .two .bars{display:none}
-.sites .h{border:0;color:var(--soft);font-size:1.05rem}.sites .h span{display:flex;align-items:center;justify-content:flex-end;gap:.35rem;white-space:nowrap;--icon:1.1rem}.sites .h .s-go,.sites .h .s-warn,.sites .h .s-ok{color:var(--c)}.sites .h span:first-child{justify-content:flex-start}
-.sites .name{font-size:1.45rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sites .n{text-align:right;font-size:1.8rem;line-height:1.1;font-weight:600;font-variant-numeric:tabular-nums}.sites .n.none{font-weight:400}.sites .split{height:.75rem}
-.w-pages{height:1.7rem;align-items:flex-end}.w-pages i{margin-bottom:.35rem}
-/* Fewer things to show: the numbers get the room */
-.roomy .show>.big{flex:1.5}.roomy .show>.panel{flex:1}.roomy .big{--n:8.4rem;--w:15rem}.roomy .big.three{--n:13rem;--w:21rem}.roomy .big>div{display:flex;flex-direction:column;justify-content:center;padding:1rem 2.2rem}.roomy .big span{font-size:1.65rem;--icon:1.6rem}.roomy .big small{font-size:1.4rem}.roomy .split{height:1.5rem}
-.roomy .panel{display:flex;flex-direction:column;justify-content:center}.roomy .panel>h2{font-size:1.4rem;margin-bottom:1.2rem}.roomy .flow b{font-size:4.2rem}.roomy .flow li{gap:.6rem}.roomy .flow span:last-child{font-size:1.45rem}
+.w-clock{display:flex;align-items:baseline;gap:1rem;white-space:nowrap}.w-clock b{font-size:2.2rem;line-height:1}
+.w-right{display:flex;align-items:center;gap:1rem}.w-right .btn{font-size:1.05rem;min-height:2.2rem}.idle .w-right .btn:not(:focus-visible){visibility:hidden}
+.show{flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;gap:.9rem}.show>*{flex:none}
+/* The four counters */
+.big{display:grid;grid-template-columns:repeat(4,1fr);gap:.9rem}.big>div{padding:.7rem 1.4rem .8rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card)}
+.big span{display:flex;align-items:center;gap:.5rem;font-size:1.5rem;color:var(--c,var(--soft));white-space:nowrap}.big b{display:block;font-size:4.4rem;line-height:1.08;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.big small{display:block;color:var(--soft);font-size:1.2rem;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.none{color:var(--faint)}
+.big>.hot{background:var(--w)}.big>.hot b{color:var(--c)}
+/* The one sentence, and notes of the page itself */
+.sign{display:flex;align-items:center;gap:.9rem;padding:.65rem 1.4rem;border-radius:var(--r-card);background:var(--w);font-size:1.35rem}.sign svg.i{color:var(--c);width:1.9rem;height:1.9rem}.sign span{color:var(--soft)}.sign.main{font-size:1.9rem;line-height:1.25}#sign{display:grid;gap:.6rem}
+/* One line for each computer */
+.show>.list{flex:1 1 0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card);overflow:hidden}
+.l-head{display:flex;justify-content:space-between;gap:1rem;flex:none;height:2.3rem;align-items:center;padding:0 1.4rem;color:var(--soft);font-size:1.1rem}
+.l-room{flex:1;min-height:0;display:grid;gap:0 2.4rem;padding:0 1.4rem}.l-room.two{grid-template-columns:1fr 1fr}.l-room ul{list-style:none;margin:0;padding:0}
+.pcl{--bar:.8rem;height:2.4rem;display:grid;grid-template-columns:12rem 11rem 17rem minmax(0,1fr) 4rem 7rem;gap:0 1rem;align-items:center;border-top:1px solid var(--line);font-size:1.4rem;white-space:nowrap}
+.pcl>*{overflow:hidden;text-overflow:ellipsis}.pcl .nm{font-weight:600;line-height:1.1}.pcl .nm small{display:block;font-weight:400;font-size:.95rem;color:var(--soft);overflow:hidden;text-overflow:ellipsis}.pcl .si{color:var(--soft)}.pcl .r{text-align:right;font-variant-numeric:tabular-nums}.pcl .pill{justify-self:start;max-width:100%;font-size:1.2rem;padding:.1rem .8rem .1rem .55rem;gap:.4rem}.pcl .pill svg.i{width:1.1rem;height:1.1rem}
+/* Two lists beside each other, or a TV that stands: the bar goes under the line, over its whole width, and takes the place of the thin line */
+.under .pcl{--bar:.45rem;height:2.75rem;grid-template-columns:9.3rem minmax(0,1fr) 10.1rem 3.3rem 6.1rem;grid-template-rows:1fr auto;gap:0 .55rem;padding-bottom:.3rem;border:0;font-size:1.3rem}.under .pcl .bar{grid-column:1/-1;grid-row:2}.under .pcl .pill{font-size:1.05rem}
+/* Computer names can have 15 characters. Then everything is a little smaller, so no name is cut. */
+.under.long .pcl{font-size:1.12rem;grid-template-columns:12rem minmax(0,1fr) 9.3rem 2.8rem 5.3rem}.under.long .pcl .pill{font-size:.95rem}.long:not(.under) .pcl{grid-template-columns:14.5rem 10rem 16.5rem minmax(0,1fr) 4rem 7rem}
+/* With the person under the name */
+.people .pcl{height:2.9rem}.under.people .pcl{height:3.6rem}
 .w-full{font-size:1.7rem;color:var(--soft)}.show>.w-full{flex:1}.w-full b{font-size:3rem;line-height:1.25;color:var(--ink)}.w-full svg.i{width:6rem;height:6rem;stroke-width:1}.w-full .btn{font-size:1.2rem;min-height:3rem;padding:0 1.5rem;margin-top:var(--s4)}
-.sign{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem 1rem;padding:.6rem 1.5rem;border-radius:var(--r-card);background:var(--w);font-size:1.4rem}.sign svg.i{color:var(--c);width:1.8rem;height:1.8rem}.sign span{color:var(--soft)}.page>div:empty{display:none}
-.w-right{display:flex;align-items:center;gap:1.5rem}.w-right .btn{font-size:1.1rem;transition:opacity .3s}.idle .w-right .btn:not(:focus-visible){opacity:0}
+/* Counters only: they get the whole screen */
+.only .big{flex:1;grid-template-columns:1fr 1fr}.only .big>div{display:flex;flex-direction:column;justify-content:center;padding:1rem 3rem}.only .big span{font-size:2.2rem;--icon:2.2rem}.only .big b{font-size:8.4rem}.only .big small{font-size:1.7rem}
 /* The code of a TV. Big enough for a remote control and for a chair at the other side of the room. */
 .w-code{display:grid;justify-items:center;gap:1rem;margin-top:var(--s4)}.w-code .field{width:min(15ch,86vw);min-height:0;height:1.7em;padding:0 .3em;font-size:5rem;font-weight:600;text-align:center;letter-spacing:.04em;font-variant-numeric:tabular-nums}.w-code .btn{margin:0}.w-code p{margin:0;min-height:1.5em;max-width:44rem;color:var(--c,var(--soft))}
-@media (orientation:portrait){:root.wall{font-size:clamp(11px,min(2.1vw,1.2vh),64px)}.wall .page{gap:1.1rem}
-.big,.roomy .big{--n:5.6rem;--w:17rem;grid-template-columns:1fr 1fr}.roomy .big{--n:8.4rem}.big.three,.roomy .big.three{--n:13rem;--w:36rem;grid-template-columns:1fr}
-/* The flow goes down instead of across, and the bar of a site stands under its name */
-.flow,.roomy .flow{grid-auto-flow:row;gap:.35rem}.flow li,.roomy .flow li{grid-template-columns:10.5rem 1fr 4rem;gap:1.25rem;align-items:center}.flow b,.roomy .flow b{order:3;text-align:right;font-size:2rem;font-variant-numeric:tabular-nums}.flow span:last-child{order:-1}.roomy .flow{gap:1.5rem}.roomy .flow b{font-size:2.6rem}
-.sites .r{grid-template-columns:minmax(0,1fr) 7.6rem 10rem 9rem;gap:0 1rem;align-content:center}.list{--row:3.7rem;--high:5rem}.sites .r:not(.h) .bars{grid-column:1/-1;grid-row:2;padding-top:.3rem}.sites .h .bars{display:none}.sites .split{height:.5rem}}
+@media (orientation:portrait){:root.wall{font-size:clamp(11px,min(2.1vw,1.2vh),64px)}.big{grid-template-columns:1fr 1fr}.w-clock span{display:none}}
 /* A phone or a small window: smaller, and it can scroll */
-@media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;overflow:visible}.wall .page{padding:0}.big,.roomy .big,.roomy .big.three{--n:3.6rem;--w:10rem}.big>div,.roomy .big>div{padding:.8rem 1rem}.big span,.roomy .big span{font-size:1.1rem;gap:.3rem}
-.flow,.roomy .flow{grid-auto-flow:row;gap:.35rem}.flow li,.roomy .flow li{grid-template-columns:8.5rem 1fr 3rem}
-.sites .r{grid-template-columns:minmax(0,1fr) 3rem 3rem 3rem;gap:0 .5rem}.sites .h span:not(:first-child){font-size:0}.sites .h svg.i{width:1.4rem;height:1.4rem}.w-top .mark small{display:none}.w-code .field{font-size:2.6rem}.w-full{padding:var(--s4)}.w-right{gap:.8rem}.w-right .btn{font-size:1rem}.list{--row:3.9rem;--high:3.9rem}}
-@media (forced-colors:active){.split{border:1px solid CanvasText}.split i{background:Highlight;forced-color-adjust:none;border-right:2px solid Canvas}}
+@media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;overflow:visible}.show,.show>.list{flex:none!important}.w-top,.w-right{flex-wrap:wrap}.big b{font-size:2.8rem}.big>div{padding:.6rem 1rem}.pcl{height:auto;padding:.5rem 0;grid-template-columns:1fr auto;gap:.3rem .7rem}.pcl .si,.pcl .pct{display:none}.w-clock span{display:none}.sign.main{font-size:1.4rem}.w-code .field{font-size:2.6rem}}
+@media (forced-colors:active){.big>div,.list,.sign{border:1px solid CanvasText}}
 </style>
 </head>
 <body>
 <main class="page" id="page"></main>
 <script>/*td-shared-js*/
-// The wall display: a screen in a room where visitors can look at it. Totals only.
-// Whatever the server answers, only the fields that read() names are ever looked at. No text of an answer or of an error is shown, except the name of a site.
-// At /tv it is a TV without a Microsoft sign-in: it asks for a code once, then gets the same totals from /tv-data. The server decides which site that TV shows.
-const { el } = td, page = document.getElementById('page'), asked = new URLSearchParams(location.search), TV = /\/tv\/?$/.test(location.pathname); let HERE = TV ? '' : (asked.get('site') || '').trim();
-if (asked.get('theme') === 'light') document.documentElement.dataset.theme = 'light';
+// The wall display: a live board for a help desk. Nobody touches it, so it sorts and turns its own pages.
+// Whatever the server answers, only the fields that read() names are looked at. No text of an answer or of an error is shown, except a computer, a site, and a person on /wall when somebody asked for it.
+// At /tv it is a TV without a Microsoft sign-in: it asks for a code once, then gets its answer from /tv-data. The server decides what that TV may show, and never sends it a person.
+const { el } = td, page = document.getElementById('page'), asked = new URLSearchParams(location.search), TV = /\/tv\/?$/.test(location.pathname), SITE = TV ? '' : (asked.get('site') || '').trim();
+if (['light', 'dark'].includes(asked.get('theme'))) document.documentElement.dataset.theme = asked.get('theme');          // without it, the setting of the screen counts
 
 // <wall> Plain functions. Tests run this part on its own.
-const FLOW = ['Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy'], OTHER = 'Other', FEW = 3;
-const KINDS = [['finishedToday', 'Finished today', 'ok', 'ok'], ['inProgress', 'In progress', 'go', 'go'], ['needsAttention', 'Needs attention', 'warn', 'warn']];
+const STAGES = td.STAGES, FIRST = ['failed', 'late', 'quiet', 'declined'], ORDER = [...FIRST, 'progress', 'paused', 'ready', 'finished'], MOST = 8;
 const whole = v => typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(999999, Math.round(v)) : 0;
-// The name of a site is the only text that is used. It is a group tag. An @ is a person and a comma is an approximate place: those are counted under Other.
-const nameOf = v => { const t = typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim() : ''; return !t || t.length > 40 || /[@,]/.test(t) || t.toLowerCase() === 'other' ? OTHER : t; };
-const three = x => ({ inProgress: whole(x.inProgress), needsAttention: whole(x.needsAttention), finishedToday: whole(x.finishedToday) });
-const total = x => x.inProgress + x.needsAttention + x.finishedToday;
-// The answer of /wall-data in, only the allowed numbers out. null when it is not an answer of that kind.
-function read(d) {
+const plain = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim() : '';
+// The name of a site is a group tag. An @ is a person and a comma is an approximate place: those are not shown.
+const siteName = v => { const t = plain(v); return t.length > 40 || /[@,]/.test(t) ? '' : t; }, pcName = v => { const t = plain(v); return t.length > 40 || /[@,<>]/.test(t) ? '' : t; };
+const utc = v => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : 0; };
+// The answer of the server in, only the allowed fields out. null when it is not an answer of that kind.
+// A TV from before an admin could choose gets totals only, without "finished": the setups of 7 days. Then there are only the counters, and finished is null.
+function read(d, tv) {
   if (!d || typeof d !== 'object' || typeof d.inProgress !== 'number' || typeof d.finishedToday !== 'number') return null;
-  const from = whole(d.typicalFrom), stages = Array.isArray(d.stages) ? d.stages : [], sites = new Map();
-  for (const s of Array.isArray(d.sites) ? d.sites : []) {
-    if (!s || typeof s !== 'object') continue; const name = nameOf(s.name), was = sites.get(name) || { name, inProgress: 0, needsAttention: 0, finishedToday: 0 }, n = three(s);
-    for (const [k] of KINDS) was[k] += n[k]; sites.set(name, was);
-  }
-  const other = sites.get(OTHER); sites.delete(OTHER);
-  return { ...three(d), prep: whole(d.preProvisioned), typical: from >= FEW ? whole(d.typicalMinutes) : 0, from: from >= FEW ? from : 0,
-    stages: FLOW.map(name => ({ name, count: whole((stages.find(s => s && s.name === name) || {}).count) })),
-    sites: [...[...sites.values()].sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })), ...(other && total(other) ? [other] : [])] };
+  const n = {}; for (const k of ['inProgress', 'preProvisioned', 'needsAttention', 'failed', 'finished', 'finishedToday']) n[k] = whole(d[k]); if (typeof d.finished !== 'number') n.finished = null;
+  const p = d.pattern, m = d.most, list = Array.isArray(d.computers) ? d.computers.filter(c => c && ORDER.includes(c.status)).map(c => ({ name: pcName(c.name) || 'No name yet', site: siteName(c.site), person: tv ? '' : plain(c.person).slice(0, 60), status: c.status, pre: c.pre === true, problems: c.problems === true, stage: STAGES.includes(c.stage) ? c.stage : '', percent: Math.min(100, whole(c.percent)), minutes: whole(c.minutes), since: utc(c.sinceUtc) })) : null;
+  return { ...n, site: siteName(d.site), ends: tv ? utc(d.accessEndsUtc) : 0, list: list && sorted(list), most: m && siteName(m.site) && whole(m.count) ? { site: siteName(m.site), count: whole(m.count) } : null,
+    pattern: p && ['failed', 'late', 'quiet'].includes(p.what) && whole(p.count) ? { what: p.what, pre: p.at === 'pre', stage: STAGES.includes(p.at) ? p.at : '', count: whole(p.count), hours: whole(p.hours), site: siteName(p.site), atSite: whole(p.atSite) } : null };
+}
+// What needs somebody first, then in progress with the longest first, then the ones that wait for their person, then finished with the newest first.
+const sorted = list => list.sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || (a.status === 'progress' ? b.minutes - a.minutes : b.since - a.since) || (a.name < b.name ? -1 : 1));
+// What is on page at. What needs somebody stays on every page, up to half of the room. The rest takes turns. Only finished ones are ever left out, and the page says how many.
+function turn(list, fits, at) {
+  if (list.length <= fits) return { rows: list, pages: 1, at: 0, left: 0 };
+  const stay = list.slice(0, Math.min(Math.floor(fits / 2), list.filter(c => FIRST.includes(c.status)).length)), rest = list.slice(stay.length), room = fits - stay.length, must = rest.filter(c => c.status !== 'finished').length;
+  const pages = Math.min(Math.ceil(rest.length / room), Math.max(MOST, Math.ceil(must / room))), here = at % pages;
+  return { rows: [...stay, ...rest.slice(here * room, here * room + room)], pages, at: here, left: Math.max(0, rest.length - pages * room) };
+}
+function sentence(p) {
+  const at = p.atSite && p.site ? p.atSite === p.count ? ', all of them at ' + p.site : `, ${p.atSite} of them at ${p.site}` : '', time = ` in the last ${p.hours === 1 ? 'hour' : p.hours + ' hours'}`, many = p.count.toLocaleString('en-US') + ' computers ';
+  return many + (p.what === 'quiet' ? 'stopped reporting' + time : p.what === 'late' ? 'are taking too long' + (p.stage ? ' at ' + p.stage : '') : p.pre ? 'failed pre-provisioning' + time : 'failed' + (p.stage ? ' at ' + p.stage : '') + time) + at + '.';
+}
+// The words on the pill of a computer: the same as on Live. The stage while all is well, else what is wrong. short: two lists beside each other, where the icon and the color say the rest.
+function pillOf(c, short) {
+  const stage = c.stage || 'Started', word = td.STATUS[c.status].word;
+  return c.status === 'progress' ? stage === 'Finished' ? short ? 'Not closed yet' : 'Window not closed yet' : stage : c.status === 'finished' && c.problems ? short ? 'With problems' : 'Finished with problems' : c.status === 'ready' ? c.pre ? td.TABS.prep : short ? 'Ready' : word
+    : c.status === 'failed' ? c.pre ? short ? 'Pre-prov. failed' : 'Pre-provisioning failed' : short ? word : 'Failed at ' + stage : c.status === 'late' && !short ? 'Late at ' + stage : word;
 }
 // The next time the page loads itself again: 4 in the morning.
 const nextNight = t => { const d = new Date(t); d.setHours(4, 0, 0, 0); if (+d <= t) d.setDate(d.getDate() + 1); return +d; };
@@ -90,33 +96,28 @@ const WALK = [[0, 0], [2, 1], [4, 3], [5, 0], [3, -3], [0, -5], [-3, -4], [-5, -
 const stepOf = minute => WALK[minute % WALK.length];
 // </wall>
 
-let data = null, got = 0, problem = null, misses = 0, at = 0, pages = 1, timer = 0, room = null; const night = nextNight(Date.now());
-const count = n => el('b', n ? null : 'none', n.toLocaleString('en-US'));
-// One bar: finished, in progress, needs attention. most makes the bars of the sites comparable.
-function split(x, most = total(x)) {
-  const parts = KINDS.map(([k, , , kind]) => { if (!x[k]) return null; const i = el('i', 's-' + kind); i.style.flexGrow = x[k]; return i; }), box = el('div', { class: 'split', 'aria-hidden': 'true' }, parts);
-  if (most) box.style.width = 100 * total(x) / most + '%'; return box;
-}
-const strip = el('div', 'w-top'), sign = el('div', { role: 'status' }), body = el('div', 'show'), timeBox = el('b'), saidBox = el('span');
+let data = null, got = 0, problem = null, misses = 0, at = 0, pages = 1, timer = 0, people = false; const night = nextNight(Date.now());
+const strip = el('div', 'w-top'), sign = el('div', { id: 'sign', role: 'status' }), body = el('div', 'show'), timeBox = el('b'), saidBox = el('span');
 const siteBox = el('small'); siteBox.hidden = true;
 const add = el('a', { class: 'btn', href: 'wall-tvs', hidden: true }, 'Add a TV');
-strip.append(el(TV ? 'span' : 'a', TV ? 'mark' : { class: 'mark', href: 'live', title: 'Back to Live' }, td.icon('mark'), 'Touchdown', siteBox), el('div', 'w-right', TV ? null : add, el('div', 'w-clock', timeBox, saidBox))); page.append(strip, sign, body);
+// Persons are off every time the page opens. The server sends them only when they are asked for, and only behind the Microsoft sign-in.
+const who = el('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onclick: () => { people = !people; who.setAttribute('aria-pressed', people); who.textContent = people ? 'Hide names of people' : 'Show names of people'; load(); } }, 'Show names of people');
+strip.append(el(TV ? 'span' : 'a', TV ? 'mark' : { class: 'mark', href: 'live', title: 'Back to Live' }, td.icon('mark'), 'Touchdown', siteBox), el('div', 'w-right', TV ? null : who, TV ? null : add, el('div', 'w-clock', saidBox, timeBox))); page.append(strip, body);
 if (!TV) td.ask('api/me').then(me => { add.hidden = me.role !== 'admin'; }, () => { });          // only to keep the page tidy. The server checks it again
 
-const box = (name, icon, kind, text, none, small) => { const b = el('b', none ? 'none' : null, text); b.style.setProperty('--len', Math.max(2, text.length)); return el('div', '', el('span', kind ? 's-' + kind : null, td.icon(icon), name), b, el('small', '', small)); };
-const big = (x, one) => { const n = k => [x[k].toLocaleString('en-US'), !x[k]]; return el('div', one ? 'big three' : 'big',
-  box('In progress', 'go', 'go', ...n('inProgress'), x.prep ? 'and ' + x.prep.toLocaleString('en-US') + ' pre-provisioned' : 'right now'), box('Needs attention', 'warn', x.needsAttention ? 'warn' : '', ...n('needsAttention'), 'right now'), box('Finished', 'ok', 'ok', ...n('finishedToday'), 'today'),
-  one ? null : box('Typical duration', 'late', '', x.typical ? td.span(x.typical * 60000) : '\u2013', !x.typical, x.typical ? 'last 7 days' : `after ${FEW} computers`)); };
-const flow = x => { const all = x.stages.reduce((n, s) => n + s.count, 0); return td.panel('Where the computers in progress are now', '', el('ol', 'flow', x.stages.map(s => el('li', '', count(s.count), td.bar(s.count, all), el('span', '', s.name))))); };
-// Sites with nothing to count today are left out.
-function sitesPanel(list) {
-  const { rows, two } = room || { rows: 4, two: false }, fits = rows * (two ? 2 : 1), most = Math.max(...list.map(total)); pages = Math.ceil(list.length / fits); at %= pages;
-  const cell = (cls, v) => el('div', { class: cls, role: 'cell' }, v), num = n => cell(n ? 'n' : 'n none', n.toLocaleString('en-US')), head = (icon, kind, name) => el('span', { class: 's-' + kind, role: 'columnheader' }, td.icon(icon), name);
-  const part = some => { const l = el('div', { class: 'list', role: 'table', 'aria-label': 'Sites' }, el('div', { class: 'r h', role: 'row' }, el('span', { role: 'columnheader' }, 'Sites'), el('span', { class: 'bars', role: 'columnheader' }), head('go', 'go', 'In progress'), head('warn', 'warn', 'Needs attention'), head('ok', 'ok', 'Finished today')),
-    some.map(s => el('div', { class: 'r', role: 'row' }, cell('name', s.name), cell('bars', split(s, most)), num(s.inProgress), num(s.needsAttention), num(s.finishedToday)))); l.style.setProperty('--rows', Math.min(rows, list.length)); return l; };
-  const here = list.slice(at * fits, at * fits + fits);
-  return el('section', 'panel sites', el('div', two ? 'lists two' : 'lists', part(here.slice(0, rows)), two && here.length > rows ? part(here.slice(rows)) : null),
-    pages > 1 ? el('div', 'w-pages', `Page ${at + 1} of ${pages}`, pages <= 12 ? Array.from({ length: pages }, (_, i) => el('i', i === at ? 'on' : null)) : null) : null);
+const num = n => n.toLocaleString('en-US'), box = (name, icon, kind, n, small, hot) => el('div', hot ? 'hot s-' + kind : null, el('span', 's-' + kind, td.icon(icon), name), el('b', n ? null : 'none', num(n)), el('small', '', small));
+const counters = d => el('div', 'big', box('In progress', 'go', 'go', d.inProgress, d.most ? `${num(d.most.count)} of them at ${d.most.site}` : 'right now'), box('Pre-provisioned', 'ok', 'ok', d.preProvisioned, 'ready to hand out'),
+  box('Needs attention', 'warn', d.failed ? 'bad' : 'warn', d.needsAttention, d.failed ? num(d.failed) + ' failed' : 'right now', d.needsAttention > 0), d.finished === null ? box('Finished', 'ok', 'ok', d.finishedToday, 'today') : box('Finished', 'ok', 'ok', d.finished, `last 7 days, ${num(d.finishedToday)} today`));
+const line = (c, two) => { const kind = td.kindOfRun(c), bar = td.bar(c.percent, 100, { kind }); return el('li', 'pcl', el('span', 'nm', c.name, c.person ? el('small', '', c.person) : null), el('span', 'si', c.site || '\u2013'), td.pill(c.status, pillOf(c, two), kind), bar, el('span', 'r pct', c.percent + '%'), el('span', 'r', td.span(c.minutes * 60000))); };
+function listOf(all, sum) {
+  const title = el('span'), where = el('span'), room = el('div', 'l-room'), panel = el('section', { class: 'list', 'aria-label': 'Computers' }, el('div', 'l-head', title, where), room);
+  // How many fit is measured on the page, because it depends on the screen.
+  return { panel, fill() {
+    const small = innerWidth <= 760, unit = parseFloat(getComputedStyle(document.documentElement).fontSize), fit = high => Math.max(1, Math.floor((room.clientHeight + 1) / (high * unit))), named = all.some(c => c.person), tall = innerHeight >= innerWidth, one = small ? all.length : fit(named ? 2.9 : 2.4), two = !small && !tall && all.length > one, under = two || (tall && !small);
+    const each = under ? fit(named ? 3.6 : 2.75) : one, t = turn(all, two ? 2 * each : one, at); pages = t.pages; at = t.at; room.className = ['l-room', two && 'two', under && 'under', named && 'people', all.some(c => c.name.length > 10) && 'long'].filter(Boolean).join(' ');
+    room.replaceChildren(el('ul', '', t.rows.slice(0, each).map(c => line(c, under))), ...(two ? [el('ul', '', t.rows.slice(each).map(c => line(c, under)))] : []));
+    const left = t.left + Math.max(0, sum - all.length); title.textContent = `${td.plural(all.length + left - t.left, 'computer')} in the last 7 days` + (left ? `. ${num(left)} that finished earlier are not listed` : ''); where.textContent = pages > 1 ? `Page ${at + 1} of ${pages}` : '';
+  } };
 }
 const full = (icon, kind, title, text, ...more) => el('div', 'w-full' + (kind ? ' s-' + kind : ''), td.icon(icon), el('b', '', title), text, more);
 // The code of a TV. It stays the same element, so nothing that was typed gets lost when the page draws itself again.
@@ -131,13 +132,15 @@ async function enter(e) {
   catch (p) { tell(WORDS[p.kind] || 'This does not work right now. Try again in a minute.'); codeBox.focus(); codeBox.select(); } finally { codeGo.disabled = false; }
 }
 const codeForm = el('form', { class: 'w-code', onsubmit: enter }, codeBox, codeGo, codeSaid);
-const askCode = () => { if (codeForm.isConnected) return; body.replaceChildren(full('mark', '', 'Type the code for this TV', td.keep('tv') ? 'This TV was removed, was off for more than 90 days, or was added a year ago. Ask a Touchdown admin for a new code.' : 'A Touchdown admin makes it on the Wall display page, with Add a TV.', codeForm)); codeBox.focus(); };
+const askCode = () => { if (codeForm.isConnected) return; body.replaceChildren(full('mark', '', 'Type the code for this TV', td.keep('tv') ? 'The access of this TV has ended, or it was removed. Ask a Touchdown admin for a new code.' : 'A Touchdown admin makes it on the Wall display page, with Add a TV.', codeForm)); codeBox.focus(); };
 const again = text => el('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, text);
 
 const calm = td.patience(), GETTING = ['Getting the list ready.', 'This can take a minute after an update.'];
+const note = (kind, icon, text, more, cls = '') => el('div', `sign s-${kind} ${cls}`, td.icon(icon), el('b', '', text), more ? el('span', '', more) : null);
+const ends = t => { const left = t - Date.now(), h = Math.round(left / 36e5); return `Access for this TV ends ${left < 36e5 ? 'in less than an hour' : h < 48 ? 'in ' + td.plural(h, 'hour') : 'in ' + Math.round(h / 24) + ' days'}`; };
 function draw() {
-  const since = got ? ' since ' + td.when(got) : '', old = got && Date.now() - got > 3600000, kind = problem && problem.kind; pages = 1; page.classList.remove('roomy');
-  saidBox.textContent = got ? 'Updated ' + td.when(got) : ''; sign.replaceChildren(); siteBox.hidden = true;
+  const since = got ? ' since ' + td.when(got) : '', old = got && Date.now() - got > 3600000, kind = problem && problem.kind; pages = 1; page.classList.remove('only');
+  saidBox.textContent = got ? 'Updated ' + td.when(got) : ''; sign.replaceChildren(); sign.remove(); siteBox.hidden = true;
   const show = (...kids) => body.replaceChildren(...kids.filter(Boolean));
   // The words are always the page's own. A message from the server is never shown here.
   if (TV && kind === 'signedout') return askCode();
@@ -147,48 +150,38 @@ function draw() {
   if (kind === 'waiting' && (!data || old)) return show(full('mark', '', GETTING[0], GETTING[1]));
   if (problem && (!data || old)) return show(full('quiet', 'warn', 'No connection' + since, 'Trying again every 15 seconds.'));
   if (!data) return show(full('mark', '', 'Touchdown', 'Loading'));
-  if (kind === 'waiting' && misses > 1) sign.append(el('div', 'sign s-idle', td.icon('mark'), el('b', '', GETTING[0]), el('span', '', GETTING[1] + ' These are the last numbers.')));
-  else if (problem && misses > 1) { sign.append(el('div', 'sign s-warn', td.icon('quiet'), el('b', '', 'No connection' + since), el('span', '', 'Trying again. These are the last numbers.'))); }
-  const stale = problem && misses > 1, dim = list => { if (stale) for (const k of list) k.classList.add('stale'); return list; };
-  if (HERE) {
-    const s = data.sites.find(x => x.name.toLowerCase() === HERE.toLowerCase());
-    // The name from the address is not repeated. A site is only shown when the server names it.
-    if (!s) return show(full('info', '', 'No totals for this site yet', `A site shows up here once at least ${FEW} of its computers were set up in the last 7 days.`));
-    siteBox.textContent = s.name; siteBox.hidden = false; page.classList.add('roomy'); return show(...dim([big(s, true), split(s)]));
-  }
-  if (!total(data)) return show(full('mark', '', 'Nothing is in progress right now', 'Computers are counted here a few seconds after their setup starts.'));
-  // One line under Other says nothing that the big numbers do not say.
-  const sites = data.sites.filter(total), many = sites.length > 1 || sites.some(s => s.name !== OTHER); page.classList.toggle('roomy', !many);
-  const parts = [big(data), split(data), flow(data)]; if (many) parts.push(sitesPanel(sites)); show(...dim(parts));
-  if (many) measure(sites.length);
-}
-// How many sites fit. Measured on the page, because it depends on the screen.
-function measure(all) {
-  const unit = parseFloat(getComputedStyle(document.documentElement).fontSize), space = body.querySelector('.sites').clientHeight / unit - 2 * .7 - 2, tall = innerHeight > innerWidth, row = tall ? 3.7 : 2.6;
-  const one = Math.floor(space / row), less = Math.max(1, Math.floor((space - 1.7) / row)), next = innerWidth <= 760 ? { rows: all, two: false } : all <= one ? { rows: all, two: false } : tall ? { rows: less, two: false } : all <= 2 * one ? { rows: one, two: true } : { rows: less, two: true };
-  if (!room || next.rows !== room.rows || next.two !== room.two) { room = next; draw(); }
+  if (data.site) { siteBox.textContent = data.site; siteBox.hidden = false; }
+  if (data.pattern) sign.append(note(data.pattern.what === 'failed' ? 'bad' : 'warn', data.pattern.what === 'failed' ? 'bad' : 'warn', sentence(data.pattern), '', 'main'));
+  if (kind === 'waiting' && misses > 1) sign.append(note('idle', 'mark', GETTING[0], GETTING[1] + ' This is the last that is known.'));
+  else if (problem && misses > 1) sign.append(note('warn', 'quiet', 'No connection' + since, 'Trying again. This is the last that is known.'));
+  if (data.ends) sign.append(note('warn', 'late', ends(data.ends), 'A Touchdown admin can extend it on the Wall display page.'));
+  const stale = problem && misses > 1, top = counters(data); let list = null;
+  if (!data.list) { page.classList.add('only'); show(sign.hasChildNodes() ? sign : null, top); }
+  else if (!data.list.length) show(top, sign.hasChildNodes() ? sign : null, full('mark', '', 'Nothing in the last 7 days', 'A computer shows up here a few seconds after its setup starts.'));
+  else { list = listOf(data.list, data.inProgress + data.preProvisioned + data.needsAttention + data.finished); show(top, sign.hasChildNodes() ? sign : null, list.panel); list.fill(); }
+  if (stale) for (const k of [top, list && list.panel]) if (k) k.classList.add('stale');
 }
 
 const tick = () => { const t = Date.now(), [x, y] = stepOf(Math.floor(t / 60000)), now = td.clock(t); if (timeBox.textContent !== now) timeBox.textContent = now; page.style.transform = `translate(${x / 10}rem,${y / 10}rem)`; };
 async function load() {
   clearTimeout(timer); let next = 15; const began = Date.now();
   try {
-    const said = await td.ask(TV ? 'tv-data' : 'wall-data', { seconds: 14 }), d = read(said); if (TV && d) HERE = typeof said.site === 'string' ? said.site : ''; if (!d) throw new td.Problem('down', 200, '', '');
+    const ask = new URLSearchParams(); if (SITE) ask.set('site', SITE); if (people) ask.set('people', '1');
+    const d = read(await td.ask(TV ? 'tv-data' : 'wall-data' + (ask.size ? '?' + ask : ''), { seconds: 14 }), TV); if (!d) throw new td.Problem('down', 200, '', '');
     data = d; got = Date.now(); problem = null; misses = 0;
     // Only right after a good answer, so a night without a connection does not leave an error page of the browser on the wall.
     if (got >= night) { location.reload(); return; }
     calm.ok();
   } catch (p) {
     problem = p instanceof td.Problem ? calm.look(p, began, !!data) : new td.Problem('down', 0, '', ''); misses++;
-    // Nobody may see the numbers any more, so they go.
+    // Nobody may see it any more, so they go.
     if (problem.kind === 'denied' || (TV && ['signedout', 'missing'].includes(problem.kind))) { data = null; got = 0; } if (['denied', 'signedout', 'missing'].includes(problem.kind)) next = 60; else if (misses === 1 || problem.kind === 'waiting') next = 5;
   }
-  const big = () => [...body.querySelectorAll('.big b')], was = big().map(b => b.textContent); draw();
-  const now = big(); if (now.length === was.length) now.forEach((b, i) => { if (b.textContent !== was[i]) td.tick(b); });          // only a number that changed moves
-  timer = setTimeout(load, next * 1000);
+  draw(); timer = setTimeout(load, next * 1000);
 }
-setInterval(() => { if (pages > 1 && !problem) { at = (at + 1) % pages; draw(); td.arrive(body.querySelector('.lists'), 0, 0, 500); } }, 15000);
-setInterval(tick, 1000); addEventListener('resize', () => { room = null; draw(); });
+// A page stays for 20 seconds and is then simply another one. Nothing slides, runs or blinks.
+setInterval(() => { if (pages > 1 && !problem) { at = (at + 1) % pages; draw(); } }, 20000);
+setInterval(tick, 1000); addEventListener('resize', draw);
 let hide; const moved = () => { document.body.classList.remove('idle'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.add('idle'), 5000); }; addEventListener('pointermove', moved); moved();
 addEventListener('keydown', e => { if (!TV && e.key === 'Escape') location.href = 'live'; });
 // Asks the screen to stay on. A browser that cannot do it is fine.

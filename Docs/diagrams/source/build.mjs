@@ -32,7 +32,7 @@ ${body.join('\n')}
   b.push(box(276, 66, 164, 58, 'Intune', ['asked through Graph']), box(456, 66, 164, 58, 'Exchange Online', ['mailbox for alerts']), box(664, 66, 152, 58, 'Teams or Slack', ['a channel you choose'], { stroke: HOT }));
   // inside Azure
   b.push(box(276, 206, 540, 56, 'Relay (Function app)', ['Checks every computer, keeps the status, sends the alerts'], { stroke: BLUE }));
-  b.push(box(276, 510, 540, 56, 'Web app (Function app)', ['Live, Metrics, Settings and Wall display. Checks the role for every request'], { stroke: BLUE }));
+  b.push(box(276, 510, 540, 56, 'Web app (Function app)', ['Live, Metrics, Configurator and Wall display. Checks the role for every request'], { stroke: BLUE }));
   const S = [276, 386, 496, 606, 716];
   [['SignalR', ['optional']], ['Work storage', ['status of', 'setups, queues']], ['Key Vault', ['links to Teams', 'and Slack']], ['Logs', ['Log Analytics', 'workspace']], ['Records', ['policy records,', 'checklist, lists']]].forEach(([t, l], i) => b.push(box(S[i], 346, 100, 80, t, l, { stroke: BLUE, dash: !i })));
   // the computer

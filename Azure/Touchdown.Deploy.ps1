@@ -567,7 +567,7 @@ function Set-TdAppSetting {
 # ---------------------------------------------------------------- what goes into a package
 function New-TdStage {
     <# Puts everything one app needs in a folder: all of its own folders, also the ones without a function, such as LiveView\Shared, and the code both apps use.
-       The live view also gets the rules for a checklist, and the starter checklist that the Settings page begins with. #>
+       The live view also gets the rules for a checklist, and the starter checklist that the Configurator begins with. #>
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('Relay', 'LiveView')][string]$App, [Parameter(Mandatory)][string]$To)
     [void](New-Item -ItemType Directory $To -Force)
     Copy-Item "$Root\$App\*" $To -Recurse
@@ -578,7 +578,7 @@ function New-TdStage {
 }
 
 function Copy-TdClientRule {
-    <# Puts the code computers use to check a checklist next to the live page's own code, so the Settings page refuses exactly what a computer would. Also the starter checklist, which the page shows before anything is online. #>
+    <# Puts the code computers use to check a checklist next to the live page's own code, so the Configurator refuses exactly what a computer would. Also the starter checklist, which the page shows before anything is online. #>
     param([Parameter(Mandatory)][string]$Client, [Parameter(Mandatory)][string]$Module)
     $to = Join-Path $Module 'Client'; [void](New-Item -ItemType Directory $to -Force)
     foreach ($f in 'Touchdown.Checks.ps1', 'Touchdown.Config.ps1', 'touchdown.schema.json') { Copy-Item -LiteralPath (Join-Path $Client $f) $to }

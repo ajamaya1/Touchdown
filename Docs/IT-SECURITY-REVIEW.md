@@ -36,7 +36,7 @@ Each connection starts on the left side of the table and uses TLS on port 443. P
 | 15 | Web app, records storage | Managed identity | Saves the checklist and lists. Opens policy records for admins |
 | 17, 18 | Browser, web app and Entra ID | Microsoft sign-in under your rules, then the access list | Pages and data (17), the sign-in (18) |
 | 19 | Records reader, records storage | Microsoft sign-in and an Azure role | Policy records, read only |
-| 20 | TV, web app (off by default) | An 8-digit code once, then a cookie. No Microsoft sign-in | Totals only. See [the TV](#the-tv-on-the-wall) |
+| 20 | TV, web app (off by default) | An 8-digit code once, then a cookie. No Microsoft sign-in | The status of computers, no person. See [the TV](#the-tv-on-the-wall) |
 
 Not in the picture: when the policy is a link to a file, the computer downloads that file to make a fingerprint of it. If you turn on `-TroubleEmail`, Azure Monitor sends an email in three cases: the relay's timer was silent for an hour, the relay refused 20 or more reports in an hour, or an alert could not be sent. With `-CustomDomain` the pages also have a name of your own. The relay never does.
 
@@ -54,7 +54,7 @@ Not in the picture: when the policy is a link to a file, the computer downloads 
 | | Log Analytics | Monitoring Metrics Publisher on one data rule. Own role: run a query | History, and the approximate place |
 | **Web app** | Its own storage account | Blob Data Owner | Runs the app, and keeps the list of TVs |
 | | Table `Runs`, queue `touchdown-test` | Table Data Reader, Queue Data Message Sender | Shows setups, asks for a test alert |
-| | `touchdown-config`, `touchdown-access` | Own role: read, write and add | Settings. Cannot delete |
+| | `touchdown-config`, `touchdown-access` | Own role: read, write and add | Configurator. Cannot delete |
 | | `policy-records` | Blob Data Reader | An admin opens a record |
 | | Key Vault | Own role: set a secret | Saves a link, cannot read it |
 | **Both** | SignalR (optional) | One own role each: send, or make a ticket | Live changes |
@@ -98,11 +98,11 @@ The steps of one setup are in a [picture of their own](diagrams/one-setup.svg).
 **Off by default.** With `-WallTv`, or a yes in Setup, three addresses open without a Microsoft sign-in: `/tv` (a page without data), `/tv-code` and `/tv-data`. After each deployment the script checks from outside that nothing else is open. If it is not certain, it turns this off again.
 
 - **The code:** an admin makes 8 digits for one TV. They work once, for 24 hours or 1 hour. At most 5 codes wait at the same time.
-- **What a TV sees:** totals. Or the three counts of one site. Names of sites only when the admin chose that.
-- **What it cannot see:** people, computers, serial numbers, models, locations, logs or records. The cookie opens no other address and never counts as a person.
+- **What a TV sees:** what the admin chose for it: computers by name or by serial number with how far they are, or only four counters. Of all sites or of one. Serial numbers is the first choice. A TV for one site always shows that site, also with a single computer.
+- **What it cannot see:** people, email addresses, policy answers, models, locations, logs or records. A computer name with the user name or a part of it is replaced by the serial number. Nicknames and initials are not recognized, so take computer names only when they never say who uses them. The cookie opens no other address and never counts as a person.
 - **Guessing:** 5 tries an hour for one internet address, and 20 an hour for everybody together. The chance to guess a code while it works is about 1 in 200,000, or 1 in 40,000 when five codes wait. When a limit is reached, the places that get "Setup failed" get one alert, at most once a day.
-- **The end:** one year after the TV was added, or 90 days after it was last used. An admin can remove a TV, and it stops within a minute.
-- **What is kept:** the name of the TV, who added it, when it was last seen, and fingerprints of the code, the cookie and the internet addresses that tried a code this hour.
+- **The end:** 1, 7, 30, 90 or 365 days after the TV was added, as the admin chose, or 90 days after it was last used. The server checks it with every request. An admin can extend or remove a TV, and it stops within a minute. Before going back to an older version, remove the TVs or turn the page off: the older one ignores the end date.
+- **What is kept:** the name of the TV, what it shows, who added it, when its access ends, when it was last seen, and fingerprints of the code, the cookie and the internet addresses that tried a code this hour.
 
 ## 6. When a part is attacked or fails
 
@@ -110,11 +110,11 @@ The steps of one setup are in a [picture of their own](diagrams/one-setup.svg).
 |---|---|---|
 | A new computer is misused | False reports about that computer only | Daily limits. Retire it in Intune, and it is refused within about 10 minutes |
 | A viewer's account is stolen | Names, serial numbers and locations can be read | Take the person off the access list (works within 30 seconds), revoke the sessions |
-| An admin's account is stolen | Records can be read. False text or links can be shown on new computers. Alerts can go outside the company | Conditional Access, few admins, `linkSites`. Put back an older version in Settings, and check all alert places |
+| An admin's account is stolen | Records can be read. False text or links can be shown on new computers. Alerts can go outside the company | Conditional Access, few admins, `linkSites`. Put back an older version in the Configurator, and check all alert places |
 | The relay is broken into | It can read setups, records, webhook links and Intune device data, send from one mailbox, and add false records | It cannot change old records or Intune. Stop the app, and replace the links |
 | The web app is broken into | It can read setups and records, change the checklist and lists, and write over links | It cannot read links or reach Intune. Stop the app. Setups go on |
 | A webhook link leaks | Anyone can post in that channel | Delete it in Teams or Slack first, then save a new one |
-| Somebody guesses a TV code, or copies the cookie of a TV | They see the totals | The limits above. Remove the TV, or turn it off with `-WallTv:$false` |
+| Somebody guesses a TV code, or copies the cookie of a TV | They see what that TV shows, until its access ends | The limits above. Remove the TV, or turn it off with `-WallTv:$false` |
 | A stranger uses up the 20 tries | Nobody can add a TV in that hour. Nothing else is affected | Try again in the next hour |
 | Azure is down, or starts the relay again | Live stands still and alerts come late | Nothing is lost. Computers keep their reports and try again at least every 5 minutes. See below |
 | Teams, Slack or email is down or busy | Alerts come late | They wait for up to 6 days. One that is refused 8 times is put aside for up to 7 days, and Live says so |
@@ -147,11 +147,11 @@ The steps of one setup are in a [picture of their own](diagrams/one-setup.svg).
 
 - The apps, storage and Key Vault can be reached from the internet. Sign-in and certificates protect them, not a closed network.
 - One admin can publish a change. Nobody else has to approve it.
-- There is no log of who looked at Live, or who read storage directly. Opened records and changes in Settings are logged, in a log that is kept 30 days by default.
+- There is no log of who looked at Live, or who read storage directly. Opened records and changes in the Configurator are logged, in a log that is kept 30 days by default.
 - A person who is removed in Entra keeps access until the open sign-in ends. Removal from the access list is faster.
 - The relay keeps a small row for each computer with its device ID and daily counts. Nothing removes it.
 - On the computer, logs, a registry note and the person's progress file stay after Touchdown is done. Uninstalling leaves the progress file and the Windows event log.
-- With the TV turned on, a mistake in those three addresses could open more, because they are in the same app as Live and Settings.
+- With the TV turned on, a mistake in those three addresses could open more, because they are in the same app as Live and the Configurator.
 - Key Vault has no purge protection. A removed webhook link stays there as an older version. Each part runs once, in one region.
 
 The full list, with what can be done, is in chapter 9 of [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md#9-accepted-risks-and-gaps).

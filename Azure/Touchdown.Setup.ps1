@@ -207,7 +207,7 @@ function Get-TdPlanText {
     "This is what Setup will make in $($S.Company)"; ''
     "In Azure: subscription $($S.Subscription), group $($S.GroupName), $($S.RegionText). About `$$(if ($S.TroubleEmail) { '14.50' } else { '13' }) a month."
     & $n "touchdown-relay-$x" 'takes in the reports from your computers'
-    & $n "touchdown-live-$x" 'the live view, with the pages Metrics and Settings'
+    & $n "touchdown-live-$x" 'the live view, with the pages Metrics and Configurator'
     & $n 'touchdown-plan' 'the server both run on'
     & $n "touchdown$x" 'the setups on the live view, and alerts that wait to be sent'
     & $n "touchdownlive$x" 'storage the live view needs to run'
@@ -234,13 +234,13 @@ function Get-TdSummaryText {
     $n = { param($Name, $Text) "  $($Name.PadRight(16)) $Text" }; $relay = ([uri]$S.Made.RelayUrl).Host
     'Touchdown is ready'; ''
     & $n 'Live view' $S.Made.LiveView
-    & $n 'Settings page' "$($S.Made.Builder)     checklist, alerts and people"
+    & $n 'Configurator' "$($S.Made.Builder)     checklist, alerts and people"
     & $n 'Alerts' $S.AlertText
     & $n 'Script' $(if ($S.ScriptVersion) { "Output\Touchdown-PlatformScript.ps1, Touchdown $($S.ScriptVersion)" } else { 'no new one was made. See above.' })
     & $n 'First computer' $(if ($S.FirstText) { $S.FirstText } else { 'none yet. Setup -Check says when the last one reported.' })
     ''; 'Still for you to do'
     if (-not $S.FirstText) { '  - Add the script in Intune, if you did not do that yet, and assign it to a small group of new test computers.' }
-    '  - Add the people who may see the live view: on the Settings page under People, and in Entra under'
+    '  - Add the people who may see the live view: in the Configurator under People, and in Entra under'
     '    Enterprise applications, Touchdown live view, Users and groups. They need both.'
     "  - Do you use Zscaler or another web filter? Turn off SSL inspection for $relay"
     '  - Recommended for production, not required: sign the script. Computers can then refuse a changed script. See README, "Move to production".'
@@ -399,7 +399,7 @@ function Read-TdExtra {
     Write-Host "`n$script:TvText"
     $S.WallTv = Read-TdYes 'Turn that on? Enter is no'
 }
-$script:TvText = 'A TV on the wall can show totals of your setups, no names, with an 8-digit code, but then three addresses of the live view (/tv, /tv-code and /tv-data) open for everybody, without a Microsoft sign-in.'
+$script:TvText = 'A TV on the wall can show your computers and how far their setup is, no names of people, with an 8-digit code, but then three addresses of the live view (/tv, /tv-code and /tv-data) open for everybody, without a Microsoft sign-in.'
 
 function Get-TdOptionText {
     <# The three things an admin can change with an update, as they are in Azure. #>
@@ -419,7 +419,7 @@ function Read-TdChange {
         $k = $keys[$n - 1]; if ($S.Change.ContainsKey($k)) { $S.Change.Remove($k); Write-Host "  That stays as it is: $($now[$k])."; continue }
         switch ($k) {
             'WallTv' {
-                if ($Set.wallTvOn) { if (Read-TdYes 'Turn the TV page off? TVs stop showing totals. You can turn it on again later') { $S.Change.WallTv = $false } }
+                if ($Set.wallTvOn) { if (Read-TdYes 'Turn the TV page off? TVs then show nothing. You can turn it on again later') { $S.Change.WallTv = $false } }
                 else { Write-Host "`n$script:TvText"; if (Read-TdYes 'Turn that on? Enter is no') { $S.Change.WallTv = $true } }
             }
             'TroubleEmail' {
@@ -504,7 +504,7 @@ function Invoke-TdBuild {
 function Add-TdTeamsPlace {
     <# One pasted link, a name and a test. Alerts are never a reason to stop: they can be added later. #>
     param([Parameter(Mandatory)]$S)
-    $later = 'You can add it later on the Settings page, under Alerts.'
+    $later = 'You can add it later in the Configurator, under Alerts.'
     Write-Host 'To make a link:'
     Write-Host '  1. In Teams, open the menu (...) next to the channel, then Workflows.'
     Write-Host '  2. Pick "Send webhook alerts to a channel" and follow the steps.'
@@ -527,14 +527,14 @@ function Add-TdTeamsPlace {
 function Send-TdTestSoon {
     <# The relay can still be starting right after the build. #>
     param([Parameter(Mandatory)]$S, [Parameter(Mandatory)][string]$Key)
-    for ($n = 1; ; $n++) { try { Send-TdTestAlert $S.Relay $Key; break } catch { if ($n -ge 6) { throw 'The relay did not take the test yet. Send it again in a few minutes, on the Settings page under Alerts.' }; if ($n -eq 1) { Write-Host '  The relay is still starting. Trying again.' }; Start-Sleep 20 } }
+    for ($n = 1; ; $n++) { try { Send-TdTestAlert $S.Relay $Key; break } catch { if ($n -ge 6) { throw 'The relay did not take the test yet. Send it again in a few minutes, in the Configurator under Alerts.' }; if ($n -eq 1) { Write-Host '  The relay is still starting. Trying again.' }; Start-Sleep 20 } }
     Write-Host '  Saved. A test message is on its way.'
 }
 
 function Read-TdArrived {
     if (Read-TdYes 'Did it arrive in Teams?') { return '(the test arrived)' }
     Write-Host '  It can take a minute. If it never comes, the link is the most likely reason. Make a new one in Teams,'
-    Write-Host '  then replace it on the Settings page, under Alerts. Setup continues.'
+    Write-Host '  then replace it in the Configurator, under Alerts. Setup continues.'
     '(the test was sent, but not seen yet)'
 }
 
@@ -547,9 +547,9 @@ function New-TdSetupScript {
     $v = Get-TdScriptVersion -Release $S.Release -Text $Text -BuiltIn "$before" -BuiltInRelease "$($was.Release)"
     $Text = Set-TdChecklistValue $Text 'version' $v
     $bad = @(Test-TdConfigText $Text "$($S.Root)\touchdown.schema.json" "$($S.Root)\Client\Checks")
-    if ($bad.Count) { Stop-TdSetup "The checklist has a problem, so no script was made. $($bad[0])" 'Repair it on the Settings page and publish. Then start Setup again and choose Make the script for Intune again.' }
+    if ($bad.Count) { Stop-TdSetup "The checklist has a problem, so no script was made. $($bad[0])" 'Repair it in the Configurator and publish. Then start Setup again and choose Make the script for Intune again.' }
     $p = New-TdPackage -Text $Text -Root $S.Root -OutputFolder $S.Output -ScriptOnly
-    if ($p.Script.TooBig) { Stop-TdSetup "The script is too big for Intune: $([Math]::Ceiling($p.Script.Length / 1KB)) KB, and it has to be less than 200 KB." 'Use a smaller logo or icon on the Settings page and publish. Then start Setup again and choose Make the script for Intune again.' }
+    if ($p.Script.TooBig) { Stop-TdSetup "The script is too big for Intune: $([Math]::Ceiling($p.Script.Length / 1KB)) KB, and it has to be less than 200 KB." 'Use a smaller logo or icon in the Configurator and publish. Then start Setup again and choose Make the script for Intune again.' }
     $S.ScriptVersion = $v; $S.Script = $p.Script; $Text
 }
 
@@ -653,7 +653,7 @@ function Resolve-TdNoneOnline {
     Write-Host 'There is no checklist online. That is fine: your computers use the one inside the script they got from Intune.'
     if ($S.Yes) { Write-Host 'Setup changed nothing about that. To put a checklist online, start Setup without -Yes.' }
     else {
-        Write-Host 'You can keep it that way. Or put a checklist online, and change it on the Settings page from then on.'
+        Write-Host 'You can keep it that way. Or put a checklist online, and change it in the Configurator from then on.'
         Write-Host "New computers then switch to the one online within about 15 minutes.`n"
         $do = @(if ($built) { @{ Do = 'built'; Text = 'Put the checklist from the last script online' } }; @{ Do = 'file'; Text = 'Put a checklist from a file online' }; @{ Do = 'starter'; Text = 'Put the starter checklist online. It has four apps and no policy' })
         while ($true) {
@@ -712,10 +712,10 @@ function Start-TdFirstRun {
     elseif (-not (Open-TdAccess $S -Ask)) { Stop-TdSetup 'Without that access, Setup cannot put the checklist online.' 'Start Setup again when you are ready.' }
 
     Write-TdTitle 'Alerts in Teams'
-    $S.AlertText = 'none yet. Add them on the Settings page, under Alerts.'
+    $S.AlertText = 'none yet. Add them in the Configurator, under Alerts.'
     $have = @(try { Get-TdAlert $S.Made.KeyVault $S.Made.Records | Where-Object { $_ } } catch { })
     if ($have.Count) { $S.AlertText = @($have | ForEach-Object name) -join ', '; Write-Host "  There are alert places already: $($S.AlertText)." }
-    else { Write-Host "You can skip this now and add it later on the Settings page, under Alerts.`n"; Add-TdTeamsPlace $S }
+    else { Write-Host "You can skip this now and add it later in the Configurator, under Alerts.`n"; Add-TdTeamsPlace $S }
 
     Write-TdTitle 'The checklist people see'
     $S.Online = Get-TdOnlineFile $S.Made.Records 'touchdown.json'
@@ -725,7 +725,7 @@ function Start-TdFirstRun {
         $text = (Get-TdOnlineFile $S.Made.Records 'builtin.json').Text          # Setup stopped right before it was online
         if (-not $text) {
             Write-Host 'It starts with Company Portal, OneDrive, Microsoft 365 Apps and Teams.'
-            Write-Host "Apps, wording, logo and a policy are changed later on the Settings page. No new script is needed for that.`n"
+            Write-Host "Apps, wording, logo and a policy are changed later in the Configurator. No new script is needed for that.`n"
             $text = Read-TdStarter $S
         }
         $S.Changed = $true; $text = New-TdSetupScript $S $text
@@ -759,7 +759,7 @@ function Assert-TdNoQuestion {
 }
 
 function Publish-TdSetupScript {
-    <# Makes the script from a checklist that is online, and saves what is inside it for the Settings page. #>
+    <# Makes the script from a checklist that is online, and saves what is inside it for the Configurator. #>
     param([Parameter(Mandatory)]$S, [Parameter(Mandatory)][string]$Text)
     $new = New-TdSetupScript $S $Text; Publish-TdBuiltIn -Storage $S.Made.Records -Text $new -Release $S.Release; $new
 }
@@ -805,12 +805,12 @@ function Start-TdUpdate {
 function Start-TdAlertMenu {
     param([Parameter(Mandatory)]$S)
     $set = Get-TdRelaySetting $S.Relay; $S.Made.KeyVault = $set.TOUCHDOWN_VAULT; $S.Made.Records = $set.TOUCHDOWN_RECORDS
-    if (-not (Open-TdAccess $S -Ask)) { Stop-TdSetup 'Without that access, Setup cannot open the alert places.' 'You can also add and test alerts on the Settings page, under Alerts.' }
+    if (-not (Open-TdAccess $S -Ask)) { Stop-TdSetup 'Without that access, Setup cannot open the alert places.' 'You can also add and test alerts in the Configurator, under Alerts.' }
     $have = @(Get-TdAlert $S.Made.KeyVault $S.Made.Records | Where-Object { $_ })
     Write-TdTitle 'Add or test alerts'
     Write-Host '  1. Add a Teams channel'
     for ($i = 0; $i -lt $have.Count; $i++) { Write-Host "  $($i + 2). Send a test to $($have[$i].name)" }
-    Write-Host '  Slack is added on the Settings page, under Alerts. Email is added with Azure\Add-TouchdownAlerts.ps1.'
+    Write-Host '  Slack is added in the Configurator, under Alerts. Email is added with Azure\Add-TouchdownAlerts.ps1.'
     $n = Read-TdNumber ($have.Count + 1) 'to leave'; if (-not $n) { return }
     if ($n -eq 1) { Write-Host ''; Add-TdTeamsPlace $S; return }
     try { Send-TdTestAlert $S.Relay (Get-TdAlertKey $have[$n - 2]) } catch { Stop-TdSetup "The relay did not take the test. $((Get-TdPlainError $_.Exception.Message).Plain)" 'Start Setup again and choose Check that everything works.' }

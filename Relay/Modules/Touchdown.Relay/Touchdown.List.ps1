@@ -171,10 +171,10 @@ function Get-TdListRole {
 
 function Get-TdListFact {
     <# What the wall display counts: the facts of the setups that were not replaced, in the order of the table, because the first one decides how a group tag is written.
-       A setup that is too old by now can stay in the list for some minutes. It does not count, unless it waits for its person. #>
-    param([Parameter(Mandatory)][hashtable]$List)
+       A setup that is too old by now can stay in the list for some minutes. It does not count, unless it waits for its person. Item: the whole entry of the list, which also has the person. #>
+    param([Parameter(Mandatory)][hashtable]$List, [switch]$Item)
     $week = [DateTime]::UtcNow.AddDays(-7).ToString('yyyy-MM-ddTHH:mm:ssZ'); $fact = [Collections.Generic.SortedDictionary[string, object]]::new([StringComparer]::Ordinal)
-    foreach ($x in $List.Known.Values) { $old = [string]::CompareOrdinal($x.Seen, $week) -lt 0; if (-not $x.By -and (-not $old -or $List.Waits.Contains($x.Id))) { $fact["$([int]$old)$($x.PartitionKey)`0$($x.Id)"] = $x.Wall } }
+    foreach ($x in $List.Known.Values) { $old = [string]::CompareOrdinal($x.Seen, $week) -lt 0; if (-not $x.By -and (-not $old -or $List.Waits.Contains($x.Id))) { $fact["$([int]$old)$($x.PartitionKey)`0$($x.Id)"] = if ($Item) { $x } else { $x.Wall } } }
     $fact.Values
 }
 
