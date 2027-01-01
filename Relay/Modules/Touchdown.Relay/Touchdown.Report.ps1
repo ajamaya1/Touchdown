@@ -134,7 +134,7 @@ function Test-TdReportRun {
 function Get-TdReportRun {
     <# The runs of one day, without their logs. Reads every page. #>
     param([Parameter(Mandatory)][string]$FromUtc, [Parameter(Mandatory)][string]$ToUtc)
-    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson,GroupTag'
+    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,PreJson,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson,GroupTag'
     $next = ''
     do {
         $h = @{}; $page = Invoke-RestMethod -Uri ($base + $next) -Headers (Get-TdStorageHeader) -ResponseHeadersVariable h -TimeoutSec 20
@@ -162,7 +162,7 @@ function Get-TdReportGroup {
     <# finished, attention or going, with the same rules as the live view. Everything can be done and the policy declined: that still needs somebody. #>
     param([Parameter(Mandatory)]$Run)
     $state = [string](Get-TdProp $Run 'State')
-    if (Test-TdRunDone $Run) { 'finished' } elseif ($state -in 'failed', 'overdue' -or ($state -eq 'completed' -and (Get-TdProp $Run 'Decision') -eq 'declined')) { 'attention' } else { 'going' }
+    if (Test-TdRunDone $Run) { 'finished' } elseif ($state -in 'failed', 'overdue' -or ($state -eq 'setup' -and (Read-TdPre $Run).failed) -or ($state -eq 'completed' -and (Get-TdProp $Run 'Decision') -eq 'declined')) { 'attention' } else { 'going' }
 }
 
 function ConvertTo-TdReportRow {
@@ -172,7 +172,7 @@ function ConvertTo-TdReportRow {
     $aj = [string](Get-TdProp $Run 'AboutJson'); $a = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     $cj = [string](Get-TdProp $Run 'ChecksJson'); $checks = @(if ($cj) { $cj | ConvertFrom-Json -DateKind String })
     $state = [string](Get-TdProp $Run 'State'); $group = Get-TdReportGroup $Run
-    $result = switch ($state) { 'completed' { switch ($group) { 'finished' { 'Finished' } 'attention' { 'Policy declined' } default { if (Test-TdHasPolicy) { 'Waiting for the policy' } else { 'Window not closed yet' } } } } 'failed' { 'Not finished' } 'overdue' { 'Taking too long' } 'setup' { 'Waiting for someone to sign in' } 'paused' { 'In progress, window closed' } default { 'In progress' } }
+    $result = switch ($state) { 'completed' { switch ($group) { 'finished' { 'Finished' } 'attention' { 'Policy declined' } default { if (Test-TdHasPolicy) { 'Waiting for the policy' } else { 'Window not closed yet' } } } } 'failed' { 'Not finished' } 'overdue' { 'Taking too long' } 'setup' { if ($group -eq 'attention') { 'Pre-provisioning failed' } else { 'Waiting for someone to sign in' } } 'paused' { 'In progress, window closed' } default { 'In progress' } }
     $answer = [string](Get-TdProp $Run 'Decision'); if (-not $answer -and (Get-TdProp $Run 'AcceptedUtc')) { $answer = 'accepted' }      # runs from before declining
     $id = [string](Get-TdProp $Run 'RecordId'); $path = Get-TdRecordPath $id; $user = [string](Get-TdProp $Run 'User'); if (-not $user) { $user = [string](Get-TdProp $a 'email') }
     $build = [string](Get-TdProp $a 'build'); if (-not $build) { $build = [string](Get-TdProp $Run 'OsBuild') }

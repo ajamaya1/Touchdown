@@ -53,7 +53,7 @@ $script:QuietAlertMinutes = 30                # longer than the 10 minutes on th
 $script:QuietAlertDays = 3                    # a setup that went silent longer ago than this gets no alert any more
 $script:TrustedCa     = $null
 # Every column of a run except its logs, which are by far the largest part.
-$script:SmallColumns  = 'PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,AcceptedUtc,LastSeenUtc,SetupUtc,SignedInUtc,DeclinedUtc,DeclineCount,Decision,RecordId,PolicyName,AboutJson,SecurityJson,Account,StatsJson,NowJson,BeganUtc,EndedUtc,LastSeq,NewsSeq,HistorySeq,MessageSeq,StartSeq,DoneSeq,Provisioned,ProvisionedSeq,ProvisionedUtc,ContinuedSeq,AwayMinutes,Quiet,ClaimedUtc,ChecksJson,FirstSeenUtc,ChangedUtc,ChangeTimes,QuietAlert,QuietAlertUtc,GroupTag,TagUtc,ImagedAt,LookedUtc'
+$script:SmallColumns  = 'PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,AcceptedUtc,LastSeenUtc,SetupUtc,SignedInUtc,DeclinedUtc,DeclineCount,Decision,RecordId,PolicyName,AboutJson,SecurityJson,Account,StatsJson,NowJson,BeganUtc,EndedUtc,LastSeq,NewsSeq,HistorySeq,MessageSeq,StartSeq,DoneSeq,Provisioned,ProvisionedSeq,ProvisionedUtc,ContinuedSeq,AwayMinutes,PreJson,PreFailedSeq,Quiet,ClaimedUtc,ChecksJson,FirstSeenUtc,ChangedUtc,ChangeTimes,QuietAlert,QuietAlertUtc,GroupTag,TagUtc,ImagedAt,LookedUtc'
 
 . (Join-Path $PSScriptRoot 'Touchdown.Records.ps1')
 . (Join-Path $PSScriptRoot 'Touchdown.PlaceRules.ps1')
@@ -397,6 +397,7 @@ function Update-TdRun {
     # The same for pre-provisioning, and which of its two lines came already. A run from before this has neither, so an old line never sends an alert.
     $provisioned = [string](Get-TdProp $Previous 'Provisioned'); $provisionedSeq = [int](Get-TdProp $Previous 'ProvisionedSeq'); $provisionedUtc = [string](ConvertTo-TdUtc (Get-TdProp $Previous 'ProvisionedUtc'))
     $continuedSeq = [int](Get-TdProp $Previous 'ContinuedSeq'); $awayMinutes = [int](Get-TdProp $Previous 'AwayMinutes')          # when it went on after that, and how long it was switched off
+    $pre = Read-TdPre $Previous; $preFailedSeq = [int](Get-TdProp $Previous 'PreFailedSeq')          # what Windows itself said about it, which counts more than those two lines
     $new = @($Report.Events | Where-Object { $_.Seq -gt $lastSeq })
     # The newest time of any line so far, only while one of the two lines is missing. The newest and not the last, because a line can be about something that happened earlier.
     $heard = ''; if ($new.Count -and $provisioned -in 'apps', 'screens') { foreach ($l in Read-TdLogText $Previous 'SetupLogJson') { if ($l -match '"timeUtc":"([^"]+)"' -and $Matches[1] -gt $heard) { $heard = $Matches[1] } } }
@@ -414,10 +415,22 @@ function Update-TdRun {
         if ($e.Type -in 'setup', 'started' -and -not $startSeq -and -not $signedIn) { $startSeq = $e.Seq }
         if ($e.Type -eq 'done' -and $state -eq 'completed' -and -not $doneSeq) { $doneSeq = $e.Seq }
         # In a normal Autopilot the computer knows its person from the start.
-        if ($Report.User -or $about['email']) { $provisioned = 'person' } elseif (Test-TdHalfStepOld $provisioned $heard $e.TimeUtc) { $provisioned = "$provisioned late"; $awayMinutes = [int]([DateTimeOffset]$e.TimeUtc - [DateTimeOffset]$heard).TotalMinutes }
+        if ($Report.User -or $about['email']) { $provisioned = 'person' } elseif (-not $pre.by -and (Test-TdHalfStepOld $provisioned $heard $e.TimeUtc)) { $provisioned = "$provisioned late"; $awayMinutes = [int]([DateTimeOffset]$e.TimeUtc - [DateTimeOffset]$heard).TotalMinutes }
         if ($e.TimeUtc -gt $heard) { $heard = $e.TimeUtc }
+        # Windows' own word first. Then the two lines do not count any more. With a person from the start it is not pre-provisioning, whatever a mark says.
+        if ($e.Type -eq 'info' -and -not $e.Status -and -not $desk -and -not $signedIn -and ($pre.by -or -not ($Report.User -or $about['email']))) {
+            $red = $pre.failed; $start = $pre.start; Step-TdWindowsPre $pre $e $Report.StartedUtc
+            if ($pre.failed -and $pre.failed -ne $red) { $preFailedSeq = $e.Seq }
+            if ($pre.start -ne $start) { $began = $stats.times['start'] = $stats.times['setup'] = ConvertTo-TdRelayTime $pre.start $shift $NowUtc }
+            if ($pre.done) { $provisionedUtc = $pre.done; if (-not $provisionedSeq) { $provisionedSeq = $e.Seq; $provisioned = 'done' } }
+        }
+        if ($pre.by -and $provisionedSeq -and -not $continuedSeq -and $e.Seq -ne $provisionedSeq -and ($pre.back -or $e.Type -eq 'started')) {
+            $continuedSeq = $e.Seq; $gone = if ($pre.back) { [Math]::Round(([DateTimeOffset]$pre.back - [DateTimeOffset]$pre.reseal).TotalMinutes) } else { 0 }          # exact, when Windows said when Reseal was pressed
+            $awayMinutes = if ($gone -gt 0) { [int]$gone } else { Get-TdAwayMinutes -Line (@(if ($Previous) { Read-TdLogColumn $Previous 'SetupLogJson' }) + $setupLog + $log) -From $provisionedSeq -To $e.Seq }
+        }
         # Only while nobody signed in, and only a real info line: an event this relay does not know has a status.
-        if ($e.Type -eq 'info' -and -not $e.Status -and -not $desk -and -not $signedIn -and -not $provisionedSeq) {
+        if ($pre.by) { }
+        elseif ($e.Type -eq 'info' -and -not $e.Status -and -not $desk -and -not $signedIn -and -not $provisionedSeq) {
             $provisioned = Step-TdProvisioned $provisioned $e.Detail
             if ($provisioned -in 'done', 'done late') { $provisionedSeq = $e.Seq; $provisionedUtc = $e.TimeUtc }
         }
@@ -449,16 +462,16 @@ function Update-TdRun {
         PartitionKey = $DeviceId; RowKey = $Report.RunId
         DeviceName = $name; Serial = $serial; User = $Report.User
         OsBuild = $Report.OsBuild; AppVersion = $Report.AppVersion
-        State = $state; StartedUtc = $Report.StartedUtc; FinishedUtc = $finished; AcceptedUtc = $accepted; LastSeenUtc = $NowUtc
+        State = $state; StartedUtc = $(if ($pre.start) { $pre.start } else { $Report.StartedUtc }); FinishedUtc = $finished; AcceptedUtc = $accepted; LastSeenUtc = $NowUtc
         SetupUtc = $setupUtc; SignedInUtc = $signedIn; DeclinedUtc = $declined; DeclineCount = $declines; Decision = $decision; RecordId = $record; PolicyName = $policyName; AboutJson = (ConvertTo-Json $about -Compress); SecurityJson = (ConvertTo-Json $security -Compress)
         Account = $account; StatsJson = (ConvertTo-TdStats $stats); NowJson = (ConvertTo-Json (Get-TdRunNow -Stats $stats -State $state -Check $checks.Values) -Compress -Depth 4); BeganUtc = $began; EndedUtc = $endedAt
         QuietAlert = [string](Get-TdProp $Previous 'QuietAlert'); QuietAlertUtc = [string](ConvertTo-TdUtc (Get-TdProp $Previous 'QuietAlertUtc'))
-        LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; StartSeq = $startSeq; DoneSeq = $doneSeq; Provisioned = $provisioned; ProvisionedSeq = $provisionedSeq; ProvisionedUtc = $provisionedUtc; ContinuedSeq = $continuedSeq; AwayMinutes = $awayMinutes; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
+        LastSeq = $lastSeq; NewsSeq = $newsSeq; HistorySeq = $historySeq; MessageSeq = $messageSeq; StartSeq = $startSeq; DoneSeq = $doneSeq; Provisioned = $provisioned; ProvisionedSeq = $provisionedSeq; ProvisionedUtc = $provisionedUtc; ContinuedSeq = $continuedSeq; AwayMinutes = $awayMinutes; PreJson = $(if ($pre.by -or $pre.boot) { ConvertTo-Json $pre -Compress } else { '' }); PreFailedSeq = $preFailedSeq; Quiet = [bool](Get-TdProp $Previous 'Quiet'); ClaimedUtc = ''; ChecksJson = (ConvertTo-Json @($checks.Values) -Compress -Depth 4)
     }
     # For the daily summary, by the relay's own clock: when it first heard of this run, and when the state or the policy answer last changed. Empty for runs from before this.
     $old = { param($n) [string](Get-TdProp $Previous $n) }; $calm = { param($s) if ($s -eq 'paused') { 'active' } else { $s } }      # closing the window is no news
     $run['FirstSeenUtc'] = if ($Previous) { [string](ConvertTo-TdUtc (& $old 'FirstSeenUtc')) } else { $NowUtc }
-    $run['ChangedUtc'] = if (-not $Previous -or (& $calm $state) -ne (& $calm (& $old 'State')) -or $decision -ne (& $old 'Decision') -or $declines -ne [int](Get-TdProp $Previous 'DeclineCount')) { $NowUtc } else { [string](ConvertTo-TdUtc (& $old 'ChangedUtc')) }
+    $run['ChangedUtc'] = if (-not $Previous -or (& $calm $state) -ne (& $calm (& $old 'State')) -or $decision -ne (& $old 'Decision') -or [bool]$pre.failed -ne [bool](Read-TdPre $Previous).failed -or $declines -ne [int](Get-TdProp $Previous 'DeclineCount')) { $NowUtc } else { [string](ConvertTo-TdUtc (& $old 'ChangedUtc')) }
     $times = & $old 'ChangeTimes'; if (-not $times) { $times = & $old 'ChangedUtc' }          # one for each day, because a run can change again before the summary of the day before is made
     $run['ChangeTimes'] = Join-TdChangeTime $times $(if ($run['ChangedUtc'] -eq $NowUtc) { $NowUtc })
     foreach ($p in @{ Name = 'LogJson'; New = $log }, @{ Name = 'SetupLogJson'; New = $setupLog }) {
@@ -696,7 +709,7 @@ function Test-TdQuietDue {
     $id = [guid]::Empty; $mark = [string](Get-TdProp $Run 'QuietAlert'); $at = ConvertTo-TdUtc (Get-TdProp $Run 'QuietAlertUtc')
     if ($mark -in 'sent', 'skipped' -or ($mark -and $at -and ($Now - [DateTimeOffset]$at).TotalMinutes -lt 60) -or -not [guid]::TryParse([string](Get-TdProp $Run 'RowKey'), [ref]$id)) { return $false }
     $f = Get-TdRunFact -Run $Run -Check @([string](Get-TdProp $Run 'ChecksJson') | ConvertFrom-Json -DateKind String) -Now $Now -QuietMinutes $script:QuietAlertMinutes
-    $f.State -in 'setup', 'active', 'overdue', 'paused' -and $f.Quiet -and -not $f.Boxed
+    $f.State -in 'setup', 'active', 'overdue', 'paused' -and $f.Quiet -and -not $f.Boxed -and -not $f.PreFailed          # a red screen was told already
 }
 
 function Send-TdQuietAlert {
@@ -704,7 +717,7 @@ function Send-TdQuietAlert {
     param([int]$Max = 50, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
     # After a stop of the relay every computer looks silent. They get at least one turn to come back.
     $steady = ConvertTo-TdUtc (Get-TdProp (Get-TdRun 'relay' 'trouble') 'SteadyUtc'); if (-not $steady -or ($Now - [DateTimeOffset]$steady).TotalMinutes -lt 10) { return 0 }
-    $rows = @(Get-TdLiveRow -Days $script:QuietAlertDays -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,Decision,AcceptedUtc,ChecksJson,QuietAlert,QuietAlertUtc'); $gone = Find-TdReplaced $rows; $count = 0
+    $rows = @(Get-TdLiveRow -Days $script:QuietAlertDays -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,Decision,AcceptedUtc,ChecksJson,PreJson,QuietAlert,QuietAlertUtc'); $gone = Find-TdReplaced $rows; $count = 0
     foreach ($r in $rows) {
         if ($count -ge $Max) { break }
         try {
@@ -909,8 +922,9 @@ function Get-TdPageHeader {
 function Get-TdMessageRun {
     <# The run as it goes in a queued message. The log does not fit, and the relay's own marks are nobody's business there. #>
     param([Parameter(Mandatory)]$Run)
-    $out = $Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NowJson, BeganUtc, EndedUtc, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Provisioned, ProvisionedSeq, ContinuedSeq, Quiet, QuietAlert, QuietAlertUtc, ClaimedUtc, ChangeTimes, TagUtc, ImagedAt, LookedUtc, ETag
+    $out = $Run | Select-Object * -ExcludeProperty *LogJson*, ChecksJson, SecurityJson, StatsJson, NowJson, BeganUtc, EndedUtc, NewsSeq, HistorySeq, MessageSeq, StartSeq, DoneSeq, Provisioned, ProvisionedSeq, ContinuedSeq, PreJson, PreFailedSeq, Quiet, QuietAlert, QuietAlertUtc, ClaimedUtc, ChangeTimes, TagUtc, ImagedAt, LookedUtc, ETag
     if ((Get-TdProp $Run 'Provisioned') -eq 'done late') { $out | Add-Member Late $true }          # the alert then says something else to do next
+    $pre = Read-TdPre $Run; if ($pre.reseal) { $out | Add-Member ResealedUtc $pre.reseal }
     $out
 }
 
@@ -1033,6 +1047,8 @@ function Invoke-TdIngest {
             $id = if ($answered) { Get-TdRecordId -DeviceId $who.DeviceId -RunId $report.RunId -Seq $e.Seq -TimeUtc $e.TimeUtc } else { '' }
             $info = New-TdMessageInfo -Run $u.Run -Type $p.Type -Seq $e.Seq -Policy $e.Policy -RecordId $id
             $item = @{ Type = $p.Type; Detail = $e.Detail; TimeUtc = $e.TimeUtc; Run = $small; Info = $info }
+            # The reason goes by this line and not by the run: a new try can have worked already when both come in one report.
+            if ($p.Type -eq 'failed' -and $e.Type -eq 'info') { $why = Get-TdPreWhy $e.Detail; $item.Run = $small | Select-Object *; $item.Run | Add-Member PreFailed $(if ($why) { $why } else { 'Windows gave no reason.' }) }
             if ($answered) {
                 # The computer says who answered. When Intune has somebody else for it, the alert says so.
                 if (-not $primary) { $primary = Get-TdPrimaryUser -DeviceId $who.DeviceId -Device $who.Device }
@@ -1075,7 +1091,7 @@ function Invoke-TdConfig {
 
 function Get-TdLiveRow {
     <# Everything the live view shows: runs heard from in the last N days, without their logs. The relay's own clock decides, because a new computer's clock can be far off. #>
-    param([ValidateRange(1, 30)][int]$Days = 7, [string]$Select = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account,NowJson,GroupTag,ImagedAt,Provisioned,ProvisionedUtc,ContinuedSeq,AwayMinutes')
+    param([ValidateRange(1, 30)][int]$Days = 7, [string]$Select = '$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,AppVersion,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,LastSeq,NewsSeq,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,DeclineCount,Decision,RecordId,AboutJson,SetupUtc,FirstSeenUtc,Account,NowJson,GroupTag,ImagedAt,Provisioned,ProvisionedUtc,ContinuedSeq,AwayMinutes,PreJson')
     $filter = "LastSeenUtc ge '$([DateTime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ'))'"
     $base  = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString($filter) + '&' + $Select
     $next = ''
@@ -1190,6 +1206,9 @@ function ConvertTo-TdLiveRun {
         $out.replacedBy = [string]$Replaced[[string]$r.RowKey]; $out.status = Get-TdRunStatus -Fact $f -Replaced ([bool]$out.replacedBy); $out.needsAttention = Test-TdNeedsAttention $f $out.status; $out.preProvisioned = Test-TdPreProvisioned $r $out.status
         $out.stage = $s.Name; $out.stagePercent = $s.Percent; $out.startedAt = $t.Began; $out.endedAt = $t.Ended
         $off = Get-TdOffMinutes $r; if ($off) { $out.awayMinutes = $off }; if ($out.preProvisioned) { $out.preparedAt = [string](ConvertTo-TdUtc (Get-TdProp $r 'ProvisionedUtc')) }      # the page leaves the time in the box out of the duration
+        # What the page says about pre-provisioning: whether Windows said that it is done or Touchdown worked it out, when Reseal was pressed, and why it failed.
+        $pre = Read-TdPre $r; if ($f.PreFailed) { $out.preFailed = if ($pre.why) { $pre.why } else { 'Windows gave no reason.' } }
+        if ($out.preProvisioned) { $out.preBy = if ($pre.by) { 'windows' } elseif ($out.preparedAt) { 'touchdown' } else { '' }; if ($pre.reseal) { $out.resealedAt = $pre.reseal } }
         $busy = [string](Get-TdProp $r 'NowJson'); if ($busy) { $out.now = $busy | ConvertFrom-Json -DateKind String }      # left out for a row from before this was kept
         if ($LogRunId -and $_.RowKey -eq $LogRunId) {
             $seen = $false

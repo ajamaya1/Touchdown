@@ -78,6 +78,10 @@ This starts the cost, about $13 a month. If a step shows an error, stop there.
 **Pages and alerts**
 
 - [ ] The nine alerts look right in Teams, Slack, email and on a phone
+- [ ] The lines from Windows' own log come in live: started, each part of the setup screen, green screen, Reseal (also when the computer is off a second later)
+- [x] One pre-provisioning that failed on purpose (device setup ran out of time at the apps): the real event names are in `$script:ShellNames`
+- [ ] The red screen gives one line and one alert, with the reason, and Retry on that screen counts as a new try
+- [ ] Other kinds of failure, like no network, the security chip or enrolling: their names come from Windows' own setup pages and are not seen in a log yet
 - [ ] "Pre-provisioning done" goes out once, around the green screen of a pre-provisioned computer, and not in a normal Autopilot
 - [ ] "Setup resumed" goes out once when that computer is switched on again, with the right time it was off
 - [ ] "Gone quiet" goes out once for a computer that is switched off, and not for one in its box

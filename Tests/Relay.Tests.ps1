@@ -830,7 +830,85 @@ Describe 'Pre-provisioning' {
         Assert-True (-not (Get-TdMessageType ([pscustomobject]@{ StartSeq = 0; DoneSeq = 0 }) ([pscustomobject]@{ Seq = 2; Type = 'continued' })))
     }
     It 'keeps what it remembers in the small read too' {
-        $c = & $mod { $script:SmallColumns -split ',' }; foreach ($n in 'Provisioned', 'ProvisionedSeq', 'ProvisionedUtc', 'ContinuedSeq', 'AwayMinutes') { Assert-True ($n -in $c) $n }
+        $c = & $mod { $script:SmallColumns -split ',' }; foreach ($n in 'Provisioned', 'ProvisionedSeq', 'ProvisionedUtc', 'ContinuedSeq', 'AwayMinutes', 'PreJson', 'PreFailedSeq') { Assert-True ($n -in $c) $n }
+    }
+    # The same story as Windows itself tells it. The mark counts, not the words.
+    $win = { param($Seq, $What, $Time, $Text = 'x') $e = & $say $Seq $Text $Time; $e.itemId = "win:pre:$What"; $e }; $boot = 'The computer restarted at 08:00 (computer time).'; $red = 'Windows says pre-provisioning FAILED (red screen): Category DeviceSetupCategory failed (error 0x87D1041C). (Log: Event Viewer Microsoft-Windows-Shell-Core/Operational, event 62407)'
+    $row = { param($Id) $r = Get-Row $Id; $r.LastSeenUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); $r }; $live = { param($Id) @(ConvertTo-TdLiveRun @(& $row $Id))[0] }
+    It 'is done when Windows says so, at that time, and counts from when Windows began' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); $d = '2026-12-19T1'
+        # Both of the old lines come first, and a restart too. Neither means anything now.
+        Assert-Equal (& $send @(@($first, (& $win 2 started "${d}4:53:31Z")), (& $say 3 $apps), (& $say 4 $screens), (& $say 5 $boot '2026-12-19T15:25:00Z'), (& $win 6 took '2026-12-19T15:26:00Z')) '' $id) '1 started'
+        $r = Get-Row $id; Assert-Equal "$($r.StartedUtc) $($r.ProvisionedSeq) $($r.ContinuedSeq)" '2026-12-19T14:53:31Z 0 0'; Assert-Equal (& $live $id).status 'progress' 'all its apps are there, but Windows is not done'
+        Assert-Equal (& $send @((& $win 7 done '2026-12-19T15:33:31Z'), (& $win 8 done '2026-12-19T15:34:00Z'), (& $say 9 $apps)) '' $id) '1 provisioned'; $i = $script:LastAlert; $r = Get-Row $id; Assert-Equal "$($r.ProvisionedUtc) $($r.ProvisionedSeq)" '2026-12-19T15:33:31Z 7'
+        $m = Get-TdMessage -Run $i.Run -Type provisioned -TimeUtc $i.TimeUtc -Info $i.Info; Assert-Equal (Get-Line $m 'Duration') '40 min' 'from the start of Windows, not of Touchdown'; Assert-Equal (Get-Line $m 'Started') 'Dec 19, 8:53 AM'; Assert-Equal (Get-Line $m 'Next') 'Press Reseal, then hand the computer over.'
+        Assert-Equal @($i.Run.PSObject.Properties.Name | Where-Object { $_ -in 'PreJson', 'PreFailedSeq' }).Count 0
+        $l = & $live $id; Assert-Equal "$($l.status) $($l.preProvisioned) $($l.preBy) $($l.preparedAt) $($l.Contains('resealedAt'))" 'ready True windows 2026-12-19T15:33:31Z False'
+        # A restart before Reseal is not its person. After Reseal the first start is, and the time it was off is exact.
+        Assert-Equal (& $send @((& $say 10 $boot '2026-12-19T16:00:00Z'), (& $win 11 resealed '2026-12-19T16:10:00Z')) '' $id) ''; $l = & $live $id; Assert-Equal "$($l.preProvisioned) $($l.resealedAt)" 'True 2026-12-19T16:10:00Z'
+        Assert-Equal (& $send @(@((& $say 12 'Health: processor 5%' '2026-12-22T14:09:00Z'), (& $say 13 $boot '2026-12-22T14:10:00Z')), (& $say 14 $boot '2026-12-22T15:00:00Z'), (Ev 15 started '' '2026-12-22T15:10:00Z')) '' $id) '1 continued'
+        $r = Get-Row $id; Assert-Equal "$($r.ContinuedSeq) $($r.AwayMinutes)" "13 $(70 * 60)"; Assert-Equal (Get-Line (Get-TdMessage -Run $script:LastAlert.Run -Type continued -TimeUtc $script:LastAlert.TimeUtc -Info $script:LastAlert.Info) 'Switched off for') '2 d 22 h'
+        Assert-Equal (& $send @((Ev 16 completed '' '2026-12-22T15:20:00Z'), (Ev 17 done '' '2026-12-22T15:21:00Z')) '' $id) '2 completed'; $i = $script:LastAlert
+        Assert-Equal (Get-Line (Get-TdMessage -Run $i.Run -Type completed -TimeUtc $i.TimeUtc -Info $i.Info) 'Duration') '2 h 26 min' 'all of it, without the days it was off'
+    }
+    It 'takes Reseal for done when that line is missing, and can learn about Reseal after the next start' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $win 2 resealed '2026-12-19T15:40:00Z')) '' $id) '1 started,2 provisioned'; Assert-Equal (Get-Line (Get-TdMessage -Run $script:LastAlert.Run -Type provisioned -TimeUtc $script:LastAlert.TimeUtc -Info $script:LastAlert.Info) 'Next') 'Reseal was pressed already. Hand the computer over.'
+        $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $win 2 done '2026-12-19T15:30:00Z'), (& $say 3 $boot '2026-12-19T18:00:00Z'), (& $win 4 resealed '2026-12-19T15:40:00Z')) '' $id) '1 started,2 provisioned,4 continued'; Assert-Equal (Get-Row $id).AwayMinutes 140
+        $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $win 2 done '2026-12-19T15:30:00Z'), (Ev 3 started '' '2026-12-19T15:50:00Z')) '' $id) '1 started,2 provisioned,3 continued' 'no Reseal at all'; Assert-Equal (Get-Row $id).AwayMinutes 20 'then the old estimate'
+    }
+    It 'says that pre-provisioning failed, with the reason of Windows, and takes it back when a new try works' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @(@($first, (& $win 2 started '2026-12-19T14:55:00Z')), (& $say 3 $apps), (& $say 4 $screens), (& $win 5 failed '2026-12-19T15:55:00Z' $red)) '' $id) '1 started,4 failed'; $i = $script:LastAlert
+        $m = Get-TdMessage -Run $i.Run -Type failed -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail; Assert-Equal $m.Title 'Pre-provisioning failed: LDRY-1'; Assert-Equal $m.Tone 'attention'; Assert-Equal (Get-Line $m 'Reason') "$no Category DeviceSetupCategory failed (error 0x87D1041C)"; Assert-Equal (Get-Line $m 'Duration') '1 h 0 min'
+        Assert-Equal (Get-Line $m 'What to do') 'Look at the red screen on the computer. Then start pre-provisioning again.'; Assert-Equal @(Get-Lines $m | Where-Object { $_ -match '^(Person|Note):' }).Count 0
+        Assert-True ((Get-TdMessage -Run $i.Run -Type failed -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail -Details $false | ConvertTo-Json -Depth 8) -notmatch '87D1041C')
+        $l = & $live $id; Assert-Equal "$($l.status) $($l.needsAttention) $($l.preProvisioned) $($l.preFailed) $($l.state)" 'failed True False Category DeviceSetupCategory failed (error 0x87D1041C) setup'
+        $r = & $row $id; Assert-Equal (& $mod { param($r) Get-TdReportGroup $r } $r) 'attention'; $r.LastSeenUtc = [DateTime]::UtcNow.AddHours(-3).ToString('o'); Assert-Equal (& $mod { param($r) Test-TdQuietDue $r ([DateTimeOffset]::UtcNow) } $r) $false 'told already'
+        Assert-Equal (& $send @((& $win 6 started '2026-12-19T16:00:00Z'), (& $win 7 done '2026-12-19T16:30:00Z')) '' $id) '2 provisioned'; $l = & $live $id; Assert-Equal "$($l.status) $($l.Contains('preFailed'))" 'ready False'; Assert-Equal (Get-Row $id).StartedUtc '2026-12-19T14:55:00Z'
+        Assert-Equal (& $send @(, (& $win 8 failed '2026-12-19T16:31:00Z' $red)) '' $id) '' 'the green screen was there'
+    }
+    It 'falls back to the two lines when the log of Windows cannot be read, and says so on Live' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @(@($first, (& $win 2 unread '2026-12-19T15:01:00Z')), (Ev 3 check ok), (& $say 4 $apps), (& $say 5 $screens)) '' $id) '1 started,4 provisioned'; $l = & $live $id; Assert-Equal "$($l.preBy) $((Get-Row $id).StartedUtc)" 'touchdown 2026-12-19T15:00:00Z'
+        # Windows can be read after all: one alert is enough, with the right time on Live.
+        Assert-Equal (& $send @(, (& $win 6 done '2026-12-19T15:29:00Z')) '' $id) ''; $l = & $live $id; Assert-Equal "$($l.preBy) $($l.preparedAt)" 'windows 2026-12-19T15:29:00Z'
+    }
+    It 'puts such a line in the instant update of that same report' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](& $send @(@($first, (Ev 2 check ok), (& $win 3 done '2026-12-19T15:29:00Z')), (& $win 4 resealed '2026-12-19T15:40:00Z' 'Reseal was pressed.')) '' $id)
+        $p = (& $mod { param($r) ConvertTo-TdLivePush $r 3 } (& $row $id)).arguments[0]; Assert-Equal (@($p.log | ForEach-Object detail) -join '|') 'Reseal was pressed.'; Assert-Equal "$($p.run.status) $($p.run.preBy) $($p.run.resealedAt)" 'ready windows 2026-12-19T15:40:00Z'
+    }
+    It 'does not believe a start from while the clock was wrong, or a mark from somebody at the desktop' {
+        Reset-Fake; foreach ($t in '2026-12-19T09:00:00Z', '2026-12-19T15:10:00Z') { $id = [guid]::NewGuid().ToString(); [void](& $send @($first, (& $win 2 started $t)) '' $id); Assert-Equal (Get-Row $id).StartedUtc '2026-12-19T15:00:00Z' $t }
+        $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (Ev 2 started), (& $win 3 done '2026-12-19T15:30:00Z'), (& $win 4 failed '2026-12-19T15:31:00Z' $red)) 'pat@contoso.example' $id) '1 started'
+        # A report without news keeps what is known.
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(@($first, (& $win 2 started '2026-12-19T14:55:00Z')), @()) '' $id); $r = Get-Row $id; Assert-Equal $r.StartedUtc '2026-12-19T14:55:00Z'; Assert-True ($r.PreJson -match '"by":"windows"')
+    }
+    It 'still says that pre-provisioning failed when the new try is in the same report' {
+        # Without a network the lines wait, and then come all at once.
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](Send-Report @($first, (& $win 2 started '2026-12-19T14:55:00Z'), (& $win 3 failed '2026-12-19T15:20:00Z' $red), (& $win 4 started '2026-12-19T15:25:00Z'), (& $win 5 done '2026-12-19T15:50:00Z')) $id @{ user = ''; startedUtc = '2026-12-19T15:00:00Z' })
+        $s = @((Get-Sent) | Where-Object Queue -eq 'touchdown-notify' | ForEach-Object Message); Assert-Equal ($s.Type -join ',') 'started,failed,provisioned'
+        $m = Get-TdMessage -Run $s[1].Run -Type failed -TimeUtc $s[1].TimeUtc -Info $s[1].Info -Detail $s[1].Detail; Assert-Equal $m.Title 'Pre-provisioning failed: LDRY-1'; Assert-Equal (Get-Line $m 'Reason') "$no Category DeviceSetupCategory failed (error 0x87D1041C)"; Assert-Equal (Get-Line $m 'Duration') '25 min'
+        Assert-Equal (Get-TdMessage -Run $s[1].Run -Type failed -TimeUtc $s[1].TimeUtc -Info $s[1].Info -Detail $s[1].Detail -Wording ([pscustomobject]@{ Title = '{device}: {error}' })).Title 'LDRY-1: Category DeviceSetupCategory failed (error 0x87D1041C)' 'the text of the owner, without where the line came from'
+        $l = & $live $id; Assert-Equal "$($l.status) $($l.Contains('preFailed'))" 'ready False'
+    }
+    It 'counts the same mark once, whatever comes again or late' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $win 2 started '2026-12-19T14:55:00Z'), (& $win 3 failed '2026-12-19T15:20:00Z' $red), (& $win 4 failed '2026-12-19T15:20:05Z' $red)) '' $id) '1 started,3 failed' 'one red screen'
+        Assert-Equal (& $send @((& $win 5 started '2026-12-19T15:25:00Z'), (& $win 6 failed '2026-12-19T15:45:00Z' $red)) '' $id) '2 failed' 'a new try that fails is a new one'
+        $id = [guid]::NewGuid().ToString(); [void](& $send @($first, (& $win 2 resealed '2026-12-19T15:40:00Z'), (& $win 3 done '2026-12-19T15:30:00Z'), (& $win 4 resealed '2026-12-19T15:45:00Z')) '' $id); $l = & $live $id; Assert-Equal "$($l.preparedAt) $($l.resealedAt)" '2026-12-19T15:30:00Z 2026-12-19T15:40:00Z' 'the green screen was before Reseal'
+        # A line about a restart from before Reseal that comes after it is not the next start.
+        Assert-Equal (& $send @(, (& $say 5 $boot '2026-12-19T15:10:00Z')) '' $id) ''; Assert-Equal (& $send @(, (& $say 6 $boot '2026-12-19T18:40:00Z')) '' $id) '1 continued'; Assert-Equal (Get-Row $id).AwayMinutes 180
+    }
+    It 'ignores the marks in a setup where the person is known from the start' {
+        Reset-Fake; $known = Ev 1 setup; $known.about = $about; $marks = (& $win 2 started '2026-12-19T14:00:00Z'), (& $win 3 failed '2026-12-19T15:20:00Z' $red), (& $win 4 done '2026-12-19T15:30:00Z'), (& $win 5 resealed '2026-12-19T15:40:00Z'), (& $say 6 $boot '2026-12-19T16:00:00Z')
+        foreach ($x in @('jdoe@x.com', $first), @('', $known)) {
+            $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @(, $x[1]) $x[0] $id) '1 started'
+            foreach ($e in $marks) { Assert-Equal (& $send @(, $e) $x[0] $id) '' $e.itemId; Assert-Equal (& $live $id).status 'progress' $e.itemId }
+            $r = Get-Row $id; Assert-Equal "$($r.StartedUtc) $($r.ProvisionedSeq) $($r.AwayMinutes) $($r.Provisioned)" '2026-12-19T15:00:00Z 0 0 person'
+        }
+        # The person of a pre-provisioned computer can be known by the time the last lines get through.
+        $id = [guid]::NewGuid().ToString(); [void](& $send @($first, (& $win 2 done '2026-12-19T15:30:00Z')) '' $id); Assert-Equal (& $send @(, @((& $win 3 resealed '2026-12-19T15:40:00Z'), (& $say 4 $boot '2026-12-19T16:40:00Z'))) 'jdoe@x.com' $id) '1 continued'; Assert-Equal (Get-Row $id).AwayMinutes 60
+    }
+    It 'never reads the reason of Windows as news about an app' {
+        Reset-Fake; $id = [guid]::NewGuid().ToString(); [void](& $send @($first, (& $win 2 started '2026-12-19T14:55:00Z'), (& $win 3 failed '2026-12-19T15:20:00Z' 'Windows says pre-provisioning FAILED (red screen): An app took too long to install.')) '' $id)
+        Assert-Equal @((& $live $id).now.wrong).Count 0; Assert-Equal (& $live $id).preFailed 'An app took too long to install'
     }
     & $mod { Set-Item function:script:Get-TdWebhook $script:HookBefore }
 }

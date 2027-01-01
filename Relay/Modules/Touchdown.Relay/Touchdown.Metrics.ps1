@@ -79,7 +79,7 @@ function Get-TdScreenFact {
 function Get-TdAppStep {
     <# What a line says about one app: wait, begin, loaded, end, skip or failed. Doing: installing or downloading, with Percent. Why: the reason it failed, as a sentence. The sentences come from Touchdown.SetupLog.ps1. Install commands and Touchdown's own problems are never looked at. #>
     param([string]$Text)
-    if ((Test-TdOwnTrouble $Text) -or $Text -match ' (install command|writes its own log here): ' -or $Text -cmatch '^(Intune |Setup screen|Health|Script |Windows (Hello|Installer|update)|Program (started|ended|installed))') { return }
+    if ((Test-TdOwnTrouble $Text) -or $Text -match ' (install command|writes its own log here): ' -or $Text -cmatch '^(Intune |Setup screen|Health|Script |Windows (Hello|Installer|update|says)|Program (started|ended|installed))') { return }
     if ($Text -cnotmatch '^(.+?) (is in line to install|is installing|is downloading(?: or installing|: \d+% of .+)?|has downloaded .+|finished installing|is installed and needs a restart|was found on the computer|does not apply to this computer, .+|FAILED to (?:install|download|unpack).*|took too long to install.*|failed earlier\. .+|installer ended with code (-?\d+).*)\.$') { return }
     $name = Limit-TdText $Matches[1] 60; $what = $Matches[2]; $code = [string]$Matches[3]; if (-not $name) { return }
     $step = switch -Regex -CaseSensitive ($what) {
@@ -221,8 +221,10 @@ function Get-TdRunFact {
         if ($c.PSObject.Properties['setup']?.Value -ne $false) { $can++; $canOk += $ok; if ($c.required) { $must++; $mustOk += $ok } }
     }
     if (-not $must) { $must = $can; $mustOk = $canOk }; $ready = $must -gt 0 -and $mustOk -eq $must
+    # When Windows itself says how pre-provisioning went, that counts, and not what the checklist makes of it. Once the computer is back on with its person, the checklist counts again.
+    $pre = Read-TdPre $(if ($state -eq 'setup' -and $p['PreJson']?.Value) { $Run }); $boxed = $state -eq 'setup' -and $(if ($pre.by -and -not $pre.back) { [bool]$pre.done } else { $ready })
     [pscustomobject]@{
-        State = $state; Seen = $seen; Answer = $answer; All = $all; AllOk = $allOk; Late = $late; Must = $must; MustOk = $mustOk; Ready = $ready; Boxed = $state -eq 'setup' -and $ready
+        State = $state; Seen = $seen; Answer = $answer; All = $all; AllOk = $allOk; Late = $late; Must = $must; MustOk = $mustOk; Ready = $ready; Boxed = $boxed; PreFailed = [bool]$pre.failed
         Quiet = [bool]$seen -and ($Now - [DateTimeOffset]$seen).TotalMinutes -gt $(if ($state -eq 'paused') { 1440 } else { $QuietMinutes }); Done = $state -eq 'completed' -and [bool](Test-TdRunDone $Run)
     }
 }
@@ -232,6 +234,7 @@ function Get-TdRunStatus {
     param([Parameter(Mandatory)]$Fact, [bool]$Replaced)
     if ($Replaced) { return 'replaced' }
     if ($Fact.State -eq 'failed') { return 'failed' }
+    if ($Fact.PreFailed) { return 'failed' }
     if ($Fact.Done) { return 'finished' }
     if ($Fact.State -eq 'overdue') { return 'late' }
     if ($Fact.State -eq 'completed' -and $Fact.Answer -eq 'declined') { return 'progress' }
@@ -273,7 +276,8 @@ function Get-TdRunTime {
     <# When a setup began and ended, on the relay's clock. Ended is empty while it goes on. Began and Ended: what was kept while the events came in, corrected for a wrong clock on the computer.
        A row from before that only has the computer's own times. One the relay knows is impossible is not used: it first heard of this setup at FirstSeenUtc. The hour is for a first report that came late. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Fact, $Began, $Ended)
-    $p = $Run.PSObject.Properties; $first = [string](ConvertTo-TdUtc $p['FirstSeenUtc']?.Value); $low = if ($first) { ([DateTimeOffset]$first).AddHours(-1).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '' }
+    $p = $Run.PSObject.Properties; $first = [string](ConvertTo-TdUtc $p['FirstSeenUtc']?.Value); $low = if ($first) { ([DateTimeOffset]$first).AddHours(-1).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '' }; $pre = Read-TdPre $Run
+    if ($first -and $pre.start) { $low = ([DateTimeOffset]$first).AddMinutes(-60 - $script:MaxEarlyMinutes).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }          # Windows began before Touchdown was there
     $from = [string](ConvertTo-TdUtc $Began); if (-not $from) { $from = [string](ConvertTo-TdUtc $p['StartedUtc']?.Value) }
     if ($first -and ($from -lt $low -or $from -gt $first)) { $from = $first }
     $to = ''
@@ -281,6 +285,7 @@ function Get-TdRunTime {
         $to = [string](ConvertTo-TdUtc $Ended); if (-not $to) { $to = [string](ConvertTo-TdUtc $p['FinishedUtc']?.Value) }
         if (-not $to -or $to -gt $Fact.Seen -or ($low -and $to -lt $low) -or $to -lt $from) { $to = $Fact.Seen }
     }
+    elseif ($Fact.PreFailed) { $to = [string]$pre.failed; if ($to -gt $Fact.Seen -or $to -lt $from) { $to = $Fact.Seen } }          # the clock stops at the red screen
     [pscustomobject]@{ Began = $from; Ended = $to }
 }
 
@@ -297,13 +302,14 @@ function ConvertTo-TdMetric {
     foreach ($a in $failed) { $issues.Add("$a did not install") }
     foreach ($c in $checks) { if (($c.status -eq 'late' -or $c.id -in $stats.late) -and (Get-TdBareName $c.name) -notin $bare) { $issues.Add("$($c.name) took too long") } }
     if ($state -eq 'failed') { $issues.Add('Setup did not finish') } elseif ($state -eq 'overdue' -or $stats.bad.Count) { $issues.Add('Setup took too long') }
+    elseif ($fact.PreFailed) { $issues.Add('Pre-provisioning failed') }
     elseif ($state -in 'setup', 'active', 'paused' -and $quiet -and -not $boxed) { $issues.Add('Computer went quiet during setup') }
     if ($answer -eq 'declined') { $issues.Add('Policy declined') } elseif ($done -and $HasPolicy -and -not $answer -and $quiet -and -not $fact.Done) { $issues.Add('Policy was not answered') }
     if ($done -and (& $get 'Account') -eq 'running') { $issues.Add('Account setup did not finish') }
     if (-not $done -and ($boxed -or -not $issues.Count)) { return }          # still going, or waiting for its person
 
     # The relay's own clock says how long it can have taken at most. The hour is for a report that came late.
-    $first = & $utc 'FirstSeenUtc'; $max = $script:MaxStageMinutes; if ($first) { $max = [Math]::Min($max, 60 + ([DateTimeOffset]$seen - [DateTimeOffset]$first).TotalMinutes) }
+    $first = & $utc 'FirstSeenUtc'; $max = $script:MaxStageMinutes; if ($first) { $max = [Math]::Min($max, 60 + $(if ((Read-TdPre $Run).start) { $script:MaxEarlyMinutes } else { 0 }) + ([DateTimeOffset]$seen - [DateTimeOffset]$first).TotalMinutes) }
     $off = Get-TdOffMinutes $Run
     $total = if (-not $done) { $null } elseif ($t['start'] -and $t['done']) { Get-TdMinutes $t['start'] $t['done'] $max $off } else { Get-TdMinutes (& $utc 'StartedUtc') (& $utc 'FinishedUtc') $max $off }
     $stage = @(
@@ -330,7 +336,7 @@ function ConvertTo-TdMetric {
 function Get-TdMetricRow {
     <# Only the small columns. The filter goes by the relay's own clock. #>
     param([Parameter(Mandatory)][int]$Days)
-    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt,AwayMinutes'
+    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt,AwayMinutes,PreJson'
 }
 
 function New-TdMetrics {
@@ -418,7 +424,7 @@ function Get-TdWallTotal {
 function Get-TdWallText {
     <# What /wall-data answers: setups heard from in the last 7 days. Names of computers and people are not even read from the table, except the two that are needed to see that a computer was set up again. #>
     (Get-TdShared 'Wall' $script:WallSeconds {
-        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag,Provisioned,ContinuedSeq,AwayMinutes')
+        $rows = @(Get-TdLiveRow -Days 7 -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,BeganUtc,EndedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,DoneSeq,ChecksJson,AcceptedUtc,Decision,Account,GroupTag,Provisioned,ContinuedSeq,AwayMinutes,PreJson')
         @{ Text = (ConvertTo-Json (Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy)) -Depth 5 -Compress) }
     }).Text
 }

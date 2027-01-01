@@ -21,6 +21,7 @@ $script:MaxEventsPerRun = 2000
 $script:LastDay = 14                  # days after which an unfinished run ends anyway, however little the computer was on
 $script:MaxLogBytes = 5MB
 $script:LastSendError = ''
+$script:SendNow = $false              # a line that cannot wait for the pause between two reports: what Windows says about pre-provisioning and its setup screens
 $script:Clock = [Diagnostics.Stopwatch]::StartNew()      # for waiting. Windows can set the real clock back during setup
 $script:Beat = [hashtable]::Synchronized(@{ N = 0; At = ''; Stop = $false })      # counts up while the sender gets on with its work. Start-TdWatch looks at it
 $script:LastPost = -60                # when the relay last heard from us, on that clock
@@ -68,7 +69,7 @@ function Get-TdTraceWords {
             $part = switch -Regex -CaseSensitive ($detail) {
                 "^(Health script|Script) '" { 'Script'; break } '^Setup screen' { 'Setup'; break } '^Health:' { 'Health'; break }
                 '^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)' { 'Person'; break } '^(Intune|A setting)' { 'Intune'; break }
-                '^(Windows update|Autopilot|A restart|The computer (stopped|went|woke|restarted))' { 'Windows'; break }
+                '^(Windows (update|says|waits|measured)|Autopilot|Pre-provisioning|Reseal|The log where Windows|A restart|The computer (stopped|went|woke|restarted))' { 'Windows'; break }
                 '^(Computer|Windows:|Security chip|Secure Boot|Disk|Autopilot profile|Time zone|Network|Proxy|Local administrators|Touchdown|The computer is joined|Joining Microsoft Entra|Signing in to Microsoft Entra)' { 'Computer'; break } default { 'App' }
             }
             if ($detail -cmatch 'FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|Nothing has moved|properly') { $type = 3 } elseif ($detail -match '^A setting was not accepted|ended with code (?!(?:0|3010|1641)\b)') { $type = 2 }
@@ -362,6 +363,7 @@ function ConvertFrom-TdDrop {
         itemId = (Limit-TdText $j.itemId 40); status = (Limit-TdText $j.status 20); detail = (Limit-TdText $j.detail 300)
     }
     if ($j.type -in 'accepted', 'declined' -and (Get-TdProp $j 'policy') -is [Management.Automation.PSCustomObject]) { $out | Add-Member -NotePropertyName policy -NotePropertyValue (ConvertTo-TdPolicy $j.policy) }
+    if ($out.itemId -like 'win:*') { $out.itemId = '' }          # the relay believes lines with these, and only SYSTEM writes them
     $token = $j.PSObject.Properties['resetToken']; if ($token) { $out | Add-Member -NotePropertyName resetToken -NotePropertyValue (Limit-TdText $token.Value 64) }          # an older window does not send it
     if ($j.type -in 'started', 'resumed', 'completed' -and (Get-TdProp $j 'done') -is [array]) { $out | Add-Member -NotePropertyName snapshot -NotePropertyValue ([pscustomobject]@{ done = @($Config.items | Where-Object { $_.id -in $j.done } | ForEach-Object { $_.id }); completed = (Get-TdProp $j 'result') -eq 'completed' }) }
     $out
@@ -752,8 +754,9 @@ function Step-TdRun {
     if ($Event.type -eq 'overdue' -and (Get-TdProp $Run 'overdueUtc')) { return $false }                         # said once
     if ($Event.type -eq 'started') { if (Get-TdProp $Run 'startedSeen') { $Event.type = 'resumed' } }     # and started once
     if ($Event.type -eq 'check' -and $Run.checks.($Event.itemId) -eq $Event.status) { return $false }      # already reported
-    if ($Event.type -eq 'info' -and ($Run.seq -ge $script:MaxEventsPerRun - 100 -or -not (Test-TdLogRoom $Run $Event.detail $NowUtc))) { return $false }      # a wordy log must not crowd out the checklist
-    if ($Run.seq -ge $script:MaxEventsPerRun -and $Event.type -notin 'completed', 'failed', 'accepted', 'declined', 'done') { return $false }
+    $windows = $Event.type -eq 'info' -and $Event.itemId -like 'win:pre:*'          # what Windows says about pre-provisioning: a few lines, and always room for them
+    if ($Event.type -eq 'info' -and -not $windows -and ($Run.seq -ge $script:MaxEventsPerRun - 100 -or -not (Test-TdLogRoom $Run $Event.detail $NowUtc))) { return $false }      # a wordy log must not crowd out the checklist
+    if ($Run.seq -ge $script:MaxEventsPerRun -and -not $windows -and $Event.type -notin 'completed', 'failed', 'accepted', 'declined', 'done') { return $false }
 
     $Run.seq = [int]$Run.seq + 1
     if ($Event.type -eq 'check') { $Run.checks | Add-Member -NotePropertyName $Event.itemId -NotePropertyValue $Event.status -Force }
@@ -809,7 +812,7 @@ function Add-TdEvent {
     # Who and when travels with the queue, so a run that is reset or removed can still be sent.
     [IO.File]::WriteAllText("$q.info", ([pscustomobject]@{ runId = $run.runId; startedUtc = $run.startedUtc; user = $run.user; seq = $run.seq } | ConvertTo-Json -Compress))
     $wait = Join-Path $q ('{0:D8}.json' -f $run.seq)
-    Save-TdSafely $wait ($out | ConvertTo-Json -Compress -Depth 4) -Quick:($Event.type -eq 'info')
+    Save-TdSafely $wait ($out | ConvertTo-Json -Compress -Depth 4) -Quick:($Event.type -eq 'info' -and -not $Event.itemId)
     # Without the run saved, this number would be given out again. The note is still there, so it all happens again on the next try.
     try { if ($late) { Save-TdLate $Paths $run.runId $run.seq $mark } else { Save-TdRunFile $Paths $run } } catch { Remove-Item -LiteralPath $wait -Force -ErrorAction SilentlyContinue; throw }
     $line = @{ runId = $run.runId; seq = $run.seq; user = $run.user; serial = (Get-TdDeviceInfo).Serial; itemId = $Event.itemId; status = $Event.status; detail = $Event.detail }

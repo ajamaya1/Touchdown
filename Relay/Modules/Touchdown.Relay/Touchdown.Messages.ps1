@@ -12,6 +12,7 @@ $script:MessageTypes = 'started', 'provisioned', 'continued', 'completed', 'over
 # What people call each alert. The titles start with it.
 $script:TypeNames = [ordered]@{ started = 'Setup started'; provisioned = 'Pre-provisioning done'; continued = 'Setup resumed'; completed = 'Ready to work'; overdue = 'Taking too long'; failed = 'Setup did not finish'; quiet = 'Gone quiet'; accepted = 'Policy accepted'; declined = 'Policy declined'; daily = 'Daily summary' }
 $script:MaxSilentMinutes = 40                 # longer without any line, and the computer was off or asleep. A computer that is on says something every 30 minutes at least. See Test-TdLogRoom on the computer
+$script:MaxEarlyMinutes = 240                 # how long before Touchdown pre-provisioning can have begun. The setup screen gives up long before that
 $script:MaxWaitHours = 144                    # how long an alert may wait because Teams or Slack is busy. A queue keeps a message for at most 7 days
 # What some common codes mean, and what to try.
 $script:ErrorHelp = @{
@@ -33,17 +34,58 @@ $script:ErrorHelp = @{
 function Get-TdMessageType {
     <# Which message an event sends, or nothing. "Started" goes out when Touchdown lands on the computer, during Autopilot, or at the desktop when it was
        installed later than that. "Completed" goes out when everything is done and the person has finished or closed the window. "Provisioned" goes out when Autopilot
-       has set up a computer that has no person yet. See Step-TdProvisioned. "Continued" goes out when such a computer starts again, or at the latest when its person signs in. Each goes out once. #>
+       has set up a computer that has no person yet. See Step-TdWindowsPre and Step-TdProvisioned. "Continued" goes out when such a computer starts again, or at the latest when its person signs in. Each goes out once.
+       "Failed" also goes out when Windows itself says that pre-provisioning failed. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Event)
     if ($Event.Seq -eq $Run.StartSeq) { return 'started' }
     if ($Event.Seq -eq $Run.DoneSeq) { return 'completed' }
     if ($Event.Seq -eq (Get-TdProp $Run 'ProvisionedSeq')) { return 'provisioned' }
     if ($Event.Seq -eq (Get-TdProp $Run 'ContinuedSeq')) { return 'continued' }
+    if ($Event.Seq -eq (Get-TdProp $Run 'PreFailedSeq')) { return 'failed' }
     if ($Event.Type -in $script:MessageTypes -and $Event.Type -notin 'started', 'provisioned', 'continued', 'completed', 'quiet') { $Event.Type }          # quiet comes from the relay's own watch, never from a computer
 }
 
+function Read-TdPre {
+    <# What Windows said about pre-provisioning, kept on the run in PreJson: by ('windows' once it said anything), start, done, failed with why, reseal, and back (the first start after Reseal). All times are from the computer's own clock. #>
+    param($Run)
+    $pre = @{ by = ''; start = ''; done = ''; failed = ''; why = ''; reseal = ''; back = ''; boot = '' }; $json = [string](Get-TdProp $Run 'PreJson')
+    if ($json) { try { foreach ($p in ($json | ConvertFrom-Json -DateKind String).PSObject.Properties) { $pre[$p.Name] = [string]$p.Value } } catch { Write-Warning 'What Windows said about pre-provisioning could not be read from a run.' -WarningAction Continue } }
+    $pre
+}
+
+function Get-TdPreWhy {
+    <# Why pre-provisioning failed, out of the line from the computer. #>
+    param([string]$Text)
+    if ((Remove-TdLogSource $Text) -cmatch '\(red screen\): (.+?)\.?\z') { Limit-TdText $Matches[1] 200 } else { '' }
+}
+
+function Step-TdWindowsPre {
+    <# One more line from the computer, when Windows wrote it or it says that the computer restarted. Changes Pre.
+       Known by the mark in ItemId and not by the words, so the words can change. A person's own window cannot send such a mark: see ConvertFrom-TdDrop on the computer.
+       The same mark can come again, and a line can come late. So the first red screen of a try and the first Reseal count, and the earliest green screen.
+       StartedUtc: when Touchdown began there. Windows began earlier, but a start of many hours earlier was written while the clock was still wrong, and is not used. #>
+    param([Parameter(Mandatory)][hashtable]$Pre, [Parameter(Mandatory)]$Event, [Parameter(Mandatory)][string]$StartedUtc)
+    $t = [string]$Event.TimeUtc; $gap = { param($From, $To) ([DateTimeOffset]$To - [DateTimeOffset]$From).TotalMinutes }
+    if ($Event.Detail -clike 'The computer restarted at *') {
+        if (-not $Pre.reseal) { $Pre.boot = $t } elseif (-not $Pre.back -and (& $gap $Pre.reseal $t) -ge 0) { $Pre.back = $t }          # a restart before Reseal is part of pre-provisioning
+        return
+    }
+    switch ($Event.ItemId) {
+        'win:pre:started'  { $m = & $gap $t $StartedUtc; if (-not $Pre.start -and $m -ge 0 -and $m -le $script:MaxEarlyMinutes) { $Pre.start = $t }; if (-not $Pre.done) { $Pre.failed = '' } }          # tried again after a red screen
+        'win:pre:done'     { if (-not $Pre.done -or (& $gap $t $Pre.done) -gt 0) { $Pre.done = $t }; $Pre.failed = '' }          # after the line about Reseal it still has the right time
+        'win:pre:failed'   { if (-not $Pre.done -and -not $Pre.failed) { $Pre.failed = $t; $Pre.why = Get-TdPreWhy $Event.Detail } }
+        'win:pre:resealed' {
+            if ($Pre.reseal) { return }; $Pre.reseal = $t; $Pre.failed = ''; if (-not $Pre.done) { $Pre.done = $t }          # Reseal is only there on the green screen
+            if ($Pre.boot -and (& $gap $t $Pre.boot) -gt 0) { $Pre.back = $Pre.boot }          # the line came after the next start
+        }
+        default            { return }          # the other lines also come in a normal Autopilot, and decide nothing
+    }
+    $Pre.by = 'windows'
+}
+
 function Step-TdProvisioned {
-    <# How far pre-provisioning is, after one more line from the computer. Two lines say that it is done, and they come in any order: all the apps are there, and the setup screen is finished with them.
+    <# The backup, for a computer where Windows' own word is missing: an older Touchdown, or a log that cannot be read. See Step-TdWindowsPre for the normal way.
+       How far pre-provisioning is, after one more line from the computer. Two lines say that it is done, and they come in any order: all the apps are there, and the setup screen is finished with them.
        The setup screen says that itself. Intune says it too, up to a minute later. So the first of the two counts.
        '' nothing yet, 'apps' or 'screens' one of the two, 'done' both, 'person' somebody is setting this computer up, so it is not pre-provisioning. The last two never change any more.
        With ' late' behind it: the computer was off for a while with only one of the two. See Test-TdHalfStepOld. The alert still goes out, but says something else to do next.
@@ -370,13 +412,14 @@ function Get-TdMessage {
     $checks = @($Info.checks | Where-Object { $_ }); $openNames = @($checks | Where-Object { $_.required -and $_.status -ne 'ok' } | ForEach-Object { $_.name })
     $wasOff = $Type -eq 'provisioned' -and (Get-TdProp $Run 'Late')          # off for a while just before it was done. See Step-TdProvisioned
     $signed = [string](Get-TdProp $Run 'SignedInUtc'); $away = [int](Get-TdProp $Run 'AwayMinutes'); $took = Get-TdSpan $Run.StartedUtc $when $(if ($wasOff -or $Type -notin 'started', 'provisioned') { $away })
+    $red = if ($Type -eq 'failed') { [string](Get-TdProp $Run 'PreFailed') }          # Windows says that pre-provisioning failed, and why. Only on the alert of that very line
     $decision = $Type -in 'accepted', 'declined'; $stuck = $Type -in 'overdue', 'failed'; $full = $Type -in 'provisioned', 'completed', 'overdue', 'failed', 'quiet'; $ahead = $Type -eq 'provisioned'; $again = $Type -eq 'continued'; $p = $Info.policy
 
     # Apps that did not install, the newest first.
     $problems = @(); if ($Details) { $problems = @(Get-TdOpenProblem $Info); [array]::Reverse($problems) }
     $value = @{
         user = $user; email = $email; device = $Run.DeviceName; time = Get-TdLocalTime $when; duration = $took
-        deviceType = (& $get 'deviceType'); model = $model; serial = $Run.Serial; windows = $windows; error = $(if ($problems.Count) { Get-TdProblemText $problems[0] } else { $Detail })
+        deviceType = (& $get 'deviceType'); model = $model; serial = $Run.Serial; windows = $windows; error = $(if ($problems.Count) { Get-TdProblemText $problems[0] } elseif ($red) { $red } else { $Detail })
         apps = @($checks | ForEach-Object { $_.name }) -join ', '; waiting = $openNames -join ', '
         policy = $(if ($p) { $p.name } else { 'the policy' }); reason = $(if ($p -and $p.reason) { $p.reason } else { 'none given' })
     }
@@ -390,7 +433,7 @@ function Get-TdMessage {
     $apps = @(); $steps = @(); $tools = @(); $wrong = @(); $matched = @()
     foreach ($c in $checks) {
         $group = Get-TdItemGroup $c; if ($group -eq 'security' -and -not $Details) { $group = 'app' }
-        if ($ahead -and $group -eq 'person') { continue }          # nobody can have done those yet
+        if (($ahead -or $red) -and $group -eq 'person') { continue }          # nobody can have done those yet
         $e = & $row $c.name ($c.status -eq 'ok')
         if (-not $e.Done) {
             $problem = $problems | Where-Object { (Get-TdBareName $_.item) -eq (Get-TdBareName $c.name) } | Select-Object -First 1
@@ -419,7 +462,7 @@ function Get-TdMessage {
     $wrong = @($wrong | Sort-Object Rank -Stable); $main = $wrong | Select-Object -First 1
     $answer = [string](Get-TdProp $Run 'Decision'); if (-not $answer -and (Get-TdProp $Run 'AcceptedUtc')) { $answer = 'accepted' }      # runs from before declining
 
-    $title = "$($script:TypeNames[$Type]): $($Run.DeviceName)"
+    $title = "$(if ($red) { 'Pre-provisioning failed' } else { $script:TypeNames[$Type] }): $($Run.DeviceName)"
     $ownTitle = [string](Get-TdProp $Wording 'Title')
     $title = (ConvertTo-TdFilled $(if ($ownTitle.Trim()) { $ownTitle } else { $title }) $value 150) -replace '\n', ' '
     $device = if (-not (Test-TdNamesDevice $title $Run.DeviceName)) { $Run.DeviceName }          # the owner's own title can leave the computer out
@@ -454,6 +497,7 @@ function Get-TdMessage {
             'declined' { 'Talk to the person about it. The policy comes back at the next sign-in.' }
             'quiet'    { 'Check that the computer is on and has internet. It reports again by itself once it is back.' }
             { $stuck -and -not $Details } { 'Ask IT for the reason.'; break }
+            { $red } { "$(if ($help) { $help[1] } else { 'Look at the red screen on the computer.' }) Then start pre-provisioning again."; break }
             { $stuck -and $main -and $main.Problem } { if ($help) { $help[1] } else { 'Restart the computer, then check the app in Intune.' }; break }
             { $stuck -and $theirs.Count -and $theirs.Count -eq $wrong.Count } { "Ask the person to finish $(& $names $theirs)."; break }
             { $stuck -and $theirs.Count } { "Ask the person to finish $(& $names $theirs). If the rest does not finish by itself, check it in Intune."; break }
@@ -464,7 +508,7 @@ function Get-TdMessage {
         $seen = [string](Get-TdProp $Run 'LastSeenUtc'); if (-not $seen) { $seen = $TimeUtc }; $until = if ([DateTimeOffset]$TimeUtc -gt [DateTimeOffset]$seen) { $TimeUtc } else { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
         $edition = (& $get 'windows') -replace '^Windows (?=\S)', ''
         $groups = @(
-            if (-not $ahead -and -not ($again -and -not $by)) { & $line overview 'Person' $person }
+            if (-not $ahead -and -not $red -and -not ($again -and -not $by)) { & $line overview 'Person' $person }
             if ($PersonDiffers -and $by) { & $line attention 'Check the name' "$warn not the primary user in Intune. This is normal on a shared computer." }
             if ($again) {
                 & $line overview 'Pre-provisioned' $($t = [string](Get-TdProp $Run 'ProvisionedUtc'); if ($t) { & $short $t })
@@ -482,16 +526,17 @@ function Get-TdMessage {
                 }
                 & $line policy 'Record' $record; & $line policy 'Note' $note
             }
+            if ($red -and $Details) { & $line attention 'Reason' "$no $red" }
             # Why, for the first few. The parts below count all of them.
             $why = @(if (-not $ahead) { $wrong | Where-Object { $_.Problem -or $_.Text } })
             foreach ($w in $why | Select-Object -First 3) { & $line attention $w.Name $(if ($w.Problem) { "$no $(Get-TdProblemText $w.Problem)$(if ([int]$w.Problem.tries -gt 1) { ", $($w.Problem.tries) tries" })" } else { "$wait $(if ($w.Text -cmatch '^[A-Z][a-z]*\b') { $w.Text.Substring(0, 1).ToLowerInvariant() + $w.Text.Substring(1) } else { $w.Text })" }) }
             if ($why.Count -gt 3) { & $line attention "And $($why.Count - 3) more" 'see the live view' }
             & $line attention 'What to do' $do
             if ($full) { New-TdShortGroup -Apps $apps -Steps $steps -Tools $tools -Wrong $wrong -More $more -Scripts $scripts -Safe $safe }
-            if ($ahead) { & $line attention 'Next' $(if ($wasOff) { 'If the green screen is showing, press Reseal. Then hand the computer over.' } else { 'Press Reseal, then hand the computer over.' }) }
+            if ($ahead) { & $line attention 'Next' $(if (Get-TdProp $Run 'ResealedUtc') { 'Reseal was pressed already. Hand the computer over.' } elseif ($wasOff) { 'If the green screen is showing, press Reseal. Then hand the computer over.' } else { 'Press Reseal, then hand the computer over.' }) }
             elseif ($full -and $Details) { & $line attention 'Last activity' (Limit-TdText $Info.last 250) }
             if ($stuck -and $Details) {
-                & $line attention 'Note' $note
+                if (-not $red) { & $line attention 'Note' $note }
                 & $line computer 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition })
                 $log = $wrong | ForEach-Object { if ($_.Problem) { Get-TdProp $_.Problem 'log' } } | Where-Object { $_ } | Select-Object -First 1
                 & $line attention 'Log on the computer' $(if ($log) { $log } else { 'C:\ProgramData\Touchdown\Logs\Touchdown.log' })

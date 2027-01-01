@@ -281,7 +281,7 @@ console.log('good');
     }
     It 'stops the clock while a computer waits in its box, and leaves the time it was off out of the duration' -Skip:(-not $node) {
         $ask = (Get-TdPageCode needed, older, tabs, took) + @'
-const at = h => new Date(Date.now() - h * 36e5).toISOString(), r = more => long({ startedAt: at(75), lastSeenUtc: at(0), checks: [], status: 'progress', ...more });
+const t0 = Date.now(), at = h => new Date(t0 - h * 36e5).toISOString(), r = more => long({ startedAt: at(75), lastSeenUtc: at(0), checks: [], status: 'progress', ...more });
 console.log([r({ preProvisioned: true, status: 'ready', preparedAt: at(74.499) }), r({ preProvisioned: false, awayMinutes: 4320 }), r({ status: 'finished', preProvisioned: false, endedAt: at(1), awayMinutes: 4320 }), r({ status: 'finished', preProvisioned: false, endedAt: at(74) }), r({ preProvisioned: true, status: 'ready', preparedAt: at(99) }), r({ preProvisioned: false, awayMinutes: 9999 })].join('|'));
 '@
         Assert-Equal ($ask | & $node -) '30 min|3 h 0 min|2 h 0 min|1 h 0 min|3 d 3 h|less than 1 min'
@@ -341,6 +341,21 @@ console.log(j('active', [...apps(3), me], { status: 'progress', stage: 'Policy',
         Assert-Equal $said[12] '91/Apps and sign-ins are done. The window is not closed yet./Checklist+Finished | 100/Everything is done./Checklist+Finished | 78/The person declined the policy./Policy+Finished'
         Assert-Equal $said[13] '81%:Started done Done/Device setup done Done/Apps done 3 of 4/Desktop done Done/Checklist done Done/Policy on Waiting/Finished'
         Assert-Equal $said[14] '70%:Started done Done/Device setup done Done/Apps stop 3 of 4, 1 failed/Desktop done Done/Checklist on 4 of 5/Policy/Finished'
+    }
+    It 'says what to do with a pre-provisioned computer, and why pre-provisioning failed' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode needed, older, tabs, words) + @'
+const at = new Date(Date.now() - 864e5 * 5).toISOString(), c = (name, status, setup) => ({ name, status, required: true, setup }), R = more => lines({ runId: '1', state: 'setup', status: 'ready', preProvisioned: true, startedAt: at, lastSeenUtc: at, checks: [c('7-Zip', 'ok', true), c('OneDrive', 'waiting', false)], ...more }).list.map(x => x.name + '=' + x.text + (x.why ? ' (' + x.why + ')' : '')).join('|');
+console.log([R({ preBy: 'windows' }), R({ preBy: 'touchdown' }), R({}), R({ preBy: 'windows', resealedAt: at }).replace(/\d+(:\d+)?/g, '0'), R({ status: 'failed', preProvisioned: false, preFailed: 'It broke.' })].join('\n'));
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'Press Reseal=Pre-provisioning is done'; Assert-Equal $said[1] 'Press Reseal=Pre-provisioning is done, worked out by Touchdown'; Assert-Equal $said[2] 'Everything is installed=Waiting for sign-in'
+        Assert-True ($said[3] -match '^Resealed on \w+ 0, 0 [AP]M=Waiting to be handed out$') $said[3]; Assert-Equal $said[4] 'Pre-provisioning=Failed (It broke.)' 'not the steps of the person'
+    }
+    It 'never says that device setup is done when pre-provisioning failed' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode needed, older, tabs, journey) + @'
+const r = { runId: '1', state: 'setup', status: 'failed', stage: 'Desktop', stagePercent: 56, fromSetup: true, account: '', preFailed: 'It broke.', checks: [{ name: '7-Zip', status: 'ok', required: true, setup: true }] };
+console.log(journey(r).say + '\n' + journey({ ...r, status: 'ready', preFailed: undefined }).say);
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'Pre-provisioning failed. 1 of 1 apps installed.'; Assert-Equal $said[1] 'Device setup is done. Next, the person reaches the desktop.'
     }
     It 'writes the same card with and without the new fields' -Skip:(-not $node) {
         $ask = (Get-TdPageCode needed, older, tabs, words) + @'

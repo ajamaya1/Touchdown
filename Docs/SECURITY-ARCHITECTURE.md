@@ -191,6 +191,10 @@ Approvals that a version before 1.2.0 gave to Microsoft Graph PowerShell stay un
 | About the computer | Name, serial number, make, model, Windows version, group tag, security state such as BitLocker and Secure Boot |
 | About the setup | Installed programs, app and script results, errors, whether OneDrive is signed in, backing up and syncing, health readings, times, when each part of the setup began and ended, install time for each app |
 
+**What Windows says about pre-provisioning.** Touchdown reads events 62406 and 62407 in the Windows log `Microsoft-Windows-Shell-Core/Operational`. It uses only the names in a fixed list, and from the value only the message, the error code, the result, the time it took, and the part and step of the setup screen. One name holds how many items were installed, and those two numbers are used too. **The value itself is never sent:** in one of these events it holds the IDs that Autopilot uses for the computer. IDs and email addresses in a message become `***`. The names for a failed pre-provisioning are confirmed on a real computer for one case: device setup ran out of time at the apps.
+
+The relay believes these lines by a mark that only the SYSTEM part of Touchdown adds. It is taken out of every note from the person's window, and the relay stops looking at the marks once somebody is at the desktop.
+
 **Left out on purpose:** what scripts print, values in install commands, Wi-Fi and VPN names, and names of local accounts. Values in install commands become `***`. Other log lines go through a filter for passwords, keys and tokens (`Hide-TdSecret`). A filter like this lowers the risk, but cannot promise to catch every secret.
 
 The computer itself does not send its location or internet address. The relay does see the address a report comes from. It uses it once to look up an approximate location, and keeps only the location.
@@ -208,7 +212,7 @@ The computer itself does not send its location or internet address. The relay do
 
 | Place | Holds | Kept |
 |---|---|---|
-| Working storage, table `Runs` | Status, recent log lines, a few times and app results for Metrics, how far Autopilot pre-provisioning is, and how long the computer was off after it | 30 days after the last report. Unfinished setups: 365 days, also when only the policy is still open or declined |
+| Working storage, table `Runs` | Status, recent log lines, a few times and app results for Metrics, how far Autopilot pre-provisioning is (when it began, was done or failed and why, when Reseal was pressed), and how long the computer was off after it | 30 days after the last report. Unfinished setups: 365 days, also when only the policy is still open or declined |
 | Working storage, queues | Items on their way | Until handled. Items that failed 8 times: up to 7 days |
 | Records storage, `policy-records` | One data file and one printable page for each answer, and policy documents | Protected for 365 days by default. **Nothing deletes them after that** |
 | Records storage, `touchdown-config` | The checklist and older copies (with the object ID of who published), the built-in checklist and uploaded policy documents | Until you delete them |

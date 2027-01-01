@@ -343,7 +343,7 @@ Accepting counts when the person checks the box and clicks Accept. After a decli
 
 ### 4.7 The sender
 
-`Client\Send-Touchdown.ps1` works in a loop. It checks twice a second whether a log got longer or the window left a note, and starts the next round when there is something to do, or after 3 seconds at most:
+`Client\Send-Touchdown.ps1` works in a loop. It hears about a new Windows event at once, checks twice a second whether one of Intune's logs got longer or the window left a note, and starts the next round when there is something to do, or after 3 seconds at most:
 
 1. Starts the window if someone just signed in, plus any tasks named in `startTasks`.
 2. Reads new notes from the drop folder. Notes that could not be handled are tried again about every 3 seconds.
@@ -351,7 +351,7 @@ Accepting counts when the person checks the box and clicks Accept. After a decli
    - **A quick look**, as soon as one of Intune's log files gets longer or an event we care about is written. It reads only what is new. Its lines go out before the full look starts.
    - **A full look** at everything: also the registry, running and installed programs, and health. It pauses at least twice as long as the look took: 2 to 5 seconds, and 5 seconds when nothing happened for 2 minutes.
 4. Gives up on setups that are too old: `giveUpHours` with the computer on, or 14 days (`Stop-TdOldRun`).
-5. Sends what is waiting, at most one round of reports every 2 seconds (`$breathe`), so a busy setup does not flood the relay. After a failed report it waits, but [not longer than needed when the network comes back](#52-from-the-sender-to-the-relay). While a setup is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
+5. Sends what is waiting, at most one round of reports every 2 seconds (`$breathe`), so a busy setup does not flood the relay. What Windows writes about its setup screens does not wait for that pause. After a failed report it waits, but [not longer than needed when the network comes back](#52-from-the-sender-to-the-relay). While a setup is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
 6. When the first person is done, writes the result to the registry and cleans up.
 
 With nothing to do for 10 minutes it stops. The task starts it again.
@@ -362,9 +362,35 @@ These lines are about Touchdown itself. On Live they have the warning color and 
 
 **How fast.** Measured with made-up lines and a pretend relay that needs about 1.2 seconds to answer, on a computer made twice as slow: a line typically reaches the relay after 2.4 seconds, and 1 in 10 takes longer than 4.7. Not measured yet on a real setup. Live adds its own wait of up to 3 seconds, or less with instant updates.
 
+**Windows events come in live** (`Start-TdEventWatch`). Windows tells the sender about each event with a number we use, the moment it is written. That message arrives on another thread and waits in a queue of PowerShell. The sender looks in that queue ten times a second, and only then reads the log in the normal way, from the number of the last event it read. So a message that gets lost does no harm: the sender also asks each log about once a second, and searches all of them every 5 minutes and after a restart. A full look stops early when the setup screens wrote something.
+
+Measured with the real loop, a real Windows log and a pretend relay on the same computer: 0.1 to 0.3 seconds from the event to the relay. It can take longer when the sender is in the middle of something: a slow part of a full look (about 1 second), a report that gets no answer (30 seconds at most), or the online checklist (15 seconds at most). Without a network the line waits on the disk and keeps its own time. Not measured on a computer in Windows setup yet.
+
+**From the relay to Live.** With [instant updates](Instant-Updates.md) the line goes to every open page at the end of the same report. Without them the page finds it when it asks again: 3 seconds, and up to 2.5 more because the answer is shared for that long.
+
 **Kept cheap.** An event log is searched only when it has a new event with a number we use (`$script:EventIds`), and every 5 minutes to be safe. What was already said (`said.json`) stays in memory and is saved before new lines are queued, otherwise about every 30 seconds. After a restart the sender reads from the saved place again and repeats nothing. Waiting goes by a stopwatch, so a clock that is set back during setup does not stop it.
 
 **What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health until setup is finished: every 30 seconds for about the first 2 hours, then every 5 minutes, later every 30 minutes, and 500 lines at most. The processor number is the average since the last health line, and only the first one is a snapshot. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
+
+**What Windows itself says about pre-provisioning** (`Get-TdShellFact`). The setup screens write what they do in the log `Microsoft-Windows-Shell-Core/Operational`, events 62406 and 62407. Each has a name, and that is what counts. The names are in one small table, `$script:ShellNames`. Every line gets Windows' own time, also when it is found later. Events from up to 4 hours before Touchdown arrived count too.
+
+| Mark (`itemId`) | Line |
+|---|---|
+| `win:pre:started` | Pre-provisioning started. |
+| `win:pre:done` | Windows says pre-provisioning succeeded (green screen). |
+| `win:pre:took` | Windows measured 9 min 32 s for pre-provisioning. |
+| `win:pre:failed` | Windows says pre-provisioning FAILED (red screen): device setup failed at the apps, 1 of 4 installed, after 7 min 56 s. |
+| `win:pre:resealed` | Reseal was pressed. |
+| `win:pre:unread` | The log where Windows writes about pre-provisioning could NOT be read. |
+| none | Setup screen, device setup: started. The same for "finished" and "FAILED", and for "preparing the computer" and "account setup" |
+
+- **A red screen is one line for each try.** Windows needs about 8 seconds and several events for it: first the step that failed (`..._SubcategoryProcessing_Failed`), how many items were installed (event 62406) and the part (`..._Category_Failed`), then `..._ESPProgress_WhiteGlove_Failed`, `Autopilot white glove error` and the result `Failure` with the time it took. Touchdown puts them together. The line goes out as soon as the result is there, or 6 seconds after `..._WhiteGlove_Failed` (10 seconds after `..._Category_Failed`) when the rest does not come. It has the time of `..._WhiteGlove_Failed`. It says "error" only when Windows gives a code, and never that the time ran out, because Windows does not write that down.
+- **These names are confirmed on a real computer** for one case: device setup ran out of time at the apps. Other failures are not seen yet. Their names (`..._TechnicianFlow_FailedDueTo...`, and the codes for enrolling and for the steps) come from the setup pages that are part of Windows 11. The names for account setup are not seen yet either. Only whole names in the list count, because several other names that end in `_Failed` are written in every good run too.
+- **Retry on the red screen is a new try.** It gives a new "Pre-provisioning started", its parts are said again, and it ends with its own line. What the registry still holds of the last try is left out.
+- Windows also writes "Applying the ESP Timeout value: 60 minutes". Touchdown does not use it: it is a default from before enrolling, and said 60 when the real limit was 5.
+- Windows says the good end three times. That is one line. What was read and how far it is stays in `said.json`, so a restart repeats nothing.
+- The end of a part of the setup screen is also in the registry. That is only the backup: it waits 10 seconds for the event.
+- Reseal switches the computer off within seconds. When the line cannot go out in time, it goes out after the next start, with the time Reseal was pressed.
 
 **What the detailed log leaves out or says differently.** These four keep it from sounding worse than it is:
 
@@ -626,11 +652,11 @@ The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Sites.ps1`.
 | Type | Title | When it goes out |
 |---|---|---|
 | `started` | Setup started | With the first `setup` event, during Autopilot. At the desktop when there was none |
-| `provisioned` | Pre-provisioning done | During Autopilot pre-provisioning, when all the apps are there and Intune is finished with the setup screens. Nobody has signed in yet |
-| `continued` | Setup resumed | When a computer from pre-provisioning starts again, or at the latest when its person reaches the desktop |
+| `provisioned` | Pre-provisioning done | During Autopilot pre-provisioning, when Windows shows the green screen. Nobody has signed in yet |
+| `continued` | Setup resumed | The first time a computer starts after Reseal, or at the latest when its person reaches the desktop |
 | `completed` | Ready to work | With `done`, when the person finishes or closes the window |
 | `overdue` | Taking too long | Right away |
-| `failed` | Setup did not finish | Right away |
+| `failed` | Setup did not finish, or Pre-provisioning failed | Right away |
 | `quiet` | Gone quiet | When the relay did not hear from the computer for 30 minutes, or for a day after the person closed the window |
 | `accepted`, `declined` | Policy accepted, Policy declined | Right away |
 
@@ -638,7 +664,20 @@ Each alert place picks its types. `provisioned`, `continued`, `declined` and `qu
 
 The list of places is in `alerts.json`, in the container `touchdown-access`, and is remembered for 5 minutes. A link is read from Key Vault for every alert, so a new one works right away. If the list or a link cannot be read, the report is still accepted and the alerts wait in the queue.
 
-**Pre-provisioning done.** This is for the technician part of Autopilot, which ends with the green screen and the button Reseal. The computer already sends the lines the relay needs, so version 1.1.9 on the computer is enough:
+**Pre-provisioning done.** This is for the technician part of Autopilot, which ends with the green screen and the button Reseal. Windows itself says how it goes, and the relay goes by that (`Step-TdWindowsPre`). It knows those lines by their mark, like `win:pre:done`, not by their words:
+
+| What | Decided by |
+|---|---|
+| Began | `win:pre:started`. All durations count from there, not from when Touchdown arrived. A time of more than 4 hours earlier is not used: the clock was wrong then |
+| Done | `win:pre:done`, at the time in that line. If it is missing, Reseal itself: that button is only on the green screen |
+| Failed | `win:pre:failed`. The `failed` alert goes out with the title **Pre-provisioning failed** and Windows' reason, and the computer goes under Needs attention. A new try that works takes it back |
+| Resealed | `win:pre:resealed` |
+| Resumed | The first start after Reseal. A restart before it does not count |
+| Switched off for | From Reseal to that start, both from Windows |
+
+The marks count only until somebody signs in at the desktop, and not at all when the person was known before the first one. The same mark twice counts once. The row keeps all this in `PreJson`, and the number of the line that sent a failure in `PreFailedSeq`. As soon as one of started, done, failed or resealed came, everything below about two lines no longer decides anything.
+
+**The backup.** An older Touchdown on the computer does not send these lines, and sometimes the log cannot be read. Then the relay works it out from two lines, and Live says "worked out by Touchdown". Version 1.1.9 on the computer is enough for that:
 
 - `All 4 of 4 apps are installed. Device setup is done.`
 - `Setup screen, device setup: Apps (4 of 4 installed).` or `Intune says the setup screens are finished.`, whichever comes first. The line of Intune can come up to a minute later
@@ -652,17 +691,18 @@ The alert goes out with the last of the two, once for each setup. They can come 
 
 A restart in the middle of setup does not stop the alert. The computer says only once that all the apps are installed, so the relay keeps that line. The two lines may also be hours apart, as long as the computer is on: Windows can go on with apps that are not on the checklist. A computer that is on sends a health line every 30 minutes at least, for the first days.
 
-**Off in between.** A computer can go off or to sleep with only one of the two lines sent, and be quiet for more than 40 minutes by its own clock. The alert then goes out as soon as the other line comes, if nobody has signed in by then. The relay cannot tell whether the computer was already resealed: a resealed one repeats Intune's line about 3 minutes after it starts, before anyone signs in. So this alert says `If the green screen is showing, press Reseal. Then hand the computer over.` The time it was off is not part of the duration.
+**Off in between (backup only).** A computer can go off or to sleep with only one of the two lines sent, and be quiet for more than 40 minutes by its own clock. The alert then goes out as soon as the other line comes, if nobody has signed in by then. The relay cannot tell whether the computer was already resealed: a resealed one repeats Intune's line about 3 minutes after it starts, before anyone signs in. So this alert says `If the green screen is showing, press Reseal. Then hand the computer over.` The time it was off is not part of the duration.
 
 A computer cannot ask for this alert by name. The row of the setup keeps `apps`, `screens`, `done` or `person` in `Provisioned`, with ` late` behind it when the computer was off in between, and the number of the line that sent the alert in `ProvisionedSeq`. Self-deploying mode has no person either, so there the alert goes out too, although there is nothing to reseal.
 
-**Setup resumed.** After Reseal the computer is off, often for days. The alert goes out once, with the first of these two after `ProvisionedSeq`: the line `The computer restarted at ...`, or the event `started`. A setup without `Pre-provisioning done` never sends it. When both come in one report, both alerts go out, in that order. A computer that is restarted before it is resealed uses up this alert.
+**Setup resumed.** After Reseal the computer is off, often for days. The alert goes out once, with the first of these two after `ProvisionedSeq`: the line `The computer restarted at ...`, or the event `started`. A setup without `Pre-provisioning done` never sends it. When both come in one report, both alerts go out, in that order. With Windows' own lines only a start after Reseal counts. Without them, a computer that is restarted before it is resealed uses up this alert.
 
-The row keeps `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`: the time without a line just before the computer came back. It is not the longest one between the two alerts, because a long log loses its older health lines and that leaves holes. When it came back with `started`, it is the last silence of 10 minutes or more. That time is taken off the duration in later alerts and in the daily summary.
+The row keeps `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`. When Windows said when Reseal was pressed, that is exact. Otherwise it is the time without a line just before the computer came back. It is not the longest one between the two alerts, because a long log loses its older health lines and that leaves holes. When it came back with `started`, it is the last silence of 10 minutes or more. That time is taken off the duration in later alerts and in the daily summary.
 
 **Gone quiet.** Only the relay's own timer can ask for it, never a computer. It looks every 15 minutes, for up to 50 setups at a time. Each setup gets this alert once. None goes out for:
 
 - a computer that has all its apps and waits for its person, such as a pre-provisioned one in its box,
+- a computer where Windows said that pre-provisioning failed: that alert went out already,
 - a setup that was replaced,
 - a setup that has been quiet for more than 3 days,
 - any setup in the first turn after the relay itself was away.
@@ -682,6 +722,7 @@ The row of the setup keeps `asked`, `sending`, `sent` or `skipped` in `QuietAler
 | Ready to work | Started, Duration, Apps, After sign-in, Scripts, Security and Policy. Each line says how many went well, like "Apps: 3 of 3 installed", and names only what failed or is still open. The person is in the policy line, or has a line of their own |
 | Setup started | The longer list, in two parts with a title. Overview: Device name, Model, Serial and Status. Computer: Windows and Group tag. The person is above it |
 | Pre-provisioning done | Started, Duration, Apps, Scripts, Security, and Next: press Reseal, then hand the computer over |
+| Pre-provisioning failed | Started, Duration, Reason, What to do, the lines of "Ready to work" from Apps to Security, Last activity, Windows, and Log on the computer |
 | Setup resumed | Person when known, Pre-provisioned (when that was done), and Switched off for |
 | Taking too long, Setup did not finish | Person, Started, Duration, why the first 3 apps failed, What to do, the lines of "Ready to work" from Apps to Security, Last activity, Windows, and Log on the computer |
 | Gone quiet | Person, Started, Last heard from, What to do, the same lines from Apps to Security, and Last activity |
@@ -855,7 +896,7 @@ The deployment makes the person who runs it the first admin, but only when there
 
 Click a row to open it. It shows, in this order: the stages, what is happening or what went wrong, the network, the details with the apps and scripts, and the live log with **Export log**. A thin line down the left holds the row and its details together. One row is open at a time. Log lines that are on the page already are not made again at an update.
 
-**Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that have all their apps while nobody is known for them yet, so they can be handed out. A computer leaves it when its person is known or when "Setup resumed" was sent. So one that is restarted before it is resealed leaves it too. One where Intune already installs the apps for the person never gets there. The relay decides this in one place, `Test-TdPreProvisioned`, for Live and Wall display. With a relay from before `preProvisioned`, the page goes by the name and email alone. Like every tab it goes back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
+**Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that Windows calls done (or, without its word, that have all their apps) while nobody is known for them yet, so they can be handed out. Under the bar it says "Press Reseal", and after that "Resealed at 6:14 PM: waiting to be handed out". A computer leaves it when its person is known or when "Setup resumed" was sent. Without Windows' own lines, one that is restarted before it is resealed leaves it too. One where Intune already installs the apps for the person never gets there. The relay decides this in one place, `Test-TdPreProvisioned`, for Live and Wall display. With a relay from before `preProvisioned`, the page goes by the name and email alone. Like every tab it goes back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
 
 **Duration.** From the start of the setup until now, or until it was finished. For a pre-provisioned computer that waits for its person, the clock stops when pre-provisioning is done. The time it was switched off in its box (`AwayMinutes`) is left out here, in Metrics, on the wall display, in alerts and in the daily summary.
 

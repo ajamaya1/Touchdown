@@ -11,17 +11,19 @@
 /* The columns. COLS() says which ones there are. Setup takes what is left, and long text ends in dots. */
 @media (min-width:641px){.inside .twice,.inside .meters:not(:has(>:not(.twice))){display:none}
 .rows{table-layout:fixed}.rows th,.rows tr[data-run]>td:not(.go){overflow:hidden;text-overflow:ellipsis}.rows tr[data-run]>td{height:62px}
-.rows .c-state{width:184px}.rows .c-name{width:16%}.rows .c-who{width:13%}.rows .c-site{width:9%}.rows .c-apps{width:72px}.rows .c-long{width:104px}.rows .c-when{width:136px}.rows .c-go{width:56px}.rows .long{white-space:normal}
+.rows .c-state{width:184px}.rows .c-name{width:16%}.rows .c-who{width:13%}.rows .c-site{width:156px}.rows .c-apps{width:72px}.rows .c-long{width:104px}.rows .c-when{width:136px}.rows .c-go{width:56px}.rows .long{white-space:normal}
 .rows .name small{overflow:hidden;text-overflow:ellipsis}.busy .st{display:flex}.busy .st>span{overflow:hidden;text-overflow:ellipsis}
 .inside .now li{grid-template-columns:14px minmax(0,20rem) auto;justify-content:start}.inside .meters{max-width:34rem}
 .inside .kv{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.inside .kv>div:first-child{grid-column:span 2}
 .rows tr.on>td:first-child,.rows tr.inside>td{box-shadow:inset 2px 0 0 var(--accent)}.rows .inside>td{padding:var(--s2) 12px var(--s5)}}
 @media (min-width:1240px){.inside .facts{display:none}}
 @media (min-width:641px) and (max-width:1340px){.rows th:not(:first-child),.rows tr[data-run]>td:not(:first-child){padding-inline:8px}.rows .c-state{width:172px}.rows .c-name{width:164px}.rows .c-who{width:150px}.rows .c-site{width:92px}.rows .c-apps{width:68px}.rows .c-long{width:86px}.rows .c-when{width:126px}.rows .c-go{width:48px}}
+@media (min-width:1240px) and (max-width:1340px){.rows .c-site{width:144px}.rows tr>.grow .bar{width:100px}}
 @media (min-width:641px) and (max-width:860px){.rows .c-state{width:160px}.rows .c-name{width:20%}.rows .c-who{width:18%}}
 .inside .now{border-top:0;padding-top:0}
 .rows tr.inside>td{animation:td-open .18s ease-out}@keyframes td-open{from{opacity:0;transform:translateY(-6px)}}
 .detail+.said,.said{margin-top:var(--s3);font-size:var(--t-sm);color:var(--soft)}
+.said .st{align-items:baseline}.said .st>svg{align-self:flex-start}
 .below{margin-top:var(--s3)}.inside .more{margin-top:var(--s3)}.now .more,.doc .more{margin-top:0}
 .rest{margin-top:var(--s4)}.lost{display:block}
 .log .hush{display:block;color:var(--soft)}
@@ -116,7 +118,7 @@ function splitSource(run) {
 const OWN = /^Touchdown (?:had a problem with |stopped by surprise )/;
 // One log line in plain words, its color, and any extra detail. 1707, 3010 and 1641 are installer codes that mean it worked.
 function logText(e, r) {
-  if (e.type === 'info') return [e.detail, /^Group tag: /.test(e.detail) ? '' : OWN.test(e.detail) ? 'warn' : /FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|properly/.test(e.detail) ? 'bad' : /Nothing has moved|^A setting was not accepted|ended with code (?!(?:0|1707|3010|1641)\b)/.test(e.detail) ? 'warn' : /finished installing|is done\.|set up and registered/.test(e.detail) ? 'ok' : '', ''];
+  if (e.type === 'info') return [e.detail, /^Group tag: /.test(e.detail) ? '' : OWN.test(e.detail) || /^The log where Windows/.test(e.detail) ? 'warn' : /FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|properly/.test(e.detail) ? 'bad' : /Nothing has moved|^A setting was not accepted|ended with code (?!(?:0|1707|3010|1641)\b)/.test(e.detail) ? 'warn' : /finished installing|is done\.|\(green screen\)|set up and registered/.test(e.detail) ? 'ok' : '', ''];
   const item = (r.checks.find(c => c.id === e.itemId) || {}).name || e.itemId;
   const [text, cls] = {
     setup: ['Device setup started', ''], started: ['Signed in, checklist started', ''], resumed: ['Setup picked up again', ''], paused: ['Window closed', 'warn'],
@@ -133,13 +135,13 @@ function about(e) {
   if (e.type === 'check') return 'App'; if (e.type !== 'info') return 'Person';
   const d = e.detail;
   return OWN.test(d) ? 'Computer' : SCRIPT.test(d) ? 'Script' : /^Setup screen/.test(d) ? 'Setup' : /^Health:/.test(d) ? 'Health' : /^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)/.test(d) ? 'Person'
-    : /^(Intune|A setting)/.test(d) ? 'Intune' : /^(Windows update|Autopilot|A (?:restart|shutdown)|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / are on the computer, version | download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
+    : /^(Intune|A setting)/.test(d) ? 'Intune' : /^(Windows (?:update|says|waits|measured)|Autopilot|Pre-provisioning|Reseal|The log where Windows|A (?:restart|shutdown)|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / are on the computer, version | download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
 }
 // Key steps leaves out the small print. Problems keeps only what went wrong.
 function wanted(e, r) {
   if (show === 'all') return true;
   const cls = logText(e, r)[1]; if (show === 'bad') return cls === 'bad' || cls === 'warn';
-  return e.type !== 'info' || cls !== '' || ['Person', 'Script'].includes(about(e)) || /is installing\.$|finished\.$|restart|^A shutdown/.test(e.detail);
+  return e.type !== 'info' || cls !== '' || ['Person', 'Script'].includes(about(e)) || /is installing\.$|finished\.$|restart|^A shutdown|^Pre-provisioning|^Reseal/.test(e.detail);
 }
 
 const byTime = log => log.map((e, i) => [Date.parse(e.timeUtc), e.seq, i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]).map(x => x[3]);
@@ -197,7 +199,7 @@ function journey(r) {
     return i < at ? { name, text: after[name] ?? 'Done', state: name === 'Account setup' && !r.account ? '' : 'done' } : i > at ? { name, text: '', state: '' } : { name, text: now[name] || '', state: no || (r.status === 'failed' && !short) ? 'stop' : 'on' };
   });
   const left = (desk ? r.checks : needed(r)).filter(c => c.status !== 'ok').map(c => c.name + (c.status === 'late' ? ' (late)' : '') + (c.required ? '' : ' (optional)')), still = left.length ? ' Still open: ' + left.join(', ') + '.' : '';
-  const say = r.status === 'replaced' ? 'This is how far the older setup got.' : over ? (r.decision ? 'Everything is done, and the policy is accepted.' : 'Everything is done.') : no ? 'The person declined the policy.' : r.state === 'completed' ? 'Apps and sign-ins are done. ' + (close ? 'The window is not closed yet.' : 'The policy still needs an answer.')
+  const say = r.status === 'replaced' ? 'This is how far the older setup got.' : r.preFailed ? 'Pre-provisioning failed. ' + got + ' of ' + most + ' apps installed.' + still : over ? (r.decision ? 'Everything is done, and the policy is accepted.' : 'Everything is done.') : no ? 'The person declined the policy.' : r.state === 'completed' ? 'Apps and sign-ins are done. ' + (close ? 'The window is not closed yet.' : 'The policy still needs an answer.')
     : desk ? all + ' of ' + r.checks.length + ' done.' + still : most > 0 && got === most ? 'Device setup is done. Next, the person reaches the desktop.' : got + ' of ' + most + ' apps installed.' + still;
   return { steps, say, percent: over ? 100 : Math.min(99, r.stagePercent || 0) };
 }
@@ -237,11 +239,13 @@ function lines(r) {
   const off = (what, name, why) => add(wrong, name, td.WORK[what].word, { kind: td.WORK[what].kind, icon: td.WORK[what].icon, why });
   for (const w of n.wrong || []) off(w.what === 'failed' ? 'failed' : 'late', w.name, w.why || (w.what === 'late' && w.sinceUtc ? 'Still installing after ' + td.span(td.now() - Date.parse(w.sinceUtc)) + '.' : ''));
   if (r.state !== 'completed') for (const c of r.checks) if (c.status === 'late') off('late', c.name);
-  if (r.status === 'failed') { for (const c of r.checks) if (c.status !== 'ok' && c.required) add(wrong, c.name, 'Not finished', { kind: 'bad', icon: 'bad' }); }
+  if (r.preFailed) add(wrong, 'Pre-provisioning', 'Failed', { kind: 'bad', icon: 'bad', why: r.preFailed });          // Windows says so, and why. Nobody can have done the steps of the person yet
+  if (r.status === 'failed') { for (const c of r.preFailed ? needed(r) : r.checks) if (c.status !== 'ok' && c.required) add(wrong, c.name, 'Not finished', { kind: 'bad', icon: 'bad' }); }
   else if (r.state === 'completed') { if (r.status === 'progress') noPolicy && !r.decision ? add(doing, 'Everything is done', 'Window not closed yet') : add(doing, 'Policy', 'Waiting for an answer'); }
   else {
     for (const d of n.doing || []) add(doing, d.name, td.workWord(d.what, d.percent));
-    if (r.status === 'ready') add(doing, 'Everything is installed', 'Waiting for sign-in');
+    // Windows says when Reseal was pressed and that pre-provisioning is done. Without its word Touchdown works out the second one, and then it says that.
+    if (r.status === 'ready') r.resealedAt ? add(doing, 'Resealed ' + since(r.resealedAt).replace(/^./, c => c.toLowerCase()), 'Waiting to be handed out') : r.preBy ? add(doing, 'Press Reseal', 'Pre-provisioning is done' + (r.preBy === 'windows' ? '' : ', worked out by Touchdown')) : add(doing, 'Everything is installed', 'Waiting for sign-in');
     for (const c of r.state === 'setup' ? needed(r) : r.checks) if (c.status !== 'ok') add(doing, c.name, 'Waiting');
   }
   const all = [...wrong, ...doing];
@@ -274,7 +278,7 @@ function body(r, x) {
 // One line under the bar of a closed row: what went wrong first, or what it is doing.
 function busyLine(r) {
   const l = lines(r), one = l.list[0]; if (!one) return null;
-  const rest = l.list.length - 1 + l.more, text = one.name + ': ' + (one.text || '').toLowerCase() + (rest > 0 ? ', +' + rest + ' more' : '');
+  const rest = l.list.length - 1 + l.more, text = one.name + ': ' + (one.text || '').replace(/^./, c => c.toLowerCase()) + (rest > 0 ? ', +' + rest + ' more' : '');
   return el('small', { class: 'busy', title: l.list.map(x => x.name + ': ' + x.text).join('\n') }, l.wrong ? td.mark(one.kind, text) : text);
 }
 // The one place that decides which columns there are. A narrow window leaves out Started first, then Site, then Apps and Duration. What is left out is in the open row.

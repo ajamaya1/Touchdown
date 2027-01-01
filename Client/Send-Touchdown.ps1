@@ -34,6 +34,7 @@ $wait       = 5
 $lastWarned = ''
 $nextLook   = 0
 $nextEvents = 0
+$nextTold   = 0                                 # Windows tells us about new events itself. At most one look a second for those, and none of that wait for the setup screens
 $nextDrop   = 0
 $nextQuick  = 0
 $nextItems  = 0
@@ -106,23 +107,26 @@ while ($true) {
         $configWait = if ($new.Ok) { 15 } else { [Math]::Min($configWait * 2, 15) }
         $nextConfig = (& $tick) + $configWait * 60; if ($new.Ok) { $configWait = 1 }
     }
+    if (-not $Once -and -not $script:EventWatch.Count) { . $safely 'listening to the Windows logs' { Start-TdEventWatch } }          # before the first look, so nothing falls in between
     if ($step -ne 'rest') {
         # A new line in a log is read right away and sent first. The full look, at the registry, programs and health, is slower and follows in the next round.
         $from = & $tick; $full = $from -ge $nextLook; $part = ''
-        . $safely 'looking for news in the logs' { if ($watch -and $from -ge $nextQuick -and -not ($full -and $quick) -and (Test-TdLogNews -Events:($from -ge $nextEvents))) { $part = if ($from -ge $nextEvents) { 'events' } else { 'ime' } } elseif ($full) { $part = 'all' } }
+        . $safely 'looking for news in the logs' { if ($watch -and ((Test-TdEventTold -Shell) -or ((Test-TdEventTold) -and $from -ge $nextTold -and -not ($full -and $quick)))) { $part = 'events' } elseif ($watch -and $from -ge $nextQuick -and -not ($full -and $quick) -and (Test-TdLogNews -Events:($from -ge $nextEvents))) { $part = if ($from -ge $nextEvents) { 'events' } else { 'ime' } } elseif ($full) { $part = 'all' } }
         if ($part) {
             $quick = $part -ne 'all'; if (-not $quick -and $from -ge $nextItems) { . $safely 'checking the apps' { Update-TdSetupRun $paths $config }; $nextItems = $from + 4 }      # asking about apps is the most work
-            . $safely 'the detailed log' { try { Update-TdSetupLog $paths $config -Part $part } catch { $nextQuick = (& $tick) + 2; Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } } }
+            . $safely 'the detailed log' { try { Update-TdSetupLog $paths $config -Part $part } catch { $nextQuick = (& $tick) + 2; $script:EventTold = @{}; Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } } }
+            if ($crash.Part -eq 'the detailed log') { $script:EventTold = @{} }          # left out for now, so nothing would take these away
             # Close to real time, but never a burden: the pause is at least twice as long as the look took. A quick computer looks again after 2 seconds, a busy one after up to 5, and so does one where nothing happened for 2 minutes.
             $now = & $tick; $pause = [Math]::Min(5, 2 * ($now - $from))
             if ($quick) { $nextQuick = [Math]::Max($nextQuick, $now + [Math]::Min(2, $now - $from)) }
-            if ($part -ne 'ime') { $nextEvents = $now + [Math]::Max(1, $pause) }
+            if ($part -ne 'ime') { $nextTold = $now + 1; $nextEvents = $now + [Math]::Max(1, $pause) }
             if (-not $quick) { $nextLook = $now + $(if ($now - $script:LastNews -gt 120) { 5 } else { [Math]::Max(2, $pause) }) }
         }
     }
     . $safely 'the time limits' { Stop-TdOldRun $paths $config }
 
     $sent = $false; $now = & $tick; $later = $now -lt $script:LastPost + $breathe
+    if ($script:SendNow) { $script:SendNow = $false; $later = $false; $nextSend = 0 }          # the computer can be off in a second
     . $safely 'sending the reports' {
         if ($now -ge $nextSend -and -not $later) {
             $nextSend = $now + $wait          # when this breaks off, not again at once
@@ -187,9 +191,11 @@ while ($true) {
     # Nothing going on for 10 minutes: stop. The task starts us again every 15 minutes and at sign-in.
     if (-not $active.Count -and $sent -and (& $tick) - $idleSince -ge 600) { $script:Beat.Stop = $true; return }
     # A desktop, a note or a new log line does not have to wait for the next round, and that starts as soon as a look or a report is due.
-    # The event logs and the desktop are asked once a second, the rest twice.
+    # The event logs and the desktop are asked once a second, the rest twice. Windows itself tells about a new event, and that is looked at ten times a second.
     for ($n = 1; $n -le 6; $n++) {
-        Start-Sleep -Milliseconds 500; $now = & $tick; $odd = $n % 2
+        $heard = $false; for ($m = 1; $m -le 5 -and -not $heard; $m++) { Start-Sleep -Milliseconds 100; $heard = try { ((Test-TdEventTold -Shell) -or ((Test-TdEventTold) -and (& $tick) -ge $nextTold)) -and $watch -and $step -ne 'rest' } catch { $false } }          # always asked, so what Windows tells us never piles up
+        if ($heard) { break }
+        $now = & $tick; $odd = $n % 2
         if (-not $odd -and ($desktop = try { Test-TdNewDesktop } catch { $false })) { break }
         if ($later -and $now -ge $script:LastPost + $breathe) { break }
         if (Test-TdNewNote $paths) { break }

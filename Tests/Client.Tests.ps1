@@ -976,7 +976,7 @@ function New-Web {
             try {
                 $c = $web.Listener.GetContext(); $path = $c.Request.Url.AbsolutePath
                 $body = (New-Object IO.StreamReader $c.Request.InputStream, ([Text.Encoding]::UTF8)).ReadToEnd()
-                [void]$web.Seen.Add([pscustomobject]@{ Path = $path; Body = $body; Tag = $c.Request.Headers['If-None-Match'] })
+                [void]$web.Seen.Add([pscustomobject]@{ At = [DateTime]::UtcNow; Path = $path; Body = $body; Tag = $c.Request.Headers['If-None-Match'] })
                 $a = $web.Reply[$path]; if (-not $a) { $a = @{ Code = 404 } }; if ($a.Pick) { $a = & ([scriptblock]::Create($a.Pick)) $body }
                 if ($a.ETag -and $c.Request.Headers['If-None-Match'] -eq $a.ETag) { $a = @{ Code = 304; ETag = $a.ETag } }
                 $c.Response.StatusCode = $a.Code; if ($a.ETag) { $c.Response.Headers['ETag'] = $a.ETag }; if ($a.Type) { $c.Response.ContentType = $a.Type }; if ($a.Location) { $c.Response.Headers['Location'] = $a.Location }
@@ -1046,6 +1046,186 @@ Describe 'Log lines that go out soon' {
         $script:EventMark['System'] -= 1; $script:hit = $true; Assert-Equal (@(Get-TdEventLogNews -Peek) -contains 'System') $true; Assert-Equal (@(Get-TdEventLogNews 'a') -contains 'System') $true 'looking is not searching'
         $script:EventMark['System'] += 100000; Assert-Equal (@(Get-TdEventLogNews 'a') -contains 'System') $true 'a log that was cleared'; Assert-Equal @(Get-TdEventLogNews 'b').Count 7 'another run looks back again'; $script:NextAllEvents = 0; Assert-Equal @(Get-TdEventLogNews 'b').Count 7 'every 5 minutes'
         $script:FactTime = @{}; $script:asked = @(); Mock Get-WinEvent { $script:asked += $FilterHashtable.LogName }; [void](Get-TdWindowsFact ([DateTime]::UtcNow) @('Application')); [void](Get-TdHelloFact ([DateTime]::UtcNow) @{} @('Application')); Assert-Equal ($script:asked -join '|') 'Application'
+    }
+    It 'hears about a new event from Windows itself, without asking the log' {
+        # Starting PowerShell makes Windows write event 400, so no made-up event goes into a log.
+        $was = $script:EventIds, $script:EventLogs, $script:ShellLog, $script:ShellIds, $script:ShellNames, $script:EventMark, $script:EventFrom, $script:NextAllEvents; $l = 'Windows PowerShell'
+        $start = { & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command 1 | Out-Null }; $wait = { $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt 10 -and -not (Test-TdEventTold)) { Start-Sleep -Milliseconds 20 } }
+        try {
+            $script:EventIds = [ordered]@{ $l = @(400); 'No such log of Contoso' = @(1) }; $script:EventLogs = @($script:EventIds.Keys); $script:ShellLog = $l; $script:ShellIds = @(400); $script:ShellNames = [ordered]@{ '^Available$' = 'done' }
+            Start-TdEventWatch; Assert-Equal ($script:EventWatch.Keys -join ',') $l 'a log that is not there is no problem'; [void](& $wait); $script:EventTold = @{}
+            & $start; & $wait; Assert-Equal (Test-TdEventTold -Shell) $true; Assert-Equal (Test-TdEventTold) $true 'until it is read'
+            $script:EventMark = @{ $l = 999999999; 'No such log of Contoso' = -1 }; $script:EventFrom = 'a'; $script:NextAllEvents = 1e9; Assert-Equal @(Get-TdEventLogNews -Peek).Count 1 'looking is not reading'; Assert-Equal (Test-TdEventTold) $true; Assert-Equal @(Get-TdEventLogNews 'a').Count 1; Assert-Equal (Test-TdEventTold) $false
+            # A name that means nothing wakes nobody.
+            $script:ShellNames = [ordered]@{ '^Nothing$' = 'done' }; & $start; Start-Sleep 1; Assert-Equal (Test-TdEventTold) $false; Assert-Equal @(Get-Event | Where-Object { $_.SourceIdentifier -like 'TdLog:*' }).Count 0 'nothing piles up'
+        } finally {
+            foreach ($k in @($script:EventWatch.Keys)) { Unregister-Event "TdLog:$k"; $script:EventWatch[$k].Dispose() }; $script:EventWatch = @{}; $script:EventTold = @{}
+            $script:EventIds, $script:EventLogs, $script:ShellLog, $script:ShellIds, $script:ShellNames, $script:EventMark, $script:EventFrom, $script:NextAllEvents = $was
+        }
+    }
+    It 'has a new event of the setup screens on its way within 2 seconds, also right after another report' {
+        # The real loop and a real log of Windows. Only the log is another one: starting PowerShell makes Windows write event 400.
+        $web = New-Web; $h = New-Home $web.Url; $box = $h.Root; $d = "$box\ime"; [void](New-Item -ItemType Directory $d); Copy-Item "$root\Client\*.ps1" $box; $web.Reply['/events'] = @{ Code = 200 }
+        $x = [IO.File]::ReadAllText("$box\Send-Touchdown.ps1"); $at = '. "$PSScriptRoot\Touchdown.SetupLog.ps1"'
+        $fake = '$script:TestFrom = [DateTime]::UtcNow; $script:ImeLogFolder = "$PSScriptRoot\ime"; $script:ShellLog = "Windows PowerShell"; $script:ShellIds = @(400); $script:EventIds[$script:ShellLog] = @(400); $script:EventLogs = @($script:EventIds.Keys); $script:ShellNames = [ordered]@{ "^Available$" = "x" }; function Get-TdShellFact { param($Since, $Seen, $Only) $f = [ordered]@{}; if ($script:ShellLog -notin $Only) { return $f }; $r = Read-TdShellEvent ([long]$Seen["shellat"]) $script:TestFrom; $Seen["shellat"] = $r.Last; foreach ($e in $r.Events) { $k = "win:pre:x:$($e.RecordId)"; $f[$k] = "Seen $($e.RecordId)."; $script:FactTime[$k] = $e.TimeUtc; $script:FactExact[$k] = $true }; $f }; function Start-ScheduledTask { }; function Save-TdProblem { }; function Set-ItemProperty { }; function Write-TdEventLog { }; function Get-TdDeviceCertificate { }'
+        [IO.File]::WriteAllText("$box\Send-Touchdown.ps1", $x.Replace($at, "$at; $fake"))
+        $p = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$box\Send-Touchdown.ps1`" -NoCleanup" -PassThru -WindowStyle Hidden
+        try {
+            $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt 60 -and -not (Test-Path "$box\Private\said.json")) { Start-Sleep -Milliseconds 200 }; Start-Sleep 6; $from = [DateTime]::UtcNow
+            foreach ($n in 1..10) { [IO.File]::AppendAllText("$d\AppWorkload.log", (Line (& $go (& $id $n)))); Start-Sleep -Milliseconds (300 * ($n % 4)); & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command 1 | Out-Null; Start-Sleep -Milliseconds 900 }; Start-Sleep 4
+            $late = @(foreach ($r in $web.Seen.ToArray() | Where-Object Path -eq '/events') { foreach ($e in ($r.Body | ConvertFrom-Json).events) { if ($e.detail -match '^Seen (\d+)\.') { $t = (New-Object Diagnostics.Eventing.Reader.EventLogReader (New-Object Diagnostics.Eventing.Reader.EventLogQuery 'Windows PowerShell', 'LogName', "*[System[EventRecordID=$($Matches[1])]]")).ReadEvent(); if ($t -and ($t = $t.TimeCreated.ToUniversalTime()) -ge $from) { [Math]::Round(($r.At - $t).TotalSeconds, 2) } } } }) | Sort-Object
+            Write-Host "     from event to relay, in seconds: $($late -join ' ')"; Assert-True ($late.Count -ge 10) "$($late.Count) events"; Assert-True ($late[-1] -lt 2) "the slowest took $($late[-1]) seconds"
+        } finally { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) }; Stop-Web $web; Remove-Item $box -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'reads the real log of this computer' {
+        $r = Read-TdShellEvent 0 ([DateTime]::UtcNow.AddDays(-365)); Assert-True ($r.Last -ge 0); Assert-Equal @($r.Events | Where-Object { -not (Get-TdShellWhat $_.Name) }).Count 0
+    }
+    # What Windows' setup screens wrote during a real pre-provisioning, in its own words. Only the numbers that name the computer are made up.
+    $shellT = [DateTime]::UtcNow.AddHours(-2); $shellT = $shellT.AddTicks(-($shellT.Ticks % 10000000)); $ghost = '01234567-89ab-cdef-0123-456789abcdef'; $esp = 'CommercialOOBE_ESPProgress'
+    $shellGood = {
+        $n = 100; foreach ($x in @(
+            @(0, 'AutopilotWhiteGlove: QR code result', "{`"data`":`"{\`"Version\`":\`"1.0.0\`",\`"Id\`":\`"$ghost\`",\`"ZtdId\`":\`"$ghost\`",\`"PKID\`":\`"\`",\`"SerialNumber\`":\`"\`",\`"SequenceBlockNumber\`":1,\`"TotalBlocks\`":1}`"}"),
+            @(6, 'CommercialOOBE_WhiteGlove_TechnicianFlow_Started', '{"message":"White glove page starting technician flow.","errorCode":0}'),
+            @(7, "${esp}_GetBlockingValueBitMask_Failed", '{"message":"BootstrapStatus: checkBlockingValueAsync failed","errorCode":0}'),
+            @(8, "${esp}_CheckShowLogsSetting_Failed", '{"message":"BootstrapStatus: checkShowLogsSettingAsync failed","errorCode":0}'),
+            @(8, "${esp}_CheckWhiteGloveMode_Failed", '{"message":"BootstrapStatus: checkForWhiteGloveModeAsync failed","errorCode":0}'),
+            @(8, "${esp}_ESPTimeOutValueRetrieval_Failed", '{"message":"BootstrapStatus: retrieval failed","errorCode":0}'),
+            @(8, "${esp}_ESPTimeOutValue_Applied", '{"message":"BootstrapStatus: Applying the ESP Timeout value: 60 minutes.","errorCode":0}'),
+            @(8, "${esp}_Category_Started", '{"message":"BootstrapStatus: Starting category DevicePreparationCategory...","errorCode":0}'),
+            @(8, 'CommercialOOBE_ESPDevicePreparation_WhiteGlove_Started', '{"message":"x","errorCode":0}'),
+            @(190, "${esp}_Category_Success", '{"message":"BootstrapStatus: Category DevicePreparationCategory succeeded.","errorCode":0}'),
+            @(190, "${esp}_Category_Started", '{"message":"BootstrapStatus: Starting category DeviceSetupCategory...","errorCode":0}'),
+            @(578, "${esp}_Category_Success", '{"message":"BootstrapStatus: Category DeviceSetupCategory succeeded.","errorCode":0}'),
+            @(583, "${esp}_WhiteGlove_Success", '{"message":"BootstrapStatus: Exiting page due to White Glove success.","errorCode":0}'),
+            @(586, 'CommercialOOBE_WhiteGlove_ShowDiagnosticsHyperlinkPolicy_Succeeded', '{"message":"x","errorCode":0}'),
+            @(586, 'Autopilot white glove success', 'AutopilotWhiteGlove: Showing success page because AutopilotWhiteGloveSuccess was marked as success.'),
+            @(586, 'CommercialOOBE_WhiteGlove_TechnicianFlow_Succeeded', '{"message":"White glove technician flow succeeded.","errorCode":0}'),
+            @(586, 'AutopilotWhiteGlove: QR code result', "{`"Version`":`"1.0.0`",`"Id`":`"$ghost`",`"ZtdId`":`"$ghost`",`"PKID`":`"`",`"SerialNumber`":`"`",`"SequenceBlockNumber`":1,`"TotalBlocks`":1,`"Result`":`"Success`",`"ElapsedTimeMilliseconds`":572119}"),
+            @(608, 'White glove reseal started', ''), @(608, 'White glove shut down initiated', ''))) { $n++; [pscustomobject]@{ RecordId = $n; TimeUtc = $shellT.AddSeconds($x[0]); Name = $x[1]; Value = $x[2] } }
+    }
+    $shellBad = { param($Name, $Value, [switch]$Cold) $script:FactTime = @{}; $script:FactExact = @{}; $script:shell = @(& $shellGood)[1..10] + [pscustomobject]@{ RecordId = 200; TimeUtc = $shellT.AddSeconds(900); Name = $Name; Value = $Value }; if ($Cold) { $script:shell = @($script:shell[-1]) }; Get-TdShellFact $shellT.AddHours(-1) @{} }
+    It 'takes pre-provisioning from what Windows itself wrote, each thing once and with its own time' {
+        $script:shell = @(& $shellGood); $script:shellAsk = @()
+        Mock Read-TdShellEvent { $script:shellAsk += $After; $e = @($script:shell | Where-Object { $_.RecordId -gt $After -and $_.TimeUtc -ge $Since -and (Get-TdShellWhat $_.Name) }); [pscustomobject]@{ Last = [long](@($After) + @($e | ForEach-Object RecordId) | Measure-Object -Maximum).Maximum; Events = $e } }
+        $b = New-Box; $d = NewLogs; $script:DesktopNews = @(); $script:Said = $null; $script:EventMark = @{}; $script:SendNow = $false
+        $look = { param($c, $s, $t, $seen) $x = [ordered]@{ 'screen:DeviceSetupCategory.Status' = 'Setup screen, device setup: finished.' }; $m = Get-TdShellFact $t.AddHours(-3) $seen; foreach ($k in $m.Keys) { $x[$k] = $m[$k] }; $x }
+        $sent = { @(Get-ChildItem $b.Queue -Recurse -Filter *.json | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } | Where-Object type -eq 'info') }
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look; $e = @(& $sent)
+            $want = '6 win:pre:started Pre-provisioning started.|8  Setup screen, preparing the computer: started.|190  Setup screen, preparing the computer: finished.|190  Setup screen, device setup: started.|578  Setup screen, device setup: finished.|583 win:pre:done Windows says pre-provisioning succeeded (green screen).|586 win:pre:took Windows measured 9 min 32 s for pre-provisioning.|608 win:pre:resealed Reseal was pressed.'
+            Assert-Equal (@($e | ForEach-Object { "$([Math]::Round((([DateTimeOffset]$_.timeUtc).UtcDateTime - $shellT).TotalSeconds)) $($_.itemId) $($_.detail -replace ' \(Log: .+\)$')" }) -join '|') $want
+            Assert-Equal @($e | Where-Object { $_.detail -notmatch '\(Log: Event Viewer Microsoft-Windows-Shell-Core/Operational, event 6240[67]\)$' }).Count 0; Assert-True ($e[-1].detail -match 'event 62406\)$')
+            $all = (Get-ChildItem $b.Root -Recurse -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"; Assert-True ($all -notmatch "$ghost|ZtdId|SequenceBlock|_Failed") 'nothing else of the events, in any file'
+            Assert-True $script:SendNow 'sent at once'
+            # The same program again, and after a restart of it: nothing twice, and it asks only for what is newer.
+            Update-TdSetupLog $b $config $d $look; $script:Said = $null; $script:EventMark = @{}; Update-TdSetupLog $b $config $d $look
+            Assert-Equal @(& $sent).Count 8 'nothing twice'; Assert-Equal ($script:shellAsk -join ',') '0,118,118'
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
+    }
+    It 'waits a moment for the event before it believes the registry' {
+        $b = New-Box; $d = NewLogs; $script:DesktopNews = @(); $script:Said = $null; $key = 'screen:DeviceSetupCategory.Status'; $script:reg = @{}; $look = { $script:reg }
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look; $script:EventWatch = @{ $script:ShellLog = 'x' }; $script:ScreenSince = @{}; $script:reg = @{ $key = 'Setup screen, device setup: finished.' }
+            $count = { @(& $info $b | Where-Object { $_ -eq 'Setup screen, device setup: finished.' }).Count }
+            Update-TdSetupLog $b $config $d $look; Assert-Equal (& $count) 0; $script:ScreenSince[$key] -= 11; Update-TdSetupLog $b $config $d $look; Update-TdSetupLog $b $config $d $look; Assert-Equal (& $count) 1 'the event never came'
+        } finally { $script:EventWatch = @{}; Remove-Item $b.Root, $d -Recurse -Force }
+    }
+    It 'says when Reseal was pressed, also when it finds out days later' {
+        $script:shell = @([pscustomobject]@{ RecordId = 5; TimeUtc = [DateTime]::UtcNow.AddDays(-3); Name = 'White glove reseal started'; Value = '' })
+        Mock Read-TdShellEvent { [pscustomobject]@{ Last = 5; Events = $script:shell } }; Mock Get-TdEventLogNews { $script:ShellLog }; Mock Get-TdHelloFact { @{} }; Mock Get-TdWindowsFact { @{} }
+        $b = New-Box; $d = NewLogs; $script:DesktopNews = @(); $script:Said = $null
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d -Part events; $e = @(Get-ChildItem $b.Queue -Recurse -Filter *.json | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } | Where-Object itemId -eq 'win:pre:resealed')
+            Assert-Equal $e.Count 1; Assert-Equal ([Math]::Round(([DateTime]::UtcNow - ([DateTimeOffset]$e[0].timeUtc).UtcDateTime).TotalDays)) 3
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
+    }
+    # What they wrote when it failed: device setup ran out of time at the apps, and the technician saw the red screen.
+    $shellRed = { param([int]$From = 200, [DateTime]$At = $shellT, [int]$Until = 999)
+        $s = 'CommercialOOBE_BootstrapStatusCategory'; $n = $From; $k = 0; foreach ($x in @(
+            @(0, 'CommercialOOBE_WhiteGlove_TechnicianFlow_Started', '{"message":"White glove page starting technician flow.","errorCode":0}'),
+            @(2, "${esp}_ESPTimeOutValue_Applied", '{"message":"BootstrapStatus: Applying the ESP Timeout value: 60 minutes.","errorCode":0}'),
+            @(2, "${esp}_Category_Started", '{"message":"BootstrapStatus: Starting category DevicePreparationCategory...","errorCode":0}'),
+            @(174, "${esp}_Category_Success", '{"message":"BootstrapStatus: Category DevicePreparationCategory succeeded.","errorCode":0}'),
+            @(174, "${esp}_Category_Started", '{"message":"BootstrapStatus: Starting category DeviceSetupCategory...","errorCode":0}'),
+            @(476, 'BootstrapStatus: Monitoring apps from management server failed. Expected 4 items provisioned, but got only 1.', ''),
+            @(476, "${s}_SubcategoryProcessing_Success", '{"message":"BootstrapStatus: Subcategory ID = DeviceSetup.SecurityPoliciesSubcategory; state = succeeded.","errorCode":0}'),
+            @(476, "${s}_SubcategoryProcessing_Failed", '{"message":"BootstrapStatus: Subcategory ID = DeviceSetup.AppsSubcategory; state = failed.","errorCode":0}'),
+            @(476, "${s}_BatchProcessing_Failed", '{"message":"BootstrapStatus: Parallelizable batch of 4 subcategories failed","errorCode":0}'),
+            @(476, "${esp}_Category_Failed", '{"message":"BootstrapStatus: Category DeviceSetupCategory failed.","errorCode":0}'),
+            @(481, "${esp}_WhiteGlove_Failed", '{"message":"BootstrapStatus: Exiting page due to White Glove failure.","errorCode":0}'),
+            @(484, 'CommercialOOBE_WhiteGlove_ShowDiagnosticsHyperlinkPolicy_Succeeded', '{"message":"x","errorCode":0}'),
+            @(484, 'Autopilot white glove error', 'AutopilotWhiteGlove: Showing failure page because AutopilotWhiteGloveSuccess was marked as an error.'),
+            @(484, 'AutopilotWhiteGlove: QR code result', "{`"Version`":`"1.0.0`",`"Id`":`"$ghost`",`"ZtdId`":`"$ghost`",`"PKID`":`"`",`"SerialNumber`":`"`",`"SequenceBlockNumber`":1,`"TotalBlocks`":1,`"Result`":`"Failure`",`"ElapsedTimeMilliseconds`":476356}"))) { $n++; $k++; if ($k -le $Until) { [pscustomobject]@{ RecordId = $n; TimeUtc = $At.AddSeconds($x[0]); Name = $x[1]; Value = $x[2] } } }
+    }
+    $why = 'Windows says pre-provisioning FAILED (red screen): device setup failed at the apps, 1 of 4 installed, after 7 min 56 s.'
+    $redLines = { param($f) @($f.Keys | Where-Object { $_ -like 'win:pre:failed*' } | ForEach-Object { $f[$_] }) -join '|' }
+    $shellAsk = { param($Seen) $script:FactTime = @{}; $script:FactExact = @{}; Get-TdShellFact $shellT.AddHours(-1) $Seen }
+    $shellMock = { $e = @($script:shell | Where-Object { $_.RecordId -gt $After -and (Get-TdShellWhat $_.Name) }); [pscustomobject]@{ Last = [long](@($After) + @($e | ForEach-Object RecordId) | Measure-Object -Maximum).Maximum; Events = $e } }
+    It 'says once that pre-provisioning failed, with the part, the step, the count and the time of Windows' {
+        Mock Read-TdShellEvent $shellMock; $script:shell = @(& $shellRed)
+        # All at once, like after a restart.
+        $seen = @{}; $f = & $shellAsk $seen; Assert-Equal (& $redLines $f) $why; Assert-Equal $script:FactTime['win:pre:failed:211'] $shellT.AddSeconds(481); Assert-Equal $f['screen:DeviceSetupCategory.Status'] 'Setup screen, device setup: FAILED.'; Assert-Equal $script:FactTime['screen:DeviceSetupCategory.Status'] $shellT.AddSeconds(476)
+        Assert-Equal (& $shellAsk $seen).Count 0; Assert-Equal @($seen.Keys -like 'why:*').Count 0; Assert-True (($f.Values -join '|') -notmatch "$ghost|60 minutes|0x0") 'no IDs, no wrong limit, no empty code'
+        # Event by event, like live: nothing before the red screen, and then one line, whichever events came together.
+        $seen = @{}; $all = $script:shell; $got = @(foreach ($n in 1..$all.Count) { $script:shell = @($all[0..($n - 1)]); foreach ($x in $script:shell) { $x.TimeUtc = [DateTime]::UtcNow }; $f = & $shellAsk $seen; if (& $redLines $f) { "$n $(& $redLines $f)" } }); Assert-Equal ($got -join '#') "14 $why"
+        # Names that only sound like it.
+        foreach ($n in "${esp}_GetBlockingValueBitMask_Failed", "${esp}_CheckShowLogsSetting_Failed", "${esp}_CheckWhiteGloveMode_Failed", "${esp}_ESPTimeOutValueRetrieval_Failed", 'CommercialOOBE_WhiteGlove_ShowDiagnosticsHyperlinkPolicy_Failed', 'CommercialOOBE_AutopilotWhiteGloveLanding_ToggleSingleViewVisibilityOn_Failed', "${esp}_ESPTimeOutValue_Applied") { Assert-Equal (Get-TdShellWhat $n) '' $n }
+        Assert-Equal (& $redLines (& $shellBad 'Autopilot white glove error' 'QR blob generation error {"number":"80004005"}')) '' 'trouble with something small has the same name'
+        # The setup screen of a normal Autopilot, and trouble after the green screen.
+        $f = & $shellBad "${esp}_Category_Failed" '{"message":"BootstrapStatus: Category DeviceSetupCategory failed.","errorCode":0}' -Cold; Assert-Equal (& $redLines $f) ''; Assert-Equal $f['screen:DeviceSetupCategory.Status'] 'Setup screen, device setup: FAILED.'
+        $script:shell = @(& $shellGood)[0..15] + @(& $shellRed 300)[10]; Assert-Equal (& $redLines (& $shellAsk @{})) ''
+        # The clock was set in the middle, so what Windows measured is nonsense. The green screen still counts.
+        foreach ($ms in '-3600000', '63072000000', '99999999999999') { $f = & $shellBad 'AutopilotWhiteGlove: QR code result' "{`"Result`":`"Success`",`"ElapsedTimeMilliseconds`":$ms}"; Assert-Equal (@($f.Keys | Where-Object { $_ -match 'took|done' }) -join ',') 'win:pre:done:200' $ms }
+    }
+    It 'waits a few seconds for the rest of a red screen, and not longer' {
+        Mock Read-TdShellEvent $shellMock; $script:EventTold = @{}; $script:EventMark = @{}
+        try {
+            foreach ($c in @(@(10, 10), @(11, 6))) {          # up to Category_Failed, and up to WhiteGlove_Failed
+                $script:ShellHold = 0; $script:ShellDue = @{ For = ''; At = 0 }; $seen = @{}; $script:shell = @(& $shellRed 200 ([DateTime]::UtcNow.AddSeconds(-$(if ($c[0] -eq 10) { 476 } else { 481 }))) $c[0])
+                Assert-Equal (& $redLines (& $shellAsk $seen)) '' "$($c[0])"; $left = $script:ShellHold - $script:Clock.Elapsed.TotalSeconds; Assert-True ($left -gt $c[1] - 2 -and $left -le $c[1]) "$left of $($c[1])"; Assert-Equal (Test-TdEventTold -Shell) $false
+                $script:ShellHold = 0.001; $script:ShellDue.At = 0; Assert-Equal (Test-TdEventTold -Shell) $true 'nothing came, so it looks by itself'; $script:EventTold = @{}; Assert-Equal (Test-TdEventTold -Shell) $false 'once'
+                Assert-Equal (& $redLines (& $shellAsk $seen)) 'Windows says pre-provisioning FAILED (red screen): device setup failed at the apps, 1 of 4 installed.'
+                $script:shell += @(& $shellRed 200)[$c[0]..13]; Assert-Equal (& $redLines (& $shellAsk $seen)) '' 'the rest came late'
+            }
+        } finally { $script:ShellHold = 0; $script:EventTold = @{} }
+    }
+    It 'counts Retry on the red screen as a new try' {
+        Mock Read-TdShellEvent $shellMock; $marks = { param($f) @($f.Keys | Where-Object { $_ -match '^win:pre:(started|failed|done)' }) -join ',' }
+        # Found later, all together: two red screens and then a green one.
+        $script:shell = @(& $shellRed 200) + @(& $shellRed 300 $shellT.AddSeconds(600)) + @(& $shellGood | ForEach-Object { $_.RecordId += 400; $_ }); Assert-Equal (& $marks (& $shellAsk @{})) 'win:pre:started:201,win:pre:failed:211,win:pre:started:301,win:pre:failed:311,win:pre:started:502,win:pre:done:513'
+        # Also when only a part starts again, or the result of the first try never came.
+        $script:shell = @(& $shellRed 200) + @(& $shellRed 300)[4..13]; Assert-Equal (& $marks (& $shellAsk @{})) 'win:pre:started:201,win:pre:failed:211,win:pre:started:305,win:pre:failed:311'
+        $script:shell = @(& $shellRed 200 $shellT 11) + @(& $shellRed 300); Assert-Equal (& $marks (& $shellAsk @{})) 'win:pre:started:201,win:pre:failed:211,win:pre:started:301,win:pre:failed:311'
+        # The whole way, live: the parts are said again, and what the registry still holds of the first try is not.
+        $b = New-Box; $d = NewLogs; $script:DesktopNews = @(); $script:Said = $null; $script:EventMark = @{}; $script:reg = 'FAILED'
+        $look = { param($c, $s, $t, $seen) $x = [ordered]@{ 'screen:DeviceSetupCategory.Status' = "Setup screen, device setup: $script:reg." }; $m = Get-TdShellFact $t.AddHours(-3) $seen; foreach ($k in $m.Keys) { $x[$k] = $m[$k] }; $x }
+        $count = { param($What) @(& $info $b | Where-Object { $_ -like "$What*" }).Count }
+        try {
+            Start-TdSetupRun $b $config; $script:shell = @(& $shellRed 200); Update-TdSetupLog $b $config $d $look; Assert-Equal "$(& $count 'Setup screen, device setup: FAILED')$(& $count 'Windows says pre-provisioning FAILED')" '11'
+            $script:shell += @(& $shellRed 300 $shellT.AddSeconds(600) 5); foreach ($n in 1, 2) { Update-TdSetupLog $b $config $d $look }; Assert-Equal "$(& $count 'Pre-provisioning started')$(& $count 'Setup screen, device setup: started')$(& $count 'Setup screen, device setup: FAILED')" '221'
+            $script:shell += @(& $shellRed 300 $shellT.AddSeconds(600))[5..13]; foreach ($n in 1, 2) { Update-TdSetupLog $b $config $d $look }; Assert-Equal "$(& $count 'Setup screen, device setup: FAILED')$(& $count 'Windows says pre-provisioning FAILED')" '22'
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
+    }
+    It 'says why with the other names that are in the setup pages of Windows' {          # not seen in a log yet
+        Mock Read-TdShellEvent $shellMock; $say = 'Windows says pre-provisioning FAILED (red screen)'; $s = 'CommercialOOBE_BootstrapStatusCategory_SubcategoryProcessing_Failed'
+        $one = { param($Name, $Value, $Id = 300) [pscustomobject]@{ RecordId = $Id; TimeUtc = $shellT; Name = $Name; Value = $Value } }
+        $script:shell = @(& $one 'CommercialOOBE_WhiteGlove_TechnicianFlow_FailedDueToNoNetwork' "{`"message`":`"Could not retrieve the profile of $ghost for pat@contoso.example.`",`"errorCode`":2148270083}"); Assert-Equal (& $redLines (& $shellAsk @{})) "${say}: Could not retrieve the profile of *** for *** (error 0x800C0003)."
+        $script:shell = @(& $one "${esp}_WhiteGlove_Failed" '{"message":"BootstrapStatus: Exiting page due to White Glove failure.","errorCode":0}'); Assert-Equal (& $redLines (& $shellAsk @{})) "$say."
+        $script:shell += & $one 'AutopilotWhiteGlove: QR code result' '{"Result":"Failure","ElapsedTimeMilliseconds":61000}' 301; Assert-Equal (& $redLines (& $shellAsk @{})) "$say after 1 min 1 s."
+        $script:shell = @(& $shellRed 200 $shellT 3) + @((& $one 'CommercialOOBE_ESPDevicePreparation_DeviceEnrollment_WhiteGloveMdmEnrollmentError' '{"message":"BootstrapStatus: Device enrollment results: 5, 0x80180014","errorCode":-2145910764}' 301), (& $one $s '{"message":"BootstrapStatus: Subcategory ID = DevicePreparation.MdmEnrollmentSubcategory; state = failed.","errorCode":0}' 302),
+            (& $one $s '{"message":"BootstrapStatus: Subcategory ID = DevicePreparation.EspProviderInstallationSubcategory; state = failedFromPreviousSubcategory.","errorCode":0}' 303), (& $one "${esp}_Category_Failed" '{"message":"BootstrapStatus: Category DevicePreparationCategory failed.","errorCode":0}' 304), (& $one "${esp}_Category_Started" '{"message":"BootstrapStatus: Starting category DeviceSetupCategory...","errorCode":0}' 305),
+            (& $one "${esp}_Category_Failed" '{"message":"BootstrapStatus: Category DeviceSetupCategory failed.","errorCode":0}' 306), (& $one "${esp}_WhiteGlove_Failed" '{"message":"x","errorCode":0}' 307))
+        $f = & $shellAsk @{}; Assert-Equal (& $redLines $f) "${say}: preparing the computer failed at enrolling in Intune (error 0x80180014)."; Assert-Equal @($f.Keys -like 'win:pre:started*').Count 1 'the next part is not a new try'
+    }
+    It 'says once when the log of Windows cannot be read, and keeps its marks for itself' {
+        $t = [DateTime]::UtcNow.ToString('o'); $win = '11111111-1111-4111-8111-111111111111'
+        Mock Read-TdShellEvent { throw 'no' }; $f = Get-TdShellFact $shellT @{}; Assert-Equal ($f.Keys -join ',') 'win:pre:unread'; Assert-True ($f['win:pre:unread'] -match 'could NOT be read')
+        Assert-Equal (Get-TdShellFact $shellT @{} @('System')).Count 0 'nothing new in that log'
+        # The window of the person cannot pretend to be Windows.
+        $n = ConvertFrom-TdDrop (@{ schema = 1; runId = $win; startedUtc = $t; timeUtc = $t; type = 'info'; itemId = 'win:pre:done'; detail = 'x' } | ConvertTo-Json) $config; Assert-Equal "$($n.type)|$($n.itemId)|$($n.detail)" 'info||x'
+        # No room left for a wordy log, and still room for these.
+        $run = [pscustomobject]@{ seq = $script:MaxEventsPerRun + 5; result = ''; checks = [pscustomobject]@{} }; Mock Test-TdStillCounts { $true }
+        foreach ($i in '', 'win:pre:done') { Assert-Equal ([bool](Step-TdRun $config $run ([pscustomobject]@{ type = 'info'; timeUtc = $t; itemId = $i; status = ''; detail = 'x' }))) ([bool]$i) "room for $i" }
     }
     It 'sends every line once and in order, with a pause between reports, also when the relay fails now and then' {
         # The real loop, in its own program. Everything that would touch this computer is taken out.

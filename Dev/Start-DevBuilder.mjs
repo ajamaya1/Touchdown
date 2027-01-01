@@ -112,10 +112,10 @@ const LOG = [
 ].map(([m, type, phase, detail = '', itemId = '', status = ''], i) => ({ seq: i + 1, timeUtc: ago(m), type, phase, itemId, status, detail }));
 const HOW = {          // what each case looks like: state, stage, percent, apps done, minutes since the last report, and more
   progress: ['setup', 'Apps', 42, 2, 0], desktop: ['active', 'Checklist', 71, 5, 0], policy: ['completed', 'Policy', 81, 6, 1], ready: ['setup', 'Desktop', 56, 4, 95], paused: ['paused', 'Checklist', 68, 5, 120], late: ['overdue', 'Apps', 55, 3, 1],
-  quiet: ['active', 'Checklist', 64, 4, 47], declined: ['completed', 'Policy', 81, 6, 30], failed: ['failed', 'Apps', 70, 3, 5], finished: ['completed', 'Finished', 100, 6, 0], replaced: ['active', 'Apps', 30, 2, 4000],
+  quiet: ['active', 'Checklist', 64, 4, 47], declined: ['completed', 'Policy', 81, 6, 30], failed: ['failed', 'Apps', 70, 3, 5], red: ['setup', 'Apps', 42, 3, 2], finished: ['completed', 'Finished', 100, 6, 0], replaced: ['active', 'Apps', 30, 2, 4000],
 };
 function setup(n, how, more = {}) {
-  const [state, stage, stagePercent, got, seen] = HOW[how], [manufacturer, model, deviceType] = MODELS[n % 4], start = more.start ?? 20 + n * 7, status = { desktop: 'progress', policy: 'progress', declined: 'progress' }[how] || how, over = ['finished', 'failed'].includes(how), end = Math.max(1, start - 44 - n % 20), last = how === 'finished' ? end : Math.min(seen, start), nobody = state === 'setup';
+  const [state, stage, stagePercent, got, seen] = HOW[how], [manufacturer, model, deviceType] = MODELS[n % 4], start = more.start ?? 20 + n * 7, status = { desktop: 'progress', policy: 'progress', declined: 'progress', red: 'failed' }[how] || how, over = ['finished', 'failed', 'red'].includes(how), end = Math.max(1, start - 44 - n % 20), last = how === 'finished' ? end : Math.min(seen, start), nobody = state === 'setup';
   const wrong = how === 'failed' ? [{ name: 'Zscaler Client Connector', what: 'failed', why: 'The installer ended with code 1603.' }] : how === 'late' ? [{ name: 'Microsoft 365 Apps', what: 'late', why: '', sinceUtc: ago(96) }] : [];
   const doing = { progress: [{ name: 'Microsoft 365 Apps', what: 'installing', sinceUtc: ago(12) }, { name: 'Zscaler Client Connector', what: 'downloading', percent: 40, sinceUtc: ago(3) }, { name: 'Microsoft Teams', what: 'waiting' }], desktop: [{ name: 'Adobe Acrobat Reader', what: 'installing', sinceUtc: ago(2) }], late: [{ name: 'OneDrive', what: 'waiting' }] }[how] || [];
   const r = { runId: id(1000 + n), deviceId: id(5000 + n), device: (deviceType === 'Desktop' ? 'DT-' : 'LT-') + (400000 + n * 31337).toString(36).toUpperCase() + 'K' + n, serial: 'SN' + (70000 + n * 913), user: nobody ? '' : WHO[n % 7] + '@contoso.example', state, status, stage, stagePercent, startedAt: ago(start), endedAt: over ? ago(last) : '', replacedBy: how === 'replaced' ? id(1000) : '', preProvisioned: how === 'ready',
@@ -125,10 +125,20 @@ function setup(n, how, more = {}) {
   if (how === 'finished' || how === 'declined') r.decision = { type: how === 'declined' ? 'declined' : 'accepted', timeUtc: ago(last), timesDeclined: how === 'declined' ? 1 : 0, recordId: as === 'admin' ? 'TD-202612-' + String(n).padStart(20, '0') : '' };
   return { ...r, ...more.extra };
 }
+// Pre-provisioning as Windows itself tells it: waits for Reseal, resealed, worked out by Touchdown, and failed.
+const SHELL = ' (Log: Event Viewer Microsoft-Windows-Shell-Core/Operational, event 62407)', RED = 'device setup failed at the apps, 1 of 4 installed, after 7 min 56 s';
+const preLog = (start, ...more) => [[start, 'Pre-provisioning started.' + SHELL, 'win:pre:started'], [start - 3, 'Setup screen, device setup: started.' + SHELL], [start - 7, '', '', 'setup'], [start - 8, 'Company Portal is installing.'], [start - 12, 'Company Portal finished installing.'], ...more].filter((l, i, all) => !all.some(x => x[2] === 'win:pre:unread') || !/Shell-Core/.test(l[1]))          // a log that cannot be read says nothing
+  .map(([m, detail, itemId = '', type = 'info'], i) => ({ seq: i + 1, timeUtc: ago(m), type, phase: 'setup', itemId, status: '', detail }));
+const GREEN = m => [m, 'Windows says pre-provisioning succeeded (green screen).' + SHELL, 'win:pre:done'], preRun = (n, how, start, log, extra) => setup(n, how, { start, extra: { log: preLog(start, ...log), logTotal: preLog(start, ...log).length, lastSeq: preLog(start, ...log).length, ...extra } });
+const preRuns = () => [
+  preRun(30, 'ready', 62, [GREEN(20), [20, 'Windows measured 41 min 32 s for pre-provisioning.' + SHELL, 'win:pre:took']], { preBy: 'windows', preparedAt: ago(20) }),
+  preRun(31, 'ready', 150, [GREEN(108), [104, 'Reseal was pressed.' + SHELL.replace('62407', '62406'), 'win:pre:resealed']], { preBy: 'windows', preparedAt: ago(108), resealedAt: ago(104) }),
+  preRun(32, 'ready', 75, [[74, 'The log where Windows writes about pre-provisioning could NOT be read.', 'win:pre:unread'], [34, 'All 4 of 4 apps are installed. Device setup is done.']], { preBy: 'touchdown', preparedAt: ago(34) }),
+  preRun(33, 'red', 68, [[5, 'Windows says pre-provisioning FAILED (red screen): ' + RED + '.' + SHELL, 'win:pre:failed']], { preFailed: RED, endedAt: ago(5) })];
 function liveRuns(log) {
   const list = which === 'empty' ? [] : which === 'one' ? [setup(1, 'progress')] : which === 'failed' ? [setup(3, 'failed', { start: 60 })]
     : which === 'many' ? Array.from({ length: 40 }, (_, n) => setup(n, ['progress', 'desktop', 'policy', 'progress', 'ready', 'paused', 'desktop', 'progress', 'late', 'finished'][n % 10], { start: 15 + n * 5 }))
-      : [...runs(), ...['progress', 'desktop', 'policy', 'ready', 'paused', 'late', 'quiet', 'declined', 'failed', 'finished', 'replaced', 'finished', 'finished'].map((how, i) => setup(i, how, { start: { ready: 140, paused: 190, late: 134, quiet: 90, failed: 92, finished: 300 + i * 200, replaced: 5000 }[how] }))];
+      : [...runs(), ...['progress', 'desktop', 'policy', 'ready', 'paused', 'late', 'quiet', 'declined', 'failed', 'finished', 'replaced', 'finished', 'finished'].map((how, i) => setup(i, how, { start: { ready: 140, paused: 190, late: 134, quiet: 90, failed: 92, finished: 300 + i * 200, replaced: 5000 }[how] })), ...preRuns()];
   if (log) for (const r of list) if (r.runId === log && !r.log) { r.log = LOG; r.logTotal = 214; }
   return list;
 }
