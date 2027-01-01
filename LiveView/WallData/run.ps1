@@ -6,7 +6,7 @@ $me = Get-TdCaller $Request
 if ($me.Code -ne 200) { Push-OutputBinding -Name Response -Value ([HttpResponseContext](New-TdAnswer $me.Code @{ message = $me.Message })); return }
 try { $answer = New-TdAnswer 200 (Get-TdWallText) }
 catch {
-    Write-Error -ErrorAction Continue "Wall display failed: $($_.Exception.Message)"
+    Write-TdLost $_ 'Wall display'
     $answer = New-TdLostAnswer $_ 'Could not read the totals.'
 }
 Push-OutputBinding -Name Response -Value ([HttpResponseContext]$answer)

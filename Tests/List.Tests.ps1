@@ -116,7 +116,7 @@ Describe 'The list behind Live' {
         try {
             # Another one is at it: nobody reads anything, until that one has given no sign of life for 5 minutes.
             [void]$fill.Gate.Wait(0); $fill.MakingUtc = [DateTime]::UtcNow; [void](Get-Questions); Assert-Equal (& $why { & $get admin }) 'TimeoutException'; Assert-Equal "$(Get-Questions)" ''; [void]$fill.Gate.Release(); & $clean
-            $a = & $get admin; Assert-Equal (& $mod { Get-TdListRole }) 'admin' 'the wall joins the one that is being filled'; Start-Sleep -Milliseconds 20; $v = & $get viewer; Assert-Equal "$($a.Known.Count) $($v.Known.Count)" '2 2' 'both have the newest'
+            $a = & $get admin; Assert-Equal (& $mod { Get-TdListRole }) 'admin' 'the wall joins the one that is being filled'; Start-Sleep -Milliseconds 20; $v = & $get viewer; Assert-Equal "$($a.Known.Count) $($v.Known.Count)" '2 2' 'both have the newest'; Assert-Equal "$($a.Hurry) $($v.Hurry)" 'True False' 'the second one is in no hurry from its first list on'
             foreach ($i in 1..3) { Start-Sleep -Milliseconds 20; $v = & $get viewer }; Assert-Equal $v.Known.Count 2 'the second one leaves the rest'; Assert-Equal $v.Hurry $false; Set-Row (New-Row 'new'); Start-Sleep -Milliseconds 20; Assert-Equal (& $get viewer).Known.Count 3 'but sees what changed'
             Assert-Equal (& $why { & $mod { Get-TdLiveData admin -Older } }) 'TimeoutException' 'the 30 days wait too'; do { Start-Sleep -Milliseconds 20; $a = & $get admin } while ($a.Todo); Assert-Equal $a.Known.Count 10; Assert-Equal (& $mod { Get-TdListRole }) 'admin' 'the whole one'
             do { Start-Sleep -Milliseconds 20; $v = & $get viewer } while ($v.Todo); Assert-Equal $v.Known.Count 10; Assert-Equal $fill.Gate.CurrentCount 1 'given back'
@@ -125,6 +125,12 @@ Describe 'The list behind Live' {
             # The table fails in the middle: the turn is given back.
             & $clean; & $mod { $script:Down = 1 }; Assert-True (& $why { & $get admin }); Assert-Equal $fill.Gate.CurrentCount 1
         } finally { & $mod { param($p, $b, $w) $script:ListPiece = $p; $script:ListBudgetSeconds = $b; $script:WaitSeconds, $script:LiveSeconds, $script:LiveTimes = $w; $script:Down = 0 } $piece $budget $w; & $clean }
+    }
+    It 'writes a calm warning while the list is not ready, and an error for everything else' {
+        $say = { param($e) @(& $mod { param($e) try { throw $e } catch { Write-TdLost $_ 'Live view'; (New-TdLostAnswer $_ 'Could not read the live status.').Body } } $e 2>&1 3>&1) }
+        $x = & $say ([TimeoutException]::new('The list is still being made.')); Assert-Equal $x[0].GetType().Name 'WarningRecord'; Assert-True ("$($x[0])" -match '^Live view: the list is not ready yet\. That is normal' -and "$($x[0])" -notmatch 'failed'); Assert-Equal ($x[1] | ConvertFrom-Json).waiting $true
+        foreach ($e in [Threading.Tasks.TaskCanceledException]::new('The request was canceled', [TimeoutException]::new('x')), [Exception]::new('the table is down')) { $x = & $say $e; Assert-Equal $x[0].GetType().Name 'ErrorRecord'; Assert-Equal "$($x[0])" "Live view failed: $($e.Message)"; Assert-Equal ($x[1] | ConvertFrom-Json).waiting $null }
+        foreach ($n in 'Live', 'LiveOlder', 'WallData', 'MetricsData') { Assert-True ((Get-Content "$root\LiveView\$n\run.ps1" -Raw) -match 'Write-TdLost \$_') $n }
     }
     It 'is not begun a second time while the first one still works on it' {
         Reset-Table; Set-Row (New-Row 'r1'); $s = & $mod { Get-TdStore 'Live.admin' }; $was = [DateTime]::UtcNow.AddMinutes(-10); $s.MakingUtc = $was; [void](Step-List $null admin); Assert-True (([DateTime]::UtcNow - $s.MakingUtc).TotalSeconds -lt 5) 'each setup it makes is a sign of life'; $s.MakingUtc = $null

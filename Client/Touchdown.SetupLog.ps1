@@ -446,7 +446,7 @@ function ConvertFrom-TdImeMessage {
     if ($Message -match "Detection state for app with id: ($g).*?DetectedIdentityVersion`"+:\{.*?NewValue`"+:`"+([^`"]+)`"") { return & $say $Matches[1] "version $($Matches[2]) is on the computer." 'version' }
     if ($Message -match 'EspPhase: (\w+)') {
         if ($Matches[1] -eq 'DeviceSetup' -and $Seen['all']) { return }          # Intune says it again after Reseal, with nothing left to install
-        $p = switch ($Matches[1]) { 'DeviceSetup' { 'Intune is installing the apps for the computer.' } 'AccountSetup' { 'Intune is installing the apps for the person.' } 'NotInEsp' { 'Intune says the setup screens are finished.' } }
+        $p = switch ($Matches[1]) { 'DeviceSetup' { 'Intune is installing the apps for the computer.' } 'AccountSetup' { 'Intune is installing the apps for the person.' } 'NotInEsp' { if ($Seen['shellstate'] -eq 'failed' -or $Seen['why:fail']) { 'Intune says it left the setup screens. Windows still shows its red screen.' } else { 'Intune says the setup screens are finished.' } } }
         if ($p) { return [pscustomobject]@{ Key = 'phase'; Text = $p } }
         return
     }
@@ -767,7 +767,7 @@ function Get-TdSetupStart {
 
 function Test-TdPrepared {
     <# Everything is on this computer and it waits for its person. New events come in by themselves, so a full look now and then is enough. #>
-    [bool]($script:Said -and $script:Said.Data['nobody'] -and $script:Said.Data['all'])
+    [bool]($script:Said -and $script:Said.Data['nobody'] -and $script:Said.Data['all'] -and $script:Said.Data['shellstate'] -ne 'failed')
 }
 
 function Get-TdShellWhat {
@@ -837,7 +837,7 @@ function Get-TdShellFact {
     $add = { param($Key, $Text, $TimeUtc = $e.TimeUtc, $Raw = (New-TdEventRaw $e (& $own $e.Name $v))) $facts[$Key] = $Text; $script:FactTime[$Key] = $TimeUtc; $script:FactExact[$Key] = $true; $script:FactRaw[$Key] = $Raw }
     $forget = { foreach ($k in @($Seen.Keys -like 'why:*')) { $Seen.Remove($k) }; $script:ShellHold = 0 }
     $fail = { param($How) $Seen['why:fail'] = "$($e.RecordId) $($e.TimeUtc.Ticks) $How"; $Seen['why:own'] = & $own $e.Name $v }          # how: part (the red screen is still to come) or screen
-    $red = { $id, $ticks, $null = $Seen['why:fail'] -split ' '; & $add "win:pre:failed:$id" "Windows says pre-provisioning FAILED (red screen)$(Get-TdShellReason $Seen)." (New-Object DateTime ([long]$ticks), ([DateTimeKind]::Utc)) (New-TdEventRaw ([pscustomobject]@{ Id = 62407; RecordId = [long]$id; ProviderName = 'Microsoft-Windows-Shell-Core'; TimeUtc = (New-Object DateTime ([long]$ticks), ([DateTimeKind]::Utc)) }) $Seen['why:own']); $Seen['shellstate'] = 'failed'; . $forget }
+    $red = { $id, $ticks, $null = $Seen['why:fail'] -split ' '; & $add "win:pre:failed:$id" "Windows says pre-provisioning FAILED (red screen)$(Get-TdShellReason $Seen)." (New-Object DateTime ([long]$ticks), ([DateTimeKind]::Utc)) (New-TdEventRaw ([pscustomobject]@{ Id = 62407; RecordId = [long]$id; ProviderName = 'Microsoft-Windows-Shell-Core'; TimeUtc = (New-Object DateTime ([long]$ticks), ([DateTimeKind]::Utc)) }) $Seen['why:own']); $Seen['shellstate'] = 'failed'; $Seen['wasred'] = 'yes'; . $forget }
     foreach ($e in $new.Events) {
         $what = Get-TdShellWhat $e.Name; if (-not $what) { continue }; $v = Get-TdShellValue $e.Value; $part = if ($v.Part) { $script:ScreenParts[$v.Part] }
         if ($Seen['why:fail'] -and ($what -eq 'started' -or ($what -eq 'part' -and $Seen['why:fail'] -like '* screen'))) { . $red }          # the next try began already
@@ -961,11 +961,16 @@ function Get-TdLapsPolicy {
 }
 
 function Join-TdSetting {
-    <# One line for settings that had the same problem. How: MDM454 or AP100. Tail: the code and what Windows says about it. Each setting has a path (p) or only the part of Windows it belongs to (a). #>
+    <# One line for settings that had the same problem. How: MDM454, AP100, or name for any event that only differs in one name between quotes (Code is then the start of the line, and Result the words with '...' for the name). Tail: the code and what Windows says about it. Each setting has a path (p) or only the part of Windows it belongs to (a). #>
     param([string]$How, [string]$Level, [string]$Code, [string]$Result, [bool]$Normal, [object[]]$Settings)
     $n = @($Settings).Count; $usual = if ($Normal) { ' This can also come in a setup that goes well.' }; $last = { param($p) ([string]$p).TrimEnd('/') -replace '^.*/(?=[^/.])' }
     $names = @($Settings | Where-Object { $_.p } | ForEach-Object { & $last $_.p } | Select-Object -Unique); $first = if ($names.Count) { " First: $(@($names | Select-Object -First 4) -join ', ')$(if ($names.Count -gt 4) { ' and more' })." }
     if ($How -eq 'AP100') { if ($n -eq 1) { return "Autopilot: the profile has no value for $($names[0]) ($Level).$usual" } else { return "Autopilot: the profile has no value for $n settings ($Level).$usual$first" } }
+    if ($How -like '*name') {
+        if ($n -eq 1) { return "${Code}: $(([regex]'(?<=[''"])\.\.\.(?=[''"])').Replace($Result, [string]$Settings[0].p.Replace('$', '$$'), 1))." }
+        if ($How -eq 'DG1508name') { return "Autopilot's own diagnosis in Windows did not know $n events that it looked at ($Level). This is only about that diagnosis, not about a step of the setup.$first" }
+        return "$Code $n times, each with another name.$first $Result."
+    }
     $why = @($(if ($Code) { "HRESULT $Code" } else { $Level }), $(if (-not $Normal) { $Result })) | Where-Object { $_ }; $tail = "($($why -join ', '))"; $said = if ($Normal -and $Result) { " $Result." }
     if ($n -eq 1) {
         $p = [string]$Settings[0].p; if ($p.Length -gt 80) { $p = ".../" + ($p.Substring($p.Length - 76) -replace '^[^/]*/') }          # the end is the name. The whole path is in the details
@@ -1002,7 +1007,11 @@ function Get-TdTroubleLine {
         $result = if ($msg -match '(?s)\bResult: *\((.+)\)\W*$') { (Limit-TdText ((Get-TdRawText $Matches[1] 'Device management') -replace '(?i)Unknown Win32 Error code:?|\(?0x[0-9a-f]{8}\)?' -replace '\s+', ' ') 60).Trim(' .,:;') }
         if ($path -or $part) { $set = @{ How = 'MDM454'; Code = "$($codes[0])"; Result = "$result"; p = "$path"; a = $(if ($part) { $part } elseif ($path -match '/(\w+)/Config/|/MSFT/(\w+)') { @($Matches[1], $Matches[2] | Where-Object { $_ })[0] } else { '' }) } }
     } elseif ("$($a.Id)$($Event.Id)" -eq 'AP100' -and $msg -match 'policy \[(\w{1,80})\] not found') { $set = @{ How = 'AP100'; Code = ''; Result = ''; p = $Matches[1]; a = '' } }
-    if ($set) { $set.Level = $level; $set.Normal = [bool]$usual; $set.Group = "$($a.Id)$($Event.Id):$($codes -join ','):$([int]$set.Normal)$(if ($set.a -eq 'LAPS') { ':LAPS' })" }
+    elseif ($words -and -not $plain -and -not $usual -and -not $server -and "$facts" -notmatch 'MS-CV|correlation') {          # the same words with another name each time. A number for support would get lost
+        $q = [regex]::Matches($words, '(?<!\w)([''"])([\w.-]{2,80})\1(?!\w)')
+        if ($q.Count -eq 1) { $q = $q[0].Groups[2]; $set = @{ How = "$($a.Id)$($Event.Id)name"; Code = "$($a.Area) reported $(if ($level -eq 'error') { 'an' } else { 'a' }) $level$(if ($facts.Count) { " ($($facts -join ', '))" })"; Result = $words.Remove($q.Index, $q.Length).Insert($q.Index, '...'); p = $q.Value; a = '' } }
+    }
+    if ($set) { $set.Level = $level; $set.Normal = [bool]$usual; $set.Group = "$($a.Id)$($Event.Id):$($codes -join ','):$([int]$set.Normal)$(if ($set.a -eq 'LAPS') { ':LAPS' } elseif ($set.How -like '*name') { ":$((Get-TdTextHash "$($set.Code)$($set.Result)").Substring(0, 12))" })" }
     $text = if ($set) { Join-TdSetting $set.How $level $set.Code $set.Result $set.Normal @($set) }
         elseif ($plain) { "$plain ($((@($level) + $facts) -join ', ')).$normal$(if ($words -and $server) { " $words." })" }
         elseif ($normal) { "$($a.Area) wrote $(if ($level -eq 'error') { 'an' } else { 'a' }) $level$(if ($facts.Count) { " ($($facts -join ', '))" }).$normal$(if ($words) { " $words." })" }
@@ -1495,9 +1504,14 @@ function Update-TdSetupLog {
         }
         if ($said[$k] -ne $facts[$k]) { $said[$k] = $facts[$k]; if (-not ($first -and $k -eq 'boot') -and -not ($whole -and $k -like 'prog:*')) { $news += [pscustomobject]@{ Key = $k; Quiet = [bool]$script:FactQuiet[$k]; Text = $facts[$k]; Source = $(if ($script:FactSource[$k]) { $script:FactSource[$k] } else { Get-TdLogSource $(if ($k -like 'screen:*' -and $script:FactExact[$k]) { "screenstart:$k" } else { $k }) }); Raw = $script:FactRaw[$k]; TimeUtc = $(if ($script:FactTime[$k]) { $script:FactTime[$k] } else { $now }); Exact = [bool]$script:FactExact[$k]; Now = $k -match '^(win:pre:|screen|boot$)'; ItemId = $(if ($k -match '^win:pre:[a-z]+') { $Matches[0] } else { '' }) } } }
     }
+    $sure = $said['shellstate'] -ne 'failed' -and ($said['shellstate'] -in 'done', 'resealed' -or $said['screen:DeviceSetupCategory.Status'] -like '*: finished.')          # Windows said it, not only our checklist
     if ($run.sid -eq $script:SetupSid -and -not $said['all']) {
         $can = @($Config.items | Where-Object { Test-TdSetupItem $_ }); $ok = @($can | Where-Object { $run.checks.($_.id) -eq 'ok' })
-        if ($can.Count -and $ok.Count -eq $can.Count) { $said['all'] = 'yes'; $news += [pscustomobject]@{ Text = "All $($can.Count) of $($can.Count) apps are installed. Device setup is done."; Source = $script:OwnList; TimeUtc = $now } }
+        if (-not $can.Count -or $ok.Count -ne $can.Count -or $said['why:fail']) { }          # a red screen is about to be said: first that
+        elseif ($said['shellstate'] -eq 'failed') { if (-not $said['allred']) { $said['allred'] = 'yes'; $news += [pscustomobject]@{ Text = "All $($can.Count) of $($can.Count) apps are installed. Windows still shows its red screen."; Source = $script:OwnList; TimeUtc = $now } } }
+        elseif (-not $said['wasred'] -or $sure) {          # after a red screen only Windows can say so
+            $said['all'] = 'yes'; $news += [pscustomobject]@{ Text = "All $($can.Count) of $($can.Count) apps are installed. Device setup is done."; Source = $script:OwnList; TimeUtc = $now }
+        }
     }
     # Say so, once, when setup goes quiet for 15 minutes with apps still missing. Time that the computer was off or asleep does not count.
     if ($said['heard'] -and $said['looked'] -and ($now - ([DateTimeOffset]$said['looked']).UtcDateTime).TotalSeconds -gt $script:MaxLookGap) { $said['heard'] = $now.ToString('o') }
@@ -1505,7 +1519,6 @@ function Update-TdSetupLog {
     if (@($news | Where-Object { $_.Text -notmatch '^Health:' -and -not (Get-TdProp $_ 'Quiet') }).Count -or -not $said['heard']) { $said['heard'] = $now.ToString('o'); $said['quiet'] = ''; $script:LastNews = $script:Clock.Elapsed.TotalSeconds }
     elseif (-not $run.result -and -not $said['quiet'] -and ($now - ([DateTimeOffset]$said['heard']).UtcDateTime).TotalMinutes -ge 15) {
         $wait = @($Config.items | Where-Object { $_.required -and $run.checks.($_.id) -ne 'ok' } | ForEach-Object name)
-        $sure = $said['shellstate'] -in 'done', 'resealed' -or $said['screen:DeviceSetupCategory.Status'] -like '*: finished.'          # Windows said it, not only our checklist
         $text = if ($run.sid -eq $script:SetupSid -and $said['all'] -and -not $run.user) { "$(if ($sure) { 'Device setup is done' } else { 'All apps on the checklist are installed' }). Nobody has signed in yet." } elseif ($wait.Count) { "Nothing has moved for 15 minutes. Still waiting for: $($wait -join ', ')." }
         if ($text) { $said['quiet'] = 'yes'; $news += [pscustomobject]@{ Text = $text; TimeUtc = $now } }
     }

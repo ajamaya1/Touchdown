@@ -1184,6 +1184,23 @@ Describe 'Log lines that go out soon' {
         $script:trouble += 1..9 | ForEach-Object { $r = $_; 1..12 | ForEach-Object { & $cmd ($r * 100 + $_) $(if ($_ -eq 12) { 'Policy' } else { 'Defender' }) "$pre/Name$_" '0x86000011' 2 } }
         $x = @(& $go 6); Assert-Equal $x.Count 1 'all of them ten times is one line too'; Assert-True ($x[0] -match '^Seen 10 times since [^()]* \(computer time\): 12 settings were not accepted') $x[0]; Assert-Equal @(& $go 7).Count 0
     }
+    It 'puts events that differ only in one quoted name in one line, and leaves one alone as it was' {
+        $dg = 'Microsoft-Windows-ModernDeployment-Diagnostics-Provider/Diagnostics'; $script:EventMark = @{}; $s = @{}; $script:askLog = $dg; Mock Read-TdTrouble { & $fromLog $Log $After }
+        $one = { param([long]$Record, $Name, [double]$Minutes = 0) & $bad $Record 1508 3 @($Name) "Expected EtwProcessingData entry corresponding to event '$Name' could not be found." $Minutes $dg }
+        $go = { param($Minutes) $script:FactRaw = @{}; @((Get-TdTroubleFact $troubleT.AddHours(-1) $s @($script:askLog) $troubleT.AddMinutes($Minutes)).Values) }
+        $names = @('hasInternetAccess_override', 'hasInternetAccess_networkCheck', 'IsNetworkConnected_WebAppActivityStarted', 'NetworkConnectivityLevel_WebAppActivityStarted') + @(foreach ($a in [char[]](97..121)) { "Event_$a"; "Other_$a"; "Third_$a" })[0..70]
+        $script:trouble = @(& $one 1 $names[0]); Assert-Equal @(& $go 0.02).Count 0 'more can come in the same second'
+        $i = 1; $script:trouble = @(foreach ($x in $names) { & $one $i $x; $i++ }); $x = @(& $go 0.2)
+        Assert-Equal ($x -join '|') "Autopilot's own diagnosis in Windows did not know 75 events that it looked at (warning). This is only about that diagnosis, not about a step of the setup. First: $($names[0..3] -join ', ') and more."
+        $raw = @($script:FactRaw.Values)[0]; Assert-Equal $raw.id 1508; Assert-True ($raw.text -match "^Expected EtwProcessingData entry corresponding to event 'hasInternetAccess_override'" -and $raw.text -match 'record 2 hasInternetAccess_networkCheck') $raw.text
+        $s = @{}; $script:trouble = @(& $one 1 $names[0]); Assert-Equal (@(& $go 0.2) -join '|') "Autopilot reported a warning: Expected EtwProcessingData entry corresponding to event '$($names[0])' could not be found."
+        # Any other event of any other log works the same way. Another code is another line.
+        $s = @{}; $script:askLog = $mdmLog; $any = { param([long]$Record, $Name, [int]$Code) & $bad $Record 9999 2 @($Code) "The thing '$Name' was not there." 0 $mdmLog }
+        $script:trouble = @((& $any 1 'One' -2147024894), (& $any 2 'Two' -2147024894), (& $any 3 'Three' -2147024891)); $x = @(& $go 0.2 | Sort-Object)
+        Assert-Equal ($x -join '|') "Device management reported an error (HRESULT 0x80070002) 2 times, each with another name. First: One, Two. The thing '...' was not there.|Device management reported an error (HRESULT 0x80070005): The thing 'Three' was not there."
+        $s = @{}; $script:trouble = 1..3 | ForEach-Object { & $any $_ "Agent$_" -2147024894 }; Assert-Equal (@(& $go 0.2) -join '|') "Device management reported an error (HRESULT 0x80070002) 3 times, each with another name. First: Agent1, Agent2, Agent3. The thing '...' was not there." 'a number in the name counts'
+        foreach ($t in "It can't find what the user's tool needs.", "The thing 'A1' and the thing 'B1' were not there.", "The thing 'One' was not there. Correlation ID: 11111111-2222-3333-4444-555555555555") { Assert-Equal (Get-TdTroubleLine $mdmLog (& $bad 1 9999 2 @() $t 0 $mdmLog)).Set $null $t }
+    }
     It 'calls an event harmless only when the number, the code and the words fit' {
         $is = { param($Key, $Codes, $Text, $Seen = @{}) Test-TdNormalTrouble $Key $Codes $Text $Seen }; $aad = 'The cache has been partitioned successfully.'
         foreach ($x in @('AP801', '0x800700CB', ''), @('AP817', '0x8103C00D', ''), @('AP826', 'PreassociationNotFound', ''), @('MS1005', '0x8007029C', ''), @('MS1005', '0x8103C001', ''), @('AP100', @(), 'Autopilot policy [DnsDeviceName] not found.'), @('AAD1097', '0x8AA500DB', $aad), @('REG204', '0x801C03F2', ''), @('ENR4022', '0x80070002', 'Failed to enroll MMP-C'), @('OP2545', '0x80004005', 'MDM Declared Configuration: x'), @('MDM454', '0x86000002', 'CSP Name: (NodeCache)')) {
@@ -1390,6 +1407,43 @@ Describe 'Log lines that go out soon' {
                 Assert-Equal @(& $info $b)[-1] "$(if ($state) { 'Device setup is done' } else { 'All apps on the checklist are installed' }). Nobody has signed in yet."
             } finally { Remove-Item $b.Root, $d -Recurse -Force }
         }
+    }
+    Context 'after a red screen' {
+    It 'never calls device setup done while Windows shows its red screen' {
+        $list = '{"version":"1.0.0","relayUrl":"http://localhost:1","brand":{"company":"A"},"timing":{"overdueMinutes":120,"giveUpHours":48},"items":[{"id":"b","name":"B","required":true,"check":{"type":"file","path":"%WINDIR%\\notepad.exe"}}]}' | ConvertFrom-Json
+        $b = New-Box; $d = NewLogs; $script:DesktopNews = @(); $script:Said = $null; $script:EventMark = @{}; $script:shellNow = @{ shellstate = 'started'; 'why:fail' = '9 1 screen' }
+        $look = { param($c, $s, $t, $seen) foreach ($k in $script:shellNow.Keys) { $seen[$k] = $script:shellNow[$k] }; if (-not $script:shellNow['why:fail']) { $seen.Remove('why:fail') }; @{} }; $go = { param($Now) $script:shellNow = $Now; $n = @(& $info $b).Count; Update-TdSetupLog $b $list $d $look; @(& $info $b | Select-Object -Skip $n) -join '|' }
+        try {
+            Start-TdSetupRun $b $list; $r = @(Read-TdRun $b)[0]; $r.checks.b = 'ok'; Save-TdRunFile $b $r
+            Assert-Equal (& $go $script:shellNow) '' 'the red line comes first'
+            Assert-Equal (& $go @{ shellstate = 'failed'; wasred = 'yes' }) "All 1 of 1 apps are installed. Windows still shows its red screen."; Assert-Equal (Test-TdPrepared) $false; Assert-Equal (& $go @{ shellstate = 'failed'; 'screen:DeviceSetupCategory.Status' = 'Setup screen, device setup: finished.' }) '' 'once'
+            Assert-Equal (& $go @{ shellstate = 'again'; 'screen:DeviceSetupCategory.Status' = '' }) '' 'the next try is not over'
+            $script:Said.Data.shellstate = 'failed'; $script:Said.Data.all = 'yes'; Assert-Equal (Test-TdPrepared) $false 'red again, after all was there'; $script:Said.Data.Remove('all')
+            Assert-Equal (& $go @{ shellstate = 'done' }) "All 1 of 1 apps are installed. Device setup is done."; Assert-Equal (Test-TdPrepared) $true
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
+        # An app is missing at the red screen and comes in the next try. The events are read the real way.
+        $b = New-Box; $d = NewLogs; $script:DesktopNews = @(); $script:Said = $null; $script:EventMark = @{}; $script:n = 0; $ev = { param($Name, $Value) $script:n++; [pscustomobject]@{ RecordId = $script:n; TimeUtc = [DateTime]::UtcNow; Name = $Name; Value = $Value } }; $script:ev = @()
+        Mock Read-TdShellEvent { [pscustomobject]@{ Last = [long]$script:n; Events = $script:ev } }; $result = 'AutopilotWhiteGlove: QR code result'
+        $look = { param($c, $s, $t, $seen) Get-TdShellFact $seen @($script:ShellLog) }; $go = { param($Events) $script:ev = @($Events); $n = @(& $info $b).Count; Update-TdSetupLog $b $list $d $look; @(& $info $b | Select-Object -Skip $n) -join '|' }
+        try {
+            Start-TdSetupRun $b $list; $r = @(Read-TdRun $b)[0]; $r.checks.b = 'waiting'; Save-TdRunFile $b $r
+            $red = & $go @(& $ev $result '{"Result":"Failure","ElapsedTimeMilliseconds":61000}'); Assert-True ($red -match '^Windows says pre-provisioning FAILED') $red; Assert-Equal $script:Said.Data.shellstate 'failed'
+            $x = & $go @(& $ev 'CommercialOOBE_ESPProgress_Category_Started' '{"message":"BootstrapStatus: Starting category DeviceSetupCategory.","errorCode":0}'); Assert-Equal $script:Said.Data.shellstate 'again' $x
+            $r = @(Read-TdRun $b)[0]; $r.checks.b = 'ok'; Save-TdRunFile $b $r; Assert-Equal (& $go @()) '' 'Windows did not say it'; Assert-Equal (Test-TdPrepared) $false
+            $red = & $go @(& $ev $result '{"Result":"Failure","ElapsedTimeMilliseconds":2000}'); Assert-True ($red -match 'FAILED \(red screen\).*\|All 1 of 1 apps are installed\. Windows still shows its red screen\.$') $red; Assert-Equal (Test-TdPrepared) $false
+            $green = & $go @(& $ev $result '{"Result":"Success","ElapsedTimeMilliseconds":61000}'); Assert-True ($green -match 'green screen.*\|All 1 of 1 apps are installed\. Device setup is done\.$') $green; Assert-Equal (Test-TdPrepared) $true
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
+        $m = '[Win32App][EspHelper] Returning device and account setup state: EspPhase: NotInEsp'; $say = { param($Seen) (ConvertFrom-TdImeMessage $m $list $Seen ([DateTime]::UtcNow) 'AppWorkload.log').Text }
+        foreach ($x in 'failed', 'started', 'again', 'done') { Assert-Equal (& $say @{ shellstate = $x }) $(if ($x -eq 'failed') { 'Intune says it left the setup screens. Windows still shows its red screen.' } else { 'Intune says the setup screens are finished.' }) $x }
+    }
+    }
+    It 'keeps an app that failed in front of the red screen when one look finds both' {          # the alert names only what came before the red screen
+        $b = New-Box; $d = NewLogs; $script:DesktopNews = @(); $script:Said = $null; $script:EventMark = @{}; $script:SendNow = $false; $script:t0 = [DateTime]::UtcNow.AddMinutes(-2)
+        $look = { $f = [ordered]@{ 'win:pre:failed:7' = 'Windows says pre-provisioning FAILED (red screen).'; 'app:x' = 'Google Chrome FAILED to install (state 5000, error 1603).' }; $n = 5; foreach ($k in $f.Keys) { $script:FactTime[$k] = $script:t0.AddSeconds($n); $script:FactExact[$k] = $true; $n -= 5 }; $f }
+        try {
+            Start-TdSetupRun $b $config; Update-TdSetupLog $b $config $d $look; $e = @(& $queued $b | Where-Object type -eq 'info' | Sort-Object seq)
+            Assert-Equal (@($e | ForEach-Object { $_.detail -replace ' \(Log: .+$' }) -join '|') 'Google Chrome FAILED to install (state 5000, error 1603).|Windows says pre-provisioning FAILED (red screen).'; Assert-Equal $e[1].itemId 'win:pre:failed'; Assert-Equal $script:SendNow $true
+        } finally { Remove-Item $b.Root, $d -Recurse -Force }
     }
     It 'keeps room for a restart and a failed setup screen, but only from our own log reader' {
         $run = [pscustomobject]@{ seq = $script:MaxEventsPerRun + 5; result = ''; checks = [pscustomobject]@{} }; Mock Test-TdStillCounts { $true }

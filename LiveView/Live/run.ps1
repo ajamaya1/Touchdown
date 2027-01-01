@@ -11,7 +11,7 @@ try {
     $parts = Get-TdLivePart -Role $role -LogRunId ([string]$Request.Query['log']) -All:([string]$Request.Query['all'] -eq '1') -Since ([string]$Request.Query['since'])
     $answer = New-TdAnswer 200 ''
 } catch {
-    Write-Error -ErrorAction Continue "Live view failed: $($_.Exception.Message)"
+    Write-TdLost $_ 'Live view'
     $answer = New-TdLostAnswer $_ 'Could not read the live status.'
 }
 # This goes out every few seconds to every open page, and Azure does not make it smaller by itself. So a browser that can read gzip gets it that way.

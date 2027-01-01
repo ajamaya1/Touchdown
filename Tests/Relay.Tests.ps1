@@ -1577,6 +1577,9 @@ Describe 'A computer that went silent' {
     & $mod { $script:List = $null }; Use-Table -Off
 }
 Describe 'Cheap reports' {
+    It 'does not log every look at a queue, but keeps what goes wrong there and what the relay itself says' {
+        $l = (Get-Content "$root\Relay\host.json" -Raw | ConvertFrom-Json).logging.logLevel; Assert-Equal $l.Azure 'Warning'; Assert-Equal $l.default 'Information'
+    }
     It 'lets the queues take only a part of what may run side by side' {
         $q = (Get-Content "$root\Relay\host.json" -Raw | ConvertFrom-Json).extensions.queues; $n = @(Get-ChildItem "$root\Relay" -Recurse -Filter function.json | Where-Object { (Get-Content $_.FullName -Raw) -match '"queueTrigger"' }).Count
         Assert-Equal "$($q.batchSize) $($q.newBatchThreshold) $n" '2 1 3' '9 of the 16 (PSWorkerInProcConcurrencyUpperBound), so 7 are left for reports'

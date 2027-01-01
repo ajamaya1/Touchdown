@@ -8,7 +8,7 @@ $days = [string]$Request.Query['days']
 if ($days -cnotin '1', '7', '30') { Push-OutputBinding -Name Response -Value ([HttpResponseContext](New-TdAnswer 400 @{ message = 'Pick 1, 7 or 30 days.' })); return }
 try { $answer = New-TdAnswer 200 (Get-TdMetricsText -Days ([int]$days)) }
 catch {
-    Write-Error -ErrorAction Continue "Metrics failed: $($_.Exception.Message)"
+    Write-TdLost $_ 'Metrics'
     $answer = New-TdLostAnswer $_ 'Could not read the numbers.'
 }
 Push-OutputBinding -Name Response -Value ([HttpResponseContext]$answer)

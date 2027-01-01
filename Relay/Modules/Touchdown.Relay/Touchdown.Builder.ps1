@@ -630,6 +630,13 @@ function Get-TdPagePack {
     $pack = @{ From = $text; Key = $key; Text = $send; Gzip = $out.ToArray(); ETag = "W/`"$tag`"" }; $kept.Pack = $pack; $pack
 }
 
+function Write-TdLost {
+    <# Writes in the log that the data could not be read. "Still being made" is normal after a start, and the page waits for it, so that is a warning. A table that does not answer in time is another kind of error (TaskCanceledException) and stays one. #>
+    param([Parameter(Mandatory)][Management.Automation.ErrorRecord]$Problem, [Parameter(Mandatory)][string]$What, [string]$Detail = $Problem.Exception.Message)
+    if ($Problem.Exception -is [TimeoutException]) { Write-Warning "${What}: the list is not ready yet. That is normal for some minutes after a start. The page waits and asks again." -WarningAction Continue }
+    else { Write-Error -ErrorAction Continue "$What failed: $Detail" }
+}
+
 function New-TdLostAnswer {
     <# The data could not be read. "waiting" only when somebody else is still making the list (see Get-TdSharedList): the page then waits and does not call it an error. #>
     param([Parameter(Mandatory)][Management.Automation.ErrorRecord]$Problem, [Parameter(Mandatory)][string]$Message)

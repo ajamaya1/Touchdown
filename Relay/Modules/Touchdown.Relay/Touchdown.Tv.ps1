@@ -264,7 +264,7 @@ function Invoke-TdTvData {
         }
         $a = New-TdTvAnswer 200 (Get-TdTvText ([string]$tv['site']) ([bool]$tv['names'])); if ($again) { $a.Headers['Set-Cookie'] = Get-TdTvCookie $token }; $a          # the 90 days start again in the browser too
     } catch {
-        Write-Error -ErrorAction Continue "The totals for a TV failed: $($_.Exception.GetType().Name), line $($_.InvocationInfo.ScriptLineNumber)."
+        Write-TdLost $_ 'The totals for a TV' "$($_.Exception.GetType().Name), line $($_.InvocationInfo.ScriptLineNumber)."
         New-TdTvAnswer 503 $(if ($_.Exception -is [TimeoutException]) { @{ message = 'Could not read the totals.'; waiting = $true } } else { @{ message = 'Could not read the totals.' } })          # waiting: the totals are still being made. See New-TdLostAnswer
     }
 }

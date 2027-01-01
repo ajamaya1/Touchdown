@@ -9,7 +9,7 @@ try {
     $role = if ($me.Role -ceq 'admin') { 'admin' } else { 'viewer' }
     $answer = New-TdAnswer 200 (Get-TdLiveText -Role $role -Older)
 } catch {
-    Write-Error -ErrorAction Continue "Older runs failed: $($_.Exception.Message)"
+    Write-TdLost $_ 'Older runs'
     $answer = New-TdLostAnswer $_ 'Could not read the older setups.'
 }
 Push-OutputBinding -Name Response -Value ([HttpResponseContext]$answer)

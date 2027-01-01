@@ -154,6 +154,7 @@ function New-TdList {
     if ($changed.Count -or $left.Count) { $rev++; $steps.Add(@{ Rev = $rev; Utc = $now; Ids = @($changed.Keys) + $left }) }
     $more = [ordered]@{ version = Get-TdSetting TOUCHDOWN_VERSION ''; trouble = Get-TdTrouble }; if (-not $policy) { $more.noPolicy = $true }; if ($todo.Count) { $more.partial = $true }
     $bad = 0; foreach ($x in $known.Values) { if (-not $x.Json) { $bad++ } }; if ($bad) { $more.skipped = $bad }
+    if ($filling -and $todo.Count -and (Test-TdFillLater $Role $born)) { $filling = $false }          # it leaves the rest to the other one, so there is no hurry to make the next list. Also true for its very first list
     @{ Known = $known; Waits = $waits; HasPolicy = $policy; Since = $at.Value.AddSeconds(-$script:ListOverlapSeconds); CheckedUtc = $checked; Todo = $todo.ToArray(); Slow = $slow; Hurry = $filling; Born = $born; Epoch = $epoch; Rev = $rev; Floor = $floor; Steps = $steps.ToArray(); More = (ConvertTo-Json $more -Depth 5 -Compress) }
     } finally { if ($turn) { [void]$fill.Gate.Release() } }
 }
