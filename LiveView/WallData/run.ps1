@@ -7,6 +7,6 @@ if ($me.Code -ne 200) { Push-OutputBinding -Name Response -Value ([HttpResponseC
 try { $answer = New-TdAnswer 200 (Get-TdWallText) }
 catch {
     Write-Error -ErrorAction Continue "Wall display failed: $($_.Exception.Message)"
-    $answer = New-TdAnswer 503 @{ message = 'Could not read the totals.' }
+    $answer = New-TdLostAnswer $_ 'Could not read the totals.'
 }
 Push-OutputBinding -Name Response -Value ([HttpResponseContext]$answer)

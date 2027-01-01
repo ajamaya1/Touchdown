@@ -36,6 +36,9 @@
 .roomy .panel{display:flex;flex-direction:column;justify-content:center}.roomy .panel>h2{font-size:1.4rem;margin-bottom:1.2rem}.roomy .flow b{font-size:4.2rem}.roomy .flow li{gap:.6rem}.roomy .flow span:last-child{font-size:1.45rem}
 .w-full{font-size:1.7rem;color:var(--soft)}.show>.w-full{flex:1}.w-full b{font-size:3rem;line-height:1.25;color:var(--ink)}.w-full svg.i{width:6rem;height:6rem;stroke-width:1}.w-full .btn{font-size:1.2rem;min-height:3rem;padding:0 1.5rem;margin-top:var(--s4)}
 .sign{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem 1rem;padding:.6rem 1.5rem;border-radius:var(--r-card);border:1px solid color-mix(in srgb,var(--c) 45%,var(--line));background:color-mix(in srgb,var(--c) 12%,var(--card));font-size:1.4rem}.sign svg.i{color:var(--c);width:1.8rem;height:1.8rem}.sign span{color:var(--soft)}.page>div:empty{display:none}
+.w-right{display:flex;align-items:center;gap:1.5rem}.w-right .btn{font-size:1.1rem;transition:opacity .3s}.idle .w-right .btn:not(:focus-visible){opacity:0}
+/* The code of a TV. Big enough for a remote control and for a chair at the other side of the room. */
+.w-code{display:grid;justify-items:center;gap:1rem;margin-top:var(--s4)}.w-code .field{width:min(15ch,86vw);min-height:0;height:1.7em;padding:0 .3em;font-size:5rem;font-weight:600;text-align:center;letter-spacing:.04em;font-variant-numeric:tabular-nums}.w-code .btn{margin:0}.w-code p{margin:0;min-height:1.5em;max-width:44rem;color:var(--c,var(--soft))}
 @media (orientation:portrait){:root.wall{font-size:clamp(11px,min(2.1vw,1.2vh),64px)}.wall .page{gap:1.1rem}
 .big,.roomy .big{--n:5.6rem;--w:17rem;grid-template-columns:1fr 1fr}.roomy .big{--n:8.4rem}.big.three,.roomy .big.three{--n:13rem;--w:36rem;grid-template-columns:1fr}.big>div:nth-child(odd),.big.three>div+div{border-left:0}.big>div:nth-child(n+3),.big.three>div+div{border-top:1px solid var(--line)}
 /* The flow goes down instead of across, and the bar of a site stands under its name */
@@ -44,7 +47,7 @@
 /* A phone or a small window: smaller, and it can scroll */
 @media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;overflow:visible}.wall .page{padding:var(--s4)}.big,.roomy .big,.roomy .big.three{--n:3.6rem;--w:10rem}.big>div,.roomy .big>div{padding:.8rem 1rem}.big span,.roomy .big span{font-size:1.1rem;gap:.3rem}
 .flow,.roomy .flow{grid-auto-flow:row;gap:.35rem}.flow li,.roomy .flow li{grid-template-columns:8.5rem 1fr 3rem}
-.sites .r{grid-template-columns:minmax(0,1fr) 3rem 3rem 3rem;gap:0 .5rem}.sites .h span:not(:first-child){font-size:0}.sites .h svg.i{width:1.4rem;height:1.4rem}.w-top .mark small{display:none}.list{--row:3.9rem;--high:3.9rem}}
+.sites .r{grid-template-columns:minmax(0,1fr) 3rem 3rem 3rem;gap:0 .5rem}.sites .h span:not(:first-child){font-size:0}.sites .h svg.i{width:1.4rem;height:1.4rem}.w-top .mark small{display:none}.w-code .field{font-size:2.6rem}.w-full{padding:0 var(--s3)}.w-right{gap:.8rem}.w-right .btn{font-size:1rem}.list{--row:3.9rem;--high:3.9rem}}
 @media (forced-colors:active){.split{border:1px solid CanvasText}.split i{background:Highlight;forced-color-adjust:none;border-right:2px solid Canvas}}
 </style>
 </head>
@@ -53,7 +56,8 @@
 <script>/*td-shared-js*/
 // The wall display: a screen in a room where visitors can look at it. Totals only.
 // Whatever the server answers, only the fields that read() names are ever looked at. No text of an answer or of an error is shown, except the name of a site.
-const { el } = td, page = document.getElementById('page'), asked = new URLSearchParams(location.search), HERE = (asked.get('site') || '').trim();
+// At /tv it is a TV without a Microsoft sign-in: it asks for a code once, then gets the same totals from /tv-data. The server decides which site that TV shows.
+const { el } = td, page = document.getElementById('page'), asked = new URLSearchParams(location.search), TV = /\/tv\/?$/.test(location.pathname); let HERE = TV ? '' : (asked.get('site') || '').trim();
 if (asked.get('theme') === 'light') document.documentElement.dataset.theme = 'light';
 
 // <wall> Plain functions. Tests run this part on its own.
@@ -79,6 +83,8 @@ function read(d) {
 }
 // The next time the page loads itself again: 4 in the morning.
 const nextNight = t => { const d = new Date(t); d.setHours(4, 0, 0, 0); if (+d <= t) d.setDate(d.getDate() + 1); return +d; };
+// What somebody typed for a code: only digits, in two groups of four.
+const digits = t => String(t).replace(/[^0-9]/g, '').slice(0, 8), spaced = t => digits(t).replace(/^(.{4})(.+)/, '$1 $2');
 // A slow walk around the middle, in tenths of a rem. It ends where it began.
 const WALK = [[0, 0], [2, 1], [4, 3], [5, 0], [3, -3], [0, -5], [-3, -4], [-5, -1], [-4, 3], [-2, 5], [1, 4], [3, 2], [1, -2], [-1, -3], [-3, 0], [-1, 2]];
 const stepOf = minute => WALK[minute % WALK.length];
@@ -93,7 +99,9 @@ function split(x, most = total(x)) {
 }
 const strip = el('div', 'w-top'), sign = el('div', { role: 'status' }), body = el('div', 'show'), timeBox = el('b'), saidBox = el('span');
 const siteBox = el('small'); siteBox.hidden = true;
-strip.append(el('a', { class: 'mark', href: 'board', title: 'Back to Live' }, td.icon('mark'), 'Touchdown', siteBox), el('div', 'w-clock', timeBox, saidBox)); page.append(strip, sign, body);
+const add = el('a', { class: 'btn', href: 'wall-tvs', hidden: true }, 'Add a TV');
+strip.append(el(TV ? 'span' : 'a', TV ? 'mark' : { class: 'mark', href: 'live', title: 'Back to Live' }, td.icon('mark'), 'Touchdown', siteBox), el('div', 'w-right', TV ? null : add, el('div', 'w-clock', timeBox, saidBox))); page.append(strip, sign, body);
+if (!TV) td.ask('api/me').then(me => { add.hidden = me.role !== 'admin'; }, () => { });          // only to keep the page tidy. The server checks it again
 
 const box = (name, icon, kind, text, none, small) => { const b = el('b', none ? 'none' : null, text); b.style.setProperty('--len', Math.max(2, text.length)); return el('div', '', el('span', kind ? 's-' + kind : null, td.icon(icon), name), b, el('small', '', small)); };
 const big = (x, one) => { const n = k => [x[k].toLocaleString('en-US'), !x[k]]; return el('div', one ? 'big three' : 'big',
@@ -111,18 +119,36 @@ function sitesPanel(list) {
     pages > 1 ? el('div', 'w-pages', `Page ${at + 1} of ${pages}`, pages <= 12 ? Array.from({ length: pages }, (_, i) => el('i', i === at ? 'on' : null)) : null) : null);
 }
 const full = (icon, kind, title, text, ...more) => el('div', 'w-full' + (kind ? ' s-' + kind : ''), td.icon(icon), el('b', '', title), text, more);
+// The code of a TV. It stays the same element, so nothing that was typed gets lost when the page draws itself again.
+const codeBox = el('input', { class: 'field', id: 'code', inputmode: 'numeric', autocomplete: 'off', maxlength: '9', placeholder: '1234 5678', 'aria-label': 'The 8 digits', 'aria-describedby': 'said', oninput: () => { codeBox.value = spaced(codeBox.value); tell(''); } });
+const codeSaid = el('p', { id: 'said', role: 'status' }), codeGo = el('button', { class: 'btn main', type: 'submit' }, 'Show the wall display');
+const tell = text => { codeSaid.textContent = text; codeSaid.className = text ? 's-warn' : ''; };
+const WORDS = { denied: 'That code does not work. Check the digits, or ask for a new code. A code works once, and not for long.', limit: 'Too many codes were tried. Wait an hour, then try again.', missing: 'TVs are switched off. Ask a Touchdown admin.' };
+async function enter(e) {
+  e.preventDefault(); const code = digits(codeBox.value); if (code.length < 8) { tell('A code has 8 digits.'); codeBox.focus(); return; } if (codeGo.disabled) return;
+  codeGo.disabled = true; tell('');
+  try { await td.ask('tv-code', { body: { code } }); td.keep('tv', true, 400); codeBox.value = ''; problem = null; draw(); await load(); }
+  catch (p) { tell(WORDS[p.kind] || 'This does not work right now. Try again in a minute.'); codeBox.focus(); codeBox.select(); } finally { codeGo.disabled = false; }
+}
+const codeForm = el('form', { class: 'w-code', onsubmit: enter }, codeBox, codeGo, codeSaid);
+const askCode = () => { if (codeForm.isConnected) return; body.replaceChildren(full('mark', '', 'Type the code for this TV', td.keep('tv') ? 'This TV was removed, was off for more than 90 days, or was added a year ago. Ask a Touchdown admin for a new code.' : 'A Touchdown admin makes it on the Wall display page, with Add a TV.', codeForm)); codeBox.focus(); };
 const again = text => el('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, text);
 
+const calm = td.patience(), GETTING = ['Getting the list ready.', 'This can take a minute after an update.'];
 function draw() {
   const since = got ? ' since ' + td.when(got) : '', old = got && Date.now() - got > 3600000, kind = problem && problem.kind; pages = 1; page.classList.remove('roomy');
   saidBox.textContent = got ? 'Updated ' + td.when(got) : ''; sign.replaceChildren(); siteBox.hidden = true;
   const show = (...kids) => body.replaceChildren(...kids.filter(Boolean));
   // The words are always the page's own. A message from the server is never shown here.
+  if (TV && kind === 'signedout') return askCode();
+  if (TV && kind === 'missing') return show(full('pause', 'warn', 'TVs are switched off', 'Ask a Touchdown admin.'));
   if (kind === 'signedout') return show(full('pause', 'warn', 'Sign in again to keep this display going', (got ? 'It stopped at ' + td.when(got) + '. ' : '') + 'The Microsoft sign-in has ended.', again('Sign in')));
   if (kind === 'denied') return show(full('no', 'warn', 'This account has no access to the wall display', 'Ask a Touchdown admin to add it.'));
+  if (kind === 'waiting' && (!data || old)) return show(full('mark', '', GETTING[0], GETTING[1]));
   if (problem && (!data || old)) return show(full('quiet', 'warn', 'No connection' + since, 'Trying again every 15 seconds.'));
   if (!data) return show(full('mark', '', 'Touchdown', 'Loading'));
-  if (problem && misses > 1) { sign.append(el('div', 'sign s-warn', td.icon('quiet'), el('b', '', 'No connection' + since), el('span', '', 'Trying again. These are the last numbers.'))); }
+  if (kind === 'waiting' && misses > 1) sign.append(el('div', 'sign s-idle', td.icon('mark'), el('b', '', GETTING[0]), el('span', '', GETTING[1] + ' These are the last numbers.')));
+  else if (problem && misses > 1) { sign.append(el('div', 'sign s-warn', td.icon('quiet'), el('b', '', 'No connection' + since), el('span', '', 'Trying again. These are the last numbers.'))); }
   const stale = problem && misses > 1, dim = list => { if (stale) for (const k of list) k.classList.add('stale'); return list; };
   if (HERE) {
     const s = data.sites.find(x => x.name.toLowerCase() === HERE.toLowerCase());
@@ -145,23 +171,26 @@ function measure(all) {
 
 const tick = () => { const t = Date.now(), [x, y] = stepOf(Math.floor(t / 60000)), now = td.clock(t); if (timeBox.textContent !== now) timeBox.textContent = now; page.style.transform = `translate(${x / 10}rem,${y / 10}rem)`; };
 async function load() {
-  clearTimeout(timer); let next = 15;
+  clearTimeout(timer); let next = 15; const began = Date.now();
   try {
-    const d = read(await td.ask('wall-data', { seconds: 14 })); if (!d) throw new td.Problem('down', 200, '', '');
+    const said = await td.ask(TV ? 'tv-data' : 'wall-data', { seconds: 14 }), d = read(said); if (TV && d) HERE = typeof said.site === 'string' ? said.site : ''; if (!d) throw new td.Problem('down', 200, '', '');
     data = d; got = Date.now(); problem = null; misses = 0;
     // Only right after a good answer, so a night without a connection does not leave an error page of the browser on the wall.
     if (got >= night) { location.reload(); return; }
+    calm.ok();
   } catch (p) {
-    problem = p instanceof td.Problem ? p : new td.Problem('down', 0, '', ''); misses++;
+    problem = p instanceof td.Problem ? calm.look(p, began, !!data) : new td.Problem('down', 0, '', ''); misses++;
     // Nobody may see the numbers any more, so they go.
-    if (problem.kind === 'denied') { data = null; got = 0; } if (['denied', 'signedout'].includes(problem.kind)) next = 60; else if (misses === 1) next = 5;
+    if (problem.kind === 'denied' || (TV && ['signedout', 'missing'].includes(problem.kind))) { data = null; got = 0; } if (['denied', 'signedout', 'missing'].includes(problem.kind)) next = 60; else if (misses === 1 || problem.kind === 'waiting') next = 5;
   }
-  draw(); timer = setTimeout(load, next * 1000);
+  const big = () => [...body.querySelectorAll('.big b')], was = big().map(b => b.textContent); draw();
+  const now = big(); if (now.length === was.length) now.forEach((b, i) => { if (b.textContent !== was[i]) td.tick(b); });          // only a number that changed moves
+  timer = setTimeout(load, next * 1000);
 }
-setInterval(() => { if (pages > 1 && !problem) { at = (at + 1) % pages; draw(); } }, 15000);
+setInterval(() => { if (pages > 1 && !problem) { at = (at + 1) % pages; draw(); td.arrive(body.querySelector('.lists'), 0, 0, 500); } }, 15000);
 setInterval(tick, 1000); addEventListener('resize', () => { room = null; draw(); });
 let hide; const moved = () => { document.body.classList.remove('idle'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.add('idle'), 5000); }; addEventListener('pointermove', moved); moved();
-addEventListener('keydown', e => { if (e.key === 'Escape') location.href = 'board'; });
+addEventListener('keydown', e => { if (!TV && e.key === 'Escape') location.href = 'live'; });
 // Asks the screen to stay on. A browser that cannot do it is fine.
 const awake = async () => { try { if (!document.hidden) await navigator.wakeLock.request('screen'); } catch { } }; document.addEventListener('visibilitychange', () => { if (!document.hidden) { awake(); load(); } }); awake();
 tick(); draw(); load();

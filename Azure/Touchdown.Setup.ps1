@@ -36,6 +36,16 @@ function Get-TdLocalCa {
     $f = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid()).pem"
     try { [void](& "$Root\Azure\Export-IntuneCa.ps1" -OutFile $f); [IO.File]::ReadAllText($f) } catch { } finally { Remove-Item $f -Force -ErrorAction SilentlyContinue }
 }
+function Get-TdLocalCompany {
+    <# The ID of the company whose Intune gave this computer its certificate. Windows keeps it with the enrollment, and everyone may read it. Nothing when it is not certain: then Setup says nothing about it. #>
+    param([string]$Key = 'HKLM:\SOFTWARE\Microsoft\Enrollments', [string]$Thumbprint = (Get-ChildItem Cert:\LocalMachine\My -ErrorAction SilentlyContinue | Where-Object { $_.Issuer -match 'Microsoft Intune.*MDM Device CA' } | Sort-Object NotAfter -Descending | Select-Object -First 1).Thumbprint)
+    if (-not $Thumbprint) { return }
+    $ids = @(Get-ChildItem -LiteralPath $Key -ErrorAction SilentlyContinue | ForEach-Object {
+        $thumb = "$($_.GetValue('DMPCertThumbPrint'))"; $id = [guid]::Empty
+        if ($thumb -eq $Thumbprint -and [guid]::TryParse("$($_.GetValue('AADTenantID'))", [ref]$id) -and $id -ne [guid]::Empty) { "$id" }
+    } | Select-Object -Unique)
+    if ($ids.Count -eq 1) { $ids[0] }
+}
 function Start-TdDeployScript { param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][hashtable]$Arguments) & "$Root\Azure\Deploy-TouchdownRelay.ps1" @Arguments -PassThru }
 function Open-TdThing { param([Parameter(Mandatory)][string]$What) try { if (Test-Path -LiteralPath $What) { Start-Process explorer.exe "/select,`"$What`"" } else { Start-Process $What } } catch { Write-Host "  Open it yourself: $What" } }
 function Read-TdHidden { param([Parameter(Mandatory)][string]$Ask) "$(ConvertFrom-SecureString (Read-Host $Ask -AsSecureString) -AsPlainText)".Trim() }
@@ -97,7 +107,7 @@ function Read-TdNumber {
 # ---------------------------------------------------------------- deciding
 function Get-TdMissingFile {
     param([Parameter(Mandatory)][string]$Root)
-    foreach ($f in 'VERSION', 'touchdown.starter.json', 'touchdown.schema.json', 'Client\Install-Touchdown.ps1', 'Client\touchdown.schema.json', 'Relay\host.json', 'LiveView\host.json', 'Azure\azuredeploy.json', 'Azure\Deploy-TouchdownRelay.ps1', 'Azure\Export-IntuneCa.ps1') { if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { $f } }
+    foreach ($f in 'VERSION', 'touchdown.starter.json', 'touchdown.schema.json', 'Client\Install-Touchdown.ps1', 'Client\touchdown.schema.json', 'Relay\host.json', 'LiveView\host.json', 'Azure\azuredeploy.json', 'Azure\Deploy-TouchdownRelay.ps1', 'Azure\Touchdown.Domain.ps1', 'Azure\Export-IntuneCa.ps1') { if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { $f } }
 }
 
 function Get-TdRegionGuess {
@@ -173,7 +183,7 @@ function Get-TdNameCheck {
 
 function Get-TdCaCheck {
     <# The Intune certificates from this computer and from the file in this folder, together, and what the relay has now. Without them the relay refuses everybody. #>
-    param([Parameter(Mandatory)][string]$Root, [string]$Saved)
+    param([Parameter(Mandatory)][string]$Root, [string]$Saved, [string]$Tenant, [string]$Company)
     $file = Join-Path $Root 'intune-ca.pem'; $from = @(); $parts = @()
     $pc = Get-TdLocalCa $Root; if ($pc) { $from += 'this computer'; $parts += $pc }
     if (Test-Path -LiteralPath $file) { $from += 'intune-ca.pem in this folder'; $parts += [IO.File]::ReadAllText($file) }
@@ -183,7 +193,11 @@ function Get-TdCaCheck {
     $check = if (-not $parts.Count) { New-TdCheck STOP "Intune certificates: this computer is not in Intune, and there is no intune-ca.pem in this folder. $how" }
     elseif (-not @($good | Where-Object { $_.Subject -eq $_.Issuer }).Count) { New-TdCheck STOP "Intune certificates: the ones from $(if ($from.Count) { $from -join ' and ' } else { 'the relay' }) are not complete, or have run out. $how" }
     else { New-TdCheck OK "Intune certificates: $($good.Count), from $(if ($from.Count) { $from -join ' and ' } else { 'the relay' }). The first one runs out on $(Get-TdDayText @($good | Sort-Object NotAfter)[0].NotAfter)." }
-    [pscustomobject]@{ Check = $check; Pem = (@($good | ForEach-Object { $_.ExportCertificatePem() }) -join "`n") + "`n" }
+    # Certificates from a computer of another company mostly work too, because Intune shares them. That is not certain, so this only warns.
+    $mine = if ($pc -and $Tenant -and $check.Mark -eq 'OK') { Get-TdLocalCompany }
+    $other = if ($mine -and $mine -eq $Tenant) { $check.Text += " This computer is in the Intune of $Company." }
+    elseif ($mine) { New-TdCheck WARN "Intune certificates: this computer is in the Intune of another company (tenant $mine), not of $Company. Setup can go on. To be sure, $(if ($from.Count -gt 1) { "check that intune-ca.pem in this folder was made on a computer of $Company." } else { "run Azure\Export-IntuneCa.ps1 on a computer of $Company and copy the file it makes into this folder." })" }
+    [pscustomobject]@{ Check = @($check; if ($other) { $other }); Pem = (@($good | ForEach-Object { $_.ExportCertificatePem() }) -join "`n") + "`n" }
 }
 
 function Get-TdPlanText {
@@ -191,7 +205,7 @@ function Get-TdPlanText {
     param([Parameter(Mandatory)]$S)
     $n = { param($Name, $Text) "  $($Name.PadRight(29)) $Text" }; $x = $S.Suffix
     "This is what Setup will make in $($S.Company)"; ''
-    "In Azure: subscription $($S.Subscription), group $($S.GroupName), $($S.RegionText). About `$13 a month."
+    "In Azure: subscription $($S.Subscription), group $($S.GroupName), $($S.RegionText). About `$$(if ($S.TroubleEmail) { '14.50' } else { '13' }) a month."
     & $n "touchdown-relay-$x" 'takes in the reports from your computers'
     & $n "touchdown-live-$x" 'the live view, with the pages Metrics and Settings'
     & $n 'touchdown-plan' 'the server both run on'
@@ -201,7 +215,12 @@ function Get-TdPlanText {
     & $n "touchdown-$x" 'Key Vault, for the alert links'
     & $n 'touchdown-logs' 'the history, kept for 365 days'
     & $n 'touchdown-events' 'brings the reports to the history'
+    if ($S.TroubleEmail) { & $n 'touchdown-trouble' "an email to $($S.TroubleEmail) when Touchdown itself has a problem" }
+    if ($S.WallTv) { & $n '/tv, /tv-code and /tv-data' 'pages for TVs, on touchdown-live. These three open without a Microsoft sign-in' }
     & $n 'A few roles of its own' 'so each part can only reach what it needs, inside this group'
+    ''; 'For your network team'
+    "  Relay address: $(([uri]$S.Made.RelayUrl).Host). Leave it out of SSL inspection in your web filter."
+    '  It stays the same, unless you start Setup again with another subscription or group.'
     ''; 'In Entra'
     & $n 'Touchdown live view' 'the sign-in for the live view. Only people you add get in. You are the first.'
     '  The relay may read devices and Autopilot group tags in Intune. Read only. This permission stays.'
@@ -224,7 +243,7 @@ function Get-TdSummaryText {
     '  - Add the people who may see the live view: on the Settings page under People, and in Entra under'
     '    Enterprise applications, Touchdown live view, Users and groups. They need both.'
     "  - Do you use Zscaler or another web filter? Turn off SSL inspection for $relay"
-    '  - Before production: sign the script. See README, "Move to production".'
+    '  - Recommended for production, not required: sign the script. Computers can then refuse a changed script. See README, "Move to production".'
     ''; 'Start Setup again at any time. It updates what is there and changes nothing else.'
 }
 
@@ -316,7 +335,7 @@ function Set-TdPlaceOf {
     <# Fills in where Touchdown is. #>
     param([Parameter(Mandatory)]$S, [Parameter(Mandatory)][string]$SubscriptionId, [Parameter(Mandatory)][string]$SubscriptionName, [Parameter(Mandatory)][string]$GroupName)
     $S.SubId = $SubscriptionId; $S.Subscription = $SubscriptionName; $S.GroupName = $GroupName; $S.SubPath = "/subscriptions/$SubscriptionId"; $S.Group = "$($S.SubPath)/resourceGroups/$GroupName"; $S.Suffix = Get-TdSuffix $SubscriptionId $GroupName
-    $x = $S.Suffix; $S.Made = [pscustomobject]@{ RelayUrl = "https://touchdown-relay-$x.azurewebsites.net"; LiveView = "https://touchdown-live-$x.azurewebsites.net/board"; Builder = "https://touchdown-live-$x.azurewebsites.net/builder"; KeyVault = "touchdown-$x"; Records = "touchdownrec$x"; Version = ''; First = $false }
+    $x = $S.Suffix; $S.Made = [pscustomobject]@{ RelayUrl = "https://touchdown-relay-$x.azurewebsites.net"; LiveView = "https://touchdown-live-$x.azurewebsites.net/live"; Builder = "https://touchdown-live-$x.azurewebsites.net/builder"; KeyVault = "touchdown-$x"; Records = "touchdownrec$x"; Version = ''; First = $false }
     $S.Relay = [pscustomobject]@{ Id = "$($S.Group)/providers/Microsoft.Web/sites/touchdown-relay-$x"; Name = "touchdown-relay-$x"; Suffix = $x; Group = $S.Group; Location = ''; Subscription = $SubscriptionName }
     Set-TdSubscription $S.Tenant $SubscriptionId
 }
@@ -351,6 +370,86 @@ function Select-TdPlace {
     do { $said = "$(Read-Host $ask)".Trim(); $S.Zone = try { if ($said) { Resolve-TdTimeZone $said } else { $S.LocalZone } } catch { }; if (-not $S.Zone) { Write-Host '  That time zone is not known. Write it like Europe/Amsterdam, with the same capitalization.' } } until ($S.Zone)
 }
 
+function Read-TdTroubleEmail {
+    <# Who should know when Touchdown itself has a problem? Nothing typed is fine. #>
+    param([Parameter(Mandatory)]$S)
+    Write-Host "`nAzure can send an email when Touchdown itself has a problem, also when it cannot send alerts. That costs about `$1.50 a month."
+    $S.TroubleEmail = Read-TdEmail 'Email address, or Enter for none'
+}
+
+function Read-TdEmail {
+    <# One email address, or nothing. Off: the word "off" is fine too. #>
+    param([Parameter(Mandatory)][string]$Ask, [switch]$Off)
+    do {
+        $said = "$(Read-Host $Ask)".Trim(); $ok = -not $said -or ($Off -and $said -eq 'off') -or $said -match '\A[^@\s,;<>"'']+@[^@\s,;<>"'']+\.[^@\s,;<>"'']+\z'
+        if (-not $ok) { Write-Host '  That is not one email address. Write it like it@contoso.example.' }
+    } until ($ok)
+    $said
+}
+
+function Read-TdExtra {
+    <# The two things a first run can add. What is there already is not asked. #>
+    param([Parameter(Mandatory)]$S)
+    $now = if ($S.There.Count) { Get-TdDeploySetting -Group $S.Group -Suffix $S.Suffix } else { @{} }
+    if (-not $now.troubleEmail) { Read-TdTroubleEmail $S }
+    if ($now.wallTvOn) { return }
+    Write-Host "`n$script:TvText"
+    $S.WallTv = Read-TdYes 'Turn that on? Enter is no'
+}
+$script:TvText = 'A TV on the wall can show totals of your setups, no names, with an 8-digit code, but then three addresses of the live view (/tv, /tv-code and /tv-data) open for everybody, without a Microsoft sign-in.'
+
+function Get-TdOptionText {
+    <# The three things an admin can change with an update, as they are in Azure. #>
+    param([Parameter(Mandatory)][hashtable]$Set)
+    [ordered]@{ WallTv = $(if ($Set.wallTvOn) { 'on' } else { 'off' }); CustomDomain = $(if ($Set.liveHost) { $Set.liveHost } else { 'none' }); TroubleEmail = $(if ($Set.troubleEmail) { $Set.troubleEmail } else { 'none' }) }
+}
+$script:OptionName = [ordered]@{ WallTv = 'TV page'; CustomDomain = 'Own address of the live view'; TroubleEmail = 'Email when Touchdown has a problem' }
+
+function Read-TdChange {
+    <# What should be different after this update? Enter goes on, and then only the code is new. Fills S.Change, with the switches of Deploy-TouchdownRelay.ps1. Changes nothing in Azure. #>
+    param([Parameter(Mandatory)]$S, [Parameter(Mandatory)][hashtable]$Set)
+    $now = Get-TdOptionText $Set; $keys = @($script:OptionName.Keys)
+    while ($true) {
+        Write-TdTitle 'What do you want to change?'
+        for ($i = 0; $i -lt $keys.Count; $i++) { $k = $keys[$i]; Write-Host "  $($i + 1). $($script:OptionName[$k].PadRight(36)) now: $($now[$k])$(if ($S.Change.ContainsKey($k)) { ", will be: $(Get-TdChangeText $S.Change[$k])" })" }
+        $n = Read-TdNumber $keys.Count $(if ($S.Change.Count) { 'to go on' } else { 'for the update only' }); if (-not $n) { return }
+        $k = $keys[$n - 1]; if ($S.Change.ContainsKey($k)) { $S.Change.Remove($k); Write-Host "  That stays as it is: $($now[$k])."; continue }
+        switch ($k) {
+            'WallTv' {
+                if ($Set.wallTvOn) { if (Read-TdYes 'Turn the TV page off? TVs stop showing totals. You can turn it on again later') { $S.Change.WallTv = $false } }
+                else { Write-Host "`n$script:TvText"; if (Read-TdYes 'Turn that on? Enter is no') { $S.Change.WallTv = $true } }
+            }
+            'TroubleEmail' {
+                Write-Host "`nAzure sends it, also when Touchdown cannot send alerts. That costs about `$1.50 a month."
+                $said = Read-TdEmail $(if ($Set.troubleEmail) { 'Another email address, off for none, or Enter to leave it' } else { 'Email address, or Enter to leave it' }) -Off:([bool]$Set.troubleEmail)
+                if ($said -and $said -ne $Set.troubleEmail) { $S.Change.TroubleEmail = $said }
+            }
+            'CustomDomain' { Read-TdOwnAddress $S ([string]$Set.liveHost) }
+        }
+    }
+}
+function Get-TdChangeText { param($Value) if ($Value -is [bool]) { if ($Value) { 'on' } else { 'off' } } elseif ($Value -eq 'off') { 'none' } else { [string]$Value } }
+
+function Read-TdOwnAddress {
+    <# An own address needs two DNS records first. Setup looks if Azure sees them. If not, it shows them and leaves the address as it is, and the update can go on. #>
+    param([Parameter(Mandatory)]$S, [string]$Now)
+    Write-Host "`nA short name for the pages, like touchdown.contoso.example. The long address keeps working. TVs have to be added again under the new name."
+    while ($true) {
+        $said = "$(Read-Host $(if ($Now) { 'Another name, off for none, or Enter to leave it' } else { 'Name, or Enter to leave it' }))".Trim(); if (-not $said) { return }
+        if ($Now -and $said -eq 'off') { $S.Change.CustomDomain = 'off'; return }
+        try { $name = Resolve-TdOwnName $said; break } catch { Format-TdLine '' ($_.Exception.Message -replace '\s*Nothing was changed\.') -Indent 2 | Write-TdText }
+    }
+    if ($name -eq $Now) { Write-Host '  That is the name it has now.'; return }
+    try {
+        $state = Get-TdOwnNameState "$($S.Group)/providers/Microsoft.Web/sites/touchdown-live-$($S.Suffix)" $name; $say = @(Get-TdOwnNameText $state)
+        $ready = try { Assert-TdOwnName $state; $true } catch { $why = $_.Exception.Message; $false }
+    } catch { Write-TdCheck (New-TdCheck WARN "The name could not be checked, so it stays as it is. $((Get-TdPlainError $_.Exception.Message).Plain)"); return }
+    if ($ready) { $S.Change.CustomDomain = $name; Write-Host '  The DNS records are right.'; return }
+    if ($state.Taken) { Write-TdCheck (New-TdCheck WARN ($why -replace '\s*Nothing was changed\.')); return }
+    Write-Host ''; $say | Write-TdText; Save-TdText $S 'Touchdown-dns.txt' $say
+    Write-TdCheck (New-TdCheck WARN "Azure does not see both records yet, so the address stays as it is for now. They are saved as Output\Touchdown-dns.txt, for the person who manages your DNS. A new record can take an hour. Then start Setup again and choose this again.")
+}
+
 function Test-TdBeforeBuild {
     <# Every check at once, so nobody has to come back three times. Stops when one says STOP. #>
     param([Parameter(Mandatory)]$S, [switch]$Update)
@@ -359,7 +458,7 @@ function Test-TdBeforeBuild {
     $all += New-TdCheck OK "Azure services: $($script:TdServices.Count - $off.Count) are on$(if ($off.Count) { ", $($off.Count) will be switched on ($($off -join ', '))" })."
     if (-not $Update) { $all += Get-TdNameCheck $S $S.There $off }
     $saved = if ($S.There.Count) { (Get-TdArmProperty "$($S.Relay.Id)/config/appsettings/list?api-version=2023-12-01" -Method POST).TOUCHDOWN_INTUNE_CA }
-    $ca = Get-TdCaCheck $S.Root $saved; $all += $ca.Check; $S.Pem = $ca.Pem
+    $ca = Get-TdCaCheck $S.Root $saved $S.Tenant $S.Company; $all += $ca.Check; $S.Pem = $ca.Pem
     $all | ForEach-Object { Write-TdCheck $_ }
     if (@($all | Where-Object Mark -eq 'STOP').Count) { Stop-TdSetup 'Not everything is ready.' -Shown }
 }
@@ -369,11 +468,11 @@ function Invoke-TdBuild {
     param([Parameter(Mandatory)]$S, [switch]$Update)
     $steps = @('Azure services and the resource group', 'subscription and resource group'), @('Sign-in for the live view', 'sign-in for the live'), @('Relay, live view, storage, Key Vault and logs', '^Building in Azure'),
              @('The relay may read Intune devices', 'look up devices'), @($(if ($Update) { 'The list of admins stays' } else { 'You are the first admin' }), 'who is an admin'), @('The code', 'Uploading the code')
-    Write-TdTitle "$(if ($Update) { 'Updating' } else { 'Building' }). This takes about 6 minutes. You can leave this window open and do something else."
+    Write-TdTitle "$(if ($Update) { 'Updating' } else { 'Building' }). This takes about 6 to 15 minutes. You can leave this window open and do something else."
     $file = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid()).pem"; $log = [Collections.Generic.List[string]]::new(); $warn = [Collections.Generic.List[string]]::new(); $at = @{ N = -1 }; $made = $null
     $open  = { param($i) Write-Host "  $($i + 1) of 6  $($steps[$i][0].PadRight(46)) " -NoNewline; $at.N = $i }
     $done  = { Write-Host 'done' -ForegroundColor Green }
-    $go    = @{ TenantId = $S.Tenant; SubscriptionId = $S.SubId; IntuneCaPath = $file; ResourceGroup = $S.GroupName }; if (-not $Update) { $go.Location = $S.Region; $go.TimeZone = $S.Zone }
+    $go    = @{ TenantId = $S.Tenant; SubscriptionId = $S.SubId; IntuneCaPath = $file; ResourceGroup = $S.GroupName }; if (-not $Update) { $go.Location = $S.Region; $go.TimeZone = $S.Zone }; if ($S.TroubleEmail) { $go.TroubleEmail = $S.TroubleEmail }; if ($S.WallTv) { $go.WallTv = $true }; foreach ($k in $S.Change.Keys) { $go[$k] = $S.Change[$k] }          # left out: the build keeps what is there
     $S.Changed = $true
     try {
         [IO.File]::WriteAllText($file, $S.Pem)
@@ -598,7 +697,7 @@ function Start-TdFirstRun {
     param([Parameter(Mandatory)]$S, [string]$State)
     $was = $false          # was a Touchdown here before, that Setup did not begin itself?
     if ($State -ne 'checklist') {
-        Select-TdPlace $S
+        Select-TdPlace $S; Read-TdExtra $S
         $was = $State -ne 'code' -and @($S.There | Where-Object Name -ne "touchdownrec$($S.Suffix)").Count -and (Get-TdGroupMark $S.Group) -ne 'started'          # with only the storage of the policy records, it was removed before
         Test-TdBeforeBuild $S
         $plan = @(Get-TdPlanText $S); Save-TdText $S 'Touchdown-plan.txt' $plan; Write-Host ''; $plan | Write-TdText
@@ -671,12 +770,17 @@ function Start-TdUpdate {
     $S.There = @(Get-TdPlace -Group $S.Group -Suffix $S.Suffix); $S.GroupThere = $true
     Test-TdBeforeBuild $S -Update
     $set = Get-TdDeploySetting -Group $S.Group -Suffix $S.Suffix; if ($S.Yes) { Assert-TdNoQuestion $S $set }
-    $keep = @(Get-TdKeptText (Select-TdDeploySetting -Now $set))
+    $keep = @(Get-TdKeptText (Select-TdDeploySetting -Now $set)); $opt = Get-TdOptionText $set
+    if (-not $S.Yes) { Read-TdChange $S $set }
     Write-TdTitle $(if ($same) { "Repair Touchdown $($S.Release)" } else { "Update Touchdown$from to $($S.Release)" })
     Write-Host "`nStays as it is"
     Write-Host "  Your checklist$(if ($S.Online) { " (published $(Get-TdDayText $S.Online.Modified))" }), alerts, people, policy records and history"
     Write-Host "  Region, time zone, and what you changed in Azure$(if ($keep.Count) { ':' })"; $keep | ForEach-Object { Write-Host "    $_" }
+    foreach ($k in $opt.Keys) { if (-not $S.Change.ContainsKey($k)) { Write-Host "  $($script:OptionName[$k]): $($opt[$k])" } }
     Write-Host "`nChanges"
+    foreach ($k in $opt.Keys) { if ($S.Change.ContainsKey($k)) { Write-Host "  $($script:OptionName[$k]): from $($opt[$k]) to $(Get-TdChangeText $S.Change[$k])" } }
+    if ($set.troubleAlarmNew -and $S.Change['TroubleEmail'] -ne 'off') { Write-Host "  $script:TdAlarmText" }
+    if ($S.Change['WallTv']) { Write-Host '  /tv, /tv-code and /tv-data then open without a Microsoft sign-in' }
     Write-Host '  The code of the relay and the live view'
     Write-Host "  The script for Intune is made again, $(if ($S.Online) { 'with your online checklist inside' } else { 'if Setup can find your checklist' })"
     Write-Host "  Your account can open the checklist and the alerts while Setup runs. That access is taken away at the end.`n"
@@ -686,6 +790,12 @@ function Start-TdUpdate {
     if ($S.Online) { [void](Publish-TdSetupScript $S $S.Online.Text) } else { Resolve-TdNoneOnline $S }
     Close-TdAccess $S
     Write-Host "`n$(if ($same) { "Touchdown $($S.Release) is repaired." } else { "Updated to $($S.Release)." })" -ForegroundColor Green
+    if ($S.Change.Count) {
+        # What Azure has now, not what was asked: the build leaves something off when it is not safe or not ready.
+        $new = Get-TdOptionText (Get-TdDeploySetting -Group $S.Group -Suffix $S.Suffix)
+        foreach ($k in $opt.Keys) { if ($S.Change.ContainsKey($k)) { $ok = $new[$k] -eq (Get-TdChangeText $S.Change[$k]); Write-TdCheck (New-TdCheck $(if ($ok) { 'OK' } else { 'WARN' }) "$($script:OptionName[$k]): $($new[$k])$(if (-not $ok) { '. That is not what you chose. See "Good to know" above' })") } }
+        if ($S.Change['WallTv'] -and $new.WallTv -eq 'on') { Write-Host "  To add a TV, open $($S.Made.LiveView -replace '/live\z')/wall-tvs" }
+    }
     if ($S.Script) { Show-TdScriptStep $S -Again }
 }
 
@@ -770,7 +880,7 @@ function Start-TdTalk {
     if ($Go -eq 'update' -or $state -eq 'broken') { Start-TdUpdate $S; return 0 }
 
     Write-Host "`nTouchdown$(if ($S.Now) { " $($S.Now)" }) is in $($S.Company): group $($S.GroupName), $($relay.Location). This folder has $($S.Release).`n"
-    Write-Host "  1. $(if ($S.Now -eq $S.Release) { 'Repair: build everything again the same way' } else { "Update to $($S.Release)" })"
+    Write-Host "  1. $(if ($S.Now -eq $S.Release) { 'Repair: build everything again' } else { "Update to $($S.Release)" }), or change the TV page, own address or email about problems"
     Write-Host '  2. Check that everything works'
     Write-Host '  3. Add or test alerts'
     Write-Host '  4. Make the script for Intune again'
@@ -798,7 +908,7 @@ function Start-TdSetup {
         Root = $Root; Output = $(if ($Output) { $Output } else { Join-Path $Root 'Output' }); Release = (Get-TdRelease $Root); Yes = [bool]$Yes; StartUtc = [DateTime]::UtcNow; Changed = $false
         Tenant = $TenantId; Company = ''; CompanyText = ''; GivenGroup = $ResourceGroup; GivenRegion = $Location; GivenZone = $TimeZone; LocalZone = ''; Zone = ''; Region = ''; RegionText = ''
         SubId = ''; Subscription = ''; SubPath = ''; Group = ''; GroupName = ''; GroupThere = $false; There = @(); Suffix = ''; Relay = $null; Made = $null; Pem = ''; Now = ''
-        Online = $null; Access = $false; Script = $null; ScriptVersion = ''; AlertText = ''; FirstText = ''
+        Online = $null; Access = $false; Script = $null; ScriptVersion = ''; TroubleEmail = ''; WallTv = $false; Change = @{}; AlertText = ''; FirstText = ''
     }
     try { @(Start-TdTalk $S $Go)[-1] }
     catch {

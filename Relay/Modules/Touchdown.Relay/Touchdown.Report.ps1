@@ -134,7 +134,7 @@ function Test-TdReportRun {
 function Get-TdReportRun {
     <# The runs of one day, without their logs. Reads every page. #>
     param([Parameter(Mandatory)][string]$FromUtc, [Parameter(Mandatory)][string]$ToUtc)
-    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,PreJson,DoneSeq,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson,GroupTag'
+    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,PreJson,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson,GroupTag'
     $next = ''
     do {
         $h = @{}; $page = Invoke-RestMethod -Uri ($base + $next) -Headers (Get-TdStorageHeader) -ResponseHeadersVariable h -TimeoutSec 20
@@ -171,8 +171,8 @@ function ConvertTo-TdReportRow {
     $utc = { param($n) [string](ConvertTo-TdUtc (Get-TdProp $Run $n)) }
     $aj = [string](Get-TdProp $Run 'AboutJson'); $a = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     $cj = [string](Get-TdProp $Run 'ChecksJson'); $checks = @(if ($cj) { $cj | ConvertFrom-Json -DateKind String })
-    $state = [string](Get-TdProp $Run 'State'); $group = Get-TdReportGroup $Run
-    $result = switch ($state) { 'completed' { switch ($group) { 'finished' { 'Finished' } 'attention' { 'Policy declined' } default { if (Test-TdHasPolicy) { 'Waiting for the policy' } else { 'Window not closed yet' } } } } 'failed' { 'Not finished' } 'overdue' { 'Taking too long' } 'setup' { if ($group -eq 'attention') { 'Pre-provisioning failed' } else { 'Waiting for someone to sign in' } } 'paused' { 'In progress, window closed' } default { 'In progress' } }
+    $state = [string](Get-TdProp $Run 'State'); $group = Get-TdReportGroup $Run; $rough = $group -eq 'finished' -and (Get-TdProp $Run 'Finish') -eq 'problems'          # the same word as in the alert
+    $result = switch ($state) { 'completed' { switch ($group) { 'finished' { if ($rough) { $script:TroubleName } else { $script:TypeNames.completed } } 'attention' { $script:TypeNames.declined } default { if (Test-TdHasPolicy) { 'Waiting for the policy' } else { 'Window not closed yet' } } } } 'failed' { $script:TypeNames.failed } 'overdue' { $script:TypeNames.overdue } 'setup' { if ($group -eq 'attention') { $script:PreFailedName } else { 'Waiting for someone to sign in' } } 'paused' { 'In progress, window closed' } default { 'In progress' } }
     $answer = [string](Get-TdProp $Run 'Decision'); if (-not $answer -and (Get-TdProp $Run 'AcceptedUtc')) { $answer = 'accepted' }      # runs from before declining
     $id = [string](Get-TdProp $Run 'RecordId'); $path = Get-TdRecordPath $id; $user = [string](Get-TdProp $Run 'User'); if (-not $user) { $user = [string](Get-TdProp $a 'email') }
     $build = [string](Get-TdProp $a 'build'); if (-not $build) { $build = [string](Get-TdProp $Run 'OsBuild') }
@@ -183,7 +183,7 @@ function ConvertTo-TdReportRow {
         Serial = [string]$(if ($Details) { [string](Get-TdProp $Run 'Serial') }); GroupTag = [string]$(if ($Details) { Get-TdMessageTag $Run $a }); Model = [string]$(if ($Details) { Get-TdModelName (Get-TdProp $a 'manufacturer') (Get-TdProp $a 'model') })
         Windows = [string]$(if ($Details) { (@([string](Get-TdProp $a 'windows'), $(if ($build) { "build $build" })) | Where-Object { $_ }) -join ', ' })
         StartedUtc = $start; FinishedUtc = $end; Took = (Get-TdSpan $start $end ([int](Get-TdProp $Run 'AwayMinutes'))); LastSeenUtc = (& $utc 'LastSeenUtc')
-        Open = [string]$(if ($group -ne 'finished') { @($checks | Where-Object { $_.required -and $_.status -ne 'ok' } | ForEach-Object { $_.name }) -join ', ' })
+        Open = [string]$(if ($group -ne 'finished' -or $rough) { @($checks | Where-Object { ($rough -or $_.required) -and $_.status -ne 'ok' } | ForEach-Object { $_.name }) -join ', ' })
         Answer = $answer; AnsweredUtc = [string]$(if ($answer) { & $utc $(if ($answer -eq 'accepted') { 'AcceptedUtc' } else { 'DeclinedUtc' }) }); Policy = [string](Get-TdProp $Run 'PolicyName')
         RecordId = $id; RecordFile = [string]$(if ($path) { "$script:RecordContainer/$path.html" }); Failed = @($Failure | Where-Object { $_ })
     }
@@ -217,10 +217,18 @@ function Get-TdReportTotal {
     }
 }
 
+function ConvertTo-TdCsvCell {
+    <# One cell for Excel. The text can come from a computer, and Excel would run what looks like a formula. So = + - @ gets a ' in front at the start,
+       and also after a semicolon, a tab or a new line: in many countries Excel splits there. The full-width signs count too, because Excel can take them for the normal ones. The pages have the same rule (csv in LiveView\Shared\td.js), and Tests\csv-cells.json checks both. #>
+    param($Value)
+    $s = [regex]::Replace([string]$Value, '([;\t\r\n][\s"]*)(?=[=+\-@\uff1d\uff0b\uff0d\uff20])', "`$1'"); if ($s -match '\A\s*[=+\-@\uff1d\uff0b\uff0d\uff20\t\r]') { $s = "'$s" }
+    '"' + $s.Replace('"', '""') + '"'
+}
+
 function ConvertTo-TdReportCsv {
-    <# The rows for Excel. A cell that starts like a formula gets a ' in front: the text can come from a computer, and Excel would run it. Returns the text and how many rows fit. #>
+    <# The rows for Excel, see ConvertTo-TdCsvCell. Returns the text and how many rows fit. #>
     param([Parameter(Mandatory)]$Report)
-    $cell = { param($v) $s = [string]$v; if ($s -match '^\s*[=+\-@]') { $s = "'$s" }; '"' + $s.Replace('"', '""') + '"' }; $time = { param($t) Get-TdLocalTime $t 'yyyy-MM-dd HH:mm' }
+    $cell = { param($v) ConvertTo-TdCsvCell $v }; $time = { param($t) Get-TdLocalTime $t 'yyyy-MM-dd HH:mm' }
     $cols = @('Person', 'Computer') + @(if ($Report.Details) { 'Serial number', 'Model', 'Windows' }) + @('Started', 'Finished', 'Duration', 'Result', 'Still open', 'Policy', 'Policy answer', 'Answered', 'Record', 'Record file') + @(if ($Report.Details) { 'Apps that failed', 'Group tag' })          # a new column goes last, so the others keep their place
     $out = [Text.StringBuilder]::new((@($cols | ForEach-Object { & $cell $_ }) -join ',') + "`r`n"); $size = $out.Length; $n = 0
     foreach ($r in $Report.Rows) {
@@ -237,25 +245,25 @@ function ConvertTo-TdDailyMail {
     param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][string[]]$To, [string]$Note)
     $esc = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }; $en = [Globalization.CultureInfo]::InvariantCulture; $short = { param($t) Get-TdLocalTime $t 'MMM d, h:mm tt' }
     $sum = Get-TdReportTotal $Report.Rows; $csv = ConvertTo-TdReportCsv $Report; $base = (Get-TdSetting TOUCHDOWN_LIVE_URL '').TrimEnd('/')
-    $icon = @{ attention = "`u{26A0}`u{FE0F}"; going = "`u{23F3}"; finished = "`u{2705}" }
     $top = "<p style=`"font-size:20px;font-weight:600;margin:0 0 4px`">Touchdown: $(& $esc $Report.Day.ToString('dddd, MMMM d, yyyy', $en))</p>"
     if ($sum.All) { $top += "<p style=`"margin:0;font-weight:600`">$($sum.Setups): $($sum.States), $($sum.Needs)</p><p style=`"margin:0 0 8px`">Policy: $($sum.Policy)</p>" }
-    else { $top += "<p style=`"margin:0 0 8px`">$($icon.finished) All quiet. No setups$(if ($Report.Partly) { ' so far' }) on this day.</p>" }
+    else { $top += "<p style=`"margin:0 0 8px`">All quiet. No setups$(if ($Report.Partly) { ' so far' }) on this day.</p>" }
     $html = [Text.StringBuilder]::new($top); $shown = 0
     foreach ($r in $Report.Rows) {
         $facts = [ordered]@{}
         Add-TdRow $facts 'Computer' $r.Computer; Add-TdRow $facts 'Serial number' $r.Serial; Add-TdRow $facts 'Group tag' $r.GroupTag; Add-TdRow $facts 'Model' $r.Model; Add-TdRow $facts 'Windows' $r.Windows
         Add-TdRow $facts 'Started' (& $short $r.StartedUtc); Add-TdRow $facts $(if ($r.Result -in 'Policy declined', 'Waiting for the policy', 'Window not closed yet') { 'Apps finished' } else { 'Finished' }) (& $short $r.FinishedUtc); Add-TdRow $facts 'Duration' $r.Took
-        if ($r.Group -ne 'finished') { Add-TdRow $facts 'Last heard from' (& $short $r.LastSeenUtc); Add-TdRow $facts 'Still open' $r.Open }
-        if ($r.Answer) { Add-TdRow $facts $(if ($r.Policy) { $r.Policy } else { 'Policy' }) "$(if ($r.Answer -eq 'accepted') { "$($icon.finished) accepted" } else { "$($icon.attention) declined" }), $(& $short $r.AnsweredUtc)"; Add-TdRow $facts 'Record' $r.RecordId; Add-TdRow $facts 'Record file' $r.RecordFile }
+        if ($r.Group -ne 'finished') { Add-TdRow $facts 'Last heard from' (& $short $r.LastSeenUtc) }
+        Add-TdRow $facts 'Still open' $r.Open
+        if ($r.Answer) { Add-TdRow $facts $(if ($r.Policy) { $r.Policy } else { 'Policy' }) "$(if ($r.Answer -eq 'accepted') { 'Accepted' } else { 'Declined' }), $(& $short $r.AnsweredUtc)"; Add-TdRow $facts 'Record' $r.RecordId; Add-TdRow $facts 'Record file' $r.RecordFile }
         $lines = @($facts.GetEnumerator() | ForEach-Object { "<tr><td style=`"width:34%;padding:3px 12px 3px 0;font-weight:600;vertical-align:top`">$(& $esc $_.Key)</td><td style=`"padding:3px 0;vertical-align:top;word-break:break-word`">$(& $esc $_.Value)</td></tr>" })
         if ($r.Failed.Count) { $lines += "<tr><td style=`"width:34%;padding:3px 12px 3px 0;font-weight:600;vertical-align:top`">Apps that failed</td><td style=`"padding:3px 0;vertical-align:top;word-break:break-word`">$(@($r.Failed | ForEach-Object { & $esc $_ }) -join '<br>')</td></tr>" }
         $links = @(if ($base) {
-            if ($Report.Details) { "<a href=`"$(& $esc "$base/board?run=$([uri]::EscapeDataString($r.RunId))")`">Open the live view</a>" }
-            if ($r.RecordFile) { "<a href=`"$(& $esc "$base/record/$([uri]::EscapeDataString($r.RecordId))")`">Open the record</a>" }
+            if ($Report.Details) { "<a href=`"$(& $esc "$base/live?run=$([uri]::EscapeDataString($r.RunId))")`">Live</a>" }
+            if ($r.RecordFile) { "<a href=`"$(& $esc "$base/record/$([uri]::EscapeDataString($r.RecordId))")`">Record</a>" }
         })
         $foot = if ($links) { "<p style=`"margin:6px 0 0;font-size:14px`">$($links -join ' &nbsp; ')</p>" }
-        $block = "<div style=`"margin:0 0 14px;padding:12px 0 0;border-top:1px solid #8a99a3`"><p style=`"font-size:16px;font-weight:600;margin:0;word-break:break-word`">$(& $esc $r.Person)</p><p style=`"margin:0 0 4px`">$($icon[$r.Group]) $(& $esc $r.Result)</p><table style=`"width:100%;border-collapse:collapse;font-size:14px`">$($lines -join '')</table>$foot</div>"
+        $block = "<div style=`"margin:0 0 14px;padding:12px 0 0;border-top:1px solid #8a99a3`"><p style=`"font-size:16px;font-weight:600;margin:0;word-break:break-word`">$(& $esc $r.Person)</p><p style=`"margin:0 0 4px`">$(& $esc $r.Result)</p><table style=`"width:100%;border-collapse:collapse;font-size:14px`">$($lines -join '')</table>$foot</div>"
         if ($html.Length + $block.Length -gt $script:MaxReportHtml) { break }
         [void]$html.Append($block); $shown++
     }

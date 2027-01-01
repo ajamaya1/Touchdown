@@ -1,6 +1,6 @@
 {
   "bindings": [
-    { "type": "httpTrigger", "direction": "in", "name": "Request", "authLevel": "anonymous", "methods": ["get"], "route": "live" },
+    { "type": "httpTrigger", "direction": "in", "name": "Request", "authLevel": "anonymous", "methods": ["get"], "route": "live/data" },
     { "type": "http", "direction": "out", "name": "Response" }
   ]
 }

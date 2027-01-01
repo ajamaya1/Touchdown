@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Metrics - Touchdown</title>
+<script id="early">
+// The first questions to the server, before the rest of the page is here. The script at the end picks up the answers. The period is the one picked last time in this browser.
+const early = (() => {
+  let days = 7; try { const x = JSON.parse(localStorage.getItem('td.days')); if (x && x.until > Date.now() && [1, 7, 30].includes(Number(x.v))) days = Number(x.v); } catch { }
+  const go = (url, seconds) => { const p = fetch(url, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(seconds * 1000) }); p.catch(() => { }); return p; };
+  return { days, data: go('metrics/data?days=' + days, 60), me: go('api/me', 20) };
+})();
+</script>
 <style>/*td-shared-css*/
 /* Panels beside each other are equally high, so the page reads as rows. */
 .duo{align-items:stretch}.counts{margin-bottom:var(--s3)}.count>b{font-variant-numeric:normal;overflow-wrap:anywhere}
@@ -84,9 +92,9 @@ function table(heads, rows, label, last) {
 const list = (title, text, heads, rows, empty) => td.panel(title, rows.length ? text : '', rows.length ? table(heads, rows, title) : none(empty));
 
 const boxes = s => {
-  const c = s ? compare(data, pickedSite(), s) : {}, n = s && s.here.length;
+  const c = s ? compare(data, pickedSite(), s) : {}, n = s && s.here.length, rough = s && s.done.filter(r => r.problems).length;
   return el('div', 'counts even',
-    td.counter({ name: 'Finished', icon: 'ok', kind: 'ok', value: s && s.done.length, small: s && (s.done.length === 1 ? 'computer' : 'computers'), ...c.done }),
+    td.counter({ name: 'Finished', icon: 'ok', kind: 'ok', value: s && s.done.length, small: s && (s.done.length === 1 ? 'computer' : 'computers') + (rough ? DOT + rough + ' finished with problems' : ''), ...c.done }),
     td.counter({ name: 'Typical duration', icon: 'late', value: s && s.timed ? mins(s.typical) : undefined, small: s && (s.timed ? 'from ' + pc(s.timed) + DOT + 'average ' + mins(s.time) : 'No durations in this period'), ...c.time }),
     td.counter({ name: 'Without problems', icon: 'mark', value: n ? Math.round(100 * s.fine / n) + '%' : undefined, small: s && `${s.fine} of ${n}`, ...c.fine }),
     td.counter({ name: 'Longest stage', icon: 'list', value: s && s.longest ? s.longest.name : undefined, small: s && (s.longest ? mins(s.longest.t) + ' on average, from ' + pc(s.longest.n) : 'No stages were measured') }));
@@ -132,7 +140,7 @@ function draw() {
   $('sub').textContent = td.plural(n, 'setup') + DOT + period(data.days) + (site.value ? DOT + site.selectedOptions[0].textContent : '');
   if (!n) { $('all').replaceChildren(td.empty('list', 'No setups in this period', (data.days < 30 ? 'Pick a longer period. ' : '') + 'A setup is counted here when it has finished or ran into a problem.')); return; }
   $('all').replaceChildren(boxes(s),
-    el('p', 'about', s.stuck ? [el('a', { href: 'board?tab=help' }, pc(s.stuck) + (one ? ' is' : ' are') + ' not finished'), '. '] : null, data.replaced ? td.plural(data.replaced, 'older setup') + (data.replaced === 1 ? ' is' : ' are') + ' left out because the computer was set up again. ' : null, 'Setups in progress are not counted yet.'),
+    el('p', 'about', s.stuck ? [el('a', { href: 'live?tab=help' }, pc(s.stuck) + (one ? ' is' : ' are') + ' not finished'), '. '] : null, data.replaced ? td.plural(data.replaced, 'older setup') + (data.replaced === 1 ? ' is' : ' are') + ' left out because the computer was set up again. ' : null, 'Setups in progress are not counted yet.'),
     panels(s));
 }
 
@@ -141,25 +149,30 @@ const site = td.select('Site', [['', 'All sites']], '', draw); site.hidden = tru
 $('pickers').append(site, el('span', 'soft', 'Show the'), days);
 const again = td.button('Refresh', () => load(), { kind: 'text' }); $('acts').append(again, el('a', { class: 'btn text', href: 'wall' }, 'Wall display'));
 
-async function load() {
-  const mine = ++turn, want = days.value; $('fresh').textContent = 'Loading'; $('all').classList.toggle('stale', !!data); $('all').setAttribute('aria-busy', 'true');
+let first = early.data;          // on its way already, and good for one time
+const calm = td.patience(); let timer = 0;
+// more: it asks again by itself, because the numbers are still being made.
+async function load(more) {
+  clearTimeout(timer); if (more !== true) calm.ok(); const at = Date.now();
+  const mine = ++turn, want = days.value, began = String(early.days) === String(want) ? first : null; first = null; $('fresh').textContent = 'Loading'; $('all').classList.toggle('stale', !!data); $('all').setAttribute('aria-busy', 'true');
   if (!data) $('all').replaceChildren(boxes(), td.loading('cards', 4));
+  const long = setTimeout(() => { if (mine === turn && !data) $('trouble').replaceChildren(td.trouble(td.getting())); }, 10000);          // one request can take most of a minute after an update
   try {
-    const d = await td.ask('metrics/data?days=' + want, { seconds: 60 }); if (mine !== turn) return;          // somebody picked another period meanwhile
-    data = d; got = Date.now(); const sites = d.sites.length > 0; site.hidden = !sites;
+    const d = await td.ask('metrics/data?days=' + want, { seconds: more === true ? 30 : 60, began }); if (mine !== turn) return;          // somebody picked another period meanwhile
+    data = d; got = Date.now(); calm.ok(); const sites = d.sites.length > 0; site.hidden = !sites;
     site.fill([['', 'All sites'], ...[...d.sites].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(s => ['=' + s, s]), ...(sites && d.setups.some(x => x.site < 0) ? [['-', 'No site']] : [])]);
     draw(); $('trouble').replaceChildren(); $('all').classList.remove('stale'); $('fresh').textContent = 'Updated ' + td.clock(got);
-  } catch (p) {
-    if (mine !== turn) return;
+  } catch (e) {
+    if (mine !== turn) return; const p = e instanceof td.Problem ? calm.look(e, at, !!data) : e, wait = p.kind === 'waiting'; if (wait) timer = setTimeout(load, 3000, true);
     if (p.kind === 'denied') { data = null; site.hidden = true; }
     const note = td.trouble(p, load); $('trouble').replaceChildren(note);
     // The last numbers stay, dimmed. When they are for another period than the one that was picked, that has to be said.
     if (data) note.lastChild.append(el('p', 'small soft', 'Below are the numbers for the ' + period(data.days) + ', from ' + td.clock(got) + '.'));
-    else { $('sub').textContent = ''; $('all').replaceChildren(); }
+    else if (!wait) { $('sub').textContent = ''; $('all').replaceChildren(); }
     $('fresh').textContent = data ? 'Last update ' + td.clock(got) : 'No numbers yet';
-  } finally { if (mine === turn) $('all').removeAttribute('aria-busy'); }
+  } finally { clearTimeout(long); if (mine === turn) $('all').removeAttribute('aria-busy'); }
 }
-td.header('metrics'); load();
+td.header('metrics', early.me); load();
 </script>
 </body>
 </html>

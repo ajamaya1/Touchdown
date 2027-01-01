@@ -180,9 +180,14 @@ Describe 'What the email says' {
         Assert-True ($m.Html.Contains('Touchdown: Sunday, December 27, 2026')); Assert-True ($m.Html.Contains('3 setups: 1 finished, 1 in progress, 1 needs attention')); Assert-True ($m.Html.Contains('Policy: 1 accepted, 1 declined'))
         Assert-True ($m.Html.IndexOf('PC-BAD') -lt $m.Html.IndexOf('PC-GOING') -and $m.Html.IndexOf('PC-GOING') -lt $m.Html.IndexOf('PC-DONE')) 'the order'
     }
+    It 'says "Finished with problems" with what is open, and still counts it as finished' {
+        Reset-Fake; $c = '[{"id":"a","name":"Item A","required":true,"status":"ok","timeUtc":""},{"id":"b","name":"Zoom","required":false,"status":"late","timeUtc":""}]'; foreach ($f in 'problems', 'ready', '') { [void](Add-Run @{ DeviceName = "PC-$f"; DoneSeq = 9; Finish = $f; ChecksJson = $c }) }
+        Assert-Equal ((@((Get-Report).Rows | Sort-Object Computer | ForEach-Object { "$($_.Computer) $($_.Group) $($_.Result) $($_.Open)".Trim() })) -join ',') 'PC- finished Ready to work,PC-problems finished Finished with problems Zoom,PC-ready finished Ready to work'
+        [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]; Assert-Equal $m.Subject 'Touchdown daily summary, Dec 27: 3 setups'; Assert-True ($m.Html.Contains('Finished with problems') -and $m.Html -match 'Still open</td><td[^>]*>Zoom<')
+    }
     It 'says what really happened when everything is done but the policy' {
         Reset-Fake; [void](Add-Run @{ DeviceName = 'PC-OK'; Decision = 'accepted'; AcceptedUtc = '2026-12-27T15:44:00Z'; DoneSeq = 9 }); [void](Add-Run @{ DeviceName = 'PC-OPEN'; DoneSeq = 0 }); [void](Add-Run @{ DeviceName = 'PC-NO'; Decision = 'declined'; DeclinedUtc = '2026-12-27T15:44:00Z'; RecordId = $record; DoneSeq = 0 })
-        Assert-Equal ((@((Get-Report).Rows | ForEach-Object { "$($_.Computer) $($_.Group) $($_.Result)" })) -join ',') 'PC-NO attention Policy declined,PC-OPEN going Waiting for the policy,PC-OK finished Finished'
+        Assert-Equal ((@((Get-Report).Rows | ForEach-Object { "$($_.Computer) $($_.Group) $($_.Result)" })) -join ',') 'PC-NO attention Policy declined,PC-OPEN going Waiting for the policy,PC-OK finished Ready to work'
         [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]; Assert-Equal $m.Subject 'Touchdown daily summary, Dec 27: 3 setups, 1 needs attention'; Assert-True $m.Html.Contains('3 setups: 1 finished, 1 in progress, 1 needs attention'); Assert-Equal ([regex]::Matches($m.Html, '>Apps finished<').Count) 2; Assert-Equal @($m.Csv | ConvertFrom-Csv)[0].Result 'Policy declined'
         Set-Fake @{ List = [pscustomobject]@{ Json = @{ items = @() } } }; Assert-Equal @((Get-Report).Rows)[1].Result 'Window not closed yet' 'no policy to wait for'
     }
@@ -192,10 +197,10 @@ Describe 'What the email says' {
     }
     It 'has every fact about a run, and no reason for declining' {
         & $fill; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]
-        foreach ($x in 'sam@x.com', 'SN-1', 'Contoso Book 5', 'Windows 11 Pro 25H2, build 26200.1', 'Dec 27, 9:00 AM', 'Dec 27, 9:45 AM', '45 min', 'Computer use', 'accepted, Dec 27, 9:44 AM', $record, "policy-records/2026/12/$record.html", 'Nobody signed in yet', 'Taking too long', '7-Zip: the installer ran into a problem (1603)', "https://live.example/record/$record", 'https://live.example/board?run=') { Assert-True $m.Html.Contains($x) $x }
+        foreach ($x in 'sam@x.com', 'SN-1', 'Contoso Book 5', 'Windows 11 Pro 25H2, build 26200.1', 'Dec 27, 9:00 AM', 'Dec 27, 9:45 AM', '45 min', 'Computer use', 'Accepted, Dec 27, 9:44 AM', $record, "policy-records/2026/12/$record.html", 'Nobody signed in yet', 'Running late', '7-Zip: the installer ran into a problem (1603)', "https://live.example/record/$record", 'https://live.example/live?run=') { Assert-True $m.Html.Contains($x) $x }
         Assert-True (-not $m.Html.Contains('Chrome')) 'it worked in the end'; Assert-True (-not $m.Html.Contains('Item B')) 'not required'; Assert-True ($m.Text -notmatch 'SECRET' -and "$($m.Html)$($m.Csv)" -notmatch 'SECRET'); Assert-True ($m.Html -match 'reason for declining is private')
         Assert-Equal $m.File 'touchdown-2026-12-27.csv'; $c = @($m.Csv | ConvertFrom-Csv); Assert-Equal $c.Count 3
-        Assert-Equal "$($c[2].Person)|$($c[2].Computer)|$($c[2].'Serial number')|$($c[2].Model)|$($c[2].Started)|$($c[2].Duration)|$($c[2].Result)|$($c[2].'Policy answer')|$($c[2].'Record file')" "sam@x.com|PC-DONE|SN-1|Contoso Book 5|2026-12-27 09:00|45 min|Finished|accepted|policy-records/2026/12/$record.html"; Assert-Equal $c[0].'Apps that failed' '7-Zip: the installer ran into a problem (1603)'
+        Assert-Equal "$($c[2].Person)|$($c[2].Computer)|$($c[2].'Serial number')|$($c[2].Model)|$($c[2].Started)|$($c[2].Duration)|$($c[2].Result)|$($c[2].'Policy answer')|$($c[2].'Record file')" "sam@x.com|PC-DONE|SN-1|Contoso Book 5|2026-12-27 09:00|45 min|Ready to work|accepted|policy-records/2026/12/$record.html"; Assert-Equal $c[0].'Apps that failed' '7-Zip: the installer ran into a problem (1603)'
     }
     It 'has the group tag of a setup, from Intune first, and only with the details' {
         foreach ($c in @(@{ GroupTag = 'Austin-STD' }, 'Austin-STD'), @(@{ GroupTag = '' }, 'SELF'), @(@{}, 'SELF')) {
@@ -209,7 +214,7 @@ Describe 'What the email says' {
     }
     It 'leaves the technical details out for a place without them, in the file too' {
         & $fill; Set-Fake @{ Hooks = '[{"name":"daily-it","kind":"email","from":"touchdown@x.com","to":["hr@x.com"],"types":["daily"],"details":false}]' }; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]
-        foreach ($x in 'SN-1', 'Contoso', '26200', '7-Zip', '1603', '/board?run=') { Assert-True (-not "$($m.Html)$($m.Csv)".Contains($x)) $x }; Assert-True $m.Html.Contains("record/$record"); Assert-True ($m.Csv -notmatch 'Serial|Model|Windows|failed')
+        foreach ($x in 'SN-1', 'Contoso', '26200', '7-Zip', '1603', '/live?run=') { Assert-True (-not "$($m.Html)$($m.Csv)".Contains($x)) $x }; Assert-True $m.Html.Contains("record/$record"); Assert-True ($m.Csv -notmatch 'Serial|Model|Windows|failed')
     }
     It 'fits a phone and dark mode' {
         & $fill; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $h = (Read-Mail (Get-Mail)[0]).Html
@@ -219,6 +224,10 @@ Describe 'What the email says' {
         Reset-Fake; $x = '<img src=x onerror=1>"''&'; [void](Add-Run @{ User = "=HYPERLINK(`"http://evil`")"; DeviceName = $x; Serial = '+1'; PolicyName = '@SUM(1)'; Decision = 'accepted'; RecordId = "../../$x" } @{ model = '-2+3'; windows = $x } @((Line 1 "$x FAILED to install.")))
         [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]; Assert-True ($m.Html -notmatch '<img|onerror=1>[^&]'); Assert-True $m.Html.Contains('&lt;img')
         $c = @($m.Csv | ConvertFrom-Csv)[0]; Assert-Equal $c.Person "'=HYPERLINK(`"http://evil`")"; Assert-Equal $c.'Serial number' "'+1"; Assert-Equal $c.Model "'-2+3"; Assert-Equal $c.Policy "'@SUM(1)"; Assert-Equal $c.'Record file' ''; Assert-True ($m.Html -notmatch 'href="[^"]*\.\./')
+    }
+    It 'writes cells Excel cannot run anything from, by the same list as the pages' {
+        $list = [IO.File]::ReadAllText("$PSScriptRoot\csv-cells.json") | ConvertFrom-Json; Assert-Equal $list.Count 26
+        foreach ($x in $list) { Assert-Equal (& (Get-Module Touchdown.Relay) { param($v) ConvertTo-TdCsvCell $v } $x[0]) ('"' + $x[1].Replace('"', '""') + '"') $x[0] }
     }
     It 'stays small enough: the email first, then the file, and says so' {
         Reset-Fake; foreach ($n in 1..30) { [void](Add-Run @{ DeviceName = "PC-$n" }) }; Set-Fake @{ MaxReportHtml = 9000; MaxReportCsv = 4000 }; [void](Send-TdDailyReport (Item '2026-12-27') -Now $seven 6>$null); $m = Read-Mail (Get-Mail)[0]

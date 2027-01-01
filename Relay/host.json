@@ -4,6 +4,6 @@
   "extensionBundle": { "id": "Microsoft.Azure.Functions.ExtensionBundle", "version": "[4.*, 5.0.0)" },
   "extensions": {
     "http": { "routePrefix": "" },
-    "queues": { "maxDequeueCount": 8, "visibilityTimeout": "00:02:00", "batchSize": 8, "maxPollingInterval": "00:00:02" }
+    "queues": { "maxDequeueCount": 8, "visibilityTimeout": "00:02:00", "batchSize": 2, "newBatchThreshold": 1, "maxPollingInterval": "00:00:02" }
   }
 }

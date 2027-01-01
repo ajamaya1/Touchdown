@@ -15,14 +15,20 @@
   Your own account gets access to the files and the alert links only while this runs. It keeps no right.
 
   -CheckOnly   ask Azure if the plan is valid, but build nothing
-  -Package     go back to an earlier version: give a folder under Output\Deployed. Every run keeps what it uploaded there.
+  -Package     go back to an earlier version: give a folder under Output\Deployed. Every run keeps what it uploaded there, with the version and the time in the name.
                Only the code of the two apps goes back. Settings, records and alerts stay as they are. It needs no certificate file and no role in Entra
   -PassThru    give the addresses and names back to another script, instead of showing them
   -TroubleEmail  send an email when the relay itself is in trouble: its timer stopped for an hour, or it refused 20 or more reports in an hour.
-               Off by default, because Azure Monitor charges for the two rules: about 1 US dollar a month together. Look it up in the Azure pricing calculator.
+               Also when an alert could not be sent. Off by default, because Azure Monitor charges for the three rules: about 1.50 US dollars a month together. Look it up in the Azure pricing calculator.
                Azure sends the email, so it also works when the relay is down. -TroubleEmail off removes it again
   -RemoveUnknownSettings  do not ask about app settings that somebody added by hand in Azure. They are removed, because every run writes the whole list again
   -OnlyFileCertificates  trust only the certificates in -IntuneCaPath. Left out: the ones the relay trusts already stay too
+  -WallTv      the wall display on a TV, with an 8-digit code instead of a Microsoft sign-in. Three addresses open for everybody then: /tv, /tv-code and /tv-data.
+               After the build this checks that nothing else is open. If that is not certain, it switches the TVs off again and says so
+  -SignInAppId   the client ID of the sign-in app in Entra. Only needed when this script says it is not sure which app is yours
+  -RecordsLock   also put a delete lock on the container with policy records. Off by default: Touchdown cannot be removed while it is there. -RecordsLock:$false takes it off
+  -CustomDomain  an own name for the live view, like touchdown.contoso.example, with a free certificate. It shows the two DNS records you need, and goes on when they are there.
+               The name Azure gives keeps working. Left out: what is there now. -CustomDomain off takes the name away again
   -LiveUpdates also build Azure SignalR, so the live view changes instantly. See Docs\Instant-Updates.md.
                Left out: what is there now. -LiveUpdates:$false turns it off, and the live view checks every 3 seconds again.
 #>
@@ -41,6 +47,10 @@ param(
     [ValidateRange(0, 23)][int]$ReportHour,                  # the hour of the daily summary, in the time zone above. Left out: what is there now, or 7 the first time
     [switch]$ReportWhenQuiet,                                # also send it when there were no setups. Left out: what is there now. -ReportWhenQuiet:$false turns it off
     [switch]$ImagedAt,                                       # look up the approximate location where a computer was set up, from its internet address. Left out: what is there now, or on the first time. -ImagedAt:$false turns it off
+    [switch]$WallTv,                                         # the wall display on a TV with an 8-digit code, without a Microsoft sign-in. Left out: what is there now, or off. It opens three addresses without a sign-in. -WallTv:$false turns it off
+    [switch]$RecordsLock,                                    # left out: what is there now, or off
+    [string]$CustomDomain,                                   # left out: what is there now, or none
+    [guid]$SignInAppId,
     [switch]$LiveUpdates,
     [ValidateSet('Free_F1', 'Standard_S1')][string]$LiveUpdatesSku,      # Standard costs money. Left out: what is there now, or free
     [ValidatePattern('\A(off|[^@\s,;<>"'']+@[^@\s,;<>"'']+\.[^@\s,;<>"'']+)\z')][string]$TroubleEmail,      # left out: what is there now, or off
@@ -51,10 +61,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
-. "$here\Touchdown.Deploy.ps1"; . "$here\Touchdown.Alerts.ps1"
+. "$here\Touchdown.Deploy.ps1"; . "$here\Touchdown.Alerts.ps1"; . "$here\Touchdown.Health.ps1"; . "$here\Touchdown.Domain.ps1"
 function Step($t) { Write-Host "`n$t" -ForegroundColor Cyan }
 
 if ($TimeZone) { $TimeZone = Resolve-TdTimeZone $TimeZone }
+if ($PSBoundParameters.ContainsKey('CustomDomain') -and $CustomDomain -ne 'off') { $CustomDomain = Resolve-TdOwnName $CustomDomain }
 if ($Package) {
     $no = @($PSBoundParameters.Keys | Where-Object { $_ -notin 'TenantId', 'SubscriptionId', 'ResourceGroup', 'Package', 'PassThru', 'CheckOnly' -and $_ -notin [Management.Automation.Cmdlet]::CommonParameters })
     if ($no.Count) { throw "-Package only puts code back, so it cannot be used with -$($no -join ', -'). Nothing was changed." }
@@ -87,20 +98,25 @@ if ($Package) {
     foreach ($s in $sites.Keys) { if (-not (Get-TdArmThing "${s}?api-version=2023-12-01")) { throw "$(($s -split '/')[-1]) is not in $ResourceGroup, so there is nothing to put the code back in. Nothing was changed." } }
     $now = [string](Get-TdArmProperty "$(@($sites.Keys)[0])/config/appsettings/list?api-version=2023-12-01" -Method POST).TOUCHDOWN_VERSION
     Write-Host "Running now: $(if ($now) { $now } else { 'a version from before 1.2.0' }). The saved package: $($pair.Version)."
+    # Pages that know /live?run= go first. An older pair goes the other way: its relay links to /board, which the pages from before and after know.
+    $z = [IO.Compression.ZipFile]::OpenRead($pair.LiveView); try { $newPage = [bool]@($z.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'Board/function.json' }).Count } finally { $z.Dispose() }
+    $order = @($sites.Keys); if ($newPage) { [array]::Reverse($order) }
     if ($CheckOnly) { Write-Host 'The saved package is good. Nothing was changed.'; return }
     Step "Putting version $($pair.Version) back"
     $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
     try {
-        foreach ($s in $sites.Keys) {
+        foreach ($s in $order) {
             $name = ($s -split '/')[-1]; $stage = Join-Path $work $name; Expand-Archive -LiteralPath $sites[$s] $stage
             Send-TdCode -Site $s -Zip $sites[$s]; Set-TdAppSetting -Site $s -Name 'TOUCHDOWN_VERSION' -Value $pair.Version
             $missing = @(Wait-TdFunctionList -Site $s -Folder $stage)
-            if ($missing.Count) { Write-Warning "The code for $name is uploaded, but Azure does not list these functions yet: $($missing -join ', '). Restart $name in the Azure portal, wait a minute, then look under Functions." }
+            if ($newPage -and $name -eq $live) { Assert-TdNewPage $s $missing }
+            elseif ($missing.Count) { Write-Warning "The code for $name is uploaded, but Azure does not list these functions yet: $($missing -join ', '). Restart $name in the Azure portal, wait a minute, then look under Functions." }
             Write-Host "  $name"
         }
     } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
-    Step 'Done'
-    $result = [pscustomobject]@{ RelayUrl = "https://touchdown-relay-$suffix.azurewebsites.net"; LiveView = "https://$live.azurewebsites.net/board"; Builder = "https://$live.azurewebsites.net/builder"; KeyVault = "touchdown-$suffix"; Records = "touchdownrec$suffix"; Version = $pair.Version; First = $false }
+    [void](Show-TdAnswer @($sites.Keys))
+    $own = [string](Get-TdArmProperty "$rg/providers/Microsoft.Web/sites/$live/config/appsettings/list?api-version=2023-12-01" -Method POST).TOUCHDOWN_LIVE_HOST; $at = "https://$(if ($own) { $own } else { "$live.azurewebsites.net" })"
+    $result = [pscustomobject]@{ RelayUrl = "https://touchdown-relay-$suffix.azurewebsites.net"; LiveView = "$at/$(if ($newPage) { 'live' } else { 'board' })"; Builder = "$at/builder"; KeyVault = "touchdown-$suffix"; Records = "touchdownrec$suffix"; Version = $pair.Version; First = $false }
     if ($PassThru) { return $result }
     $result | Select-Object * -ExcludeProperty First | Format-List; Write-Host 'To go forward again, run this script with -IntuneCaPath instead of -Package.'; return
 }
@@ -109,6 +125,9 @@ Step 'Reading what is there now'
 $given = @{}; foreach ($k in 'TimeZone', 'RecordRetentionDays', 'RunDays', 'ReportHour', 'LiveUpdatesSku', 'TroubleEmail') { if ($PSBoundParameters.ContainsKey($k)) { $given[$k] = $PSBoundParameters[$k] } }
 if ($PSBoundParameters.ContainsKey('ReportWhenQuiet')) { $given.ReportWhenQuiet = [bool]$ReportWhenQuiet }
 if ($PSBoundParameters.ContainsKey('ImagedAt')) { $given.ImagedAt = [bool]$ImagedAt }
+if ($PSBoundParameters.ContainsKey('WallTv')) { $given.WallTv = [bool]$WallTv }
+if ($PSBoundParameters.ContainsKey('CustomDomain')) { $given.CustomDomain = $CustomDomain }          # as it was made right above, not as it was typed
+if ($PSBoundParameters.ContainsKey('RecordsLock')) { $given.RecordsLock = [bool]$RecordsLock }
 if ($PSBoundParameters.ContainsKey('LiveUpdates')) { $given.LiveUpdates = [bool]$LiveUpdates }
 $place = @(Get-TdPlace -Group $rg -Suffix $suffix); $gone = $null
 if ("touchdown-relay-$suffix" -notin $place.Name) {
@@ -124,7 +143,18 @@ Write-Host "  Version running now: $(if ($there.version) { $there.version } else
 if (($there.version -as [version]) -gt [version]$version) { Write-Warning "Azure has a newer version ($($there.version)) than this folder ($version). Use the newest folder, unless you want to go back." }
 Write-Host "  Time zone: $($keep.timeZone). Policy records are protected for $($keep.recordRetentionDays) days.$(if ($there.recordRuleLocked) { ' That rule is locked in Azure, so it stays exactly as it is.' })"
 Write-Host "  Approximate location of each setup: $(if ($keep.ContainsKey('imagedAt')) { 'off' } else { 'on. -ImagedAt:$false turns it off' })."
-if ($keep.troubleEmail) { Write-Host "  Email when the relay is in trouble: to $($keep.troubleEmail). -TroubleEmail off turns it off." }
+Write-Host "  Wall display on a TV with a code: $(if ($keep.wallTv) { 'on. /tv, /tv-code and /tv-data open without a sign-in. -WallTv:$false turns it off' } else { 'off. -WallTv turns it on' })."
+Write-Host "  Delete lock on policy records: $(if ($keep.recordsLock) { 'on. -RecordsLock:$false takes it off' } else { 'off' })."
+if ($keep.troubleEmail) { Write-Host "  Email when the relay is in trouble: to $($keep.troubleEmail). -TroubleEmail off turns it off."; if ($there.troubleAlarmNew) { Write-Host "  New: $script:TdAlarmText" } }
+$site = "$rg/providers/Microsoft.Web/sites/$live"; $ownOld = [string]$there.liveHost; $ownNew = $null
+if ($keep.liveHost) { Write-Host "  Own name of the live view: $($keep.liveHost)." }
+if ($given.CustomDomain -and $given.CustomDomain -ne 'off') {
+    try { $ownNew = Get-TdOwnNameState $site $keep.liveHost; if (-not $ownNew.Secure) { Get-TdOwnNameText $ownNew | ForEach-Object { Write-Host "  $_" } }; Assert-TdOwnName $ownNew }
+    catch { if ($CheckOnly) { Write-Warning $_.Exception.Message } else { throw } }
+}
+$ownGone = if ($ownOld -and $ownOld -ne $keep.liveHost) { $ownOld }
+$app = $null; $signId = if ($SignInAppId) { "$SignInAppId" } else { '' }
+try { $app = Find-TdSignInApp -Group $rg -Suffix $suffix -Id $signId -UserId $me.id -Own @($ownOld, $keep.liveHost | Where-Object { $_ }) } catch { if ($CheckOnly) { Write-Warning $_.Exception.Message } else { throw } }
 $kept = @(Get-TdKeptText $keep); if ($kept.Count) { Write-Host '  Stays as it is now:'; $kept | ForEach-Object { Write-Host "    $_" } }
 
 $ca = Join-TdIntuneCa -Pem $pem -Saved $there.intuneCa -OnlyFile:$OnlyFileCertificates; $pem = $ca.Pem
@@ -176,8 +206,7 @@ if ($gone) { Restore-TdVault -Group $rg -Vault $gone -Tenant $tenant; Write-Host
 
 Step 'Setting up sign-in for the live view'
 $need = 'Cloud Application Administrator'
-$app = (Invoke-TdGraph GET "/applications?`$filter=displayName eq 'Touchdown live view'").value | Select-Object -First 1
-$appBody = New-TdSignInBody -App $app -Address "https://$live.azurewebsites.net/.auth/login/aad/callback"
+$appBody = New-TdSignInBody -App $app -Address @("$live.azurewebsites.net", $keep.liveHost | Where-Object { $_ } | ForEach-Object { Get-TdSignInAddress $_ })
 if ($app -and (Test-TdSignInApp $app $appBody)) { Write-Host '  The sign-in app is right already.' }
 elseif ($app) { [void](Invoke-TdGraph PATCH "/applications/$($app.id)" $appBody -Need $need) }
 else { $app = Invoke-TdGraph POST '/applications' $appBody -Need $need }
@@ -197,12 +226,23 @@ else {
     Write-Warning 'The live view was open to everyone in your company. Fixed: only people you add can open it now. Add the others in Entra, under Enterprise applications, Touchdown live view, Users and groups.'
 }
 
+if ($ownNew) {
+    Step "Giving the live view the name $($keep.liveHost)"
+    try { Add-TdOwnName $site $ownNew }
+    catch {
+        # The name is only used in links once it has a certificate. Until then everything stays on the name from before.
+        Write-Warning "$($_.Exception.Message) The live view keeps the name it had. The rest goes on."
+        $ownGone = $null; if (-not $ownOld) { $keep.Remove('liveHost') } else { $keep.liveHost = $ownOld }
+    }
+}
+
+$sent = $false; $ended = $false          # was the build sent to Azure, and did everything after it work?
 Start-TdRight -Suffix $suffix -Group $rg -UserId $me.id
 try {
 if ("touchdownrec$suffix" -in $place.Name) { [void](Add-TdRight config) }; if ("touchdownlive$suffix" -in $place.Name) { [void](Add-TdRight access) }          # asked for early, so it works by the time the build is done
 Step 'Building in Azure (a few minutes)'
 $dep = "$rg/providers/Microsoft.Resources/deployments/touchdown"
-[void](Invoke-Arm PUT "${dep}?api-version=2022-09-01" (& $deployment $app.appId))
+$sent = $true; [void](Invoke-Arm PUT "${dep}?api-version=2022-09-01" (& $deployment $app.appId))
 do { Start-Sleep 10; $d = (Invoke-Arm GET "${dep}?api-version=2022-09-01").Data.properties; Write-Host "  $($d.provisioningState)" } while ($d.provisioningState -in 'Accepted', 'Running', 'Creating', 'Updating')
 if ($d.provisioningState -ne 'Succeeded') { throw "The build failed: $($d.error | ConvertTo-Json -Depth 20)" }
 $out = $d.outputs
@@ -211,7 +251,8 @@ foreach ($k in 'access', 'config') { [void](Add-TdRight $k) }          # both no
 Step 'Letting the relay look up devices in Intune (read only)'
 $graphSp = @((Invoke-TdGraph GET "/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'").value)[0]
 $relaySp = $out.relayPrincipalId.value
-$have = @((Invoke-TdGraph GET "/servicePrincipals/$relaySp/appRoleAssignments").value.appRoleId)
+$rightNow = @((Invoke-TdGraph GET "/servicePrincipals/$relaySp/appRoleAssignments").value | Where-Object { $_ }); $have = @($rightNow.appRoleId)
+$odd = @(Get-TdExtraRight -Have $rightNow -Graph $graphSp -Allowed $script:RelayGraph); if ($odd.Count) { Write-Warning "The relay may do more in Entra than Touchdown gives it: $($odd -join ', '). Touchdown does not need that. Take it away in Entra: Enterprise applications, $($out.relayName.value), Permissions." }
 $allow = {
     param($name)
     $role = $graphSp.appRoles | Where-Object { $_.value -eq $name -and $_.allowedMemberTypes -contains 'Application' }
@@ -244,13 +285,14 @@ try {
 Step 'Uploading the code'
 $unlisted = $false; $zips = @{}; $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
 try {
-    foreach ($x in @{ Folder = 'Relay'; Name = $out.relayName.value }, @{ Folder = 'LiveView'; Name = $out.liveName.value }) {
+    foreach ($x in @{ Folder = 'LiveView'; Name = $out.liveName.value }, @{ Folder = 'Relay'; Name = $out.relayName.value }) {          # the pages first: a new relay sends links to /live, which only the new pages know
         $stage = Join-Path $work $x.Folder
         New-TdStage -Root "$here\.." -App $x.Folder -To $stage
         $zip = "$stage.zip"; Compress-Archive "$stage\*" $zip
         Send-TdCode -Site "$rg/providers/Microsoft.Web/sites/$($x.Name)" -Zip $zip; $zips[$x.Folder] = $zip
         $missing = @(Wait-TdFunctionList -Site "$rg/providers/Microsoft.Web/sites/$($x.Name)" -Folder $stage)
-        if ($missing.Count) { $unlisted = $true; Write-Warning "The code for $($x.Name) is uploaded, but Azure does not list these functions yet: $($missing -join ', '). They will not run until it does. Restart $($x.Name) in the Azure portal, wait a minute, then look under Functions." }
+        if ($x.Folder -eq 'LiveView') { Assert-TdNewPage "$rg/providers/Microsoft.Web/sites/$($x.Name)" $missing }
+        elseif ($missing.Count) { $unlisted = $true; Write-Warning "The code for $($x.Name) is uploaded, but Azure does not list these functions yet: $($missing -join ', '). They will not run until it does. Restart $($x.Name) in the Azure portal, wait a minute, then look under Functions." }
         Write-Host "  $($x.Name)"
     }
     try { $kept = Save-TdPackage -Relay $zips.Relay -LiveView $zips.LiveView -Version $version -Under "$here\..\Output\Deployed"; Write-Host "  Kept in $((Resolve-Path -LiteralPath $kept).ProviderPath). To put this version back later, use -Package with that folder." }
@@ -273,17 +315,32 @@ Step 'Taking away access that is not needed any more'
 try { $did = @(Remove-TdOldRight -Group $rg -Suffix $suffix -UserId $me.id -Made @($out.oldRights.value)); if ($did.Count) { $did | ForEach-Object { Write-Host "  $_" } } else { Write-Host '  There is nothing to take away.' } }
 catch { Write-Warning "Not everything could be taken away. Touchdown works. Run this script again later. $($_.Exception.Message)" }
 if ($TroubleEmail -eq 'off') {
-    foreach ($x in 'scheduledQueryRules/touchdown-relay-quiet?api-version=2022-06-15', 'scheduledQueryRules/touchdown-relay-refused?api-version=2022-06-15', 'actionGroups/touchdown-trouble?api-version=2023-01-01') { [void](Invoke-Arm DELETE "$rg/providers/Microsoft.Insights/$x" -Allow 404) }
+    foreach ($x in 'scheduledQueryRules/touchdown-relay-quiet?api-version=2022-06-15', 'scheduledQueryRules/touchdown-relay-refused?api-version=2022-06-15', 'scheduledQueryRules/touchdown-alerts-unsent?api-version=2022-06-15', 'actionGroups/touchdown-trouble?api-version=2023-01-01') { [void](Invoke-Arm DELETE "$rg/providers/Microsoft.Insights/$x" -Allow 404) }
     Write-Host '  The email about trouble with the relay is off.'
 }
-} finally { Stop-TdRight }
+if ($given.ContainsKey('RecordsLock') -and -not $given.RecordsLock) { [void](Invoke-Arm DELETE "$(Get-TdRecordBox $rg $suffix)/providers/Microsoft.Authorization/locks/touchdown-records?api-version=2020-05-01" -Allow 404); Write-Host '  The delete lock on policy records is off.' }          # a template never takes a lock away
+if ($ownGone) {
+    # Last, because until now links and sign-ins could still use it.
+    try {
+        Remove-TdOwnName $site $ownGone
+        $app = Find-TdSignInApp -Group $rg -Suffix $suffix -Id $app.appId -Own @($ownGone, $keep.liveHost | Where-Object { $_ })
+        [void](Invoke-TdGraph PATCH "/applications/$($app.id)" (New-TdSignInBody -App $app -Address (Get-TdSignInAddress "$live.azurewebsites.net") -Drop (Get-TdSignInAddress $ownGone)) -Need $need)
+    } catch { Write-Warning "$ownGone could not be taken away completely. Look in the Azure portal at $live, Custom domains, and in Entra at the reply addresses of the app 'Touchdown live view'. $($_.Exception.Message)" }
+}
+$ended = $true
+} finally {
+    Stop-TdRight; Remove-TdLeftRight $rg $suffix
+    # Stopped halfway with the open addresses for TVs on: the check at the end never comes, so it happens here.
+    if ($sent -and -not $ended -and $keep.wallTv) { [void](Confirm-TdOpenPage $rg $suffix -Tries 1) }
+}
 
-Step 'Done'
-if (-not $there.liveStorageThere) { Write-Host 'The live view can take up to 10 minutes to open, because its access to storage is new.' }
+[void](Show-TdAnswer "$rg/providers/Microsoft.Web/sites/$($out.relayName.value)", $site)
+if ($keep.wallTv) { [void](Confirm-TdOpenPage $rg $suffix) }
+$at = "https://$(if ($keep.liveHost) { $keep.liveHost } else { "$live.azurewebsites.net" })"
 $result = [pscustomobject]@{
     RelayUrl = "https://$($out.relayName.value).azurewebsites.net"
-    LiveView = "https://$($out.liveName.value).azurewebsites.net/board"
-    Builder  = "https://$($out.liveName.value).azurewebsites.net/builder"
+    LiveView = "$at/live"
+    Builder  = "$at/builder"
     KeyVault = $out.vaultName.value
     Records  = $out.recordsName.value
     Version  = $version

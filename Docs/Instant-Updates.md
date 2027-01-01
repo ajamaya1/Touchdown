@@ -17,6 +17,7 @@ The foot of the page says which way it is working:
 | It says | Meaning |
 |---|---|
 | Updated 9:41 AM · instant updates are on | Connected to SignalR |
+| Updated 9:41 AM · connecting… | The page just opened and is connecting to SignalR |
 | Updated 9:41 AM · checks every 3 seconds | Instant updates are off, or SignalR is having trouble. The page keeps trying |
 | Updated 9:41 AM · not connected | The page cannot reach Azure. A note at the top says more |
 
@@ -50,7 +51,7 @@ A tab nobody looks at for 4 minutes disconnects and catches up when you open it 
 pwsh -File .\Dev\Start-DevRelay.ps1 -LiveUpdates
 ```
 
-Open http://localhost:8787/board. To pretend SignalR is down, and then back:
+Open http://localhost:8787/live. To pretend SignalR is down, and then back:
 
 ```powershell
 Invoke-RestMethod -Method Post http://localhost:8788/dev/down

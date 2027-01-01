@@ -16,13 +16,16 @@
     "reportHour": { "type": "int", "defaultValue": 7, "minValue": 0, "maxValue": 23, "metadata": { "description": "The hour of the daily summary, in the time zone above. Only email places that ask for it get one." } },
     "reportWhenQuiet": { "type": "bool", "defaultValue": false, "metadata": { "description": "Also send the daily summary when there were no setups" } },
     "imagedAt": { "type": "bool", "defaultValue": true, "metadata": { "description": "Look up the approximate location where a computer was set up, from its internet address. Azure does this itself, in the log workspace" } },
+    "liveHost": { "type": "string", "defaultValue": "", "metadata": { "description": "The own name of the live view, like touchdown.contoso.example. Empty: only the name Azure gives. The deploy script adds the name and its certificate before this is filled in" } },
+    "wallTv": { "type": "bool", "defaultValue": false, "metadata": { "description": "The wall display on a TV with an 8-digit code, without a Microsoft sign-in. Off unless somebody asks for it: its three addresses ask for a sign-in like all others, and answer 404 after it" } },
     "planSku": { "type": "string", "defaultValue": "B1" },
     "planCapacity": { "type": "int", "defaultValue": 1, "metadata": { "description": "How many servers" } },
     "workspaceSettings": { "type": "object", "defaultValue": { "sku": { "name": "PerGB2018" }, "retentionInDays": 30 }, "metadata": { "description": "The log workspace. Azure sets back what a template leaves out, so the deploy script gives what is there now." } },
     "storageSettings": { "type": "object", "defaultValue": { "sku": "Standard_LRS", "publicNetworkAccess": "Enabled", "networkAcls": { "bypass": "AzureServices", "defaultAction": "Allow", "ipRules": [], "virtualNetworkRules": [] } }, "metadata": { "description": "The storage account the apps run from. The deploy script gives what is there now." } },
     "liveStorageSettings": { "type": "object", "defaultValue": { "sku": "Standard_LRS", "publicNetworkAccess": "Enabled", "networkAcls": { "bypass": "AzureServices", "defaultAction": "Allow", "ipRules": [], "virtualNetworkRules": [] } }, "metadata": { "description": "The same for the small account of the live view" } },
     "recordsBlobSettings": { "type": "object", "defaultValue": { "isVersioningEnabled": true, "deleteRetentionPolicy": { "enabled": true, "days": 30 }, "containerDeleteRetentionPolicy": { "enabled": true, "days": 30 } }, "metadata": { "description": "The records account keeps every earlier version of a file, and what was deleted for 30 days" } },
-    "troubleEmail": { "type": "string", "defaultValue": "", "metadata": { "description": "Who gets an email when the relay itself is in trouble. Empty: nobody, and nothing is made. Azure Monitor charges for the two rules" } },
+    "troubleEmail": { "type": "string", "defaultValue": "", "metadata": { "description": "Who gets an email when the relay itself is in trouble. Empty: nobody, and nothing is made. Azure Monitor charges for the three rules" } },
+    "recordsLock": { "type": "bool", "defaultValue": false, "metadata": { "description": "A delete lock on the container with policy records. Not on the whole account: that would also stop scripts from taking their temporary rights away" } },
     "recordsSettings": { "type": "object", "defaultValue": { "sku": "Standard_LRS", "publicNetworkAccess": "Enabled", "networkAcls": { "bypass": "AzureServices", "defaultAction": "Allow", "ipRules": [], "virtualNetworkRules": [] } }, "metadata": { "description": "The same for the records account" } },
     "liveUpdates": { "type": "bool", "defaultValue": false, "metadata": { "description": "Adds Azure SignalR, so the live view changes instantly" } },
     "liveUpdatesSku": { "type": "string", "defaultValue": "Free_F1", "allowedValues": [ "Free_F1", "Standard_S1" ] },
@@ -41,11 +44,14 @@
     "relay": "[concat('touchdown-relay-', parameters('suffix'))]",
     "live": "[concat('touchdown-live-', parameters('suffix'))]",
     "signalr": "[concat('touchdown-signalr-', parameters('suffix'))]",
+    "liveAt": "[concat('https://', if(empty(parameters('liveHost')), concat(variables('live'), '.azurewebsites.net'), parameters('liveHost')))]",
+    "liveNames": "[union(createArray(concat('https://', variables('live'), '.azurewebsites.net')), createArray(variables('liveAt')))]",
     "plan": "touchdown-plan",
     "workspace": "touchdown-logs",
     "dcr": "touchdown-events",
     "stream": "Custom-TouchdownEvents_CL",
     "apps": [ "[variables('relay')]", "[variables('live')]" ],
+    "openPaths": [ "/tv", "/tv-code", "/tv-data" ],
     "columns": [
       { "name": "TimeGenerated", "type": "datetime" }, { "name": "EventTime", "type": "datetime" },
       { "name": "RunId", "type": "string" }, { "name": "Seq", "type": "int" }, { "name": "EventType", "type": "string" },
@@ -86,11 +92,13 @@
       { "name": "TOUCHDOWN_RECORDS", "value": "[variables('records')]" },
       { "name": "TOUCHDOWN_TIMEZONE", "value": "[parameters('timeZone')]" },
       { "name": "TOUCHDOWN_VERSION", "value": "[parameters('version')]" },
+      { "name": "TOUCHDOWN_TV", "value": "[if(parameters('wallTv'), 'on', 'off')]" },
       { "name": "FUNCTIONS_REQUEST_BODY_SIZE_LIMIT", "value": "1048576" }
     ],
     "troubleRules": [
       { "name": "touchdown-relay-quiet", "text": "The relay of Touchdown stopped its regular work. Its timer runs every 15 minutes, and it did not run for an hour. Look in the Azure portal if the relay is running, and restart it.", "query": "[concat('FunctionAppLogs | where _ResourceId endswith \"/', variables('relay'), '\" and (FunctionName has \"Watch\" or Message has \"Functions.Watch\") | summarize Runs = count() | where Runs == 0')]" },
-      { "name": "touchdown-relay-refused", "text": "The relay of Touchdown refused 20 or more reports in an hour. New computers may not show up on the live view. In touchdown-logs, search FunctionAppLogs for Refused: to see why.", "query": "[concat('FunctionAppLogs | where _ResourceId endswith \"/', variables('relay'), '\" and Message has \"Refused:\" | summarize Refused = count() | where Refused >= 20')]" }
+      { "name": "touchdown-relay-refused", "text": "The relay of Touchdown refused 20 or more reports in an hour. New computers may not show up on the live view. In touchdown-logs, search FunctionAppLogs for Refused: to see why.", "query": "[concat('FunctionAppLogs | where _ResourceId endswith \"/', variables('relay'), '\" and Message has \"Refused:\" | summarize Refused = count() | where Refused >= 20')]" },
+      { "name": "touchdown-alerts-unsent", "text": "Touchdown could not send one or more alerts to Teams, Slack or email. They are kept for 7 days. Open the Settings page, tab Alerts, and send a test to each place. Then run Azure\\Restore-TouchdownQueue.ps1 to send them again.", "query": "[concat('FunctionAppLogs | where _ResourceId endswith \"/', variables('relay'), '\" and Message has \"Alerts could not be sent\" | summarize Times = count() | where Times > 0')]" }
     ]
   },
   "resources": [
@@ -103,6 +111,10 @@
       "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2023-05-01", "name": "[variables('liveStorage')]", "location": "[parameters('location')]",
       "kind": "StorageV2", "sku": { "name": "[parameters('liveStorageSettings').sku]" },
       "properties": { "minimumTlsVersion": "TLS1_2", "supportsHttpsTrafficOnly": true, "allowBlobPublicAccess": false, "allowSharedKeyAccess": false, "publicNetworkAccess": "[parameters('liveStorageSettings').publicNetworkAccess]", "networkAcls": "[parameters('liveStorageSettings').networkAcls]" }
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers", "apiVersion": "2023-05-01", "name": "[concat(variables('liveStorage'), '/default/touchdown-tv')]",
+      "dependsOn": [ "[resourceId('Microsoft.Storage/storageAccounts', variables('liveStorage'))]" ], "properties": { "publicAccess": "None" }
     },
     {
       "type": "Microsoft.Storage/storageAccounts/tableServices/tables", "apiVersion": "2023-05-01", "name": "[concat(variables('storage'), '/default/Runs')]",
@@ -147,6 +159,12 @@
       "properties": { "immutabilityPeriodSinceCreationInDays": "[parameters('recordRetentionDays')]", "allowProtectedAppendWrites": false }
     },
     {
+      "condition": "[parameters('recordsLock')]",
+      "type": "Microsoft.Authorization/locks", "apiVersion": "2020-05-01", "name": "touchdown-records", "scope": "[concat('Microsoft.Storage/storageAccounts/', variables('records'), '/blobServices/default/containers/policy-records')]",
+      "dependsOn": [ "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('records'), 'default', 'policy-records')]" ],
+      "properties": { "level": "CanNotDelete", "notes": "Policy records of Touchdown: the proof of who accepted a policy. Deploy-TouchdownRelay.ps1 -RecordsLock:$false takes this lock away." }
+    },
+    {
       "type": "Microsoft.OperationalInsights/workspaces", "apiVersion": "2022-10-01", "name": "[variables('workspace')]", "location": "[parameters('location')]",
       "properties": "[parameters('workspaceSettings')]"
     },
@@ -181,10 +199,10 @@
       ],
       "properties": {
         "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]",
-        "httpsOnly": true, "clientCertEnabled": true, "clientCertMode": "Required",
+        "httpsOnly": true, "clientCertEnabled": true, "clientCertMode": "Required", "clientCertExclusionPaths": "",
         "siteConfig": {
           "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "http20Enabled": false, "minTlsVersion": "1.2", "ftpsState": "Disabled",
-          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'AzureWebJobsStorage__accountName', 'value', variables('storage')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', concat('https://', variables('live'), '.azurewebsites.net')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId), createObject('name', 'TOUCHDOWN_WORKSPACE', 'value', reference(resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace')), '2022-10-01').customerId)), variables('placeSettings'), variables('reportSettings'), variables('signalrSettings'))]"
+          "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'PSWorkerInProcConcurrencyUpperBound', 'value', '16'), createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault')), createObject('name', 'AzureWebJobsStorage__accountName', 'value', variables('storage')), createObject('name', 'TOUCHDOWN_RUN_DAYS', 'value', string(parameters('runDays'))), createObject('name', 'TOUCHDOWN_LIVE_URL', 'value', variables('liveAt')), createObject('name', 'TOUCHDOWN_INTUNE_CA', 'value', parameters('intuneCa')), createObject('name', 'TOUCHDOWN_DCR_ENDPOINT', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').endpoints.logsIngestion), createObject('name', 'TOUCHDOWN_DCR_ID', 'value', reference(resourceId('Microsoft.Insights/dataCollectionRules', variables('dcr')), '2023-03-11').immutableId), createObject('name', 'TOUCHDOWN_WORKSPACE', 'value', reference(resourceId('Microsoft.OperationalInsights/workspaces', variables('workspace')), '2022-10-01').customerId)), variables('placeSettings'), variables('reportSettings'), variables('signalrSettings'))]"
         }
       }
     },
@@ -194,7 +212,7 @@
       "dependsOn": [ "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "[resourceId('Microsoft.Storage/storageAccounts', variables('storage'))]", "[resourceId('Microsoft.Storage/storageAccounts', variables('liveStorage'))]" ],
       "properties": {
         "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('plan'))]", "httpsOnly": true,
-        "siteConfig": { "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "minTlsVersion": "1.2", "ftpsState": "Disabled", "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'AzureWebJobsStorage__accountName', 'value', variables('liveStorage')), createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault'))), variables('signalrSettings'))]" }
+        "siteConfig": { "linuxFxVersion": "PowerShell|7.6", "alwaysOn": true, "minTlsVersion": "1.2", "ftpsState": "Disabled", "appSettings": "[concat(variables('commonSettings'), createArray(createObject('name', 'PSWorkerInProcConcurrencyUpperBound', 'value', '8'), createObject('name', 'AzureWebJobsDisableHomepage', 'value', 'true'), createObject('name', 'AzureWebJobsStorage__accountName', 'value', variables('liveStorage')), createObject('name', 'TOUCHDOWN_VAULT', 'value', variables('vault'))), if(empty(parameters('liveHost')), createArray(), createArray(createObject('name', 'TOUCHDOWN_LIVE_HOST', 'value', parameters('liveHost')))), variables('signalrSettings'))]" }
       }
     },
     {
@@ -202,7 +220,7 @@
       "dependsOn": [ "[resourceId('Microsoft.Web/sites', variables('live'))]" ],
       "properties": {
         "platform": { "enabled": true },
-        "globalValidation": { "requireAuthentication": true, "unauthenticatedClientAction": "RedirectToLoginPage", "redirectToProvider": "azureactivedirectory" },
+        "globalValidation": { "requireAuthentication": true, "unauthenticatedClientAction": "RedirectToLoginPage", "redirectToProvider": "azureactivedirectory", "excludedPaths": "[if(parameters('wallTv'), variables('openPaths'), createArray())]" },
         "identityProviders": { "azureActiveDirectory": {
           "enabled": true,
           "registration": { "openIdIssuer": "[concat(environment().authentication.loginEndpoint, subscription().tenantId, '/v2.0')]", "clientId": "[parameters('liveClientId')]" },
@@ -406,7 +424,7 @@
       "properties": {
         "disableLocalAuth": true, "disableAadAuth": false, "publicNetworkAccess": "Enabled",
         "features": [ { "flag": "ServiceMode", "value": "Serverless" } ],
-        "cors": { "allowedOrigins": [ "[concat('https://', variables('live'), '.azurewebsites.net')]" ] }
+        "cors": { "allowedOrigins": "[variables('liveNames')]" }
       }
     },
     {

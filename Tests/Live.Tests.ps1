@@ -17,6 +17,7 @@ $pki = New-TestIntunePki; $mod = Get-Module Touchdown.Relay
     function script:Save-TdUsage { param($Usage) }
     function script:Add-TdQueueMessage { param($Queue, $Message) }
     function script:Get-TdLiveRow { param($Days) $script:Reads++; if ($script:ReadDown) { throw 'the table is down' }; if ($script:OnRead) { & $script:OnRead }; $script:Db.Values }
+    function script:Get-TdWaitingRow { }          # see Metrics.Tests.ps1
     function script:Get-TdChecklist { $script:List }
     $script:LiveSeconds = 0; $script:Reads = 0; $script:ReadDown = $false; $script:OnRead = $null; $script:List = $null      # 0: every request reads for itself
     # One viewer. Without a list nobody gets in. See Access.Tests.ps1
@@ -176,8 +177,8 @@ Describe 'Many open pages at once' {
             $was = ($a.Body | ConvertFrom-Json -DateKind String).serverUtc; Start-Sleep -Milliseconds 1100; Assert-True (((Invoke-Function Live).Body | ConvertFrom-Json -DateKind String).serverUtc -gt $was); Assert-Equal (& $reads) 1; Assert-True (((Invoke-Function Live).Body | ConvertFrom-Json).ageMs -ge 1100) 'and says how old it is'
         }
         It 'reads again after a moment, and after an error' {
-            & $clear; [void](Invoke-Function Live); & $set @{ LiveSeconds = 0.2 }; Start-Sleep -Milliseconds 300; [void](Invoke-Function Live); Assert-Equal (& $reads) 2
-            & $clear; & $set @{ ReadDown = $true }; Assert-Equal (Invoke-Function Live).StatusCode 503; & $set @{ ReadDown = $false }; Assert-Equal (Invoke-Function Live).StatusCode 200 'an error is not kept'
+            & $clear; [void](Invoke-Function Live); & $set @{ LiveSeconds = 0.2; LiveMaxSeconds = 0.2 }; Start-Sleep -Milliseconds 300; [void](Invoke-Function Live); Assert-Equal (& $reads) 2; & $set @{ LiveMaxSeconds = 30 }
+            & $clear; & $set @{ ReadDown = $true }; $no = Invoke-Function Live; Assert-Equal $no.StatusCode 503; Assert-True ($no.Body -notmatch 'waiting') 'a real error is none to wait for'; & $set @{ ReadDown = $false }; Assert-Equal (Invoke-Function Live).StatusCode 200 'an error is not kept'
         }
         It 'never gives a viewer the answer of an admin, whoever asks first' {
             foreach ($order in @('admin', 'viewer'), @('viewer', 'admin')) {
@@ -194,10 +195,35 @@ Describe 'Many open pages at once' {
         It 'shares it with requests that run side by side, and only one of them reads' {
             & $clear; $all = 1..6 | ForEach-Object -Parallel {
                 Import-Module "$using:root\Relay\Modules\Touchdown.Relay"; $m = Get-Module Touchdown.Relay
-                & $m { $script:LiveSeconds = 60; function script:Get-TdLiveRow { Start-Sleep -Milliseconds 700; $script:Here = 1; [pscustomobject]@{ PartitionKey = 'd'; RowKey = 'x'; DeviceName = 'PC'; Serial = 'S'; User = ''; State = 'active'; StartedUtc = '2026-12-19T15:00:00Z'; FinishedUtc = ''; LastSeenUtc = '2026-12-19T15:00:00Z'; LastSeq = 1; OsBuild = ''; ChecksJson = '[]' } }; function script:Get-TdTrouble { }; function script:Get-TdChecklist { }; $script:Here = 0 }
+                & $m { $script:LiveSeconds = 60; function script:Get-TdLiveRow { Start-Sleep -Milliseconds 700; $script:Here = 1; [pscustomobject]@{ PartitionKey = 'd'; RowKey = 'x'; DeviceName = 'PC'; Serial = 'S'; User = ''; State = 'active'; StartedUtc = '2026-12-19T15:00:00Z'; FinishedUtc = ''; LastSeenUtc = '2026-12-19T15:00:00Z'; LastSeq = 1; OsBuild = ''; ChecksJson = '[]' } }; function script:Get-TdWaitingRow { }; function script:Get-TdTrouble { }; function script:Get-TdChecklist { }; $script:Here = 0 }
                 $t = & $m { Get-TdLiveText -Role viewer }; "$(& $m { $script:Here }) $(($t | ConvertFrom-Json).runs[0].device)"
             } -ThrottleLimit 6
             Assert-Equal (($all | Sort-Object) -join ',') '0 PC,0 PC,0 PC,0 PC,0 PC,1 PC'; & $clear
+        }
+        It 'shares a list that took long to make for longer, but never more than half a minute' {
+            $s = & $mod { Get-TdLiveStore viewer }; $set0 = { param($Took, $Ago) $r = [DateTime]::UtcNow.AddSeconds(-$Ago); $s.Data.FromUtc = $r.AddSeconds(-$Took); $s.Data.ReadyUtc = $r }
+            & $clear; & $set @{ LiveSeconds = 2.5 }; [void](Invoke-Function Live)
+            # How long it took, how long ago it was ready, and if it has to be read again.
+            foreach ($c in @(0.1, 2, $false), @(0.1, 4, $true), @(2, 9, $false), @(2, 11, $true), @(40, 29, $false), @(40, 31, $true)) { & $set0 $c[0] $c[1]; & $set @{ Reads = 0 }; Assert-Equal (Invoke-Function Live).StatusCode 200; Assert-Equal (& $reads) ([int]$c[2]) "$c" }
+        }
+        It 'gives the last list at once while one request makes the new one, each role its own, and still checks everybody' {
+            & $clear; foreach ($r in 'admin', 'viewer') { [void](& $mod { param($r) Get-TdLiveText -Role $r } $r) }
+            $a = & $mod { Get-TdLiveStore admin }; $v = & $mod { Get-TdLiveStore viewer }; $age = { param($Seconds) foreach ($s in $a, $v) { $s.Data.ReadyUtc = [DateTime]::UtcNow.AddSeconds(-$Seconds); $s.Data.FromUtc = $s.Data.ReadyUtc } }
+            & $set @{ Reads = 0; LiveSeconds = 2.5; WaitSeconds = 0.2 }; [void]$a.Gate.Wait(0); [void]$v.Gate.Wait(0); $a.MakingUtc = $v.MakingUtc = [DateTime]::UtcNow          # somebody is making both
+            try {
+                & $age 60; $w = [Diagnostics.Stopwatch]::StartNew(); $said = @{}; foreach ($r in 'admin', 'viewer') { $said[$r] = & $mod { param($r) Get-TdLiveText -Role $r } $r }; Assert-True ($w.ElapsedMilliseconds -lt 2000) 'at once'
+                Assert-True ($said.admin -match 'TD-202612'); Assert-True ($said.viewer -notmatch 'TD-202612'); Assert-True (($said.viewer | ConvertFrom-Json).ageMs -ge 60000) 'and says how old it is'
+                Assert-Equal (Invoke-Function Live).StatusCode 200; Assert-Equal (Invoke-Function Live @{}).StatusCode 401 'nobody gets the last list without signing in'
+                $no = '22222222-2222-2222-2222-222222222222'; $other = @{ 'x-ms-client-principal-id' = $no; 'x-ms-client-principal' = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ auth_typ = 'aad'; claims = @(@{ typ = 'http://schemas.microsoft.com/identity/claims/objectidentifier'; val = $no }) } | ConvertTo-Json -Depth 4))) }
+                Assert-Equal (Invoke-Function Live $other).StatusCode 403 'and not without being on the list'
+                # Too old, or none at all: a short wait, and then "try again". Nobody else starts the same work.
+                & $age 121; Assert-Equal (Invoke-Function Live).StatusCode 503; $v.Data = $null; $no = Invoke-Function Live; Assert-Equal $no.StatusCode 503; Assert-Equal ($no.Body | ConvertFrom-Json).waiting $true 'the page waits for it'; Assert-Equal (& $reads) 0
+                $v.MakingUtc = [DateTime]::UtcNow.AddSeconds(-301); Assert-Equal (Invoke-Function Live).StatusCode 200 'one that hangs does not stop the page for good'; Assert-Equal (& $reads) 1
+            } finally { [void]$a.Gate.Release(); [void]$v.Gate.Release(); & $set @{ WaitSeconds = 10 } }
+        }
+        It 'never gives the last list for who may see what' {
+            $code = "$(Get-Content "$root\Relay\Modules\Touchdown.Relay\*.ps*1" -Raw)"; $uses = @([regex]::Matches($code, 'Get-TdSharedList ([$'']\w+)').ForEach({ $_.Groups[1].Value }))
+            Assert-True ($uses -ccontains '$name') 'the live list'; Assert-Equal @($uses | Where-Object { $_ -cnotin '$name', "'Wall" }).Count 0 'only lists of setups'; Assert-True ($code -cmatch "Get-TdShared '?Tvs") 'the list of TVs is never an old one'
         }
         It 'keeps nothing of a policy record' { Assert-True ((Get-Content "$root\LiveView\Record\run.ps1" -Raw) -notmatch 'Live'); Assert-Equal ((& $mod { (Get-Command Invoke-TdRecord).Definition + (Get-Command Get-TdRecordPage).Definition }) -match 'Get-TdLive|\$script:\w*(Kept|Cache)') $false }
         It 'tells the page when the checklist has no policy, and nothing when it cannot know' {
@@ -211,7 +237,7 @@ Describe 'The page sorts out crossed messages' {
     $node = (Get-Command node -ErrorAction SilentlyContinue).Source; $html = Get-Content "$root\LiveView\Page\index.html" -Raw; $kit = Get-Content "$root\LiveView\Shared\td.js" -Raw
     # Named parts of the page, with the shared parts in front, as text for node.
     function Get-TdPageCode([string[]]$Part) {
-        $line = @{ model = '(?s)function model\(r\) \{.*?\r?\n\}'; needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; took = '(?s)const endOf = r.*?const long = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
+        $line = @{ join = '(?s)async function join\(\) \{.*?\r?\n\}'; fresh = "(?s)function fresh\(\) \{.*?\r?\n\}"; model = '(?s)function model\(r\) \{.*?\r?\n\}'; needed = '(?s)const needed = r.*?const way = r[^\r\n]*'; took = '(?s)const endOf = r.*?const long = r[^\r\n]*'; text = '(?s)const OWN = .*?function logText\(e, r\) \{.*?\r?\n\}'; about = '(?s)function about\(e\) \{.*?\r?\n\}'; wanted = '(?s)function wanted\(e, r\) \{.*?\r?\n\}'; split = '(?s)function splitSource\(run\) \{.*?\r?\n\}'; script = 'const SCRIPT = [^\r\n]*'; app = 'const APP = [^\r\n]*'; time = 'const byTime = [^\r\n]*'; draw = '(?s)let drawnAt = 0.*?function draw\(\)[^\r\n]*'; stop = '(?s)function stop\(p\) \{.*?\r?\n\}'; push = '(?s)function onPush\(m\) \{.*?\r?\n\}'; load = '(?s)async function load\(\) \{.*?\r?\n\}'; unlink = '(?s)function unlink\(\) \{.*?\r?\n\}' }
         $out = foreach ($p in $Part) { $rx = if ($line[$p]) { $line[$p] } else { "(?s)// <$p>.*?// </$p>" }; $m = [regex]::Match($html, $rx); Assert-True $m.Success "the page has no part $p"; $m.Value }
         $kit + "`nconst { el, STATUS } = td; let sites = false, byNumber = new Map(), noPolicy = false, records = true;`n" + ($out -join "`n") + "`n"
     }
@@ -287,7 +313,7 @@ console.log([r({ preProvisioned: true, status: 'ready', preparedAt: at(74.499) }
         Assert-Equal ($ask | & $node -) '30 min|3 h 0 min|2 h 0 min|1 h 0 min|3 d 3 h|less than 1 min'
     }
     It 'puts every computer under one tab, and never hides one that is still being set up' -Skip:(-not $node) {
-        Assert-True ($html -match "td\.ask\('live'") 'a request that never ends must not stop the page'; Assert-True ($kit -match 'AbortSignal\.timeout') 'td.ask gives up'
+        Assert-True ($html -match "td\.ask\('live/data'") 'a request that never ends must not stop the page'; Assert-True ($kit -match 'AbortSignal\.timeout') 'td.ask gives up'
         $ask = (Get-TdPageCode needed, older, tabs) + @'
 const T = Object.keys(td.TABS), one = x => sorted([x])[0], R = (state, min, status, more) => one({ runId: '1', state, startedUtc: new Date(Date.now() - 3e6).toISOString(), lastSeenUtc: new Date(Date.now() - min * 60000).toISOString(), checks: [{ status: status || 'ok' }], ...more }), r = (...a) => groupOf(R(...a));
 const said = type => ({ closed: true, decision: { type } }), half = { checks: [{ status: 'waiting' }] };
@@ -348,14 +374,19 @@ const at = new Date(Date.now() - 864e5 * 5).toISOString(), c = (name, status, se
 console.log([R({ preBy: 'windows' }), R({ preBy: 'touchdown' }), R({}), R({ preBy: 'windows', resealedAt: at }).replace(/\d+(:\d+)?/g, '0'), R({ status: 'failed', preProvisioned: false, preFailed: 'It broke.' })].join('\n'));
 '@
         $said = @($ask | & $node -); Assert-Equal $said[0] 'Press Reseal=Pre-provisioning is done'; Assert-Equal $said[1] 'Press Reseal=Pre-provisioning is done, worked out by Touchdown'; Assert-Equal $said[2] 'Everything is installed=Waiting for sign-in'
-        Assert-True ($said[3] -match '^Resealed on \w+ 0, 0 [AP]M=Waiting to be handed out$') $said[3]; Assert-Equal $said[4] 'Pre-provisioning=Failed (It broke.)' 'not the steps of the person'
+        Assert-True ($said[3] -match '^Resealed on \w+ 0, (0, )?0 [AP]M=Waiting to be handed out$') $said[3]; Assert-Equal $said[4] 'Pre-provisioning=Failed (It broke.)' 'not the steps of the person'
     }
     It 'never says that device setup is done when pre-provisioning failed' -Skip:(-not $node) {
-        $ask = (Get-TdPageCode needed, older, tabs, journey) + @'
-const r = { runId: '1', state: 'setup', status: 'failed', stage: 'Desktop', stagePercent: 56, fromSetup: true, account: '', preFailed: 'It broke.', checks: [{ name: '7-Zip', status: 'ok', required: true, setup: true }] };
-console.log(journey(r).say + '\n' + journey({ ...r, status: 'ready', preFailed: undefined }).say);
+        $ask = (Get-TdPageCode needed, older, tabs, journey, forward) + @'
+const r = { runId: '1', state: 'setup', status: 'failed', stage: 'Apps', stagePercent: 36, fromSetup: true, account: '', preFailed: 'It broke.', checks: [{ name: '7-Zip', status: 'ok', required: true, setup: true }] };
+console.log(journey(r).say + '\n' + journey({ ...r, status: 'ready', preFailed: undefined, stage: 'Desktop' }).say);
+const steps = x => journey(x).steps.map(s => [s.name, s.state, s.text].filter(Boolean).join(' ')).join('/'); console.log(steps(r)); console.log(steps({ ...r, stage: 'Device setup', stagePercent: 18 }));
+console.log([{ ...r, preFailed: '', status: 'progress', stagePercent: 56 }, { ...r, preFailed: '', status: 'progress' }, r, { ...r, preFailed: '', status: 'progress', stagePercent: 30 }].map(forward).join(' '));
 '@
         $said = @($ask | & $node -); Assert-Equal $said[0] 'Pre-provisioning failed. 1 of 1 apps installed.'; Assert-Equal $said[1] 'Device setup is done. Next, the person reaches the desktop.'
+        Assert-Equal $said[2] 'Started done Done/Device setup done Done/Apps stop 1 of 1/Account setup/Desktop/Checklist/Policy/Finished' 'nothing after the red step'
+        Assert-Equal $said[3] 'Started done Done/Device setup stop Failed/Apps/Account setup/Desktop/Checklist/Policy/Finished'
+        Assert-Equal $said[4] '56 56 36 36' 'a page that was open goes back to the failed step'
     }
     It 'writes the same card with and without the new fields' -Skip:(-not $node) {
         $ask = (Get-TdPageCode needed, older, tabs, words) + @'
@@ -364,12 +395,12 @@ const say = r => { const l = lines(r); return JSON.stringify(Object.values(l).fl
 const two = { checks: [c('Company Portal', 'waiting'), c('7-Zip', 'waiting')] };
 console.log(say(R(two))); console.log(say(R({ ...two, status: 'progress', stage: 'Apps', now: { doing: [{ name: 'Company Portal (whole computer)', what: 'downloading', percent: 40 }], wrong: [], more: 0 } })));
 console.log(say(R({ state: 'failed', checks: [c('Defender', 'waiting'), c('OneDrive', 'waiting')], status: 'failed', now: { wrong: [{ name: 'Defender', what: 'failed', why: 'The installer ended with code 1603.' }] } })));
-const w = (status, stage, more) => word({ status, stage, ...more }); console.log([w('progress', 'Policy'), w('progress', 'Finished'), w('ready', 'Desktop'), w('late', 'Apps')].join('|'));
+const w = (status, stage, more) => word({ status, stage, ...more }); console.log([w('progress', 'Policy'), w('progress', 'Finished'), w('ready', 'Desktop', { user: 'Sam' }), w('late', 'Apps'), w('ready', 'Desktop'), w('failed', 'Apps', { preFailed: 'x' }), w('finished', 'Finished', { problems: true }), w('finished', 'Finished')].join('|'));
 const back = m => ago(new Date(Date.now() - m * 60000).toISOString()); console.log([back(47), back(65), back(121), back(1500)].join('|'));
 '@
         $said = @($ask | & $node -)
         Assert-Equal $said[0] '["Company Portal=Waiting","7-Zip=Waiting"]'; Assert-Equal $said[1] '["Company Portal (whole computer)=Downloading 40%","7-Zip=Waiting"]'
-        Assert-Equal $said[2] '["Defender=Failed (The installer ended with code 1603.)","OneDrive=Not finished"]'; Assert-Equal $said[3] 'Policy|Window not closed yet||'; Assert-Equal $said[4] '47 min ago|1 h 5 min ago|2 h ago|1 d ago'
+        Assert-Equal $said[2] '["Defender=Failed (The installer ended with code 1603.)","OneDrive=Not finished"]'; Assert-Equal $said[3] 'Policy|Window not closed yet|||Pre-provisioned|Pre-provisioning failed|Finished with problems|'; Assert-Equal $said[4] '47 min ago|1 h 5 min ago|2 h ago|1 d ago'
     }
     It 'does not call an installer code that means success a problem' -Skip:(-not $node) {
         $ask = (Get-TdPageCode text, script, app, time, digest) + @'
@@ -401,6 +432,28 @@ console.log([['found a problem'], ['found a problem', 'fixed the problem'], ['fo
         $ask = (Get-TdPageCode text, script, app, about) + "for (const [a, b] of $(ConvertTo-Json $pairs -Compress)) console.log([a, b].map(d => { const e = { type: 'info', detail: d }; return about(e) + '/' + logText(e, { checks: [] })[1]; }).join(' '));"
         $said = @($ask | & $node -); Assert-Equal $said.Count $pairs.Count; for ($n = 0; $n -lt $pairs.Count; $n++) { Assert-Equal $said[$n] "$($pairs[$n][2]) $($pairs[$n][2])" $pairs[$n][1] }
     }
+    It 'knows the lines of the new log reader by category and color, and which errors are no problem' -Skip:(-not $node) {
+        $usual = 'This can also come in a setup that goes well.'
+        $lines = @('The setup screen started again after the red screen.', 'Autopilot/'), @('All apps on the checklist are installed. Nobody has signed in yet.', 'App/ok'), @('The computer went into standby.', 'Windows/'), @('The computer woke up from standby after about 45 minutes.', 'Windows/'),
+            @('The log where Windows writes about this no longer had its oldest events when it was read: device setup. Something can be missing here.', 'Touchdown/warn'), @('The log where Windows writes about this can be read again: device setup.', 'Touchdown/'), @('The log where Windows writes about pre-provisioning could NOT be read.', 'Windows/warn'),
+            @("Autopilot: the profile could NOT be read. $usual Windows wrote: it FAILED.", 'Autopilot/'), @("Autopilot wrote an error (HRESULT 0x80180014). $usual", 'Autopilot/'), @("Seen 12 times since 14:05 (computer time): Autopilot wrote an error (HRESULT 0x80180014). $usual", 'Autopilot/'), @('Autopilot: joining FAILED.', 'Autopilot/bad'),
+            @('Pre-provisioning started.', 'Autopilot/'), @('Windows says pre-provisioning FAILED (red screen): device setup failed at the apps.', 'Autopilot/bad'), @('Windows says pre-provisioning succeeded (green screen).', 'Autopilot/ok'), @('Windows measured 9 min 32 s for pre-provisioning.', 'Autopilot/'), @('Reseal was pressed.', 'Autopilot/'),
+            @('Setup screen, device setup: started.', 'Autopilot/'), @('Setup screen, device setup: finished.', 'Autopilot/'), @('Windows update is downloading.', 'Windows/'), @('The computer restarted at 08:00 (computer time).', 'Windows/')
+        $ask = (Get-TdPageCode text, script, app, about, wanted) + "let show = 'bad'; for (const d of $(ConvertTo-Json @($lines | ForEach-Object { $_[0] }) -Compress)) { const e = { type: 'info', detail: d }, c = logText(e, { checks: [] })[1]; console.log(about(e) + '/' + c + '/' + wanted(e, { checks: [] })); }"
+        $said = @($ask | & $node -); Assert-Equal $said.Count $lines.Count; for ($n = 0; $n -lt $lines.Count; $n++) { Assert-Equal $said[$n] "$($lines[$n][1])/$(($lines[$n][1] -match '/(bad|warn)$').ToString().ToLower())" $lines[$n][0] }
+    }
+    It 'takes an estimated time off the source and keeps the source' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode split) + @'
+const r = { log: ["A. (Log: Event Viewer Microsoft-Windows-Shell-Core/Operational, event 62407, time estimated)", "B. (Log: time estimated)", "C. (Log: Touchdown's own checklist, not Windows)", "D, time estimated"].map(detail => ({ detail })) };
+console.log(splitSource(r).log.map(e => [e.detail, e.source, e.guess].join('|')).join('\n'));
+'@
+        Assert-Equal (($ask | & $node -) -join ';') "A.|Event Viewer Microsoft-Windows-Shell-Core/Operational, event 62407|true;B.||true;C.|Touchdown's own checklist, not Windows|false;D, time estimated||"
+        Assert-True ($html -match "note: e\.guess && 'estimated'") 'next to the time'; Assert-True ($html -match "e\.guess \? ' \(time estimated\)'") 'and in the file'
+    }
+    It 'lets the bar start again for a second pre-provisioning, and only then' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode forward).Replace('journey(r).percent', 'r.pct') + "const g = (pct, preparedAt, state = 'setup') => forward({ runId: 'a', pct, preparedAt, state }); console.log([g(40), g(30), g(80, 'x'), g(70, 'x'), g(20), g(15), g(60, 'y'), g(50, '', 'active')].join(' '));"
+        Assert-Equal ($ask | & $node -) '40 40 80 80 20 20 60 60'
+    }
     It 'shows a problem of Touchdown itself as something to look at, never as an app that failed' -Skip:(-not $node) {
         $ask = (Get-TdPageCode text, script, app, about, time, digest) + @'
 for (const d of ['Touchdown had a problem with the detailed log. It carries on. Chrome FAILED to install.', 'Touchdown stopped by surprise and started again. It did NOT answer.']) { const e = { seq: 1, type: 'info', timeUtc: '2026-12-19T15:01:00Z', detail: d }, r = { checks: [], log: [e] }; console.log(about(e) + '/' + logText(e, r)[1] + '/' + digest(r).apps.size); }
@@ -424,7 +477,7 @@ const from = performance.now(), t = setInterval(() => { for (let i = 0; i < 20; 
     It 'shows nothing more to somebody who was taken off the list, and closes the connection' -Skip:(-not $node) {
         $ask = (Get-TdPageCode unlink, stop, push, load) + @'
 const box = {}, $ = id => box[id] ??= { kids: ['computer'], replaceChildren() { this.kids = []; }, append(x) { this.kids.push(x); }, removeAttribute() { } }, rows = $('rows'), gone = []; globalThis.document = { hidden: false, querySelectorAll: () => [], querySelector: s => ({ replaceChildren: () => gone.push(s), remove: () => gone.push(s) }) };
-let closed = 0, asks = 0, drawn = 0, sock = { close: () => closed++ }, linked = true, joining = 0, retryTimer = 0, timer = 0, gapTimer = 0, sleepTimer = 0, waiting = 0, stopped = false, turn = 0, runs = [{ runId: '1' }], older = [1], all = [1], hits = [1], openRun = '1', asked = '', spot = '', find = ''; byNumber.set('1', 1); const saves = new Map([[1, 1]]), owed = new Map(), told = [], draw = () => drawn++, splitSource = x => x;
+const spread = new Set(), patient = td.patience(), lastGood = 1; let first = null, closed = 0, asks = 0, drawn = 0, sock = { close: () => closed++ }, linked = true, joining = 0, retryTimer = 0, timer = 0, gapTimer = 0, sleepTimer = 0, waiting = 0, stopped = false, turn = 0, runs = [{ runId: '1' }], older = [1], all = [1], hits = [1], openRun = '1', asked = '', spot = '', find = ''; byNumber.set('1', 1); const saves = new Map([[1, 1]]), owed = new Map(), told = [], draw = () => drawn++, splitSource = x => x;
 globalThis.fetch = async () => { asks++; return new Response('{}', { status: 403 }); }; td.trouble = p => p.title;
 (async () => { await load(); await load(); onPush({ version: 1, run: { runId: '2' } }); console.log([closed, asks, drawn, runs.length + older.length + all.length + hits.length + byNumber.size + saves.size, linked, ['counts', 'tools', 'foot', 'period', 'panel', 'rows'].map(id => box[id].kids.length).join(''), box.notes.kids.join(), gone.length].join(' ')); })();
 '@
@@ -432,15 +485,76 @@ globalThis.fetch = async () => { asks++; return new Response('{}', { status: 403
     }
     It 'loads itself again once when the sign-in ended, never over and over' -Skip:(-not $node) {
         $ask = (Get-TdPageCode again) + @'
-const kept = new Map(); let went = 0; globalThis.sessionStorage = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: k => kept.delete(k) }; globalThis.location = { replace: () => went++ }; const here = () => 'x', out = [];
+const kept = new Map(); let went = 0; globalThis.sessionStorage = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: k => kept.delete(k) }; globalThis.history = { replaceState() { } }; globalThis.location = { reload: () => went++ }; const here = () => 'x', out = [];
 out.push(signInAgain(), signInAgain()); signedIn(); out.push(signInAgain()); kept.set(AGAIN, String(Date.now() - 400000)); signedIn(); out.push(signInAgain(), went); globalThis.sessionStorage = null; out.push(signInAgain(), went); console.log(out.join(' '));
 '@
         Assert-Equal ($ask | & $node -) 'true false false true 2 false 2'; Assert-True ($html -match "if \(p\.kind === 'signedout'\) \{ unlink\(\); if \(signInAgain\(\)\) return; \}")
     }
     It 'shows records and reasons only to admins, and stays as it was when it cannot ask' -Skip:(-not $node) {
-        Assert-True ($html -match "td\.header\('live'\)\.then\(me => \{ records = me\.role !== 'viewer';") 'who is signed in decides about the records'
+        Assert-True ($html -match "td\.header\('live', early\.me\)\.then\(me => \{ records = me\.role !== 'viewer';") 'who is signed in decides about the records'
         $ask = (Get-TdPageCode text) + "const e = { type: 'declined', detail: 'Why' }, out = []; for (records of [true, false]) out.push(logText(e, { checks: [] }).join('/')); console.log(out.join(' '));"
         Assert-Equal ($ask | & $node -) 'Policy declined/warn/Why Policy declined/warn/'
+    }
+    It 'puts apps and scripts in two lists, and has no heading for scripts when there are none' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode text, script, app, time, digest, work) + @'
+const L = (...d) => ({ checks: [], log: d.map((detail, i) => ({ seq: i, type: 'info', timeUtc: new Date(1e12 + i * 6e4).toISOString(), detail })) }), say = r => { const w = work(digest(r), (a, b) => String(a && b ? b - a : ''), (n, small) => n + '/' + small, (t, c) => t + '/' + c); return [w.apps, w.scripts].map(l => l.map(v => v.join('|')).join(' + ')).join(' & '); };
+console.log(say(L('Chrome is installing.', 'Chrome finished installing.', "Script 'Map printers' started.", "Script 'Map printers' finished: Failed.", "Health script 'Updates': found a problem.")));
+console.log(say(L('Chrome is installing.')));
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'ok|Chrome/|Installed/ok|60000 & bad|Map printers/|Failed/bad|60000 + warn|Updates/Health script|Found a problem/warn|'; Assert-Equal $said[1] 'go|Chrome/|Installing/go| & '
+        Assert-True ($html -match "scripts\.length \? part\('Scripts', scripts"); Assert-True ($html -match "part\('Apps', apps"); Assert-True ($html -notmatch "'Apps and scripts'")
+    }
+    It 'asks for the data, the role and the ticket at once, before the rest of the page is there' -Skip:(-not $node) {
+        $head = [regex]::Match($html, '(?s)<script id="early">(.*?)</script>'); Assert-True ($head.Success -and $head.Index -lt $html.IndexOf('<style>')) 'before the styles'
+        $ask = { param($Search, $Code) $t = "const said = []; globalThis.location = { search: '$Search' }; globalThis.document = { hidden: false }; globalThis.fetch = async (u, o) => { said.push((o.method || 'GET') + ' ' + u + ' ' + o.cache); throw 1; };`n$Code`nconsole.log(said.join(', ') + '|' + early.asked);"; "$($t | & $node -)" }; $id = 'ABCDEF01-0000-4000-8000-000000000001'
+        Assert-Equal (& $ask '' $head.Groups[1].Value) 'GET live/data no-store, GET api/me no-store|'
+        Assert-Equal (& $ask "?run=$id" $head.Groups[1].Value.Replace('/*td-push*/false', 'true')) "GET live/data?log=$($id.ToLower()) no-store, GET api/me no-store, POST negotiate no-store|$($id.ToLower())"
+        Assert-Equal (& $ask '?run=x%26all%3D1' $head.Groups[1].Value) 'GET live/data no-store, GET api/me no-store|' 'only a real number goes in the address'
+        Assert-Equal $html.Split('/*td-push*/false').Count 2; Assert-True ($html -match 'const going = early\.ticket; early\.ticket = null;') 'the ticket is used once'
+    }
+    It 'uses the answer that is on its way once, and then asks again' -Skip:(-not $node) {
+        $ask = $kit + "`n" + "let asks = 0; globalThis.fetch = async () => { asks++; return new Response('{`"n`":2}'); };`n(async () => { const a = await td.ask('live', { began: Promise.resolve(new Response('{`"n`":1}')) }), b = await td.ask('live', { began: null }), c = await td.ask('live', { began: Promise.reject(1) }).catch(p => p.kind); console.log(a.n, b.n, c, asks); })();"
+        Assert-Equal ($ask | & $node -) '1 2 offline 1'
+    }
+    It 'says it is connecting until it knows how news comes in' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode fresh) + @'
+const foot = { textContent: '' }, $ = () => foot, out = []; let lastGood = 0, problem = null, pushOn = true, tried = false, on = false; const instant = () => on, say = f => { f(); fresh(); out.push(foot.textContent.replace(/^Updated .* \u00b7 /, '')); };
+say(() => { }); say(() => { lastGood = Date.now(); }); say(() => { on = tried = true; }); say(() => { on = false; }); say(() => { pushOn = tried = false; }); say(() => { problem = {}; }); console.log(out.join('|').replaceAll('\u2026', '...'));
+'@
+        Assert-Equal ($ask | & $node -) 'Connecting...|connecting...|instant updates are on|checks every 3 seconds|checks every 3 seconds|not connected'
+    }
+    It 'says Loading until the data is there, and writes no computer to the browser' {
+        Assert-True ($html -match '<div id="panel"[^>]*><p class="soft" data-key="wait">Loading</p></div>')
+        Assert-True ($html -notmatch 'localStorage|indexedDB'); Assert-Equal ([regex]::Matches($html, 'sessionStorage\.setItem\(([^;]*)\);')[0].Groups[1].Value) 'AGAIN, String(Date.now())'; Assert-Equal ([regex]::Matches($html, 'setItem|td\.keep\(').Count) 1
+        Assert-True ($kit -match "(?m)^  globalThis\.addEventListener\?\.\('pagehide', e => \{ if \(e\.persisted\) document\.body\.replaceChildren\(\); \}\);" -and $kit -match "(?m)^  globalThis\.addEventListener\?\.\('pageshow', e => \{ if \(e\.persisted\) location\.reload\(\); \}\);") 'Back never shows names again, on every page'
+    }
+    It 'keeps a computer that is still there, and moves nothing for somebody who wants less motion' {
+        Assert-True ($html -match 'if \(stay\.has\(f\)\) return f;') 'the same row stays'; Assert-True ($html -notmatch 'td\.(arrive|tick|move)\(') 'only a row that opens or closes moves'; Assert-True ($html -match "return \['name', 'who', sites && f\(1\) && 'site', 'state', 'grow', f\(2\) && 'apps', f\(2\) && 'long', f\(0\) && 'when'\]") 'the order of the columns'; Assert-True ($html -notmatch '\.animate\(') 'only td.js moves things, because it asks first'
+        Assert-Equal ([regex]::Matches($kit, '\.animate\(').Count) 1; Assert-True ($kit -match '!e\.animate \|\| still\(\) \? null : e\.animate\('); Assert-True ($kit -match 'prefers-reduced-motion: reduce')
+        Assert-True ([IO.File]::ReadAllText("$root\LiveView\Shared\td.css") -match '@media \(prefers-reduced-motion:reduce\)\{\*,::before,::after,::backdrop\{transition:none!important;animation:none!important\}\}')
+    }
+    It 'shows what the log itself said about a line, and when it came in' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode raw) + @'
+const at = '2026-12-31T10:00:00Z', say = e => rawFacts({ timeUtc: at, ...e }).map(f => f[0] + '=' + f[2]).join('|'), got = s => say({ gotUtc: s });
+console.log(say({ raw: { log: 'System', provider: 'P', id: 0, level: 'Error', record: 7, text: 'x' }, gotUtc: '2026-12-31T10:00:00.400Z' })); console.log('[' + say({}) + ']');
+console.log(got('2026-12-31T10:00:02.500Z')); console.log(got('2026-12-31T10:00:45Z')); console.log(got('2026-12-31T10:05:12Z')); console.log(got('2026-12-31T09:59:00Z')); console.log(say({ raw: { id: 5, log: '' } }));
+console.log(rawLines({ timeUtc: at, raw: { text: 'one\r\n  <b>two</b>' } }).join('|'));
+console.log(say({ raw: { id: 5, utc: '2026-12-31T09:59:58.1234567Z' } })); console.log(say({ raw: { id: 5, utc: 'x' } })); console.log(rawLines({ timeUtc: at, raw: { text: 'one\n\ntwo' } }).join('|'));
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'Written=2026-12-31T10:00:00Z|Received=2026-12-31T10:00:00.400Z, 0.4 s later|Log=System|Event number=0|Level=Error|Record number=7|Source=P'; Assert-Equal $said[1] '[]' 'nothing to open'
+        Assert-Equal $said[2] 'Written=2026-12-31T10:00:00Z|Received=2026-12-31T10:00:02.500Z, 2.5 s later'; Assert-True ($said[3] -like '*, 45 s later'); Assert-True ($said[4] -like '*, 5 min 12 s later, read back afterwards'); Assert-True ($said[5] -like '*the clock of the computer is ahead')
+        Assert-Equal $said[6] 'Written=2026-12-31T10:00:00Z|Event number=5'; Assert-Equal $said[7] 'Written: 2026-12-31T10:00:00Z|Original text:|    one|      <b>two</b>'
+        Assert-Equal $said[8] "Written=2026-12-31T10:00:00Z|Windows' time=2026-12-31T09:59:58.1234567Z|Event number=5"; Assert-Equal $said[9] 'Written=2026-12-31T10:00:00Z|Event number=5' 'not a time'; Assert-Equal $said[10] 'Written: 2026-12-31T10:00:00Z|Original text:|    one|    |    two'
+        Assert-True ($html -match '\.raw pre\{[^}]*white-space:pre-wrap') 'line breaks show'; Assert-True ($html -match "el\('pre', '', text\)"); Assert-True ($html -notmatch 'innerHTML|insertAdjacentHTML|outerHTML') 'only ever as text'; Assert-True ($html -match "'aria-expanded': String\(on\), 'aria-label': 'Details: ' \+ all"); Assert-True ($html -match 'saves\.clear\(\); spread\.clear\(\);')
+    }
+    It 'puts the details under their line in the exported log, and changes no other line' -Skip:(-not $node) {
+        $file = [regex]::Match($html, '(?s)const stamp = s =>.*?function traceLog\(r\) \{.*?\r?\n\}').Value; Assert-True ([bool]$file)
+        $ask = (Get-TdPageCode text, script, app, about, time, raw) + $file + @'
+
+const said = () => 'In progress', line = { seq: 1, type: 'info', detail: 'The window is on screen.', timeUtc: '2026-12-31T10:00:00Z' }, r = l => traceLog({ device: 'D', serial: 'S', startedUtc: line.timeUtc, checks: [], status: 'progress', lastSeq: 1, log: [l] }).split('\r\n');
+const a = r(line), b = r({ ...line, gotUtc: '2026-12-31T10:00:00.400Z', raw: { id: 12, text: 'a\nb' } }); console.log(b.filter(x => !/^    /.test(x)).join() === a.join()); console.log(b.filter(x => /^    /.test(x)).join('|')); console.log(b.findIndex(x => /^    /.test(x)) - a.findIndex(x => /on screen/.test(x)));
+'@
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'true'; Assert-Equal $said[1] '    Written: 2026-12-31T10:00:00Z|    Received: 2026-12-31T10:00:00.400Z, 0.4 s later|    Event number: 12|    Original text:|        a|        b'; Assert-Equal $said[2] '1'
     }
     It 'says how many lines are not shown and how many are no longer kept' { Assert-True ($html -match 'no longer kept'); Assert-True ($html -match 'gone = r\.log \? Math\.max\(0, \(r\.lastSeq') }
     It 'never turns text from a computer into HTML' { Assert-True ($html -notmatch '\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|srcdoc)\b|\beval\(|new Function') }
@@ -449,7 +563,7 @@ out.push(signInAgain(), signInAgain()); signedIn(); out.push(signInAgain()); kep
 }
 Describe 'The Azure plan' {
     $t = Get-Content "$root\Azure\azuredeploy.json" -Raw | ConvertFrom-Json -AsHashtable -Depth 60
-    $extra = @($t.resources | Where-Object { $_.condition })
+    $extra = @($t.resources | Where-Object { $_.condition -and $_.name -ne 'touchdown-records' })
     It 'adds SignalR only when asked, and starts on Free' {
         Assert-Equal $t.parameters.liveUpdates.defaultValue $false; Assert-Equal $t.parameters.liveUpdatesSku.defaultValue 'Free_F1'
         Assert-Equal $extra.Count 3; foreach ($r in $extra) { Assert-Equal $r.condition "[parameters('liveUpdates')]" }

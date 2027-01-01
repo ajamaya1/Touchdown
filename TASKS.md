@@ -1,6 +1,6 @@
 # Touchdown: tasks
 
-What is done, what is next, and what only a real run can prove. This is about version 1.2.0.
+What is done, what is next, and what only a real run can prove. This is about version 1.3.0.
 
 ## Done
 
@@ -8,9 +8,23 @@ Built, and tested with made-up data and a pretend Azure, Entra, Intune and Teams
 
 - [x] The window: steps, apps, policy, problems, light and dark, see-through on Windows 11
 - [x] The sender: keeps working when a part fails or hangs, counts only the time the computer is on, and never loses a policy answer
-- [x] The relay: daily limits, a check of its own health, and the alert "Gone quiet"
+- [x] The relay: daily limits, a check of its own health, and the alert "No contact"
 - [x] The pages: Live, Metrics, Settings and Wall display, with one shared look
+- [x] Live changes only what is new, and the first load does less: the page is sent compressed and kept for 5 minutes, and the first questions go out together. How much faster that is in Azure still has to be measured
+- [x] The pages are plain white or plain dark, without blur or see-through parts. Metrics asks for its numbers before the page is complete
+- [x] Access is stricter: no made-up object ID as the last admin, no sign-in from another tenant, a log line for a refused record, and a warning when a group gets the admin role. The tenant check was not tried in a real Azure yet
+- [x] Short addresses: Live is at `/live` and the TV at `/tv`. `/board` and `/` go to `/live`. Not tried in a real Azure yet, above all `/`
+- [x] Live and Metrics use the names of the alerts: Running late, No contact, Setup failed, Ready to work, Finished with problems
+- [x] Apps and scripts are two lists in an open row on Live
+- [x] The log has every warning and error Windows writes about Autopilot, device management and sign-in, also from before Touchdown started, and more facts about the computer. Not seen on a real laptop yet
+- [x] A log line on Live has Details: when it was written and received, and the original text. Export log has them too
 - [x] Alerts in Teams, Slack and email, with one short layout. The daily summary
+- [x] Alerts have no emoji, shorter titles and only the lines that help. "Policy accepted" is left out where "Ready to work" says it already. Not seen in a real Teams, Slack or mailbox yet
+- [x] Live and the relay know the lines of the new log reader: started again after a red screen, a second pre-provisioning, computers that wait for weeks, errors that are no problem, estimated times. Not tried on a real computer yet
+- [x] "Ready to work" only for a clean setup, otherwise "Finished with problems". Alerts wait when Teams, Slack or email is down. Not tried with a real outage yet
+- [x] The computer says what was repaired after the finish, for 24 hours with the computer on, so "Ready to work" can follow. Not tried on a real computer yet
+- [x] Wall display on a TV with an 8-digit code, without a Microsoft sign-in. Off by default. Not tried in a real Azure yet
+- [x] The deployment checks more: it waits for answers, finds the right sign-in app, updates the pages before the relay, and reports access that was left behind. An own name for the pages and a delete lock for the records are options. Not tried in a real Azure yet
 - [x] Setup: one command to build, update, check and remove everything
 - [x] The web app has its own storage. No person keeps rights on files or links
 - [x] A signed script stays small enough for Intune
@@ -64,6 +78,8 @@ This starts the cost, about $13 a month. If a step shows an error, stop there.
 - [ ] Going back with `-Package`, removing with `-Remove`, and the email of `-TroubleEmail`
 - [ ] Group tags and approximate locations are found, and the address Azure passes on cannot be made up by a computer
 - [ ] Groups in Microsoft Entra ID give the right role
+- [x] Windows keeps the tenant ID next to the Intune certificate, so Setup can tell which company a computer belongs to. Seen on one real laptop with Windows 11, read as SYSTEM
+- [ ] The same, read by a person without admin rights. So far only the rights on the registry key say that this works
 
 **On a computer**
 
@@ -73,7 +89,11 @@ This starts the cost, about $13 a month. If a step shows an error, stop there.
 - [ ] The OneDrive step with a real work account: signed in, backed up and syncing
 - [ ] Do security tools and the web filter leave Touchdown alone?
 - [ ] How long a line takes to reach Live
+- [ ] The original text of log lines (`raw`) reaches Live, and how many lines still have it after a long setup
 - [ ] Sleep and Modern Standby do not count as time
+- [ ] Standby on a real laptop gives the two standby lines (events 506 and 507)
+- [ ] A pre-provisioned computer that was off for days goes on with the same setup
+- [ ] How much of the processor the sender uses while the setup screen is busy
 
 **Pages and alerts**
 
@@ -82,12 +102,13 @@ This starts the cost, about $13 a month. If a step shows an error, stop there.
 - [x] One pre-provisioning that failed on purpose (device setup ran out of time at the apps): the real event names are in `$script:ShellNames`
 - [ ] The red screen gives one line and one alert, with the reason, and Retry on that screen counts as a new try
 - [ ] Other kinds of failure, like no network, the security chip or enrolling: their names come from Windows' own setup pages and are not seen in a log yet
-- [ ] "Pre-provisioning done" goes out once, around the green screen of a pre-provisioned computer, and not in a normal Autopilot
+- [ ] "Pre-provisioning completed" goes out once, around the green screen of a pre-provisioned computer, and not in a normal Autopilot
 - [ ] "Setup resumed" goes out once when that computer is switched on again, with the right time it was off
-- [ ] "Gone quiet" goes out once for a computer that is switched off, and not for one in its box
+- [ ] "No contact" goes out once for a computer that is switched off, and not for one in its box
 - [ ] The daily summary arrives at 7 AM, once
 - [ ] Wall display on a real screen for some days: how long the sign-in lasts
-- [ ] Instant updates with the real SignalR and version 1.2.0
+- [ ] A TV with a code: it opens `/tv` without a sign-in, keeps its cookie after a restart, and goes back to the code when it is removed. Setup's check says that only the addresses for TVs are open
+- [ ] Instant updates with the real SignalR and version 1.3.0
 
 ## Later, before production
 

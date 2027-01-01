@@ -35,7 +35,7 @@ Rules, checked by `Tests/Design.Tests.ps1`:
 
 ## Tokens
 
-- The glass: `main.page` is one sheet (`--sheet`) over three soft lights (`--glow1` to `--glow3`). Inside it nothing is a box: a part starts with a line. Do not put a background or a border around a part. The live log and "nothing to show" follow that too: lines, no box. `--hover` and `--chosen` are for a row or a tab, `--ctl` is for buttons and fields. Computers set to less transparency get a plain sheet.
+- The sheet: `main.page` is one plain sheet (`--card`) on the page color (`--bg`). Nothing is see-through, and there are no lights, blur or big shadows behind it, so a slow computer can draw it. Inside it nothing is a box: a part starts with a line. Do not put a background or a border around a part. The live log and "nothing to show" follow that too: lines, no box. `--hover` and `--chosen` are for a row or a tab, `--ctl` is for buttons and fields.
 - Surfaces that cover something, such as a message box: `--card`. Also `--bg` page, `--raise` tags, `--track` empty part of a bar.
 - Lines: `--line` dividers, `--edge` button borders, `--field` input borders.
 - Text: `--ink`, `--soft` second line, `--faint` times and footers.
@@ -53,8 +53,20 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 | Function | What it does | Example |
 |---|---|---|
 | `td.el(tag, class, ...parts)` | Makes an element. Parts are text, elements or lists; empty ones are left out | `td.el('p', 'soft', 'Hello')` |
-| `td.el(tag, {...}, ...parts)` | The same with attributes. `on...` takes a function. `null` and `false` are left out, so write `'aria-expanded': String(open)` | `td.el('a', { class: 'btn', href: 'board' }, 'Live')` |
+| `td.el(tag, {...}, ...parts)` | The same with attributes. `on...` takes a function. `null` and `false` are left out, so write `'aria-expanded': String(open)` | `td.el('a', { class: 'btn', href: 'live' }, 'Live')` |
 | `td.icon(name, 'lg')` | An icon, always beside a word. Names: laptop desktop go ok warn bad late pause quiet no swap search down chev up rise fall cards list info bell plus mark | `td.icon('down')` |
+
+### Motion
+
+Only two things move: a row that opens or closes, and the length of a bar. Nothing moves because new data came in. Each of these does nothing for somebody who asked their computer for less motion. Do not write another way around that.
+
+| Function | What it does | Example |
+|---|---|---|
+| `td.arrive(element, x, y, ms)` | Something new comes in from a few pixels away. Only the wall display uses it | `td.arrive(panel, 10, 0)` |
+| `td.tick(element)` | A number or a word that changed. Only the wall display uses it | `td.tick(b)` |
+| `td.unfold(element, from)`, `td.fold(element, done)` | Opens or closes to its height. `fold` calls `done` after it, and gives `false` when nothing may move: then take the element away yourself | `if (!td.fold(box, f)) f()` |
+| `td.move(element, frames, ms, more)` | Any other movement. Use only `transform` and `opacity` | `td.move(row, [{ opacity: 0 }, { opacity: 1 }])` |
+| `td.still()` | True when nothing may move | `if (td.still()) return` |
 
 ### Status words
 
@@ -62,7 +74,7 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 |---|---|---|
 | `td.STATUS` | For each status: `word`, `icon`, `kind`, `tab` (now, help, done). Keys: progress ready paused late quiet declined failed finished replaced | `td.STATUS.late.word` |
 | `td.STAGES`, `td.TABS` | The stage names in order; the names of the four tabs | `td.TABS.help` |
-| `td.statusOf(run)` | The key for a setup from `/live`. Reads `status`, else `state`, and knows a declined policy. `''` from a relay that sends neither | `td.statusOf(r)` |
+| `td.statusOf(run)` | The key for a setup from `/live/data`. Reads `status`, else `state`, and knows a declined policy. `''` from a relay that sends neither | `td.statusOf(r)` |
 | `td.pill(status, word)` | The pill. For a setup in progress give the stage as the word ("Apps", "Policy"). `ready` is a computer whose setup is done and that waits for its person | `td.pill('progress', r.stage)` |
 | `td.work(what, percent)`, `td.workWord(what, percent)` | One app or script, with icon or only the words: waiting downloading installing installed already skipped late failed done | `td.work('downloading', 40)` |
 | `td.mark(kind, text, icon)` | Icon and words in the color of the kind | `td.mark('bad', 'Failed, code 1603')` |
@@ -80,7 +92,7 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 | `td.doing([{ name, text, kind, icon, why }], label, more)` | What is happening now, or what went wrong. `more` is a button under it | `td.doing([{ name: 'OneDrive', text: 'Waiting' }])` |
 | `td.kv([[name, value]])` | Facts in columns. Empty ones are left out | `td.kv([['Memory', '16 GB']])` |
 | `td.table(heads, rows, { stack, label })` | A small table. A head is `'Name'` or `['Time', 'r']` (r right, w wide). On a phone each row becomes two lines, unless `stack: false` | `td.table(['App', ['Time', 'r']], [['Teams', '2 min']])` |
-| `td.logPart(name, right)`, `td.logLine({ time, about, text, kind, source })` | Lines for `<ul class="log" tabindex="0">` | `td.logLine({ time: e.timeUtc, about: 'App', text: e.detail })` |
+| `td.logPart(name, right)`, `td.logLine({ time, about, text, kind, source, note })` | Lines for `<ul class="log" tabindex="0">` | `td.logLine({ time: e.timeUtc, about: 'App', text: e.detail })` |
 | `td.days([{ label, n, off }], one, many)` | A bar for each day, with a scale, words on hover and focus, and arrow keys | `td.days([{ label: 'Dec 18', n: 23 }])` |
 | `td.tip(element, text)` | Shows words above an element on hover and focus | `td.tip(e, 'Dec 18: 23')` |
 
@@ -108,7 +120,7 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 | `td.side([[id, name, count], null], picked)` | The sections at the left. `null` is a thin line. The links go to `#id` | `td.side([['look', 'Look']], 'look')` |
 | `td.note(kind, title, text, ...parts)` | A note. bad is read out loud at once | `td.note('warn', '2 alerts could not be sent')` |
 | `td.empty(icon, title, text, ...parts)` | Nothing to show | `td.empty('ok', 'Nothing needs attention', '...')` |
-| `td.loading('cards' or 'rows', n)` | Gray outlines for the first load. `rows` are as high as the rows on Live | `page.replaceChildren(td.loading())` |
+| `td.loading('cards' or 'rows', n)` | Gray outlines for the first load. `rows` are as high as the rows on Live. Live itself only says Loading | `page.replaceChildren(td.loading())` |
 | `td.toast(text)` | A short line at the bottom, 6 seconds | `td.toast('Saved')` |
 | `await td.confirm(title, text, yes, { no, danger })` | A question. true for yes. Focus and Escape are on no | `if (await td.confirm('Remove IT alerts?', '...', 'Remove'))` |
 | `await td.dialog({ title, body, actions, big })` | Any other box. Actions are `[text, value, kind]`; the first one is what Escape does | `td.dialog({ title: 'Changes', body: list })` |
@@ -117,8 +129,9 @@ A **kind** is one of `go`, `ok`, `warn`, `bad`, `info`, `idle`. As a class it is
 
 | Function | What it does | Example |
 |---|---|---|
-| `await td.header(current)` | The header and the title. current: live, metrics or settings. Shows Settings to admins only. Gives back `{ name, role }` | `const me = await td.header('live')` |
-| `await td.ask(url, { body, seconds, post })` | An answer as data. With `body` it is a POST with the headers the server asks for. A problem is thrown as `td.Problem` with `kind` (offline signedout denied missing conflict refused limit down), `status`, `title`, `text`, `data` | `const d = await td.ask('live')` |
+| `await td.header(current, began)` | The header and the title. current: live, metrics or settings. Shows Settings to admins only. Gives back `{ name, role }` | `const me = await td.header('live')` |
+| `await td.ask(url, { body, seconds, post, began })` | An answer as data. `began` is a request for the same address that is on its way already. With `body` it is a POST with the headers the server asks for. A problem is thrown as `td.Problem` with `kind` (offline signedout denied missing conflict refused limit down), `status`, `title`, `text`, `data` | `const d = await td.ask('live')` |
+| `const calm = td.patience()`, `calm.look(problem, began, had)`, `calm.ok()`, `td.getting()` | For 90 seconds "the list is still being made" is a wait and not an error. `look` gives the problem to show: one with the kind `waiting`, or the same one. `ok` after every good answer. `getting` is that wait itself | `p = calm.look(p, began, !!data)` |
 | `td.trouble(problem, retry)` | The note for a problem, with the right button. Without `retry` it says "Trying again." | `catch (p) { box.replaceChildren(td.trouble(p, load)) }` |
 | `td.setClock(serverUtc)`, `td.now()` | Follow the clock of the relay | `td.setClock(d.serverUtc)` |
 | `td.when(t)`, `td.clock(t, seconds)`, `td.stamp(t)` | `Dec 27, 9:18 AM` (only the time when it is today); `9:18 AM`; `2026-12-27 09:18` for files | `td.when(r.startedAt)` |

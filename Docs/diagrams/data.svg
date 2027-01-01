@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 808" width="1000" height="808" role="img" aria-labelledby="t d" font-family="'Segoe UI', Arial, Helvetica, sans-serif">
+<title id="t">Personal data and where it stays</title><desc id="d">A table of every place that holds personal data: on the computer, in the customer's Azure, and where it leaves Azure, with how long it stays and who can read it.</desc>
+<defs><marker id="ink" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="#1f2933"/></marker><marker id="hot" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="#b4481e"/></marker></defs>
+<rect width="1000" height="808" fill="#fff"/>
+<text x="14" y="24" font-size="16" fill="#1f2933" font-weight="600">Touchdown: personal data, and where it stays</text>
+<text x="14" y="66" font-size="12" fill="#1f2933" font-weight="600">Place</text>
+<text x="652" y="66" font-size="12" fill="#1f2933" font-weight="600">How long</text>
+<text x="826" y="66" font-size="12" fill="#1f2933" font-weight="600">Who can read it</text>
+<text x="258" y="51" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">Name,</text><text x="258" y="66" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">email</text>
+<text x="316" y="51" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">Computer,</text><text x="316" y="66" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">serial</text>
+<text x="374" y="51" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">Internet</text><text x="374" y="66" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">address</text>
+<text x="432" y="51" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">Approx.</text><text x="432" y="66" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">location</text>
+<text x="490" y="51" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">Policy</text><text x="490" y="66" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">answer</text>
+<text x="548" y="51" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">Reason to</text><text x="548" y="66" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">decline</text>
+<text x="606" y="51" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">Log</text><text x="606" y="66" font-size="12" fill="#1f2933" font-weight="600" text-anchor="middle">lines</text>
+<rect x="14" y="78" width="972" height="141" rx="3" fill="#f7f8f9" stroke="#55616d"/>
+<text x="24" y="95" font-size="12" fill="#55616d" font-weight="600">On the computer</text>
+<path d="M14 102H986" stroke="#55616d" stroke-opacity=".35"/>
+<text x="24" y="119" font-size="12" fill="#1f2933" font-weight="600">Local logs</text>
+<text x="24" y="134" font-size="12" fill="#55616d">C:\ProgramData\Touchdown\Logs</text>
+<circle cx="258" cy="122" r="6" fill="#55616d" stroke="#55616d" stroke-width="2"/>
+<circle cx="316" cy="122" r="6" fill="#55616d" stroke="#55616d" stroke-width="2"/>
+<circle cx="490" cy="122" r="6" fill="#55616d" stroke="#55616d" stroke-width="2"/>
+<circle cx="606" cy="122" r="6" fill="#55616d" stroke="#55616d" stroke-width="2"/>
+<text x="652" y="119" font-size="12" fill="#1f2933">Until Touchdown is</text><text x="652" y="134" font-size="12" fill="#1f2933">uninstalled</text>
+<text x="826" y="119" font-size="12" fill="#1f2933">Administrators of</text><text x="826" y="134" font-size="12" fill="#1f2933">that computer</text>
+<path d="M14 141H986" stroke="#55616d" stroke-opacity=".35"/>
+<text x="24" y="158" font-size="12" fill="#1f2933" font-weight="600">Progress file</text>
+<text x="24" y="173" font-size="12" fill="#55616d">in the person's own profile</text>
+<circle cx="490" cy="161" r="6" fill="#55616d" stroke="#55616d" stroke-width="2"/>
+<text x="652" y="158" font-size="12" fill="#1f2933">Stays there, also after</text><text x="652" y="173" font-size="12" fill="#1f2933">Touchdown is uninstalled</text>
+<text x="826" y="158" font-size="12" fill="#1f2933">That person, and</text><text x="826" y="173" font-size="12" fill="#1f2933">administrators</text>
+<path d="M14 180H986" stroke="#55616d" stroke-opacity=".35"/>
+<text x="24" y="197" font-size="12" fill="#1f2933" font-weight="600">Registry note, event log</text>
+<text x="24" y="212" font-size="12" fill="#55616d">who the setup was for, and the result</text>
+<circle cx="258" cy="200" r="6" fill="#55616d" stroke="#55616d" stroke-width="2"/>
+<text x="652" y="197" font-size="12" fill="#1f2933">Note: until uninstalled.</text><text x="652" y="212" font-size="12" fill="#1f2933">Event log: Windows rules</text>
+<text x="826" y="197" font-size="12" fill="#1f2933">By Windows default, all</text><text x="826" y="212" font-size="12" fill="#1f2933">who use that computer</text>
+<rect x="14" y="227" width="972" height="375" rx="3" fill="#edf4f9" stroke="#1f5f8b"/>
+<text x="24" y="244" font-size="12" fill="#1f5f8b" font-weight="600">In your Azure subscription</text>
+<path d="M14 251H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="268" font-size="12" fill="#1f2933" font-weight="600">Memory of the relay</text>
+<text x="24" y="283" font-size="12" fill="#55616d">for the look-up of the place</text>
+<circle cx="374" cy="271" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="432" cy="271" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<text x="652" y="275" font-size="12" fill="#1f2933">Up to 12 hours</text>
+<text x="826" y="268" font-size="12" fill="#1f2933">No page shows the</text><text x="826" y="283" font-size="12" fill="#1f2933">internet address</text>
+<path d="M14 290H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="307" font-size="12" fill="#1f2933" font-weight="600">Work storage, table Runs</text>
+<text x="24" y="322" font-size="12" fill="#55616d">what Live and Metrics show</text>
+<circle cx="258" cy="310" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="316" cy="310" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="432" cy="310" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="490" cy="310" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="606" cy="310" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<text x="652" y="307" font-size="12" fill="#1f2933">30 days after last report.</text><text x="652" y="322" font-size="12" fill="#1f2933">Unfinished: 365 days</text>
+<text x="826" y="314" font-size="12" fill="#1f2933">Admins and viewers</text>
+<path d="M14 329H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="346" font-size="12" fill="#1f2933" font-weight="600">Work storage, queues</text>
+<text x="24" y="361" font-size="12" fill="#55616d">alerts and history on their way</text>
+<circle cx="258" cy="349" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="316" cy="349" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="490" cy="349" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="548" cy="349" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="606" cy="349" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<text x="652" y="346" font-size="12" fill="#1f2933">Alerts wait up to 6 days.</text><text x="652" y="361" font-size="12" fill="#1f2933">Failed ones: up to 7 days</text>
+<text x="826" y="353" font-size="12" fill="#1f2933">No page shows them</text>
+<path d="M14 368H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="385" font-size="12" fill="#1f2933" font-weight="600">Records storage, policy records</text>
+<text x="24" y="400" font-size="12" fill="#55616d">one record for each answer</text>
+<circle cx="258" cy="388" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="316" cy="388" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="490" cy="388" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="548" cy="388" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<text x="652" y="385" font-size="12" fill="#1f2933">Protected 365 days. After</text><text x="652" y="400" font-size="12" fill="#1f2933">that until you delete them</text>
+<text x="826" y="385" font-size="12" fill="#1f2933">Admins, and records</text><text x="826" y="400" font-size="12" fill="#1f2933">readers in Azure</text>
+<path d="M14 407H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="424" font-size="12" fill="#1f2933" font-weight="600">Records storage, lists</text>
+<text x="24" y="439" font-size="12" fill="#55616d">admins, viewers, who gets email</text>
+<circle cx="258" cy="427" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<text x="652" y="431" font-size="12" fill="#1f2933">Until you delete them</text>
+<text x="826" y="431" font-size="12" fill="#1f2933">Admins</text>
+<path d="M14 446H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="463" font-size="12" fill="#1f2933" font-weight="600">Web app storage, TVs</text>
+<text x="24" y="478" font-size="12" fill="#55616d">optional. The ID of who added one</text>
+<text x="652" y="463" font-size="12" fill="#1f2933">A code: up to 24 hours.</text><text x="652" y="478" font-size="12" fill="#1f2933">A TV: one year at most</text>
+<text x="826" y="463" font-size="12" fill="#1f2933">Admins, without</text><text x="826" y="478" font-size="12" fill="#1f2933">the code</text>
+<path d="M14 485H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="502" font-size="12" fill="#1f2933" font-weight="600">Logs, history of events</text>
+<text x="24" y="517" font-size="12" fill="#55616d">table TouchdownEvents_CL</text>
+<circle cx="258" cy="505" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="316" cy="505" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="490" cy="505" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="606" cy="505" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<text x="652" y="509" font-size="12" fill="#1f2933">365 days</text>
+<text x="826" y="502" font-size="12" fill="#1f2933">People you give</text><text x="826" y="517" font-size="12" fill="#1f2933">access to the logs</text>
+<path d="M14 524H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="541" font-size="12" fill="#1f2933" font-weight="600">Logs, messages of the apps</text>
+<text x="24" y="556" font-size="12" fill="#55616d">FunctionAppLogs, with IDs of admins</text>
+<circle cx="316" cy="544" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<text x="652" y="548" font-size="12" fill="#1f2933">30 days</text>
+<text x="826" y="541" font-size="12" fill="#1f2933">People you give</text><text x="826" y="556" font-size="12" fill="#1f2933">access to the logs</text>
+<path d="M14 563H986" stroke="#1f5f8b" stroke-opacity=".35"/>
+<text x="24" y="580" font-size="12" fill="#1f2933" font-weight="600">SignalR (optional)</text>
+<text x="24" y="595" font-size="12" fill="#55616d">changes pass through to open pages</text>
+<circle cx="258" cy="583" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="316" cy="583" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="432" cy="583" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="490" cy="583" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<circle cx="606" cy="583" r="6" fill="#1f5f8b" stroke="#1f5f8b" stroke-width="2"/>
+<text x="652" y="580" font-size="12" fill="#1f2933">Touchdown stores</text><text x="652" y="595" font-size="12" fill="#1f2933">nothing there</text>
+<text x="826" y="580" font-size="12" fill="#1f2933">Admins and viewers</text><text x="826" y="595" font-size="12" fill="#1f2933">with Live open</text>
+<rect x="14" y="610" width="972" height="102" rx="3" fill="#fcf1ec" stroke="#b4481e"/>
+<text x="24" y="627" font-size="12" fill="#b4481e" font-weight="600">Leaves Azure</text>
+<path d="M14 634H986" stroke="#b4481e" stroke-opacity=".35"/>
+<text x="24" y="651" font-size="12" fill="#1f2933" font-weight="600">Alerts in Teams or Slack</text>
+<text x="24" y="666" font-size="12" fill="#55616d">or by email, as you choose</text>
+<circle cx="258" cy="654" r="6" fill="#b4481e" stroke="#b4481e" stroke-width="2"/>
+<circle cx="316" cy="654" r="6" fill="#b4481e" stroke="#b4481e" stroke-width="2"/>
+<circle cx="490" cy="654" r="6" fill="#b4481e" stroke="#b4481e" stroke-width="2"/>
+<circle cx="548" cy="654" r="6" fill="#fff" stroke="#b4481e" stroke-width="2"/>
+<circle cx="606" cy="654" r="6" fill="#fff" stroke="#b4481e" stroke-width="2"/>
+<text x="652" y="658" font-size="12" fill="#1f2933">Your rules there</text>
+<text x="826" y="651" font-size="12" fill="#1f2933">Everyone in the channel,</text><text x="826" y="666" font-size="12" fill="#1f2933">or who gets the email</text>
+<path d="M14 673H986" stroke="#b4481e" stroke-opacity=".35"/>
+<text x="24" y="690" font-size="12" fill="#1f2933" font-weight="600">Daily summary by email</text>
+<text x="24" y="705" font-size="12" fill="#55616d">optional, with a CSV file</text>
+<circle cx="258" cy="693" r="6" fill="#b4481e" stroke="#b4481e" stroke-width="2"/>
+<circle cx="316" cy="693" r="6" fill="#b4481e" stroke="#b4481e" stroke-width="2"/>
+<circle cx="490" cy="693" r="6" fill="#b4481e" stroke="#b4481e" stroke-width="2"/>
+<circle cx="606" cy="693" r="6" fill="#fff" stroke="#b4481e" stroke-width="2"/>
+<text x="652" y="690" font-size="12" fill="#1f2933">Your rules there. Also</text><text x="652" y="705" font-size="12" fill="#1f2933">a copy in Sent Items</text>
+<text x="826" y="697" font-size="12" fill="#1f2933">Who gets the email</text>
+<circle cx="22" cy="734" r="6" fill="#1f2933" stroke="#1f2933" stroke-width="2"/>
+<text x="36" y="738" font-size="12" fill="#1f2933">is there</text>
+<circle cx="106" cy="734" r="6" fill="#fff" stroke="#1f2933" stroke-width="2"/>
+<text x="120" y="738" font-size="12" fill="#1f2933">only when this alert place shows technical details (on unless you turn it off). The serial number in an alert follows the same switch.</text>
+<text x="14" y="760" font-size="12" fill="#55616d">Internet address: the relay asks your own Log Analytics workspace for the approximate place. No other look-up service is used. -ImagedAt:$false turns it off.</text><text x="14" y="777" font-size="12" fill="#55616d">Table Runs also keeps a small row for each computer with its device ID and daily counts. Nothing removes that row.</text><text x="14" y="794" font-size="12" fill="#55616d">The progress file holds a reason to decline only until it is handed over. The days are the ones a new setup gets. You can change them.</text>
+</svg>

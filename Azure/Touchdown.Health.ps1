@@ -7,13 +7,46 @@
 #>
 
 # ---------------------------------------------------------------- asking
-function Get-TdWebCode {
-    <# The HTTP code of an address, without a sign-in or a certificate. 0: no answer. #>
-    param([Parameter(Mandatory)][string]$Uri, [string]$Method = 'Get')
-    try { $r = Invoke-WebRequest $Uri -Method $Method -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 60 -ErrorAction SilentlyContinue; if ($r) { [int]$r.StatusCode } else { 302 } }
-    catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }
+function Get-TdRawAnswer {
+    <# The HTTP code of a path exactly as it is written here, and whether our own code gave that answer. A browser and .NET would first turn /tv/../live into /live.
+       Made-up sign-in headers of somebody who does not exist go along. Our own code says 403 when it believes them, and "You are not signed in" when it does not get them. Azure's sign-in says neither. Code 0: no answer. #>
+    param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][string]$Path)
+    $id = '99999999-9999-4999-8999-999999999999'; $who = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ auth_typ = 'aad'; claims = @(@{ typ = 'oid'; val = $id }) } | ConvertTo-Json -Depth 4 -Compress)))
+    $tcp = [Net.Sockets.TcpClient]::new(); $text = [Text.StringBuilder]::new()
+    try {
+        if ($tcp.ConnectAsync($Server, 443).Wait(15000)) {
+            $tcp.ReceiveTimeout = 60000; $tcp.SendTimeout = 15000; $tls = [Net.Security.SslStream]::new($tcp.GetStream()); $tls.AuthenticateAsClient($Server)
+            $ask = [Text.Encoding]::ASCII.GetBytes("GET $Path HTTP/1.1`r`nHost: $Server`r`nUser-Agent: Touchdown-Check`r`nX-MS-CLIENT-PRINCIPAL-ID: $id`r`nX-MS-CLIENT-PRINCIPAL: $who`r`nConnection: close`r`n`r`n"); $tls.Write($ask, 0, $ask.Length); $tls.Flush()
+            $read = [IO.StreamReader]::new($tls); $part = [char[]]::new(4096); while ($text.Length -lt 20000 -and ($n = $read.Read($part, 0, $part.Length)) -gt 0) { [void]$text.Append($part, 0, $n) }
+        }
+    } catch { } finally { $tcp.Dispose() }
+    [pscustomobject]@{ Code = $(if ("$text" -match '\AHTTP/1\.[01] ([0-9]{3})') { [int]$Matches[1] } else { 0 }); Own = "$text" -match 'You are not signed in\.|You are not on the list of people|Your sign-in could not be read' }
 }
 
+function Get-TdOpenHealth {
+    <# Only the pages for a TV may open without a sign-in, and no other page may open by way of them. #>
+    param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][bool]$On)
+    $closed = '/', '/board', '/wall', '/wall-data', '/wall-tvs', '/live', '/live/data', '/live/older', '/metrics', '/metrics/data', '/record/x', '/builder', '/api/me', '/api/builder', '/api/wall-tvs', '/tv/../live', '/tv/%2e%2e/live', '/tv/..%2flive', '/tv;/../live', '/tv/live', '/TV/../live', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '//live'
+    $code = (Get-TdRawAnswer $Server '/tv').Code; if ($code -eq 403) { throw 'The web app refuses this network (HTTP 403).' }
+    $open = @(foreach ($p in $closed) { $a = Get-TdRawAnswer $Server $p; if ($a.Code -eq 0 -or $a.Code -ge 500) { throw "No good answer for $p ($($a.Code))." }; if ($a.Own -or $a.Code -notin 301, 302, 400, 401, 404) { "$p (HTTP $($a.Code))" } })
+    if ($open.Count) { return New-TdFinding FAIL "These pages can be reached without the Microsoft sign-in: $($open -join ', ')." 'Run Deploy-TouchdownRelay.ps1 with -WallTv:$false now. It sets the sign-in right and closes the open addresses for TVs. Then tell the people who make Touchdown.' }
+    if (-not $On) { if ($code -in 301, 302, 401, 404) { return New-TdFinding OK 'The wall display on a TV is off, and every page asks for a sign-in.' }; return New-TdFinding FAIL "The wall display on a TV is off, but /tv answers (HTTP $code)." 'Start Setup again and choose Update or Repair.' }
+    if ($code -ne 200) { return New-TdFinding WARN "A TV cannot open the wall display (HTTP $code)." 'Start Setup again and choose Update or Repair. If it stays, restart the web app in the Azure portal.' }
+    $data = (Get-TdRawAnswer $Server '/tv-data').Code; if ($data -ne 401) { return New-TdFinding FAIL "/tv-data should refuse a TV that was not added, but it does not (HTTP $data)." 'Run Deploy-TouchdownRelay.ps1 with -WallTv:$false, and look at FunctionAppLogs.' }
+    New-TdFinding OK 'Only the wall display for TVs opens without a sign-in, and it gives nothing to a TV that was not added.'
+}
+
+function Get-TdSignInProblem {
+    <# What is wrong with the sign-in settings of the web app, compared with what the template sets. Nothing means good. An answer of 401 alone proves nothing, because our own code says that too when Azure's sign-in is off. #>
+    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][bool]$TvOn, [Parameter(Mandatory)][string]$Tenant)
+    $s = (Invoke-Arm GET "$Site/config/authsettingsV2/list?api-version=2023-12-01").Data.properties; $v = $s.globalValidation; $aad = $s.identityProviders.azureActiveDirectory; $id = [string]$aad.registration.clientId
+    if ($s.platform.enabled -ne $true) { 'Microsoft sign-in is off' }
+    if ($v.requireAuthentication -ne $true -or $v.unauthenticatedClientAction -eq 'AllowAnonymous') { 'people who are not signed in are let through' }
+    if (-not $id -or "$($aad.registration.openIdIssuer)" -notmatch '/([0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})/v2\.0/?\z') { 'the sign-in is not limited to one company' }
+    elseif ($Matches[1] -ne $Tenant) { "people sign in with another company ($($Matches[1]))" }
+    if (@($aad.validation.allowedAudiences | Where-Object { $_ -and $_ -ne $id }).Count) { 'sign-ins for another app are accepted' }
+    $may = @(if ($TvOn) { '/tv', '/tv-code', '/tv-data' }); $extra = @($v.excludedPaths | Where-Object { $_ -and $_ -cnotin $may }); if ($extra.Count) { "these addresses are open and should not be: $($extra -join ', ')" }
+}
 function Invoke-TdLogQuery {
     <# Rows from the Log Analytics workspace. Nothing when the table is not there yet: Azure makes it with the first line. #>
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Query)
@@ -69,27 +102,31 @@ function Get-TdHealth {
     $sfx = $Relay.Suffix; $group = $Relay.Group; $live = "$group/providers/Microsoft.Web/sites/touchdown-live-$sfx"; $kept = @{}
     $settings = { if (-not $kept.Set) { $kept.Set = Get-TdRelaySetting $Relay }; $kept.Set }          # asked once
     $try = { param($What, [scriptblock]$Do) try { & $Do } catch { New-TdFinding WARN "$What could not be checked." (Get-TdPlainError $_.Exception.Message).Plain } }
-    $codeGone = { param($Site, $Folder)
-        $have = @((Invoke-Arm GET "$Site/functions?api-version=2023-12-01").Data.value | ForEach-Object { ($_.name -split '/')[-1] })
-        @(Get-ChildItem -LiteralPath (Join-Path $Root $Folder) -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'function.json') } | ForEach-Object Name | Where-Object { $_ -notin $have })
-    }
 
     & $try 'The relay' {
         $app = (Invoke-Arm GET "$($Relay.Id)?api-version=2023-12-01").Data.properties
         if (-not $app.clientCertEnabled -or $app.clientCertMode -ne 'Required') { return New-TdFinding FAIL 'The relay does not ask for a certificate. Anyone could send it reports.' 'Start Setup again and choose Update or Repair. Never turn this off.' }
+        if ("$($app.clientCertExclusionPaths)".Trim()) { return New-TdFinding FAIL "The relay does not ask for a certificate at these addresses: $($app.clientCertExclusionPaths)." 'Start Setup again and choose Update or Repair. It closes them.' }
         if ($app.state -and $app.state -ne 'Running') { return New-TdFinding FAIL "The relay is not running ($($app.state)). Computers keep their reports and send them later." "Start $($Relay.Name) in the Azure portal." }
         $code = Get-TdWebCode "https://$($Relay.Name).azurewebsites.net/events" Post
         if ($code -ne 403) { return New-TdFinding FAIL "The relay does not answer the way it should ($(if ($code) { "HTTP $code" } else { 'no answer' }))." "Restart $($Relay.Name) in the Azure portal, wait 2 minutes and check again." }
-        $miss = @(& $codeGone $Relay.Id 'Relay'); if ($miss.Count) { return New-TdFinding FAIL "Parts of the relay are missing: $($miss -join ', ')." "Start Setup again and choose Update or Repair. If it stays, restart $($Relay.Name) in the Azure portal." }
+        # Azure itself refuses a request without a certificate, also when our code does not run. So ask if it runs.
+        if (-not (Test-TdAnswer $Relay.Id)) { return New-TdFinding FAIL 'Azure answers for the relay, but Touchdown in it is not running. Computers keep their reports and send them later.' "Restart $($Relay.Name) in the Azure portal, wait 5 minutes and check again. If it stays, start Setup again and choose Update or Repair." }
+        $miss = @(Get-TdMissingFunction $Relay.Id (Join-Path $Root 'Relay') -MustAnswer); if ($miss.Count) { return New-TdFinding FAIL "Parts of the relay are missing: $($miss -join ', ')." "Start Setup again and choose Update or Repair. If it stays, restart $($Relay.Name) in the Azure portal." }
         New-TdFinding OK 'The relay is running, and asks every computer for its certificate.'
     }
     & $try 'The live view' {
-        $code = Get-TdWebCode "https://touchdown-live-$sfx.azurewebsites.net/live"
+        $code = Get-TdWebCode "https://touchdown-live-$sfx.azurewebsites.net/live/data"
         if ($code -eq 200) { return New-TdFinding FAIL 'The live view opens without a sign-in.' 'Start Setup again and choose Update or Repair.' }
         if ($code -notin 302, 401) { return New-TdFinding FAIL "The live view does not answer the way it should ($(if ($code) { "HTTP $code" } else { 'no answer' }))." "Restart touchdown-live-$sfx in the Azure portal, wait 2 minutes and check again." }
-        $miss = @(& $codeGone $live 'LiveView'); if ($miss.Count) { return New-TdFinding FAIL "Parts of the live view are missing: $($miss -join ', ')." "Start Setup again and choose Update or Repair. If it stays, restart touchdown-live-$sfx in the Azure portal." }
-        New-TdFinding OK 'The live view is running, and asks for a sign-in.'
+        if (-not (Test-TdAnswer $live)) { return New-TdFinding FAIL 'Azure answers for the live view, but Touchdown in it is not running.' "Restart touchdown-live-$sfx in the Azure portal, wait 5 minutes and check again. If it stays, start Setup again and choose Update or Repair." }
+        $miss = @(Get-TdMissingFunction $live (Join-Path $Root 'LiveView') -MustAnswer); if ($miss.Count) { return New-TdFinding FAIL "Parts of the live view are missing: $($miss -join ', ')." "Start Setup again and choose Update or Repair. If it stays, restart touchdown-live-$sfx in the Azure portal." }
+        $bad = @(Get-TdSignInProblem $live ((& $settings).TOUCHDOWN_TV -eq 'on') "$((Get-AzContext).Tenant.Id)"); if ($bad.Count) { return New-TdFinding FAIL "The sign-in of the live view is not set right: $($bad -join '; ')." 'Start Setup again and choose Update or Repair.' }
+        $own = ([uri]"$((& $settings).TOUCHDOWN_LIVE_URL)").Host; if ($own -like '*.azurewebsites.net') { $own = '' }
+        if ($own) { $c = Get-TdWebCode "https://$own/live/data"; if ($c -notin 302, 401) { return New-TdFinding FAIL "The live view does not answer at its own name, $own ($(if ($c) { "HTTP $c" } else { 'no answer' }))." "Check the two DNS records, then run Deploy-TouchdownRelay.ps1 with -CustomDomain $own. Until then, use https://touchdown-live-$sfx.azurewebsites.net/live." } }
+        New-TdFinding OK "The live view is running, and asks for a sign-in.$(if ($own) { " Its own name is $own." })"
     }
+    & $try 'The open pages for TVs' { Get-TdOpenHealth "touchdown-live-$sfx.azurewebsites.net" ((& $settings).TOUCHDOWN_TV -eq 'on') }
     & $try 'The version' {
         $set = & $settings; $now = [string]$set.TOUCHDOWN_VERSION; $here = Get-TdRelease $Root
         if (-not $here) { New-TdFinding WARN "This folder does not say which version it is. Azure has $(if ($now) { $now } else { 'an older one' })." 'Unpack the whole ZIP again.' }
@@ -142,7 +179,39 @@ function Get-TdHealth {
         if ($r) { $t = Get-TdRefusedText $r; New-TdFinding WARN "The relay refused a computer $(Get-TdCount $r.Times 'time') in 24 hours. The last time: $($t.Why)" $t.Fix } else { New-TdFinding OK 'No computer was refused in the last 24 hours.' }
     }
     & $try 'The list of people' { Get-TdPeopleHealth $Relay }
+    & $try 'What the apps may do in Microsoft Graph' { Get-TdGraphHealth $Relay }
+    & $try 'Access that scripts gave' { Get-TdLeftHealth $Relay $NowUtc }
+    & $try 'The protection of policy records' { Get-TdRecordHealth $Relay }
     & $try 'The script in Intune' { Get-TdIntuneHealth $sfx }
+}
+
+function Get-TdGraphHealth {
+    <# Do the two apps have only the rights Touchdown gives them? #>
+    param([Parameter(Mandatory)]$Relay)
+    $graph = @((Invoke-TdGraph GET "/servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'").value)[0]; $say = @()
+    foreach ($a in @("touchdown-relay-$($Relay.Suffix)", $script:RelayGraph), @("touchdown-live-$($Relay.Suffix)", @())) {
+        $id = [string](Invoke-Arm GET "$($Relay.Group)/providers/Microsoft.Web/sites/$($a[0])?api-version=2023-12-01").Data.identity.principalId; if (-not $id) { throw "Azure did not say who $($a[0]) is." }
+        $odd = @(Get-TdExtraRight -Have @((Invoke-TdGraph GET "/servicePrincipals/$id/appRoleAssignments").value) -Graph $graph -Allowed $a[1]); if ($odd.Count) { $say += "$($a[0]) has $($odd -join ', ')" }
+    }
+    if ($say.Count) { return New-TdFinding FAIL "An app has more rights in Entra than Touchdown gives it: $($say -join '; ')." 'Take them away in Entra: Enterprise applications, the name of the app, Permissions. Touchdown does not need them.' }
+    New-TdFinding OK 'The relay may only read devices and group tags in Intune, and the live view has no rights there.'
+}
+
+function Get-TdLeftHealth {
+    <# Did a script that was stopped leave access behind? #>
+    param([Parameter(Mandatory)]$Relay, [DateTime]$NowUtc = [DateTime]::UtcNow)
+    $old = @(Get-TdLeftRight $Relay.Group $Relay.Suffix | Where-Object { $_.Made -lt $NowUtc.AddHours(-$script:RightHours) }); if (-not $old.Count) { return New-TdFinding OK 'No script left access behind.' }
+    $who = @(foreach ($id in $old.Who | Select-Object -Unique) { $n = try { [string](Invoke-TdGraph GET "/users/${id}?`$select=userPrincipalName" -Allow 404).userPrincipalName } catch { '' }; if ($n) { $n } else { $id } })
+    New-TdFinding WARN "A script that was stopped left $(Get-TdCount $old.Count 'right') behind, on $(@($old.Place | Select-Object -Unique) -join ', ')." 'Start Setup again and choose Update or Repair. It takes them away.' -Who $who
+}
+
+function Get-TdRecordHealth {
+    <# How well are the policy records protected? The two stronger choices are off by default, and that is no fault, but people should know. #>
+    param([Parameter(Mandatory)]$Relay)
+    $rule = Get-TdArmProperty "$(Get-TdRecordBox $Relay.Group $Relay.Suffix)/immutabilityPolicies/default?api-version=2023-05-01"; $days = [int]$rule.immutabilityPeriodSinceCreationInDays
+    if (-not $days) { return New-TdFinding FAIL 'Nothing protects the policy records from being changed or deleted.' 'Start Setup again and choose Update or Repair.' }
+    $off = @(if ($rule.state -ne 'Locked') { 'the rule is not locked, so an Owner could shorten it' }; if (-not @(Get-TdRecordLock $Relay.Group $Relay.Suffix | Where-Object { $_.properties.level -in 'CanNotDelete', 'ReadOnly' }).Count) { 'there is no delete lock' })
+    New-TdFinding OK "Policy records cannot be changed or deleted for $(Get-TdCount $days 'day').$(if ($off.Count) { " Off: $($off -join ', and ')." })" $(if ($off.Count) { 'Both are your choice. See "Stronger protection for policy records" in Docs\SECURITY-ARCHITECTURE.md.' })
 }
 
 function Get-TdPeopleHealth {
@@ -153,7 +222,8 @@ function Get-TdPeopleHealth {
     if (-not @($people | Where-Object role -eq 'admin').Count) { return New-TdFinding FAIL 'There is no Touchdown admin, so nobody can open the live view.' "Run .\Azure\Set-TouchdownAdmin.ps1 -StorageName touchdownrec$sfx" }
     $set = Invoke-Arm GET "$($Relay.Group)/providers/Microsoft.Web/sites/touchdown-live-$sfx/config/authsettingsV2/list?api-version=2023-12-01"
     $appId = [string]$set.Data.properties.identityProviders.azureActiveDirectory.registration.clientId
-    $sp = @((Invoke-TdGraph -Method GET -Path "/servicePrincipals?`$filter=appId eq '$appId'&`$select=id").value)[0]; if (-not $sp) { return New-TdFinding FAIL 'The sign-in app "Touchdown live view" is gone from Entra, so nobody can sign in.' 'Start Setup again and choose Update or Repair.' }
+    $sp = @((Invoke-TdGraph -Method GET -Path "/servicePrincipals?`$filter=appId eq '$appId'&`$select=id,appRoleAssignmentRequired").value)[0]; if (-not $sp) { return New-TdFinding FAIL 'The sign-in app "Touchdown live view" is gone from Entra, so nobody can sign in.' 'Start Setup again and choose Update or Repair.' }
+    if ($sp.appRoleAssignmentRequired -eq $false) { return New-TdFinding FAIL 'Everyone in your company can sign in to the live view. Only the list of Touchdown keeps them out.' 'Start Setup again and choose Update or Repair, or turn on Assignment required in Entra: Enterprise applications, Touchdown live view, Properties.' }
     $in = @((Invoke-TdGraph -Method GET -Path "/servicePrincipals/$($sp.id)/appRoleAssignedTo").value | ForEach-Object { [string]$_.principalId })
     $out = @(foreach ($p in $people) {
         if ($p.id -in $in) { continue }

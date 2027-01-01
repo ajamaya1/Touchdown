@@ -4,7 +4,7 @@ const td = (() => {
   'use strict';
   const SVG = 'http://www.w3.org/2000/svg';          // the name of a format, not an address: nothing is loaded from it
   // ---------------------------------------------------------------- building blocks
-  // el('b', 'name', 'text') or el('a', { class: 'btn', href: 'board', onclick: f }, 'text', other elements). Empty parts are left out.
+  // el('b', 'name', 'text') or el('a', { class: 'btn', href: 'live', onclick: f }, 'text', other elements). Empty parts are left out.
   function el(tag, cls, ...kids) {
     const e = document.createElement(tag);
     if (typeof cls === 'string') { if (cls) e.className = cls; } else for (const [k, v] of Object.entries(cls || {})) {
@@ -36,17 +36,35 @@ const td = (() => {
     s.setAttribute('class', cx('i', cls)); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name] || ICONS.info); s.append(p); return s;
   }
 
+  // ---------------------------------------------------------------- motion. Small and short, and never for somebody who asked their computer for less of it.
+  const EASE = 'cubic-bezier(.2,.7,.3,1)', still = () => typeof matchMedia !== 'function' || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const move = (e, frames, ms = 180, more) => !e || !e.animate || still() ? null : e.animate(frames, { duration: ms, easing: EASE, ...more });
+  // Something new comes in from a few pixels away. Only for what is really new: what stayed the same should not move.
+  const arrive = (e, x = 0, y = 6, ms = 200) => move(e, [{ opacity: 0, transform: `translate(${x}px,${y}px)`, offset: 0 }], ms);
+  // A number or a word that changed.
+  const tick = e => move(e, [{ opacity: 0, transform: 'translateY(.25em)', offset: 0 }], 220);
+  // Opens to its full height, from nothing or from the height it had.
+  function unfold(e, from = 0) {
+    if (!e || still()) return; e.tdFold?.cancel(); const to = e.offsetHeight; if (Math.abs(to - from) < 2) return;
+    e.tdFold = move(e, [{ height: from + 'px', opacity: from ? 1 : 0, overflow: 'hidden' }, { height: to + 'px', opacity: 1, overflow: 'hidden' }], 220);
+  }
+  // Closes it, then calls done. false when nothing may move. Then done is not called.
+  function fold(e, done) {
+    if (!e || still()) return false; const from = e.offsetHeight; e.tdFold?.cancel();
+    move(e, [{ height: from + 'px', opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }], 180, { fill: 'forwards' }); setTimeout(done, 180); return true;
+  }
+
   // ---------------------------------------------------------------- words. This is the only place on the pages that turns a status into a word, an icon and a color.
   // <status>
   const STATUS = {
     progress: { word: 'In progress', icon: 'go', kind: 'go', tab: 'now' },
     ready: { word: 'Ready for its person', icon: 'go', kind: 'go', tab: 'now' },
     paused: { word: 'Window closed', icon: 'pause', kind: 'idle', tab: 'now' },
-    late: { word: 'Taking too long', icon: 'late', kind: 'warn', tab: 'help' },
-    quiet: { word: 'Gone quiet', icon: 'quiet', kind: 'warn', tab: 'help' },
+    late: { word: 'Running late', icon: 'late', kind: 'warn', tab: 'help' },
+    quiet: { word: 'No contact', icon: 'quiet', kind: 'warn', tab: 'help' },
     declined: { word: 'Policy declined', icon: 'no', kind: 'warn', tab: 'help' },
-    failed: { word: 'Not finished', icon: 'bad', kind: 'bad', tab: 'help' },
-    finished: { word: 'Finished', icon: 'ok', kind: 'ok', tab: 'done' },
+    failed: { word: 'Setup failed', icon: 'bad', kind: 'bad', tab: 'help' },
+    finished: { word: 'Ready to work', icon: 'ok', kind: 'ok', tab: 'done' },
     replaced: { word: 'Replaced', icon: 'swap', kind: 'idle', tab: '' },
   };
   const STAGES = ['Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy', 'Finished'];
@@ -55,9 +73,9 @@ const td = (() => {
   const WORK = {
     waiting: { word: 'Waiting', icon: '', kind: '' }, downloading: { word: 'Downloading', icon: 'go', kind: 'go' }, installing: { word: 'Installing', icon: 'go', kind: 'go' },
     installed: { word: 'Installed', icon: 'ok', kind: 'ok' }, already: { word: 'Already there', icon: 'ok', kind: 'ok' }, skipped: { word: 'Not needed here', icon: 'no', kind: '' },
-    late: { word: 'Taking too long', icon: 'late', kind: 'warn' }, failed: { word: 'Failed', icon: 'bad', kind: 'bad' }, done: { word: 'Done', icon: 'ok', kind: 'ok' },
+    late: { word: 'Running late', icon: 'late', kind: 'warn' }, failed: { word: 'Failed', icon: 'bad', kind: 'bad' }, done: { word: 'Done', icon: 'ok', kind: 'ok' },
   };
-  // The status of a setup from /live. The relay sends the word as "status", or as "state" when that has one of the new words. '' when it sends neither, for a relay from before this.
+  // The status of a setup from /live/data. The relay sends the word as "status", or as "state" when that has one of the new words. '' when it sends neither, for a relay from before this.
   function statusOf(run) {
     const s = Object.hasOwn(STATUS, run.status || '') ? run.status : Object.hasOwn(STATUS, run.state || '') && !['paused', 'failed'].includes(run.state) ? run.state : '';
     return (s === 'progress' || s === 'ready') && run.decision && run.decision.type === 'declined' ? 'declined' : s;
@@ -89,7 +107,7 @@ const td = (() => {
   const time = (t, how = 'when') => { const d = new Date(ms(t)); return isNaN(d) ? el('span') : el('time', { datetime: d.toISOString(), title: say(d, { dateStyle: 'full', timeStyle: 'long' }) }, how === 'log' ? clock(d, true) : how === 'clock' ? clock(d) : when(d)); };
 
   // ---------------------------------------------------------------- status parts
-  const pill = (status, word) => { const s = STATUS[status] || STATUS.progress; return el('span', cx('pill', kindOf(s.kind)), icon(s.icon), word || s.word); };
+  const pill = (status, word, kind) => { const s = STATUS[status] || STATUS.progress; return el('span', cx('pill', kindOf(kind || s.kind)), icon(kind || s.icon), word || s.word); };
   const dot = kind => el('i', { class: cx('dot', kindOf(kind)), 'aria-hidden': 'true' });
   const tag = (text, kind) => el('span', cx('tag', kindOf(kind)), text);
   const mark = (kind, text, name) => el('span', cx('st', kindOf(kind)), icon(name || { go: 'go', ok: 'ok', warn: 'warn', bad: 'bad' }[kind] || 'info'), el('span', '', text));          // icon and words in the color of the status
@@ -98,7 +116,7 @@ const td = (() => {
   const pct = (v, max) => max > 0 ? Math.max(0, Math.min(100, 100 * v / max)) : 0;
   // A bar. name and text are read out loud. Without a name it is decoration.
   function bar(value, max, { kind, name, text } = {}) {
-    const p = pct(value, max), i = el('i'); i.style.width = p + '%';
+    const p = pct(value, max), i = el('i'); i.style.transform = `translateX(${p ? p - 100 : -102}%)`;          // moved, not resized: that stays smooth on a phone
     return el('span', { class: cx('bar', kindOf(kind)), ...(name ? { role: 'progressbar', 'aria-label': name, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(p), 'aria-valuetext': text } : { 'aria-hidden': 'true' }) }, i);
   }
   const meter = (name, text, value, max, { kind, wide, title } = {}) => el('div', { class: cx('meter', wide && 'wide'), title }, el('div', '', el('span', '', name), el('b', '', text)), bar(value, max, { kind, name, text }));
@@ -116,7 +134,8 @@ const td = (() => {
   }
   const logPart = (name, right) => el('li', 'part', name, el('span', '', right));
   // text can be an element, for example td.mark('bad', '...')
-  const logLine = ({ time: t, about, text, kind, source }) => el('li', '', time(t, 'log'), el('em', '', about), el('span', '', kind ? mark(kind, text) : text, source ? el('span', 'src', source) : null));
+  // note: a word under the time, like "estimated"
+  const logLine = ({ time: t, about, text, kind, source, note }) => el('li', '', note ? el('div', 'at', time(t, 'log'), el('small', '', note)) : time(t, 'log'), el('em', '', about), el('span', '', kind ? mark(kind, text) : text, source ? el('span', 'src', source) : null));
 
   // ---------------------------------------------------------------- controls
   // kind: main, text, danger. Two at once: 'text danger'
@@ -144,7 +163,10 @@ const td = (() => {
       const text = JSON.stringify([items, id]); if (text === last) return; last = text;
       items.forEach((c, i) => {
         let b = row.children[i]; if (!b) { b = el('button', { type: 'button', role: 'tab', class: 'count' }); row.append(b); }
-        b.dataset.id = c.id; b.setAttribute('aria-selected', c.id === id); b.tabIndex = c.id === id ? 0 : -1; if (panel) b.setAttribute('aria-controls', panel); b.onclick = () => pick(c.id); b.replaceChildren(...inBox(c).filter(Boolean));
+        b.dataset.id = c.id; b.setAttribute('aria-selected', c.id === id); b.tabIndex = c.id === id ? 0 : -1; if (panel) b.setAttribute('aria-controls', panel); b.onclick = () => pick(c.id);
+        // Only what is different is made again.
+        const look = JSON.stringify({ ...c, value: 0 }), value = String(c.value ?? '\u2013'), was = b.tdValue; if (b.tdLook !== look) { b.replaceChildren(...inBox(c).filter(Boolean)); b.tdLook = look; } else if (was !== value) b.querySelector('b').textContent = value;
+        b.tdValue = value;
       });
       while (row.children.length > items.length) row.lastChild.remove();
     };
@@ -219,11 +241,11 @@ const td = (() => {
   // ---------------------------------------------------------------- talking to the server
   // Every problem becomes a sentence. kind: offline, signedout, denied, missing, conflict, refused, limit, down
   class Problem extends Error { constructor(kind, status, title, text, data) { super(title + ' ' + text); this.name = 'Problem'; this.kind = kind; this.status = status; this.title = title; this.text = text; this.data = data; } }
-  // An answer as data. With body it is a POST the way the server wants it. seconds: how long to wait, because a dropped network can leave a request waiting for minutes.
-  async function ask(url, { body, seconds = 20, post = body !== undefined } = {}) {
+  // An answer as data. With body it is a POST the way the server wants it. seconds: how long to wait, because a dropped network can leave a request waiting for minutes. began: a request for the same address that is on its way already.
+  async function ask(url, { body, seconds = 20, post = body !== undefined, began } = {}) {
     let r, data = null;
-    try { r = await fetch(url, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(seconds * 1000), ...(post ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-touchdown': '1' }, body: JSON.stringify(body ?? {}) } : {}) }); }
-    catch { throw new Problem('offline', 0, 'No connection.', 'Check the network of this computer.'); }
+    try { r = await (began || fetch(url, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(seconds * 1000), ...(post ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-touchdown': '1' }, body: JSON.stringify(body ?? {}) } : {}) })); }
+    catch (e) { const p = new Problem('offline', 0, 'No connection.', 'Check the network of this computer.'); if (e && e.name === 'TimeoutError') p.wait = 'time'; throw p; }
     if (r.status === 401 || r.type === 'opaqueredirect') throw new Problem('signedout', 401, 'Your sign-in has ended.', 'Refresh the page.');
     let whole = true; try { data = await r.json(); } catch { whole = false; }
     if (r.ok && (whole || r.status === 204)) return data;
@@ -233,25 +255,42 @@ const td = (() => {
     if (s === 409) throw new Problem('conflict', s, own || 'Someone else changed this in between.', '', data);
     if (s === 400) throw new Problem('refused', s, own || 'This was not accepted.', '', data);
     if (s === 429) throw new Problem('limit', s, own || 'That was a lot at once.', 'Wait a minute, then try again.', data);
-    throw new Problem('down', s, r.ok ? 'The answer could not be read.' : `The relay cannot be reached (HTTP ${s}).`, '', data);
+    const down = new Problem('down', s, r.ok ? 'The answer could not be read.' : `The relay cannot be reached (HTTP ${s}).`, '', data); if (s === 503 && (!whole || data && data.waiting === true)) down.wait = 'server'; throw down;          // the list is still being made, or the web app itself is still starting
   }
+  // <patience>
+  // After an update the first list takes a while to make. For 90 seconds that is a wait and not an error. Gives the problem to show: the wait, or p itself.
+  // began: when the request went out. had: there is something on the page already. Then an answer that never came can also be a lost network, so it only counts after the server itself said to wait.
+  function patience() {
+    let since = 0, said = false;
+    return { ok: () => { since = 0; said = false; }, look: (p, began, had) => {
+      if (p.wait === 'server') said = true; else if (p.wait !== 'time' || (had && !said)) return p;
+      since ||= began; return Date.now() - since < 90000 ? getting() : p;
+    } };
+  }
+  const getting = () => new Problem('waiting', 503, 'Getting the list ready.', 'This can take a minute after an update.');
+  // </patience>
   // The note for a problem. retry: what "Try again" does. Leave it out on a page that tries again by itself.
   function trouble(p, retry) {
     if (!(p instanceof Problem)) { console.error(p); p = new Problem('page', 0, 'Something on this page went wrong.', 'Refresh the page.'); }
+    if (p.kind === 'waiting') return note('idle', p.title, p.text);
     const list = p.data && Array.isArray(p.data.problems) ? el('ul', '', p.data.problems.map(x => el('li', '', String(x)))) : null, fresh = ['signedout', 'page'].includes(p.kind), again = ['offline', 'down'].includes(p.kind);
     return note('bad', p.title, again && !retry ? 'Trying again.' : p.text, list, fresh ? el('div', '', button('Refresh', () => location.reload())) : retry && p.kind !== 'denied' ? el('div', '', button('Try again', retry)) : null);
   }
 
+  // A browser may keep a page somebody left, for the Back button. Names must not come back that way after signing out, so every page is emptied then, and Back asks the server again. Also a page that is sent with no-store: a browser can keep that one too.
+  globalThis.addEventListener?.('pagehide', e => { if (e.persisted) document.body.replaceChildren(); });
+  globalThis.addEventListener?.('pageshow', e => { if (e.persisted) location.reload(); });
+
   // ---------------------------------------------------------------- the header
-  const PAGES = [['live', 'Live', 'board'], ['metrics', 'Metrics', 'metrics'], ['settings', 'Settings', 'builder'], ['wall', 'Wall display', 'wall']];
+  const PAGES = [['live', 'Live', 'live'], ['metrics', 'Metrics', 'metrics'], ['settings', 'Settings', 'builder'], ['wall', 'Wall display', 'wall']];
   let me = { name: '', role: '' };
-  // Puts the header at the top of the page. Gives back who is signed in: { name, role }. Settings is for admins, and the server decides that again. Without an answer the role is empty and Settings stays hidden.
-  async function header(current) {
+  // Puts the header at the top of the page. Gives back who is signed in: { name, role }. Settings is for admins, and the server decides that again. Without an answer the role is empty and Settings stays hidden. began: a request for api/me that is on its way already.
+  async function header(current, began) {
     const title = (PAGES.find(p => p[0] === current) || [])[1], links = PAGES.map(([id, name, href]) => el('a', { href, 'aria-current': id === current ? 'page' : null, hidden: id === 'settings' && current !== 'settings' }, name)), who = el('span'), main = document.querySelector('main');
     if (title) document.title = title + ' - Touchdown'; if (main) { main.id ||= 'main'; main.tabIndex = -1; main.style.outline = 'none'; }
     document.querySelector('header.top')?.remove(); document.querySelector('a.skip')?.remove();
-    document.body.prepend(main ? el('a', { class: 'skip', href: '#' + main.id }, 'Skip to the content') : '', el('header', 'top', el('div', '', el('a', { class: 'mark', href: 'board' }, icon('mark'), 'Touchdown'), el('nav', { 'aria-label': 'Pages' }, links), el('div', 'who', who, el('a', { href: '/.auth/logout' }, 'Sign out')))));
-    try { const a = await ask('api/me'); me = { name: String(a.name || ''), role: a.role === 'admin' || a.role === 'viewer' ? a.role : '' }; }
+    document.body.prepend(main ? el('a', { class: 'skip', href: '#' + main.id }, 'Skip to the content') : '', el('header', 'top', el('div', '', el('a', { class: 'mark', href: 'live' }, icon('mark'), 'Touchdown'), el('nav', { 'aria-label': 'Pages' }, links), el('div', 'who', who, el('a', { href: '/.auth/logout' }, 'Sign out')))));
+    try { const a = await ask('api/me', { began }); me = { name: String(a.name || ''), role: a.role === 'admin' || a.role === 'viewer' ? a.role : '' }; }
     catch (e) { if (e.kind === 'denied' || e.kind === 'signedout') me = { name: '', role: '' }; } // no longer allowed: do not keep an earlier name
     who.textContent = who.title = me.name; links[2].hidden = me.role !== 'admin' && current !== 'settings'; return me;
   }
@@ -265,11 +304,11 @@ const td = (() => {
     } catch { return value ?? null; }
   }
   function save(name, text, type = 'text/plain') { const a = el('a'); a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' })); a.download = name.replace(/[^\w.-]/g, '_'); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }
-  // Rows as a file for Excel. A text that Excel would run as a formula gets a mark in front.
-  const csv = rows => '\ufeff' + rows.map(r => r.map(c => { const t = String(c ?? ''); return '"' + (/^\s*[=+\-@\t\r]/.test(t) && typeof c !== 'number' ? "'" : '') + t.replace(/"/g, '""') + '"'; }).join(',')).join('\r\n') + '\r\n';
+  // Rows as a file for Excel. A text that Excel would run as a formula gets a mark in front, also after a semicolon, a tab or a new line: in many countries Excel splits there. The full-width signs count too, because Excel can take them for the normal ones. The daily email has the same rule (ConvertTo-TdCsvCell), and Tests/csv-cells.json checks both.
+  const csv = rows => '\ufeff' + rows.map(r => r.map(c => { const t = String(c ?? '').replace(/([;\t\r\n][\s"]*)(?=[=+\-@\uff1d\uff0b\uff0d\uff20])/g, "$1'"); return '"' + (/^\s*[=+\-@\uff1d\uff0b\uff0d\uff20\t\r]/.test(t) && typeof c !== 'number' ? "'" : '') + t.replace(/"/g, '""') + '"'; }).join(',')).join('\r\n') + '\r\n';
   const copy = async text => { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } };
 
-  return { el, icon, STATUS, STAGES, TABS, WORK, statusOf, now, setClock: serverUtc => { const t = Date.parse(serverUtc); if (t) skew = t - Date.now(); }, span, took, clock, when, stamp, time, plural,
+  return { el, icon, still, move, arrive, tick, unfold, fold, STATUS, STAGES, TABS, WORK, statusOf, now, setClock: serverUtc => { const t = Date.parse(serverUtc); if (t) skew = t - Date.now(); }, span, took, clock, when, stamp, time, plural,
     pill, dot, tag, mark, work, workWord, bar, meter, numberBar, steps, doing, kv, table, logPart, logLine, button, busy, arrows, counter, tabs, seg, select, search, field, toggle, check, panel, line, side, tip, days,
-    note, empty, loading, toast, dialog, confirm, ask, Problem, trouble, header, keep, save, csv, copy };
+    note, empty, loading, toast, dialog, confirm, ask, Problem, patience, getting, trouble, header, keep, save, csv, copy };
 })();

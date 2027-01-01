@@ -20,6 +20,7 @@ function Get-TdRemoveName {
     $add = { param($Type, $Name, $Api, $Text) [pscustomobject]@{ Type = $Type; Name = $Name; Api = $Api; Text = $Text } }
     & $add 'Microsoft.Insights/scheduledQueryRules' 'touchdown-relay-quiet' '2022-06-15' 'the email when the relay is silent'
     & $add 'Microsoft.Insights/scheduledQueryRules' 'touchdown-relay-refused' '2022-06-15' 'the email about refused computers'
+    & $add 'Microsoft.Insights/scheduledQueryRules' 'touchdown-alerts-unsent' '2022-06-15' 'the email about alerts that could not be sent'
     & $add 'Microsoft.Insights/actionGroups' 'touchdown-trouble' '2023-01-01' 'who gets those emails'
     & $add 'Microsoft.Web/sites' "touchdown-relay-$Suffix" '2023-12-01' 'the relay'
     & $add 'Microsoft.Web/sites' "touchdown-live-$Suffix" '2023-12-01' 'the live view'
@@ -61,6 +62,12 @@ function Get-TdRemovePlan {
     if ($own -ne $Suffix) { throw 'The names in this resource group do not belong to a Touchdown that was made here. Nothing was changed.' }
     $all = @(Get-TdArmList "$Group/resources?api-version=2021-04-01")
     $things = @(foreach ($n in Get-TdRemoveName $Suffix) { if (@($all | Where-Object { $_.name -eq $n.Name -and $_.type -eq $n.Type }).Count) { $n | Add-Member Path "$Group/providers/$($n.Type)/$($n.Name)" -PassThru } })
+    # The certificate of an own name. It can only go after the live view, and before the server.
+    $mine = @($all | Where-Object { $_.type -eq 'Microsoft.Web/certificates' -and "$($_.name)" -like "touchdown-live-$Suffix-*" } | ForEach-Object { [string]$_.name }); $own = @($mine | ForEach-Object { $_.Substring("touchdown-live-$Suffix-".Length) })
+    if ($mine.Count) {
+        $extra = @($mine | ForEach-Object { [pscustomobject]@{ Type = 'Microsoft.Web/certificates'; Name = $_; Api = '2023-12-01'; Text = 'the certificate of the own name'; Path = "$Group/providers/Microsoft.Web/certificates/$_" } })
+        $before = @($things | Where-Object { $_.Type -in 'Microsoft.Insights/scheduledQueryRules', 'Microsoft.Insights/actionGroups', 'Microsoft.Web/sites' }); $things = $before + $extra + @($things | Where-Object { $_ -notin $before })
+    }
     $rec = "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix"; $there = [bool]@($all | Where-Object { $_.name -eq "touchdownrec$Suffix" -and $_.type -eq 'Microsoft.Storage/storageAccounts' }).Count
     $rule = if ($there) { Get-TdArmProperty "$rec/blobServices/default/containers/policy-records/immutabilityPolicies/default?api-version=2023-05-01" }
     $count = if ($there) { Get-TdRecordCount "touchdownrec$Suffix" ([int]$rule.immutabilityPeriodSinceCreationInDays) }
@@ -72,11 +79,12 @@ function Get-TdRemovePlan {
         $role = ("$($_.properties.roleDefinitionId)" -split '/')[-1]; $at = [string]$_.properties.scope
         $at -like "$Group/*" -and ($role -in @($roles.name) -or ($at -like "$rec/*" -and ($_.properties.principalId -in $who -or $at -match '/containers/touchdown-(access|config)\z')))
     })
-    $address = "https://touchdown-live-$Suffix.azurewebsites.net/.auth/login/aad/callback"
-    $apps = @((Invoke-TdGraph GET "/applications?`$filter=displayName eq 'Touchdown live view'").value | Where-Object { $address -in $_.web.redirectUris })
+    $address = @(@("touchdown-live-$Suffix.azurewebsites.net") + $own | ForEach-Object { Get-TdSignInAddress $_ })
+    $apps = @((Invoke-TdGraph GET "/applications?`$filter=displayName eq 'Touchdown live view'").value | Where-Object { $address[0] -in $_.web.redirectUris })
     $g = Get-TdArmThing "${Group}?api-version=2021-04-01"; $known = @($things.Name) + "touchdownrec$Suffix"
     [pscustomobject]@{
         Group = $Group; GroupName = $id[4]; Suffix = $Suffix; Things = $things; Roles = $roles; Rights = $rights; Address = $address; Apps = $apps
+        OwnNames = $own; Locked = $there -and [bool]@(Get-TdRecordLock $Group $Suffix).Count
         Records = $(if ($there) { $rec }); RecordsStay = $there -and $count.Files -ne 0; Count = $count; RuleLocked = [string]$rule.state -eq 'Locked'
         Others = @($all | Where-Object { $_.name -notin $known } | ForEach-Object { [string]$_.name })          # not ours, so not touched
         OwnGroup = [string]$g.tags.'made-by' -eq 'Touchdown'; Begun = [string]$g.tags.'touchdown-setup' -eq 'removing'; Deployment = [bool](Get-TdArmThing "$Group/providers/Microsoft.Resources/deployments/touchdown?api-version=2022-09-01")
@@ -92,7 +100,7 @@ function Get-TdRemoveText {
     foreach ($t in $p.Things) { "  $($t.Name): $($t.Text)" }
     if ($p.Records) { if ($p.RecordsStay) { "  In ${rec}: the checklist, the list of admins and the list of alert places" } else { "  ${rec}: the checklist, the list of admins and the list of alert places. There are no policy records in it" } }
     if ($p.Roles.Count) { "  Roles that were made for Touchdown: $($p.Roles.Count)" }
-    foreach ($a in $p.Apps) { if (@($a.web.redirectUris).Count -gt 1) { '  In Entra: the address of this live view, in the sign-in app "Touchdown live view". The app stays, because it has other addresses too' } else { '  In Entra: the sign-in app "Touchdown live view", with the list of who can open it' } }
+    foreach ($a in $p.Apps) { if (@($a.web.redirectUris | Where-Object { $_ -notin $p.Address }).Count) { '  In Entra: the address of this live view, in the sign-in app "Touchdown live view". The app stays, because it has other addresses too' } else { '  In Entra: the sign-in app "Touchdown live view", with the list of who can open it' } }
     if (Test-TdRemoveGroup $p) { "  The resource group $($p.GroupName), because Touchdown made it and it will be empty" }
     ''; 'This stays:'
     if ($p.RecordsStay) {
@@ -104,6 +112,7 @@ function Get-TdRemoveText {
     if (@($p.Things | Where-Object Type -eq 'Microsoft.KeyVault/vaults').Count) { "  The name of the Key Vault, touchdown-$($p.Suffix). Azure keeps a deleted vault for 30 days. In that time, Deploy-TouchdownRelay.ps1 can bring it back." }
     if (@($p.Things | Where-Object Name -eq 'touchdown-logs').Count) { '  The log can be brought back for 14 days. After that, Azure deletes it for good.' }
     if (-not (Test-TdRemoveGroup $p)) { "  The resource group $($p.GroupName).$(if ($p.Others.Count) { " These things in it are not from Touchdown: $($p.Others -join ', ')." })" }
+    foreach ($n in $p.OwnNames) { "  The DNS records of ${n}: the CNAME, and the TXT asuid.$n. Delete them yourself, before you go on. A CNAME that points at nothing can be misused." }
     '  Email alerts: the mailbox they come from, and the rule "Touchdown mailbox only" in Exchange. Remove them in the Exchange admin center.'
     "  On computers that were set up: Touchdown's own files and logs."
 }
@@ -140,7 +149,7 @@ function Remove-TdSignInApp {
     param([Parameter(Mandatory)]$Plan)
     $done = @(); $bad = @(); $need = 'Cloud Application Administrator'
     foreach ($a in $Plan.Apps) {
-        $rest = @($a.web.redirectUris | Where-Object { $_ -ne $Plan.Address }); $say = if ($rest.Count) { 'our address in the sign-in app' } else { 'the sign-in app in Entra' }
+        $rest = @($a.web.redirectUris | Where-Object { $_ -notin $Plan.Address }); $say = if ($rest.Count) { 'our address in the sign-in app' } else { 'the sign-in app in Entra' }
         try {
             if ($rest.Count) { [void](Invoke-TdGraph PATCH "/applications/$($a.id)" @{ web = @{ redirectUris = $rest } } -Need $need) } else { [void](Invoke-TdGraph DELETE "/applications/$($a.id)" -Allow 404 -Need $need) }
             $done += $say; Write-Host "  Deleted: $say"
@@ -159,6 +168,7 @@ function Invoke-TdRemoval {
     try { $plan = Get-TdRemovePlan -Group $S.Group -Suffix $S.Suffix } finally { Stop-TdRight }
     if (-not ($plan.Things.Count + $plan.Roles.Count + $plan.Apps.Count) -and -not $plan.Records -and -not ($plan.Begun -and (Test-TdRemoveGroup $plan))) { if (-not $ListOnly) { Set-TdGroupMark $S.Group '' }; Write-Host "There is nothing of Touchdown in $($plan.GroupName)."; return $true }
     Write-Host ''; Get-TdRemoveText $plan | ForEach-Object { Write-Host $_ }
+    if ($plan.Locked) { Write-Host "`nThere is a delete lock on the policy records. Take it off first: run Deploy-TouchdownRelay.ps1 with -RecordsLock:`$false, or in the Azure portal: touchdownrec$($S.Suffix), Locks. Then run this again. Nothing was changed."; return $false }
     if ($ListOnly) { Write-Host "`nNothing was changed."; return $false }
     Write-Host "`nFirst, in Intune. This script cannot do that for you:"
     Write-Host '  Take the assignment off the platform script "Touchdown" and off the app "Touchdown", if you use them. Then delete them.'

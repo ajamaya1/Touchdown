@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" width="1000" height="700" role="img" aria-labelledby="t d" font-family="'Segoe UI', Arial, Helvetica, sans-serif">
+<title id="t">Touchdown overview</title><desc id="d">New computer, the relay, storage, Key Vault, logs, SignalR and web app in the customer's Azure, Intune, Exchange and Entra in the Microsoft 365 tenant, Teams or Slack, and the people. 20 numbered connections, explained in the table of the review document.</desc>
+<defs><marker id="ink" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="#1f2933"/></marker><marker id="hot" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="#b4481e"/></marker></defs>
+<rect width="1000" height="700" fill="#fff"/>
+<text x="14" y="24" font-size="16" fill="#1f2933" font-weight="600">Touchdown: who connects to whom</text>
+<rect x="262" y="40" width="372" height="96" rx="3" fill="#f5f6f7" stroke="#aab3bc"/>
+<text x="276" y="58" font-size="12" fill="#55616d" font-weight="600">Your Microsoft 365 tenant</text>
+<rect x="650" y="40" width="180" height="96" rx="3" fill="#fcf1ec" stroke="#b4481e"/>
+<text x="664" y="58" font-size="12" fill="#b4481e" font-weight="600">Chat service</text>
+<rect x="262" y="192" width="568" height="412" rx="3" fill="#edf4f9" stroke="#1f5f8b"/>
+<text x="276" y="592" font-size="12" fill="#1f5f8b" font-weight="600">Your Azure subscription, one resource group</text>
+<rect x="276" y="66" width="164" height="58" rx="3" fill="#fff" stroke="#aab3bc"/><text x="286" y="87" font-size="13" fill="#1f2933" font-weight="600">Intune</text><text x="286" y="104" font-size="12" fill="#55616d">asked through Graph</text>
+<rect x="456" y="66" width="164" height="58" rx="3" fill="#fff" stroke="#aab3bc"/><text x="466" y="87" font-size="13" fill="#1f2933" font-weight="600">Exchange Online</text><text x="466" y="104" font-size="12" fill="#55616d">mailbox for alerts</text>
+<rect x="664" y="66" width="152" height="58" rx="3" fill="#fff" stroke="#b4481e"/><text x="674" y="87" font-size="13" fill="#1f2933" font-weight="600">Teams or Slack</text><text x="674" y="104" font-size="12" fill="#55616d">a channel you choose</text>
+<rect x="276" y="206" width="540" height="56" rx="3" fill="#fff" stroke="#1f5f8b"/><text x="286" y="227" font-size="13" fill="#1f2933" font-weight="600">Relay (Function app)</text><text x="286" y="244" font-size="12" fill="#55616d">Checks every computer, keeps the status, sends the alerts</text>
+<rect x="276" y="510" width="540" height="56" rx="3" fill="#fff" stroke="#1f5f8b"/><text x="286" y="531" font-size="13" fill="#1f2933" font-weight="600">Web app (Function app)</text><text x="286" y="548" font-size="12" fill="#55616d">Live, Metrics, Settings and Wall display. Checks the role for every request</text>
+<rect x="276" y="346" width="100" height="80" rx="3" fill="#fff" stroke="#1f5f8b" stroke-dasharray="5 4"/><text x="286" y="367" font-size="13" fill="#1f2933" font-weight="600">SignalR</text><text x="286" y="384" font-size="12" fill="#55616d">optional</text>
+<rect x="386" y="346" width="100" height="80" rx="3" fill="#fff" stroke="#1f5f8b"/><text x="396" y="367" font-size="13" fill="#1f2933" font-weight="600">Work storage</text><text x="396" y="384" font-size="12" fill="#55616d">status of</text><text x="396" y="399" font-size="12" fill="#55616d">setups, queues</text>
+<rect x="496" y="346" width="100" height="80" rx="3" fill="#fff" stroke="#1f5f8b"/><text x="506" y="367" font-size="13" fill="#1f2933" font-weight="600">Key Vault</text><text x="506" y="384" font-size="12" fill="#55616d">links to Teams</text><text x="506" y="399" font-size="12" fill="#55616d">and Slack</text>
+<rect x="606" y="346" width="100" height="80" rx="3" fill="#fff" stroke="#1f5f8b"/><text x="616" y="367" font-size="13" fill="#1f2933" font-weight="600">Logs</text><text x="616" y="384" font-size="12" fill="#55616d">Log Analytics</text><text x="616" y="399" font-size="12" fill="#55616d">workspace</text>
+<rect x="716" y="346" width="100" height="80" rx="3" fill="#fff" stroke="#1f5f8b"/><text x="726" y="367" font-size="13" fill="#1f2933" font-weight="600">Records</text><text x="726" y="384" font-size="12" fill="#55616d">policy records,</text><text x="726" y="399" font-size="12" fill="#55616d">checklist, lists</text>
+<rect x="14" y="206" width="136" height="84" rx="3" fill="#fff" stroke="#aab3bc"/><text x="24" y="227" font-size="13" fill="#1f2933" font-weight="600">New computer</text><text x="24" y="244" font-size="12" fill="#55616d">Sender: SYSTEM</text><text x="24" y="259" font-size="12" fill="#55616d">Window: the</text><text x="24" y="274" font-size="12" fill="#55616d">signed-in person</text>
+<path d="M82 206V95H276" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="82" cy="150" r="10" fill="#1f2933"/><text x="82" y="154.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">1</text>
+<text x="98" y="147" font-size="12" fill="#1f2933">gets Touchdown,</text><text x="98" y="162" font-size="12" fill="#1f2933">Intune's own channel</text>
+<path d="M150 234H276" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="168" cy="234" r="10" fill="#1f2933"/><text x="168" y="238.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">2</text>
+<text x="182" y="212" font-size="12" fill="#1f2933">device</text><text x="182" y="227" font-size="12" fill="#1f2933">certificate</text>
+<text x="182" y="250" font-size="12" fill="#1f2933">reports out,</text><text x="182" y="265" font-size="12" fill="#1f2933">checklist in</text>
+<path d="M300 206V124" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="300" cy="165" r="10" fill="#1f2933"/><text x="300" y="169.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">3</text>
+<text x="316" y="162" font-size="12" fill="#1f2933">managed identity:</text><text x="316" y="177" font-size="12" fill="#1f2933">is it ours? group tag</text>
+<path d="M480 206V124" fill="none" stroke="#b4481e" stroke-width="1.5" marker-end="url(#hot)"/>
+<circle cx="480" cy="165" r="10" fill="#b4481e"/><text x="480" y="169.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">4</text>
+<text x="496" y="162" font-size="12" fill="#b4481e">managed identity,</text><text x="496" y="177" font-size="12" fill="#b4481e">one mailbox only</text>
+<path d="M688 206V124" fill="none" stroke="#b4481e" stroke-width="1.5" marker-end="url(#hot)"/>
+<circle cx="688" cy="165" r="10" fill="#b4481e"/><text x="688" y="169.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">5</text>
+<text x="704" y="162" font-size="12" fill="#b4481e">webhook link,</text><text x="704" y="177" font-size="12" fill="#b4481e">alert text</text>
+<path d="M292 262V346" fill="none" stroke="#1f2933" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ink)"/>
+<circle cx="292" cy="304" r="10" fill="#1f2933"/><text x="292" y="308.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">6</text>
+<text x="308" y="301" font-size="12" fill="#1f2933">changes</text>
+<path d="M402 262V346" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="402" cy="304" r="10" fill="#1f2933"/><text x="402" y="308.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">7</text>
+<text x="418" y="301" font-size="12" fill="#1f2933">status,</text><text x="418" y="316" font-size="12" fill="#1f2933">queues</text>
+<path d="M512 262V346" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="512" cy="304" r="10" fill="#1f2933"/><text x="512" y="308.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">8</text>
+<text x="528" y="301" font-size="12" fill="#1f2933">reads</text><text x="528" y="316" font-size="12" fill="#1f2933">the links</text>
+<path d="M622 262V346" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="622" cy="304" r="10" fill="#1f2933"/><text x="622" y="308.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">9</text>
+<text x="638" y="301" font-size="12" fill="#1f2933">history,</text><text x="638" y="316" font-size="12" fill="#1f2933">place of an IP</text>
+<path d="M732 262V346" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="732" cy="304" r="10" fill="#1f2933"/><text x="732" y="308.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">10</text>
+<text x="748" y="301" font-size="12" fill="#1f2933">reads lists,</text><text x="748" y="316" font-size="12" fill="#1f2933">adds records</text>
+<path d="M292 510V426" fill="none" stroke="#1f2933" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ink)"/>
+<circle cx="292" cy="468" r="10" fill="#1f2933"/><text x="292" y="472.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">11</text>
+<text x="308" y="465" font-size="12" fill="#1f2933">ticket</text>
+<path d="M402 510V426" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="402" cy="468" r="10" fill="#1f2933"/><text x="402" y="472.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">12</text>
+<text x="418" y="465" font-size="12" fill="#1f2933">reads setups,</text><text x="418" y="480" font-size="12" fill="#1f2933">asks for a test</text>
+<path d="M512 510V426" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="512" cy="468" r="10" fill="#1f2933"/><text x="512" y="472.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">13</text>
+<text x="528" y="465" font-size="12" fill="#1f2933">saves a link,</text><text x="528" y="480" font-size="12" fill="#1f2933">cannot read</text>
+<path d="M622 510V426" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="622" cy="468" r="10" fill="#1f2933"/><text x="622" y="472.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">14</text>
+<text x="638" y="465" font-size="12" fill="#1f2933">messages of</text><text x="638" y="480" font-size="12" fill="#1f2933">both apps</text>
+<path d="M732 510V426" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="732" cy="468" r="10" fill="#1f2933"/><text x="732" y="472.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">15</text>
+<text x="748" y="465" font-size="12" fill="#1f2933">saves lists,</text><text x="748" y="480" font-size="12" fill="#1f2933">opens records</text>
+<rect x="14" y="346" width="136" height="220" rx="3" fill="#fff" stroke="#aab3bc"/><text x="24" y="367" font-size="13" fill="#1f2933" font-weight="600">Admins, viewers</text><text x="24" y="384" font-size="12" fill="#55616d">in a browser</text>
+<text x="24" y="418" font-size="12" fill="#1f2933" font-weight="600">Admin</text>
+<text x="24" y="434" font-size="12" fill="#55616d">everything, also</text><text x="24" y="449" font-size="12" fill="#55616d">policy records</text>
+<text x="24" y="484" font-size="12" fill="#1f2933" font-weight="600">Viewer</text>
+<text x="24" y="500" font-size="12" fill="#55616d">setups, with names,</text><text x="24" y="515" font-size="12" fill="#55616d">without records</text>
+<path d="M150 386H276" fill="none" stroke="#1f2933" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ink)"/>
+<circle cx="168" cy="386" r="10" fill="#1f2933"/><text x="168" y="390.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">16</text>
+<text x="182" y="378" font-size="12" fill="#1f2933">short ticket</text>
+<text x="182" y="402" font-size="12" fill="#1f2933">live changes</text><text x="182" y="417" font-size="12" fill="#1f2933">(optional)</text>
+<path d="M150 538H276" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="168" cy="538" r="10" fill="#1f2933"/><text x="168" y="542.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">17</text>
+<text x="182" y="516" font-size="12" fill="#1f2933">Microsoft</text><text x="182" y="531" font-size="12" fill="#1f2933">sign-in</text>
+<text x="182" y="554" font-size="12" fill="#1f2933">pages, data</text>
+<path d="M82 566V632" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="82" cy="599" r="10" fill="#1f2933"/><text x="82" y="603.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">18</text>
+<text x="98" y="596" font-size="12" fill="#1f2933">signs in, MFA if</text><text x="98" y="611" font-size="12" fill="#1f2933">you require it</text>
+<rect x="14" y="632" width="200" height="56" rx="3" fill="#f5f6f7" stroke="#aab3bc"/><text x="24" y="653" font-size="13" fill="#1f2933" font-weight="600">Microsoft Entra ID</text><text x="24" y="670" font-size="12" fill="#55616d">your Microsoft 365 tenant</text>
+<rect x="872" y="346" width="114" height="96" rx="3" fill="#fff" stroke="#aab3bc"/><text x="882" y="367" font-size="13" fill="#1f2933" font-weight="600">Records reader</text><text x="882" y="384" font-size="12" fill="#55616d">a person with</text><text x="882" y="399" font-size="12" fill="#55616d">an Azure role,</text><text x="882" y="414" font-size="12" fill="#55616d">not a page</text>
+<path d="M872 386H816" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="851" cy="386" r="10" fill="#1f2933"/><text x="851" y="390.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">19</text>
+<rect x="872" y="496" width="114" height="84" rx="3" fill="#fff" stroke="#aab3bc" stroke-dasharray="5 4"/>
+<text x="882" y="516" font-size="12" fill="#1f2933" font-weight="600">TV with a code</text>
+<text x="882" y="533" font-size="12" fill="#55616d">totals only,</text><text x="882" y="548" font-size="12" fill="#55616d">no Microsoft</text><text x="882" y="563" font-size="12" fill="#55616d">sign-in</text>
+<path d="M872 538H816" fill="none" stroke="#1f2933" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ink)"/>
+<circle cx="851" cy="538" r="10" fill="#1f2933"/><text x="851" y="542.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">20</text>
+<path d="M262 636H296" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<text x="304" y="640" font-size="12" fill="#1f2933">Starts at the side that opens the connection</text>
+<path d="M590 636H624" fill="none" stroke="#b4481e" stroke-width="1.5" marker-end="url(#hot)"/>
+<text x="632" y="640" font-size="12" fill="#1f2933">Alerts, with names</text>
+<path d="M810 636H844" fill="none" stroke="#1f2933" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ink)"/>
+<text x="852" y="640" font-size="12" fill="#1f2933">Only if switched on</text>
+<text x="262" y="662" font-size="12" fill="#55616d">Every connection is HTTPS on port 443. The relay and the web app sign in with managed identities. No key or password is stored for that.</text><text x="262" y="679" font-size="12" fill="#55616d">The numbers are explained in the table of the review document.</text>
+</svg>

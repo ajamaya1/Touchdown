@@ -11,6 +11,9 @@ $script:MaxDropsPerPass = 200
 $script:MaxDropsWaiting = 1000        # more than this is not a setup, it is someone filling the folder
 $script:MaxRunsPerDay = 3             # new runs one person may start in 24 hours. A reset by IT starts the count again
 $script:MaxDeclinesPerDay = 20
+$script:NoteName = '^\d{19}-\d{6}-[0-9a-f]{8}\.json$'      # what Write-TdDrop calls its files. Nothing else in the drop folder is ever read or deleted
+$script:DropBad = $false              # the drop folder was not safe the last time we looked
+$script:TraceLeft = ''                # lines for Touchdown.log that go out together with the next one
 $script:NoteTries = @{}               # notes that could not be handled yet, and how often we tried
 $script:NoteDone = @{}                # notes that are handled but would not go away
 $script:NotePicked = @{}              # when we first saw each note that has a policy answer, by our own clock
@@ -20,6 +23,7 @@ $script:Told = @{}                    # things already written in the log since 
 $script:MaxEventsPerRun = 2000
 $script:LastDay = 14                  # days after which an unfinished run ends anyway, however little the computer was on
 $script:MaxLogBytes = 5MB
+$script:MaxReport = 50000          # characters in one report. The relay takes 60000
 $script:LastSendError = ''
 $script:SendNow = $false              # a line that cannot wait for the pause between two reports: what Windows says about pre-provisioning and its setup screens
 $script:Clock = [Diagnostics.Stopwatch]::StartNew()      # for waiting. Windows can set the real clock back during setup
@@ -69,7 +73,7 @@ function Get-TdTraceWords {
             $part = switch -Regex -CaseSensitive ($detail) {
                 "^(Health script|Script) '" { 'Script'; break } '^Setup screen' { 'Setup'; break } '^Health:' { 'Health'; break }
                 '^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)' { 'Person'; break } '^(Intune|A setting)' { 'Intune'; break }
-                '^(Windows (update|says|waits|measured)|Autopilot|Pre-provisioning|Reseal|The log where Windows|A restart|The computer (stopped|went|woke|restarted))' { 'Windows'; break }
+                '^(Windows (update|says|waits|measured)|The setup screen|Autopilot|Pre-provisioning|Reseal|The log where Windows|A restart|The computer (stopped|went|woke|restarted))' { 'Windows'; break }
                 '^(Computer|Windows:|Security chip|Secure Boot|Disk|Autopilot profile|Time zone|Network|Proxy|Local administrators|Touchdown|The computer is joined|Joining Microsoft Entra|Signing in to Microsoft Entra)' { 'Computer'; break } default { 'App' }
             }
             if ($detail -cmatch 'FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|Nothing has moved|properly') { $type = 3 } elseif ($detail -match '^A setting was not accepted|ended with code (?!(?:0|3010|1641)\b)') { $type = 2 }
@@ -94,23 +98,25 @@ function Get-TdTraceWords {
 
 function Write-TdTrace {
     <# Touchdown.log, for people. A log that cannot be written must never stop a setup. #>
-    param($Paths, [string]$Action, [hashtable]$Data, [DateTime]$TimeUtc)
+    param($Paths, [string]$Action, [hashtable]$Data, [DateTime]$TimeUtc, [switch]$Hold)
     $f = Get-TdProp $Paths 'Trace'; if (-not $f) { return }
     try {
+        $w = Get-TdTraceWords $Action $Data; $script:TraceLeft += (ConvertTo-TdTraceLine $w.Text $w.Component $w.Type $TimeUtc) + "`r`n"; if ($Hold) { return }          # more comes in a moment: one write for all of them
+        $text = $script:TraceLeft; $script:TraceLeft = ''
         if ((Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -gt $script:MaxLogBytes) { Move-Item -LiteralPath $f -Destination ($f -replace '\.log$', '.lo_') -Force }
-        $w = Get-TdTraceWords $Action $Data
-        [IO.File]::AppendAllText($f, (ConvertTo-TdTraceLine $w.Text $w.Component $w.Type $TimeUtc) + "`r`n")
+        [IO.File]::AppendAllText($f, $text)
     } catch { }
 }
 
 function Write-TdAudit {
-    param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)][string]$Action, [hashtable]$Data = @{}, [DateTime]$TimeUtc = [DateTime]::UtcNow)
-    Write-TdTrace $Paths $Action $Data $TimeUtc
+    param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)][string]$Action, [hashtable]$Data = @{}, [DateTime]$TimeUtc = [DateTime]::UtcNow, [switch]$Hold)
+    Write-TdTrace $Paths $Action $Data $TimeUtc -Hold:$Hold
     $f = $Paths.Audit
     $e = [ordered]@{ timeUtc = [DateTime]::UtcNow.ToString('o'); device = $env:COMPUTERNAME; action = $Action }
     foreach ($k in $Data.Keys | Sort-Object) { $e[$k] = $Data[$k] }
     # Another program can hold the file for a moment. That must never stop a setup, so the line waits for the next time.
     $lines = @(@($script:AuditLeft[$f] | Where-Object { $_ }) + (($e | ConvertTo-Json -Compress -Depth 5) + "`r`n") | Select-Object -Last 500)
+    if ($Hold) { $script:AuditLeft[$f] = $lines; return }
     try {
         if ((Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -gt $script:MaxLogBytes) {
             Move-Item -LiteralPath $f -Destination ($f -replace '\.jsonl$', '.old.jsonl') -Force -ErrorAction Stop      # one older file is kept
@@ -174,6 +180,7 @@ function Test-TdNewDesktop {
         $kind = "$(Get-TdProp $p 'ProcessName')|$who|$(Get-TdProp $p 'SessionId')"
         if ($script:MainDesktop[$kind] -and $script:MainDesktop[$kind] -in @($Explorer | ForEach-Object { $_.Id })) { continue }
         $script:MainDesktop[$kind] = $p.Id
+        if ($who -match '^defaultuser\d+$' -and (Get-TdProp $p 'ProcessName') -eq 'explorer') { $script:DesktopNews += [pscustomobject]@{ Key = $kind; Text = "There is a desktop, but it belongs to Windows' own setup account ($who), not to a person." } }
         if ($who -notmatch '^(defaultuser\d+|WDAGUtilityAccount)$') { $new = $true; $script:DesktopNews += [pscustomobject]@{ Key = $kind; Text = $(if ((Get-TdProp $p 'ProcessName') -eq 'sihost') { 'Signed in to Windows.' } else { 'The desktop appeared.' }) } }      # Windows' own setup accounts are not a person
     }
     $new
@@ -369,15 +376,47 @@ function ConvertFrom-TdDrop {
     $out
 }
 
+function Add-TdLinkType {
+    if (-not ('Touchdown.Files' -as [type])) { Add-Type -Namespace Touchdown -Name Files -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, [Out] uint[] info);
+[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+'@ }
+}
+
+function Open-TdDrop {
+    <# Makes sure that the drop folder is ours before anything in it is read or deleted, and gives back the open folder. As long as it is open, nobody can move the folder or turn it into a link. New notes still come in.
+       People may add files to this folder, and that right is enough to turn an empty one into a link to another folder. We run as SYSTEM, so then we would delete files there.
+       A link is removed and the folder is made again. In every other doubt: nothing, and the notes wait. #>
+    param([Parameter(Mandatory)]$Paths, [string[]]$Owners = $script:SafeOwners + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    $d = $Paths.Drop; $h = $null; $why = ''
+    try {
+        Add-TdLinkType
+        $h = [Touchdown.Files]::CreateFile($d, 0x20081, 1, [IntPtr]::Zero, 3, 0x02200000, [IntPtr]::Zero)          # read, others may only read too, and the link itself instead of what it points to
+        if ($h.IsInvalid) { $why = 'It could not be opened.' } else {
+            $x = New-Object uint32[] 13; if (-not [Touchdown.Files]::GetFileInformationByHandle($h, $x)) { $why = 'Windows does not say what it is.' }
+            elseif ($x[0] -band 0x400) {
+                $why = 'It was a link to another place. The link was removed.'; $h.Dispose(); [IO.Directory]::Delete($d)
+                $acl = New-Object Security.AccessControl.DirectorySecurity; $acl.SetAccessRuleProtection($true, $false)          # the same rights as the installer gives
+                foreach ($r in @('S-1-5-18', 'FullControl', 3), @('S-1-5-32-544', 'FullControl', 3), @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'FullControl', 3), @('S-1-5-32-545', 'CreateFiles, Traverse, ReadAttributes, Synchronize', 0)) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier $r[0]), $r[1], $r[2], 'None', 'Allow')) }
+                [void][IO.Directory]::CreateDirectory($d, $acl)
+            }
+            elseif (-not ($x[0] -band 0x10)) { $why = 'It is not a folder.' }
+            elseif ([IO.Directory]::GetAccessControl($d, 'Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $Owners) { $why = 'It belongs to someone else.' }
+        }
+    } catch { $why = Limit-TdText $_.Exception.GetBaseException().Message 150 }
+    $script:DropBad = [bool]$why; if (-not $why) { return $h }
+    if ($h) { $h.Dispose() }
+    if (-not $script:Told["drop:$why"]) { $script:Told["drop:$why"] = $true; Write-TdAudit $Paths 'ignored' @{ reason = "The drop folder was not safe to use. $why" } }
+}
+
 function Limit-TdDropFolder {
-    <# Anyone can post here. When it overflows, each person keeps their oldest 200 notes, so nobody can crowd out anyone else. #>
+    <# Anyone can post here. When it overflows, each person keeps their oldest 200 notes, so nobody can crowd out anyone else. Anything that is not a note is left alone. Only used while Open-TdDrop holds the folder. #>
     param([Parameter(Mandatory)]$Paths)
-    $files = @(Get-ChildItem -LiteralPath $Paths.Drop -Force -ErrorAction SilentlyContinue)
-    $odd = @($files | Where-Object { $_.PSIsContainer -or $_.Extension -ne '.json' })
-    foreach ($f in $odd) { try { if ($f.PSIsContainer) { [IO.Directory]::Delete($f.FullName) } else { [IO.File]::Delete($f.FullName) } } catch { } }       # only notes belong here
+    $all = @(Get-ChildItem -LiteralPath $Paths.Drop -Force -ErrorAction SilentlyContinue); $files = @($all | Where-Object { -not $_.PSIsContainer -and $_.Name -match $script:NoteName })
+    if ($files.Count -lt $all.Count -and -not $script:Told["odd:$($Paths.Drop)"]) { $script:Told["odd:$($Paths.Drop)"] = $true; Write-TdAudit $Paths 'ignored' @{ reason = "There is something in the drop folder that is not a note from the window: $($all.Count - $files.Count). It was left alone." } }
     if ($files.Count -le $script:MaxDropsWaiting) { return }
     $count = @{}; $gone = 0
-    foreach ($f in @($files | Where-Object { $_ -notin $odd } | Sort-Object Name)) {
+    foreach ($f in @($files | Sort-Object Name)) {
         try { $who = $f.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { $who = '?' }
         $count[$who] = 1 + $count[$who]
         if ($count[$who] -gt $script:MaxDropsPerPass) { try { $f.Delete(); $gone++ } catch { } }
@@ -391,8 +430,7 @@ function Get-TdLinkCount {
     <# How many names an open file has. More than one: someone made a second name for it, maybe for a file that belongs to someone else. -1 when Windows does not say. #>
     param($Stream)
     try {
-        if (-not ('Touchdown.Links' -as [type])) { Add-Type -Namespace Touchdown -Name Links -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, [Out] uint[] info);' }
-        $x = New-Object uint32[] 13; if ([Touchdown.Links]::GetFileInformationByHandle($Stream.SafeFileHandle, $x)) { return [int]$x[10] }
+        Add-TdLinkType; $x = New-Object uint32[] 13; if ([Touchdown.Files]::GetFileInformationByHandle($Stream.SafeFileHandle, $x)) { return [int]$x[10] }
     } catch { }
     -1
 }
@@ -400,14 +438,17 @@ function Get-TdLinkCount {
 function Read-TdDrop {
     <# The notes that are waiting, oldest first, up to 200 for each person. With -Keep each one stays until Complete-TdDrop removes it. #>
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, [switch]$Keep)
+    $read = @{}; $bad = 0; $badOwner = ''; $known = $null; $here = $null; $linked = 0; $unsure = 0
+    $open = Open-TdDrop $Paths; if (-not $open) { return }
+    try {
     Limit-TdDropFolder $Paths
-    $read = @{}; $bad = 0; $badOwner = ''; $known = $null; $here = $null; $linked = 0
-    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Drop -Filter *.json -File -Force -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Drop -Filter *.json -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $script:NoteName } | Sort-Object Name)) {
         if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint -or $f.Length -gt $script:MaxDropBytes) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue; continue }
         try { $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None') } catch { continue }       # still being written
         try {
             $names = Get-TdLinkCount $fs; $sid = Get-TdNoteOwner $fs    # the file owner, not what the file claims
             if (-not $script:NotePicked[$f.FullName]) { $script:NotePicked[$f.FullName] = Format-TdTime ([DateTime]::UtcNow) }
+            if ($names -lt 1) { $unsure++; $script:NoteTries[$f.FullName] = 0; continue }          # Windows does not say how many names it has, so it is not believed. It stays and is looked at again
             if ($names -gt 1) { $linked++; $fs.Dispose(); Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue; $script:NotePicked.Remove($f.FullName); continue }          # its owner can be someone who never wrote a note
             if (-not $script:NoteTries.ContainsKey($f.FullName)) {              # one that was tried before must not take the place of a new one
                 if ([int]$read[$sid] -ge $script:MaxDropsPerPass) { continue }  # counted for each person, so nobody has to wait for someone else
@@ -430,6 +471,8 @@ function Read-TdDrop {
     }
     if ($bad) { Write-TdAudit $Paths 'ignored' @{ reason = "Notes in the drop folder were not valid: $bad."; owner = $badOwner } }
     if ($linked) { Write-TdAudit $Paths 'ignored' @{ reason = "Notes in the drop folder were links to another file: $linked. They were removed." } }
+    if ($unsure -and -not $script:Told['unsure']) { $script:Told['unsure'] = $true; Write-TdAudit $Paths 'ignored' @{ reason = "Windows does not say whether notes in the drop folder are links: $unsure. They wait." } }
+    } finally { $open.Dispose() }
 }
 
 function Complete-TdDrop { param($Event) $f = Get-TdProp $Event 'dropFile'; if ($f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; $script:NotePicked.Remove($f) } }
@@ -437,7 +480,8 @@ function Complete-TdDrop { param($Event) $f = Get-TdProp $Event 'dropFile'; if (
 function Test-TdNewNote {
     <# Did the window post something? Not true for notes that failed before: those keep their own pace. #>
     param([Parameter(Mandatory)]$Paths)
-    try { foreach ($f in [IO.Directory]::EnumerateFiles($Paths.Drop, '*.json')) { if (-not $script:NoteTries.ContainsKey($f) -and -not $script:NoteDone.ContainsKey($f)) { return $true } } } catch { }
+    if ($script:DropBad) { return $false }          # looked at again in every round
+    try { foreach ($f in [IO.Directory]::EnumerateFiles($Paths.Drop, '*.json')) { if ([IO.Path]::GetFileName($f) -match $script:NoteName -and -not $script:NoteTries.ContainsKey($f) -and -not $script:NoteDone.ContainsKey($f)) { return $true } } } catch { }
     $false
 }
 
@@ -446,7 +490,10 @@ function Receive-TdDrop {
        A note that fails is tried again. For the first tries the later notes of that run wait, so the order stays right.
        After that they go on without it, and after a day it is thrown away. An answer to the policy is never thrown away. #>
     param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config)
+    if (-not $script:DropBad) { try { if (-not @([IO.Directory]::GetFileSystemEntries($Paths.Drop)).Count) { return 0 } } catch { } }          # nothing there, like nearly always
     $good = 0; $hold = @{}; $before = 0; $reset = Get-TdResetToken
+    $open = Open-TdDrop $Paths; if (-not $open) { return 0 }          # held until every note is handled
+    try {
     foreach ($e in @(Read-TdDrop $Paths $Config -Keep)) {
         if (-not $e) { continue }
         $f = $e.dropFile; $run = $e.runId; $type = $e.type          # Add-TdEvent can change the run and the type
@@ -469,6 +516,7 @@ function Receive-TdDrop {
             if ($age -ge 1 -and $type -notin 'accepted', 'declined') { Complete-TdDrop $e; $script:NoteTries.Remove($f); Write-TdAudit $Paths 'ignored' @{ reason = "A '$type' note could not be handled for a day and was thrown away. $why"; runId = $run; owner = $e.sid } }
         }
     }
+    } finally { $open.Dispose() }
     if ($before) { Write-TdAudit $Paths 'ignored' @{ reason = "Notes from before the setup was started over: $before." } }
     $good
 }
@@ -478,11 +526,10 @@ function Get-TdRunFile { param($Paths, [string]$RunId) Join-Path $Paths.Runs "$R
 
 function Read-TdRun {
     param($Paths)
-    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Runs -Filter *.json -File -ErrorAction SilentlyContinue)) {
-        try { Read-TdRunFile $Paths $f.FullName } catch { }
-    }
-    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Runs -Filter *.json.tmp -File -ErrorAction SilentlyContinue)) {
-        $file = $f.FullName -replace '\.tmp$', ''; if (-not [IO.File]::Exists($file)) { try { Read-TdRunFile $Paths $file } catch { } }          # stopped in the middle of a save
+    $all = @(try { [IO.Directory]::GetFiles($Paths.Runs) | Sort-Object } catch { })          # asked several times in each round, so without the slower Get-ChildItem
+    foreach ($f in $all) { if ($f.EndsWith('.json')) { try { Read-TdRunFile $Paths $f } catch { } } }
+    foreach ($f in $all) {
+        if (-not $f.EndsWith('.json.tmp')) { continue }; $file = $f -replace '\.tmp$', ''; if (-not [IO.File]::Exists($file)) { try { Read-TdRunFile $Paths $file } catch { } }          # stopped in the middle of a save
     }
 }
 
@@ -729,7 +776,7 @@ function Find-TdRun {
             $run = $all | Where-Object { $_.sid -eq $script:SetupSid -and -not $_.result } | Select-Object -First 1
             if ($run) {
                 $save = $true; $run.sid = $Event.sid; $run.user = Get-TdUserName $Event.sid; $run.firstSeenUtc = [DateTime]::UtcNow.ToString('o')
-                foreach ($n in $script:TimeFields) { $run.PSObject.Properties.Remove($n) }          # their time starts now, not when the computer was prepared
+                foreach ($n in $script:TimeFields + 'healthLines', 'healthUtc') { $run.PSObject.Properties.Remove($n) }          # their time starts now, not when the computer was prepared
             }
         }
         if ($save) { if ($run.runId -ne $Event.runId) { $run | Add-Member -NotePropertyName windowRunId -NotePropertyValue $Event.runId -Force }; Save-TdRunFile $Paths $run }
@@ -754,7 +801,8 @@ function Step-TdRun {
     if ($Event.type -eq 'overdue' -and (Get-TdProp $Run 'overdueUtc')) { return $false }                         # said once
     if ($Event.type -eq 'started') { if (Get-TdProp $Run 'startedSeen') { $Event.type = 'resumed' } }     # and started once
     if ($Event.type -eq 'check' -and $Run.checks.($Event.itemId) -eq $Event.status) { return $false }      # already reported
-    $windows = $Event.type -eq 'info' -and $Event.itemId -like 'win:pre:*'          # what Windows says about pre-provisioning: a few lines, and always room for them
+    # What Windows says about pre-provisioning, a restart, and a part of the setup screen that failed: a few lines, and always room for them. Only our own log reader gives a key, a note from the window has none.
+    $windows = $Event.type -eq 'info' -and ($Event.itemId -like 'win:pre:*' -or ((Get-TdProp $Event 'key') -match '^(boot$|screen:)' -and $Event.detail -cmatch '^(The computer restarted at |Setup screen, [a-z ]+: FAILED\.)'))
     if ($Event.type -eq 'info' -and -not $windows -and ($Run.seq -ge $script:MaxEventsPerRun - 100 -or -not (Test-TdLogRoom $Run $Event.detail $NowUtc))) { return $false }      # a wordy log must not crowd out the checklist
     if ($Run.seq -ge $script:MaxEventsPerRun -and -not $windows -and $Event.type -notin 'completed', 'failed', 'accepted', 'declined', 'done') { return $false }
 
@@ -765,7 +813,7 @@ function Step-TdRun {
     if ($Event.type -eq 'accepted') { & $set acceptedUtc $Event.timeUtc }
     if ($declines.Count) { & $set declines $declines }
     # When something last moved. The Intune fix script leaves a run alone while this is recent.
-    if ($Event.type -notin 'setup', 'failed' -and -not ($Event.type -eq 'info' -and $Event.detail -match '^(Health:|Nothing has moved|Device setup is done\. Nobody)')) { & $set activeUtc $NowUtc.ToString('o') }
+    if ($Event.type -notin 'setup', 'failed' -and -not (Get-TdProp $Event 'quiet') -and -not ($Event.type -eq 'info' -and $Event.detail -match '^(Health:|Nothing has moved|(Device setup is done|All apps on the checklist are installed)\. Nobody)')) { & $set activeUtc $NowUtc.ToString('o'); $Run.PSObject.Properties.Remove('waitingUtc') }
     if ($Event.type -eq 'overdue') { & $set overdueUtc $Event.timeUtc }
     if ($Event.type -eq 'started') { & $set startedSeen $true }
     if ($Event.type -eq 'done' -and $Run.result) { & $set closedUtc $Event.timeUtc }
@@ -809,6 +857,7 @@ function Add-TdEvent {
     $out = [ordered]@{ seq = $run.seq; type = $Event.type; timeUtc = $Event.timeUtc; itemId = $Event.itemId; status = $Event.status; detail = $Event.detail }
     if ($Event.type -in 'setup', 'started') { $out.about = Get-TdAboutDevice $Config $run }
     if ($policy) { $out.policy = $policy }
+    $raw = Get-TdProp $Event 'raw'; if ($raw) { $out.raw = $raw }          # Windows' own fields, for the details on Live. Only our own log reader gives these: ConvertFrom-TdDrop leaves them out
     # Who and when travels with the queue, so a run that is reset or removed can still be sent.
     [IO.File]::WriteAllText("$q.info", ([pscustomobject]@{ runId = $run.runId; startedUtc = $run.startedUtc; user = $run.user; seq = $run.seq } | ConvertTo-Json -Compress))
     $wait = Join-Path $q ('{0:D8}.json' -f $run.seq)
@@ -824,6 +873,18 @@ function Add-TdEvent {
         'overdue'   { Write-TdEventLog 1002 "Setup is taking too long for $($run.user)." 'Warning' }
         'failed'    { Write-TdEventLog 1003 "Setup not finished for $($run.user). $($Event.detail) Receipt: $(Write-TdCertificate $Paths $run $Config)" 'Warning' }
     }
+}
+
+function Add-TdLine {
+    <# Queues the lines of one look at the logs. They have their numbers already, and the run with those numbers is saved. Writing the same ones again changes nothing, so this can be repeated after a power cut. Much less work than Add-TdEvent for each of them. #>
+    param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Run, [object[]]$Events)
+    $q = Join-Path $Paths.Queue $Run.runId; [void][IO.Directory]::CreateDirectory($q)
+    [IO.File]::WriteAllText("$q.info", ([pscustomobject]@{ runId = $Run.runId; startedUtc = $Run.startedUtc; user = $Run.user; seq = $Run.seq } | ConvertTo-Json -Compress))
+    foreach ($e in $Events) {
+        $out = [ordered]@{ seq = $e.seq; type = 'info'; timeUtc = $e.timeUtc; itemId = $e.itemId; status = ''; detail = $e.detail }; if ($e.raw) { $out.raw = $e.raw }
+        Save-TdSafely (Join-Path $q ('{0:D8}.json' -f [int]$e.seq)) ($out | ConvertTo-Json -Compress -Depth 4) -Quick:($e.detail -like 'Health:*')
+    }
+    $n = 0; foreach ($e in $Events) { $n++; Write-TdAudit $Paths 'info' @{ runId = $Run.runId; seq = $e.seq; user = $Run.user; serial = (Get-TdDeviceInfo).Serial; itemId = $e.itemId; status = ''; detail = $e.detail } ([DateTimeOffset]$e.timeUtc).UtcDateTime -Hold:($n -lt @($Events).Count -and $n % 200) }
 }
 
 function Add-TdSnapshot {
@@ -889,7 +950,8 @@ function Test-TdRunClosed {
 function Test-TdUnsentDecision {
     <# True while a yes or no to the policy has not reached the relay. #>
     param([Parameter(Mandatory)]$Paths)
-    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Queue, $Paths.Drop -Filter *.json -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+    $open = Open-TdDrop $Paths; if ($open) { $open.Dispose() }
+    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Queue -Filter *.json -File -Recurse -Force -ErrorAction SilentlyContinue) + @(if ($open) { Get-ChildItem -LiteralPath $Paths.Drop -Filter *.json -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $script:NoteName -and $_.Length -le $script:MaxDropBytes } })) {
         try { if ((Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).type -in 'accepted', 'declined') { return $true } } catch { }
     }
     $false
@@ -927,7 +989,7 @@ function Get-TdNextStep {
     if (& $long $newest $last) { 'giveup' } else { 'wait' }
 }
 
-$script:TimeFields = 'usedSeconds', 'lookedUtc', 'backUtc'
+$script:TimeFields = 'usedSeconds', 'lookedUtc', 'backUtc', 'waitingUtc'
 function Add-TdRunTime {
     <# Counts how long the computer was on and awake: during a setup, and after it until giveUpHours. The sender looks every few seconds, so a longer gap means it was off or asleep.
        backUtc is when the computer last came back. The Intune scripts use these too. #>
@@ -950,8 +1012,12 @@ function Stop-TdOldRun {
         # firstSeenUtc is ours. startedUtc came from the window, so it is not used here.
         $worn = $r.usedSeconds / 3600 -ge $Config.timing.giveUpHours
         if (-not $worn -and (($NowUtc - ([DateTimeOffset]$r.firstSeenUtc).UtcDateTime).TotalDays -lt $script:LastDay -or ($NowUtc - ([DateTimeOffset]$r.backUtc).UtcDateTime).TotalHours -lt 1)) { continue }
-        # Nobody signed in yet, like a laptop waiting on a shelf. Stop reporting, but stay ready for them.
-        if ($r.sid -eq $script:SetupSid) { $f = Get-TdRunFile $Paths $r.runId; Remove-Item -LiteralPath $f -Force; Remove-Item -LiteralPath "$f.bak" -Force -ErrorAction SilentlyContinue; Write-TdAudit $Paths 'waiting' @{ runId = $r.runId; reason = 'Nobody has signed in yet.' }; continue }
+        # Nobody signed in yet, like a laptop waiting on a shelf. After an hour without news it stops reporting. The run stays, with all it knows about pre-provisioning, and goes on with the next news or the first person.
+        if ($r.sid -eq $script:SetupSid) {
+            $news = ConvertTo-TdTime (Get-TdProp $r 'activeUtc')
+            if (-not (Get-TdProp $r 'waitingUtc') -and (-not $news -or [Math]::Abs(($NowUtc - $news).TotalHours) -ge 1)) { $r | Add-Member -NotePropertyName waitingUtc -NotePropertyValue $NowUtc.ToString('o') -Force; Save-TdRunFile $Paths $r; Write-TdAudit $Paths 'waiting' @{ runId = $r.runId; reason = 'Nobody has signed in yet.' } }
+            continue
+        }
         Add-TdEvent $Paths $Config ([pscustomobject]@{ runId = $r.runId; sid = $r.sid; startedUtc = $r.startedUtc; type = 'failed'; timeUtc = (Format-TdTime $NowUtc); itemId = ''; status = ''; detail = $(if ($worn) { "Not finished after the computer was on for $($Config.timing.giveUpHours) hours." } else { "Not finished after $($script:LastDay) days." }) })
     }
 }
@@ -1041,20 +1107,24 @@ function Restore-TdHeldAnswer {
 
 function Send-TdQueue {
     <# Sends everything waiting, oldest first. Returns $true if nothing is left. #>
-    param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, $Certificate)
-    $script:OnlyHeld = $false; $left = $false
+    param([Parameter(Mandatory)]$Paths, [Parameter(Mandatory)]$Config, $Certificate, [switch]$Now)
+    $script:OnlyHeld = $false; $left = $false; $more = $false; $hurry = [bool]$Now
     foreach ($dir in @(Get-ChildItem -LiteralPath $Paths.Queue -Directory -ErrorAction SilentlyContinue | Sort-Object CreationTimeUtc)) {
         $held = Join-Path $dir.FullName 'Held'; Restore-TdHeldAnswer $Paths $dir; $no = 0
-        $run = Read-TdRun $Paths | Where-Object { $_.runId -eq $dir.Name } | Select-Object -First 1; $take = 25
+        $run = Read-TdRun $Paths | Where-Object { $_.runId -eq $dir.Name } | Select-Object -First 1; $take = $fit = 25
         # The run was reset or removed before this was sent. Send it anyway.
         if (-not $run) { try { $run = Get-Content -LiteralPath "$($dir.FullName).info" -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { } }
         while ($true) {
-            $files = @(Get-ChildItem -LiteralPath $dir.FullName -Filter *.json -File | Sort-Object Name | Select-Object -First $take)
+            $files = @(Get-ChildItem -LiteralPath $dir.FullName -Filter *.json -File | Sort-Object Name | Select-Object -First ([Math]::Min($take, $fit)))
             if (-not $files.Count) { break }
             $events = @(foreach ($f in $files) { try { Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Write-TdAudit $Paths 'ignored' @{ reason = "A waiting report was damaged: $($f.Name)." } } })
             if (-not $events.Count) { $files | Remove-Item -Force; continue }
             if (-not $run) { $run = [pscustomobject]@{ runId = $dir.Name; startedUtc = $events[0].timeUtc; user = '' } }        # queued by an older version
-            $r = Send-TdReport -RelayUrl $Config.relayUrl -Json (New-TdReportBody $Config $run $events) -Certificate $Certificate
+            $body = New-TdReportBody $Config $run $events
+            if ($body.Length -gt $script:MaxReport -and $files.Count -gt 1) { $fit = [Math]::Max(1, $files.Count - [Math]::Max(1, [Math]::Floor($files.Count * (1 - $script:MaxReport / $body.Length)))); continue }          # too much for one report: as many as fit now, the rest after it
+            # A big first look is many reports. Half a second between them, unless the setup screens just said something.
+            if ($more -and -not $hurry) { for ($n = 0; $n -lt 5 -and -not $hurry; $n++) { Start-Sleep -Milliseconds 100; $hurry = [bool](Test-TdEventTold -Shell) } }
+            $more = $files.Count -eq 25 -or $fit -lt 25; $fit = 25; $r = Send-TdReport -RelayUrl $Config.relayUrl -Json $body -Certificate $Certificate
             if ($r.Result -eq 'retry') { $script:LastSendError = $r.Why; return $false }
             if ($r.Result -eq 'refused' -and $files.Count -gt 1) { $take = 1; continue }         # one bad line must not take the others with it
             if ($r.Result -eq 'refused' -and $events[0].type -notin $script:NoState) {
@@ -1106,7 +1176,7 @@ function Test-TdNetBack {
 function Send-TdHeartbeat {
     <# Tells the live view we are still here, also while a finished setup waits for the policy. Not logged. #>
     param($Paths, $Config, $Certificate)
-    foreach ($r in @(Read-TdRun $Paths | Where-Object { $_.seq -gt 0 -and -not (Test-TdRunClosed $Config $_) })) {
+    foreach ($r in @(Read-TdRun $Paths | Where-Object { $_.seq -gt 0 -and -not (Get-TdProp $_ 'waitingUtc') -and -not (Test-TdRunClosed $Config $_) })) {
         [void](Send-TdReport -RelayUrl $Config.relayUrl -Json (New-TdReportBody $Config $r) -Certificate $Certificate)
     }
 }

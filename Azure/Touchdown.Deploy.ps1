@@ -13,6 +13,13 @@ function Invoke-Arm {
     [pscustomobject]@{ Code = $r.StatusCode; Data = $(if ($r.Content) { $r.Content | ConvertFrom-Json -Depth 60 }) }
 }
 
+function Get-TdWebCode {
+    <# The HTTP code of an address, without a sign-in or a certificate. 0: no answer. #>
+    param([Parameter(Mandatory)][string]$Uri, [string]$Method = 'Get')
+    try { $r = Invoke-WebRequest $Uri -Method $Method -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 60 -ErrorAction SilentlyContinue; if ($r) { [int]$r.StatusCode } else { 302 } }
+    catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }
+}
+
 # ---------------------------------------------------------------- settings that must survive a second run
 function Get-TdArmThing {
     <# One thing in Azure, or nothing when it is not there. Any other problem stops the script: guessing could shorten how long records are protected. #>
@@ -60,6 +67,11 @@ function Get-TdWorkspaceSetting {
     $out
 }
 
+# What an update adds when somebody got the email about trouble already. It costs money, so it is said before anything changes.
+$script:TdAlarmText = 'A third alarm for the email about trouble is added: when an alert could not be sent. That costs about $0.50 a month more.'
+function Get-TdRecordBox { param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix) "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix/blobServices/default/containers/policy-records" }
+function Get-TdRecordLock { param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix) $box = Get-TdRecordBox $Group $Suffix; Get-TdArmList "$box/providers/Microsoft.Authorization/locks?api-version=2020-05-01" | Where-Object { "$($_.id)" -like "$box/*" } }          # not the ones from above it
+
 function Get-TdDeploySetting {
     <# What an earlier run, or a person since then, has set. Only reads. Empty for what is not there. #>
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
@@ -70,11 +82,12 @@ function Get-TdDeploySetting {
     $plan  = Get-TdArmThing "$Group/providers/Microsoft.Web/serverfarms/touchdown-plan?api-version=2023-12-01"
     $page  = Get-TdArmProperty "$Group/providers/Microsoft.Web/sites/touchdown-live-$Suffix/config/appsettings/list?api-version=2023-12-01" -Method POST
     $mail  = Get-TdArmProperty "$Group/providers/Microsoft.Insights/actionGroups/touchdown-trouble?api-version=2023-01-01"
+    $last  = if ($mail) { Get-TdArmThing "$Group/providers/Microsoft.Insights/scheduledQueryRules/touchdown-alerts-unsent?api-version=2022-06-15" }          # the third alarm, newer than the other two
     $main  = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix"
     $own   = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdownlive$Suffix"
     $names = { param($Set) @($Set.PSObject.Properties | Where-Object { $_ } | ForEach-Object Name) }
     @{
-        version = [string]$app.TOUCHDOWN_VERSION; recordRuleLocked = [string]$rule.state -eq 'Locked'; troubleEmail = [string]@($mail.emailReceivers)[0].emailAddress
+        version = [string]$app.TOUCHDOWN_VERSION; recordRuleLocked = [string]$rule.state -eq 'Locked'; troubleEmail = [string]@($mail.emailReceivers)[0].emailAddress; troubleAlarmNew = [bool]$mail -and -not $last
         settingNames = @{ "touchdown-relay-$Suffix" = @(& $names $app); "touchdown-live-$Suffix" = @(& $names $page) }          # only the names. A value can be a secret
         liveStorageSettings = $own ?? $main          # the first time, the network limits of the other one
         liveStorageThere = [bool]$own; recordsBlobSettings = Get-TdBlobSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix"
@@ -83,7 +96,8 @@ function Get-TdDeploySetting {
         storageSettings = $main; recordsSettings = Get-TdStorageSetting "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix"
         timeZone = [string]$app.TOUCHDOWN_TIMEZONE; runDays = $app.TOUCHDOWN_RUN_DAYS -as [int]; recordRetentionDays = [int]$rule.immutabilityPeriodSinceCreationInDays
         retentionDays = [int]$table.retentionInDays; totalRetentionDays = [int]$table.totalRetentionInDays
-        reportHour = [string]$app.TOUCHDOWN_REPORT_HOUR; reportWhenQuiet = [string]$app.TOUCHDOWN_REPORT_QUIET -eq 'true'; imagedAtOff = [string]$app.TOUCHDOWN_LOCATION -eq 'off'
+        reportHour = [string]$app.TOUCHDOWN_REPORT_HOUR; reportWhenQuiet = [string]$app.TOUCHDOWN_REPORT_QUIET -eq 'true'; imagedAtOff = [string]$app.TOUCHDOWN_LOCATION -eq 'off'; wallTvOn = [string]$app.TOUCHDOWN_TV -eq 'on'
+        liveHost = [string]$page.TOUCHDOWN_LIVE_HOST; recordsLock = [bool]@(Get-TdRecordLock $Group $Suffix | Where-Object name -eq 'touchdown-records').Count
         liveUpdates = [bool]$app.TOUCHDOWN_SIGNALR; liveUpdatesSku = [string]$(if ($push.Code -eq 200) { $push.Data.sku.name }); liveUpdatesUnits = [int]$(if ($push.Code -eq 200) { $push.Data.sku.capacity })
     }
 }
@@ -112,6 +126,9 @@ function Select-TdDeploySetting {
     if ($Given.ContainsKey('ReportHour')) { $out.reportHour = [int]$Given.ReportHour } elseif ($Now.reportHour -match '\A([01]?[0-9]|2[0-3])\z') { $out.reportHour = [int]$Now.reportHour }      # 0 is midnight, so it counts
     if ($(if ($Given.ContainsKey('ReportWhenQuiet')) { $Given.ReportWhenQuiet } else { $Now.reportWhenQuiet })) { $out.reportWhenQuiet = $true }
     if ($(if ($Given.ContainsKey('ImagedAt')) { -not $Given.ImagedAt } else { $Now.imagedAtOff })) { $out.imagedAt = $false }          # on unless somebody turned it off
+    if ($(if ($Given.ContainsKey('WallTv')) { $Given.WallTv } else { $Now['wallTvOn'] })) { $out.wallTv = $true }          # off unless somebody asked for it: it opens three addresses without a sign-in
+    if ($(if ($Given.ContainsKey('RecordsLock')) { $Given.RecordsLock } else { $Now['recordsLock'] })) { $out.recordsLock = $true }
+    $own = if ($Given.ContainsKey('CustomDomain')) { [string]$Given.CustomDomain } else { [string]$Now['liveHost'] }; if ($own -and $own -ne 'off') { $out.liveHost = $own }
     # Instant updates stay on once they are on. -LiveUpdates:$false turns them off.
     if ($(if ($Given.ContainsKey('LiveUpdates')) { $Given.LiveUpdates } else { $Now.liveUpdates })) {
         $out.liveUpdates = $true; $out.liveUpdatesSku = $(if ($Given.LiveUpdatesSku) { $Given.LiveUpdatesSku } elseif ($Now.liveUpdatesSku) { $Now.liveUpdatesSku } else { 'Free_F1' })
@@ -293,21 +310,32 @@ function Register-TdProvider {
 }
 
 # ---------------------------------------------------------------- did the code arrive
+function Get-TdMissingFunction {
+    <# The functions in this folder that an app does not have, or nothing.
+       There are two lists: the one Azure keeps, and the one of the app itself. The first can stay behind for a long time while everything runs, so a function in either one counts.
+       No answer counts as not listed. With -MustAnswer it stops when neither list could be read, because that says nothing about the code. #>
+    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Folder, [switch]$MustAnswer)
+    $want = @(Get-ChildItem -LiteralPath $Folder -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'function.json') } | ForEach-Object Name); $no = $null; $got = $false
+    $have = @(try { (Invoke-Arm GET "$Site/functions?api-version=2023-12-01").Data.value | ForEach-Object { ($_.name -split '/')[-1] }; $got = $true } catch { $no = $_ })
+    $missing = @($want | Where-Object { $_ -notin $have })
+    if ($missing.Count) {
+        $run = @(try { (Invoke-Arm GET "$Site/hostruntime/admin/functions?api-version=2023-12-01").Data | ForEach-Object { $_ } | Where-Object { $_.name } | ForEach-Object name; $got = $true } catch { $no = $_ })
+        $missing = @($missing | Where-Object { $_ -notin $run })
+    }
+    if ($MustAnswer -and -not $got) { throw $no }
+    $missing
+}
+
 function Wait-TdFunctionList {
-    <# Azure can keep its old list of functions after an upload. Gives back the ones still missing after about a minute, or nothing.
-       There are two lists: the one Azure keeps, and the one of the app itself. The first can stay behind for a long time while everything runs, so a function in either one counts. #>
-    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Folder, [int]$Tries = 6, [int]$Seconds = 10)
-    $want = @(Get-ChildItem -LiteralPath $Folder -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'function.json') } | ForEach-Object Name)
+    <# After an upload: waits until every function is there. A small server with many new functions can need several minutes. Gives back the ones still missing when the time is over, or nothing. #>
+    param([Parameter(Mandatory)][string]$Site, [Parameter(Mandatory)][string]$Folder, [double]$Minutes = 12, [int]$Seconds = 10, [int]$Tries = [int][Math]::Ceiling($Minutes * 60 / [Math]::Max(1, $Seconds)))
+    $end = [DateTime]::UtcNow.AddMinutes($Minutes)
     for ($n = 1; ; $n++) {
-        $have = @(try { (Invoke-Arm GET "$Site/functions?api-version=2023-12-01").Data.value | ForEach-Object { ($_.name -split '/')[-1] } } catch { })      # no answer yet counts as not listed
-        $missing = @($want | Where-Object { $_ -notin $have })
-        if ($missing.Count) {
-            $run = @(try { (Invoke-Arm GET "$Site/hostruntime/admin/functions?api-version=2023-12-01").Data | ForEach-Object { $_ } | Where-Object { $_.name } | ForEach-Object name } catch { })
-            $missing = @($missing | Where-Object { $_ -notin $run })
-        }
-        if (-not $missing.Count -or $n -ge $Tries) { return $missing }
+        $missing = @(Get-TdMissingFunction $Site $Folder)
+        if (-not $missing.Count -or $n -ge $Tries -or [DateTime]::UtcNow -ge $end) { return $missing }
+        if ($n -eq 3) { Write-Host '  Azure does not list all of the new code yet. On a small server that can take up to 10 minutes.' }
         Start-Sleep $Seconds
-        try { [void](Invoke-Arm POST "$Site/syncfunctiontriggers?api-version=2023-12-01") } catch { }              # the lists above are what counts
+        if ($n -le 5 -or $n % 6 -eq 0) { try { [void](Invoke-Arm POST "$Site/syncfunctiontriggers?api-version=2023-12-01") } catch { } }              # the lists above are what counts
     }
 }
 
@@ -322,9 +350,76 @@ function Send-TdCode {
     [void](Invoke-Arm POST "$Site/syncfunctiontriggers?api-version=2023-12-01" -Allow 400, 409, 502, 503)
 }
 
+function Test-TdAnswer {
+    <# Does this app really answer? An upload that worked says nothing about that. Azure itself refuses a request without a certificate or a sign-in, also when our code does not run. So Azure is asked too if the app is running. #>
+    param([Parameter(Mandatory)][string]$Site)
+    $name = ($Site -split '/')[-1]; $at = "https://$name.azurewebsites.net"
+    if ($name -like 'touchdown-relay-*') { if ((Get-TdWebCode "$at/events" Post) -ne 403) { return $false } }
+    else { foreach ($p in '/live', '/live/data') { if ((Get-TdWebCode "$at$p") -notin 301, 302, 401, 403) { return $false } } }
+    $state = try { [string](Invoke-Arm GET "$Site/hostruntime/admin/host/status?api-version=2023-12-01").Data.state } catch { '' }
+    $state -eq 'Running'
+}
+
+function Wait-TdAnswer {
+    <# Waits until these apps answer. Gives back the names of the ones that still do not when the time is over, or nothing. #>
+    param([Parameter(Mandatory)][string[]]$Site, [double]$Minutes = 12, [int]$Seconds = 10)
+    $left = @($Site); $end = [DateTime]::UtcNow.AddMinutes($Minutes); $max = [int][Math]::Ceiling($Minutes * 60 / [Math]::Max(1, $Seconds))
+    for ($n = 1; ; $n++) {
+        $left = @($left | Where-Object { -not (Test-TdAnswer $_) }); if (-not $left.Count -or $n -ge $max -or [DateTime]::UtcNow -ge $end) { break }
+        if ($n -eq 1) { Write-Host '  Not all of it answers yet. After a build that can take up to 10 minutes.' }
+        Start-Sleep $Seconds
+    }
+    $left | ForEach-Object { ($_ -split '/')[-1] }
+}
+
+function Assert-TdNewPage {
+    <# The new pages have to be there before the relay gets its new code, because alerts of the new relay link to /live. Stops when they are not. The old relay then goes on, with links to /board that both versions of the pages know.
+       Azure asks for a sign-in before our code runs, also when the old code is still there. So the answer of /live alone proves nothing: Missing has the new functions Azure does not list yet. #>
+    param([Parameter(Mandatory)][string]$Site, [string[]]$Missing = @())
+    $miss = @($Missing | Where-Object { $_ }); $not = @(if (-not $miss.Count) { Write-Host '  Waiting until the new pages answer, before the relay gets its new code.'; Wait-TdAnswer $Site })
+    if (-not $miss.Count -and -not $not.Count) { return }
+    $name = ($Site -split '/')[-1]; $why = if ($miss.Count) { "after 12 minutes Azure still does not list all of the new pages: $($miss -join ', ')" } else { '/live did not answer within 12 minutes' }
+    throw "The live view did not start with its new code ($why). So the relay did not get new code. Computers can go on reporting to it, and alerts go on. Restart $name in the Azure portal, wait 5 minutes, then run this again."
+}
+
+function Show-TdAnswer {
+    <# The end of a run: waits, and says honestly whether everything answers. $true when it does. #>
+    param([Parameter(Mandatory)][string[]]$Site)
+    Write-Host "`nWaiting until the relay and the live view answer" -ForegroundColor Cyan
+    $not = @(Wait-TdAnswer $Site)
+    if (-not $not.Count) { Write-Host '  Both answer.'; Write-Host "`nDone" -ForegroundColor Cyan; return $true }
+    Write-Host "`nBuilt, but not everything answers yet" -ForegroundColor Cyan
+    Write-Warning "$($not -join ' and ') did not answer within 12 minutes. Restart it in the Azure portal, wait 5 minutes, then start Setup and choose Check if everything works. Computers keep their reports until the relay answers."
+    $false
+}
+
+function Close-TdTv {
+    <# Switches the wall display on a TV off in a running Touchdown: first the three addresses ask for a sign-in again, then both apps hear it. #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
+    $live = "$Group/providers/Microsoft.Web/sites/touchdown-live-$Suffix"
+    $set = (Invoke-Arm GET "$live/config/authsettingsV2/list?api-version=2023-12-01").Data.properties; if (-not $set.globalValidation) { throw 'Azure did not give the sign-in settings of the live view.' }
+    $set.globalValidation | Add-Member -NotePropertyName excludedPaths -NotePropertyValue @() -Force
+    [void](Invoke-Arm PUT "$live/config/authsettingsV2?api-version=2023-12-01" @{ properties = $set })
+    foreach ($s in $live, "$Group/providers/Microsoft.Web/sites/touchdown-relay-$Suffix") { Set-TdAppSetting -Site $s -Name 'TOUCHDOWN_TV' -Value 'off' }
+}
+
+function Confirm-TdOpenPage {
+    <# After a deploy with the wall display on a TV: may it stay on? Only when the check proves that nothing else is open. Otherwise it is switched off here, and the script says so. $true when it stays on. #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [int]$Tries = 4, [int]$Seconds = 15)
+    Write-Host "`nChecking that only the wall display for TVs opens without a sign-in" -ForegroundColor Cyan
+    $look = { param($On) try { Get-TdOpenHealth "touchdown-live-$Suffix.azurewebsites.net" $On } catch { New-TdFinding WARN "It could not be checked. $($_.Exception.Message)" } }
+    for ($n = 1; ; $n++) { $f = & $look $true; if ($f.Mark -ne 'WARN' -or $n -ge $Tries) { break }; Start-Sleep $Seconds }
+    if ($f.Mark -eq 'OK') { Write-Host "  $($f.Text)"; return $true }
+    Write-Warning "$($f.Text) So the wall display on a TV is being switched off again."
+    try { Close-TdTv $Group $Suffix } catch { Write-Warning "It could not be switched off. Run Deploy-TouchdownRelay.ps1 with -WallTv:`$false now. $($_.Exception.Message)"; return $false }
+    for ($n = 1; ; $n++) { $f = & $look $false; if ($f.Mark -eq 'OK' -or $n -ge $Tries) { break }; Start-Sleep $Seconds }
+    if ($f.Mark -eq 'OK') { Write-Warning 'The wall display on a TV is off. Every page asks for the Microsoft sign-in, and the rest of Touchdown works.' } else { Write-Warning "The wall display on a TV is off, but this is still not right: $($f.Text) Start Setup and choose Check if everything works." }
+    $false
+}
+
 # ---------------------------------------------------------------- versions
 function Get-TdVersion {
-    <# The version of the files in this folder, like 1.2.0. #>
+    <# The version of the files in this folder, like 1.3.0. #>
     param([Parameter(Mandatory)][string]$Root)
     $f = Join-Path $Root 'VERSION'; $v = if (Test-Path -LiteralPath $f) { "$(Get-Content -LiteralPath $f -TotalCount 1)".Trim() }
     if ($v -notmatch '\A\d{1,4}\.\d{1,4}\.\d{1,4}\z') { throw "The file VERSION is missing or damaged. Unpack the whole ZIP into a new folder and run this from there. Nothing was changed." }
@@ -332,15 +427,24 @@ function Get-TdVersion {
 }
 
 function Save-TdPackage {
-    <# Keeps the two uploaded packages, so they can be put back with -Package. The pair from before with the same version stays too, once, with "-before" after its name. Gives back the folder. #>
+    <# Keeps the two uploaded packages, so they can be put back with -Package, in a folder with the version and the time: 1.3.0_2026-12-31_142530. Gives back the folder.
+       The last three stay, and always the newest one of another version, so that repairing a few times does not push out the way back. #>
     param([Parameter(Mandatory)][string]$Relay, [Parameter(Mandatory)][string]$LiveView, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Under)
-    $to = Join-Path $Under $Version; $new = "$to-new"; $before = "$to-before"
-    if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
-    [void](New-Item -ItemType Directory $new -Force); $hash = [ordered]@{}
-    foreach ($f in @('Relay.zip', $Relay), @('LiveView.zip', $LiveView)) { Copy-Item -LiteralPath $f[1] (Join-Path $new $f[0]); $hash[$f[0]] = (Get-FileHash -LiteralPath (Join-Path $new $f[0])).Hash }
-    [IO.File]::WriteAllText((Join-Path $new 'package.json'), ([ordered]@{ version = $Version; savedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture); files = $hash } | ConvertTo-Json))
-    if (Test-Path -LiteralPath $to) { if (Test-Path -LiteralPath $before) { Remove-Item -LiteralPath $before -Recurse -Force }; Rename-Item -LiteralPath $to (Split-Path $before -Leaf) }
-    Rename-Item -LiteralPath $new $Version
+    $c = [Globalization.CultureInfo]::InvariantCulture; $now = [DateTime]::UtcNow; $name = "${Version}_$($now.ToLocalTime().ToString('yyyy-MM-dd_HHmmss', $c))"
+    $to = Join-Path $Under $name; for ($n = 2; Test-Path -LiteralPath $to; $n++) { $to = Join-Path $Under "$name-$n" }; $new = "$to.new"
+    try {
+        [void](New-Item -ItemType Directory $new -Force); $hash = [ordered]@{}
+        foreach ($f in @('Relay.zip', $Relay), @('LiveView.zip', $LiveView)) { Copy-Item -LiteralPath $f[1] (Join-Path $new $f[0]); $hash[$f[0]] = (Get-FileHash -LiteralPath (Join-Path $new $f[0])).Hash }
+        [IO.File]::WriteAllText((Join-Path $new 'package.json'), ([ordered]@{ version = $Version; savedUtc = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', $c); files = $hash } | ConvertTo-Json))
+        Rename-Item -LiteralPath $new (Split-Path $to -Leaf)
+    } catch { Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue; throw }
+    # Only folders this script made. Names from before had no time in them: 1.2.0 and 1.2.0-before.
+    $all = @(foreach ($d in Get-ChildItem -LiteralPath $Under -Directory | Where-Object Name -match '\A\d+\.\d+\.\d+(-before|_\d{4}-\d\d-\d\d_\d{6}(-\d+)?)?\z') {
+        $x = try { Get-Content -LiteralPath (Join-Path $d.FullName 'package.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+        if ($x.version -and $x.savedUtc) { [pscustomobject]@{ Path = $d.FullName; Version = $x.version; Utc = ([DateTime]$x.savedUtc).ToUniversalTime() } }
+    }) | Sort-Object Utc -Descending
+    $stay = @($all | Select-Object -First 3) + @($all | Where-Object Version -ne $Version | Select-Object -First 1)
+    foreach ($d in $all) { if ($d.Path -notin $stay.Path -and $d.Path -ne $to) { Remove-Item -LiteralPath $d.Path -Recurse -Force -ErrorAction SilentlyContinue } }
     $to
 }
 
@@ -394,6 +498,7 @@ function Copy-TdClientRule {
 # Nothing here happens before a script calls Start-TdRight, and then only when Azure really says no.
 $script:RightNote = 'Touchdown: only while a script runs. You can remove this.'
 $script:RightFor = $null
+$script:RightHours = 4          # no script runs this long, so an older one is left over
 
 function Start-TdRight {
     <# From now on, a "no" from storage or Key Vault can be solved by a right for this person. Suffix: the end of the names. Group: left out, it is looked up when needed. Always call Stop-TdRight in "finally". #>
@@ -447,9 +552,33 @@ function Stop-TdRight {
     <# Takes away what Add-TdRight gave. Never throws, so it does not hide a real problem. #>
     $c = $script:RightFor; $script:RightFor = $null; if (-not $c) { return }
     foreach ($at in $c.Made) {
-        try { [void](Invoke-Arm DELETE "${at}?api-version=2022-04-01" -Allow 404) }
-        catch { Write-Warning "Your account still has access to $((($at -split '/providers/Microsoft.Authorization/')[0] -split '/')[-1]). Remove it in the Azure portal, under Access control (IAM). Its description starts with 'Touchdown: only while a script runs'." }
+        for ($n = 1; ; $n++) {
+            try { [void](Invoke-Arm DELETE "${at}?api-version=2022-04-01" -Allow 404); break }
+            catch { if ($n -ge 3) { Write-Warning "Your account still has access to $((($at -split '/providers/Microsoft.Authorization/')[0] -split '/')[-1]). Remove it in the Azure portal, under Access control (IAM). Its description starts with 'Touchdown: only while a script runs'."; break }; Start-Sleep 5 }
+        }
     }
+}
+
+function Get-TdLeftRight {
+    <# Every right a script gave that is still there. "finally" takes them away, but a window that is closed or a computer that stops never gets there. Id, Place, Who and Made (UTC). #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
+    $rec = "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix/blobServices/default/containers"
+    foreach ($place in "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix", "$Group/providers/Microsoft.KeyVault/vaults/touchdown-$Suffix", "$rec/touchdown-access", "$rec/touchdown-config", "$rec/policy-records") {
+        foreach ($x in Get-TdArmList "$place/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()") {
+            if ($x.properties.scope -ne $place -or $x.properties.description -ne $script:RightNote) { continue }
+            [pscustomobject]@{ Id = [string]$x.id; Place = ($place -split '/')[-1]; Who = [string]$x.properties.principalId; Made = $(if ($x.properties.createdOn) { ([DateTime]$x.properties.createdOn).ToUniversalTime() } else { [DateTime]::MinValue }) }
+        }
+    }
+}
+
+function Remove-TdLeftRight {
+    <# Takes away what a stopped script left. Only what is too old to belong to a script that runs now. Never throws, because it runs in "finally". #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [DateTime]$NowUtc = [DateTime]::UtcNow)
+    try {
+        $old = @(Get-TdLeftRight $Group $Suffix | Where-Object { $_.Made -lt $NowUtc.AddHours(-$script:RightHours) }); if (-not $old.Count) { return }
+        foreach ($x in $old) { [void](Invoke-Arm DELETE "$($x.Id)?api-version=2022-04-01" -Allow 404) }
+        Write-Host "  Access that was left over from a script that stopped early is taken away ($(@($old.Place | Select-Object -Unique) -join ', '))."
+    } catch { Write-Warning "Could not take away access that a stopped script left. Run this script again later. $($_.Exception.Message)" }
 }
 
 # ---------------------------------------------------------------- the files next to the checklist
@@ -559,19 +688,19 @@ function Invoke-TdConfigFile {
 }
 
 function Remove-TdOldRight {
-    <# After an update: takes away the rights that version 1.2 does not need any more. Only exactly these: the app of the live view on the storage of the relay, this person on the Key Vault and the checklist, and what a stopped script left. Gives back what it did, in words.
+    <# After an update: takes away the rights that version 1.2 does not need any more. Only exactly these: the app of the live view on the storage of the relay, and this person on the Key Vault and the checklist. Gives back what it did, in words.
        A right that somebody gave on purpose stays. The ones for a person that an older template made have a name that Azure works out from the group and the person. Azure gives those names back after the build: Made.
-       What a script gave has the description in $script:RightNote. Anything else is not touched, also when it is the same role in the same place. #>
-    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [Parameter(Mandatory)][string]$UserId, [string[]]$Made = @(), [DateTime]$NowUtc = [DateTime]::UtcNow)
+       What a script gave for a moment is for Remove-TdLeftRight. Anything else is not touched, also when it is the same role in the same place. #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [Parameter(Mandatory)][string]$UserId, [string[]]$Made = @())
     $page = [string](Get-TdArmThing "$Group/providers/Microsoft.Web/sites/touchdown-live-${Suffix}?api-version=2023-12-01").identity.principalId
     $store = "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix"; $rec = "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix/blobServices/default/containers"; $vault = "$Group/providers/Microsoft.KeyVault/vaults/touchdown-$Suffix"
-    $others = 0; $done = @{ page = 0; you = 0; left = 0 }
+    $others = 0; $done = @{ page = 0; you = 0 }
     foreach ($place in $store, $vault, "$rec/touchdown-access", "$rec/touchdown-config", "$rec/policy-records") {
         foreach ($x in Get-TdArmList "$place/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()") {
             $p = $x.properties; if ($p.scope -ne $place) { continue }
             $role = ("$($p.roleDefinitionId)" -split '/')[-1]; $why = ''
             if ($place -eq $store -and $page -and $p.principalId -eq $page -and $role -in 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b', '76199698-9eea-4c19-bc75-cec21354c6b6') { $why = 'page' }
-            elseif ($p.description -eq $script:RightNote) { $at = [DateTime]::MinValue; if ($p.createdOn) { $at = ([DateTime]$p.createdOn).ToUniversalTime() }; if ($at -lt $NowUtc.AddDays(-1)) { $why = 'left' } }          # a newer one can belong to a script that still runs
+            elseif ($p.description -eq $script:RightNote) { continue }
             elseif ($place -eq "$rec/touchdown-config" -and $role -eq 'ba92f5b4-2d11-453d-a403-e96b0029c9fe' -and $p.principalId -eq $UserId -and $x.name -in $Made) { $why = 'you' }
             elseif ($place -eq $vault -and $role -eq 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7' -and $p.principalType -eq 'User') { if ($p.principalId -eq $UserId -and $x.name -in $Made) { $why = 'you' } elseif ($p.principalId -ne $UserId) { $others++ } }
             if ($why) { [void](Invoke-Arm DELETE "$($x.id)?api-version=2022-04-01" -Allow 404); $done[$why]++ }
@@ -579,7 +708,6 @@ function Remove-TdOldRight {
     }
     if ($done.page) { 'The live view no longer has access to the storage of the relay. It has its own now.' }
     if ($done.you) { 'Your account no longer has standing access to the alert links and the checklist. The scripts ask for it when they need it.' }
-    if ($done.left) { 'Access that was left over from a script that stopped early is taken away.' }
     if ($others) { "Other people still have standing access to the alert links in Key Vault (people: $others). Do they need it? Look in the Azure portal: touchdown-$Suffix, Access control (IAM)." }
 }
 
@@ -610,16 +738,65 @@ function Add-TdFirstAdmin {
 # ---------------------------------------------------------------- sign-in for the live view
 function New-TdSignInBody {
     <# What the sign-in app should look like. Addresses it already has stay, because another relay in this company can use the same app.
-       ApplicationGroup: a sign-in says which groups the person is in, but only groups you added to this app. #>
-    param($App, [Parameter(Mandatory)][string]$Address)
-    $all = @(@($App.web.redirectUris) + $Address | Where-Object { $_ } | Select-Object -Unique)
+       Drop: the address of an own name that is not used any more. ApplicationGroup: a sign-in says which groups the person is in, but only groups you added to this app. #>
+    param($App, [Parameter(Mandatory)][string[]]$Address, [string[]]$Drop = @())
+    $all = @(@($App.web.redirectUris) + $Address | Where-Object { $_ -and $_ -notin $Drop } | Select-Object -Unique)
     @{ displayName = 'Touchdown live view'; signInAudience = 'AzureADMyOrg'; groupMembershipClaims = 'ApplicationGroup'; web = @{ redirectUris = $all; implicitGrantSettings = @{ enableIdTokenIssuance = $true } } }
 }
 
 function Test-TdSignInApp {
     <# Is the sign-in app like that already? Then it is left alone, because only its owner or an administrator of apps may change it. #>
     param($App, [Parameter(Mandatory)][hashtable]$Body)
-    $App.signInAudience -eq $Body.signInAudience -and $App.groupMembershipClaims -eq $Body.groupMembershipClaims -and $App.web.implicitGrantSettings.enableIdTokenIssuance -and -not @($Body.web.redirectUris | Where-Object { $_ -notin $App.web.redirectUris }).Count
+    $App.signInAudience -eq $Body.signInAudience -and $App.groupMembershipClaims -eq $Body.groupMembershipClaims -and $App.web.implicitGrantSettings.enableIdTokenIssuance -and -not @($Body.web.redirectUris | Where-Object { $_ -notin $App.web.redirectUris }).Count -and -not @($App.web.redirectUris | Where-Object { $_ -and $_ -notin $Body.web.redirectUris }).Count
+}
+
+function Get-TdSignInAddress { param([Parameter(Mandatory)][string]$Server) "https://$Server/.auth/login/aad/callback" }
+
+function Find-TdSignInApp {
+    <# The sign-in app of this live view, or nothing when there is none yet. By its client ID once the live view has one, because anybody who may register apps can make one with the same name.
+       Stops when it is not certain which app is ours, or when the app would send sign-ins to an address nobody knows. Only reads. Id: the client ID the person gave, and then an address that is left over is only a warning. #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [string]$Id, [string]$UserId, [string[]]$Own = @())
+    $page = "$Group/providers/Microsoft.Web/sites/touchdown-live-$Suffix"; $known = $Id; $app = $null
+    if (-not $known) { $known = [string](Get-TdArmProperty "$page/config/authsettingsV2/list?api-version=2023-12-01").identityProviders.azureActiveDirectory.registration.clientId }
+    if ($known) {
+        $app = @((Invoke-TdGraph GET "/applications?`$filter=appId eq '$known'").value | Where-Object { $_ })[0]
+        if (-not $app -and $Id) { throw "There is no sign-in app with the client ID $Id in your Entra. Nothing was changed." }
+    }
+    $sure = [bool]$app
+    if (-not $app) {
+        $all = @((Invoke-TdGraph GET "/applications?`$filter=displayName eq 'Touchdown live view'").value | Where-Object { $_ })
+        if ($all.Count -gt 1) { throw "Entra has $($all.Count) apps called 'Touchdown live view', with the client IDs $($all.appId -join ' and '). Look in Entra, under App registrations, which one is yours. Delete the other one, or run this again with -SignInAppId and the client ID. Nothing was changed." }
+        $app = $all[0]
+    }
+    if (-not $app) { return }
+    if (-not $sure -and (@($app.passwordCredentials | Where-Object { $_ }).Count + @($app.keyCredentials | Where-Object { $_ }).Count)) { throw "The app 'Touchdown live view' in Entra (client ID $($app.appId)) has a secret or a certificate. Touchdown never makes one, so somebody else can use this app. Find out who made it. If it is yours, run this again with -SignInAppId $($app.appId). Nothing was changed." }
+    if (-not $sure -and $UserId) {
+        $who = @(try { (Invoke-TdGraph GET "/applications/$($app.id)/owners?`$select=id").value | Where-Object { $_ -and $_.id -ne $UserId } } catch { })
+        if ($who.Count) { Write-Warning "Somebody else also owns the app 'Touchdown live view' in Entra, so they can change it. Look under App registrations, Owners, if that is right." }
+    }
+    # Every Touchdown in this company may use the same app, so their addresses are fine.
+    $fine = [Collections.Generic.List[string]]::new(); foreach ($n in @("touchdown-live-$Suffix.azurewebsites.net") + $Own) { if ($n) { $fine.Add((Get-TdSignInAddress $n)) } }
+    $have = @(@($app.web.redirectUris) + @($app.spa.redirectUris) + @($app.publicClient.redirectUris) | Where-Object { $_ }); $left = @($have | Where-Object { $_ -notin $fine })
+    if ($left.Count) {
+        foreach ($r in @(try { Get-TdRelayApp } catch { })) { $fine.Add((Get-TdSignInAddress "touchdown-live-$($r.Suffix).azurewebsites.net")); try { $u = [string](Get-TdRelaySetting $r).TOUCHDOWN_LIVE_URL; if ($u) { $fine.Add((Get-TdSignInAddress ([uri]$u).Host)) } } catch { } }
+        $left = @($have | Where-Object { $_ -notin $fine })
+    }
+    if ($left.Count) {
+        $say = "The app 'Touchdown live view' in Entra still has reply addresses that belong to no Touchdown you can see: $($left -join ', '). Whoever gets such an address can receive sign-ins."
+        if (-not $Id) { throw "$say Remove them in Entra: App registrations, Touchdown live view, Authentication. If they are right, run this again with -SignInAppId $($app.appId). Nothing was changed." }; Write-Warning $say
+    }
+    $app
+}
+
+# ---------------------------------------------------------------- what the apps may do in Microsoft Graph
+$script:RelayGraph = 'DeviceManagementManagedDevices.Read.All', 'DeviceManagementServiceConfig.Read.All'
+function Get-TdExtraRight {
+    <# Names of the rights an app has in Entra beyond the ones Touchdown gives. Have: its appRoleAssignments. Graph: the service principal of Microsoft Graph, with its appRoles. #>
+    param([object[]]$Have, [Parameter(Mandatory)]$Graph, [string[]]$Allowed = @())
+    foreach ($h in $Have | Where-Object { $_ }) {
+        if ($h.resourceId -ne $Graph.id) { "a right in $(if ($h.resourceDisplayName) { $h.resourceDisplayName } else { $h.resourceId })"; continue }
+        $name = [string]@($Graph.appRoles | Where-Object id -eq $h.appRoleId)[0].value; if (-not $name) { $name = [string]$h.appRoleId }; if ($name -notin $Allowed) { $name }
+    }
 }
 
 function Add-TdLiveViewer {

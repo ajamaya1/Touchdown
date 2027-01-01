@@ -46,7 +46,7 @@ function Save-TdSafely {
     $b = (New-Object Text.UTF8Encoding $false).GetBytes($Text); $fs = [IO.File]::Create("$Path.tmp")
     try { $fs.Write($b, 0, $b.Length); $fs.Flush(-not $Quick) } finally { $fs.Dispose() }
     for ($n = 1; $true; $n++) {
-        try { if (Test-Path -LiteralPath $Path) { [IO.File]::Replace("$Path.tmp", $Path, [NullString]::Value) } else { [IO.File]::Move("$Path.tmp", $Path) }; return }
+        try { if ([IO.File]::Exists($Path)) { [IO.File]::Replace("$Path.tmp", $Path, [NullString]::Value) } else { [IO.File]::Move("$Path.tmp", $Path) }; return }
         catch { if ($n -ge 3) { throw }; Start-Sleep -Milliseconds 50 }          # a virus scanner can hold a new file for a moment
     }
 }

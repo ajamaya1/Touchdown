@@ -10,16 +10,47 @@ function Assert-Finding { param([string]$Like, [string]$Mark, [string]$Fix = '')
 
 Describe 'Health' {
     It 'has a line for everything, and nothing but OK when all is well' {
-        Reset-Fake -Installed -Version '1.2.0'; $script:IntuneScripts = @(@{ id = 's'; displayName = 'Touchdown'; runAsAccount = 'system'; runAs32Bit = $false; assignments = @(@{ id = 'g' }) })
-        $r = @(Get-TdHealth -Relay (Get-TdRelayApp) -Root $root); Assert-Equal @($r | Where-Object Mark -ne 'OK').Count 0 (@($r | Where-Object Mark -ne 'OK').Text -join ' / '); Assert-Equal $r.Count 11
-        foreach ($w in 'relay is running', 'live view is running', 'Touchdown 1\.2\.0', 'certificates', 'checklist is online', 'Alert places', 'stuck', 'last computer reported', 'refused', 'on the list', 'script is in Intune') { Assert-Equal @($r | Where-Object Text -match $w).Count 1 $w }; Assert-Equal $script:Writes.Count 0
+        Reset-Fake -Installed -Version $fakeRel; $script:IntuneScripts = @(@{ id = 's'; displayName = 'Touchdown'; runAsAccount = 'system'; runAs32Bit = $false; assignments = @(@{ id = 'g' }) })
+        $r = @(Get-TdHealth -Relay (Get-TdRelayApp) -Root $root); Assert-Equal @($r | Where-Object Mark -ne 'OK').Count 0 (@($r | Where-Object Mark -ne 'OK').Text -join ' / '); Assert-Equal $r.Count 15
+        foreach ($w in 'relay is running', 'live view is running', 'on a TV is off', "Touchdown $fakeRelX", 'certificates', 'checklist is online', 'Alert places', 'stuck', 'last computer reported', 'refused', 'on the list', 'only read devices and group tags', 'No script left access', 'records cannot be changed.+not locked.+no delete lock', 'script is in Intune') { Assert-Equal @($r | Where-Object Text -match $w).Count 1 $w }; Assert-Equal $script:Writes.Count 0
     }
     It 'fails when the relay does not ask for a certificate, does not answer or misses a part' {
         Reset-Fake -Installed; $script:CertOn = $false; Assert-Finding 'does not ask for a certificate' 'FAIL' 'Never turn this off'
         Reset-Fake -Installed; $script:Web.relay = 0; Assert-Finding 'relay does not answer.+no answer' 'FAIL'; Reset-Fake -Installed; $script:Web.relay = 503; Assert-Finding 'HTTP 503' 'FAIL'
         Reset-Fake -Installed; $script:Web.live = 200; Assert-Finding 'opens without a sign-in' 'FAIL'
     }
-    It 'warns about another version, both ways' { Reset-Fake -Installed -Version '1.1.9'; Assert-Finding 'Azure has Touchdown 1\.1\.9, and this folder has 1\.2\.0' 'WARN' 'Update to 1\.2\.0'; Reset-Fake -Installed -Version '1.3.0'; Assert-Finding 'the older 1\.2\.0' 'WARN'; Reset-Fake -Installed -Version ''; Assert-Finding 'an older Touchdown' 'WARN' }
+    It 'fails when Azure answers but our code does not run' {
+        foreach ($a in @('relay', 'relay'), @('live', 'live view')) { Reset-Fake -Installed; $script:Dead = @($a[0]); Assert-Finding "Azure answers for the $($a[1]), but Touchdown in it is not running" 'FAIL' "Restart touchdown-$($a[0])-"; Assert-Equal @($script:All | Where-Object Text -match "$($a[1]) is running").Count 0 }
+    }
+    It 'only misses a part when Azure and the app itself both do not have it' {
+        Reset-Fake -Installed; $script:Behind = 'WallTvs', 'Watch'; Assert-Finding 'live view is running' 'OK'; Assert-Finding 'relay is running' 'OK'
+        $script:NotThere = 'WallTvs', 'Watch'; Assert-Finding 'Parts of the live view are missing: WallTvs' 'FAIL' 'Update or Repair'; Assert-Finding 'Parts of the relay are missing: Watch' 'FAIL'
+    }
+    It 'reads the sign-in settings, because our own 401 proves nothing' {
+        $good = { $id = $fakeCompany; @{ platform = @{ enabled = $true }; globalValidation = @{ requireAuthentication = $true; unauthenticatedClientAction = 'RedirectToLoginPage'; excludedPaths = @() }; identityProviders = @{ azureActiveDirectory = @{ registration = @{ clientId = 'app-id'; openIdIssuer = "https://login.microsoftonline.com/$id/v2.0" }; validation = @{ allowedAudiences = @('app-id') } } } } }
+        try {
+            foreach ($x in @({ $s.platform.enabled = $false }, 'sign-in is off'), @({ $s.globalValidation.requireAuthentication = $false }, 'let through'), @({ $s.globalValidation.unauthenticatedClientAction = 'AllowAnonymous' }, 'let through'), @({ $s.globalValidation.excludedPaths = @('/live') }, 'should not be: /live'), @({ $s.globalValidation.excludedPaths = @('/tv') }, 'should not be: /tv'), @({ $s.identityProviders.azureActiveDirectory.registration.openIdIssuer = 'https://login.microsoftonline.com/common/v2.0' }, 'one company'), @({ $s.identityProviders.azureActiveDirectory.validation.allowedAudiences = @('other') }, 'another app')) {
+                Reset-Fake -Installed; $s = & $good; . $x[0]; $script:SignInSet = $s; Assert-Finding $x[1] 'FAIL' 'Update or Repair'
+            }
+            Reset-Fake -Installed; $script:Settings['TOUCHDOWN_TV'] = 'on'; $s = & $good; $s.globalValidation.excludedPaths = @('/tv', '/tv-code', '/tv-data'); $script:SignInSet = $s; Assert-Finding 'live view is running' 'OK'; Assert-Finding 'Only the wall display for TVs opens' 'OK'
+        } finally { $script:SignInSet = $null }
+    }
+    It 'fails when people sign in with another company, or an address of the relay needs no certificate' {
+        try { Reset-Fake -Installed; $s = (Invoke-AzRestMethod -Path '/x/config/authsettingsV2/list').Content | ConvertFrom-Json -AsHashtable; $s = $s.properties; $s.identityProviders.azureActiveDirectory.registration.openIdIssuer = 'https://login.microsoftonline.com/99999999-9999-4999-8999-999999999999/v2.0'; $script:SignInSet = $s; Assert-Finding 'another company \(99999999' 'FAIL' 'Update or Repair' } finally { $script:SignInSet = $null }
+        Reset-Fake -Installed; $script:OpenPaths = '/health'; Assert-Finding 'certificate at these addresses: /health' 'FAIL' 'Update or Repair'
+    }
+    It 'looks at the own name too' {
+        Reset-Fake -Installed; $script:Settings.TOUCHDOWN_LIVE_URL = 'https://touchdown.contoso.example'; Assert-Finding 'Its own name is touchdown\.contoso\.example' 'OK'; function Get-TdWebCode { param($Uri, $Method) if ($Uri -like '*contoso.example*') { 0 } elseif ($Uri -like '*relay*') { 403 } else { 401 } }; Assert-Finding 'not answer at its own name' 'FAIL' 'CustomDomain'
+    }
+    It 'reports rights in Entra that Touchdown did not give' {
+        Reset-Fake -Installed; $script:AppRights.relay = 'read', 'tags', 'write'; Assert-Finding 'more rights in Entra.+DeviceManagementServiceConfig\.ReadWrite\.All' 'FAIL' 'Enterprise applications'; Reset-Fake -Installed; $script:AppRights.live = @('read'); Assert-Finding 'touchdown-live-\w+ has DeviceManagementManagedDevices' 'FAIL'
+    }
+    It 'reports access that a stopped script left, and not that of one that runs' {
+        $left = { param($Hours) $at = "/subscriptions/$fakeSub2/resourceGroups/rg-touchdown/providers/Microsoft.KeyVault/vaults/touchdown-$script:Sfx"; @{ id = "$at/providers/Microsoft.Authorization/roleAssignments/x"; properties = @{ scope = $at; principalId = 'id-sam'; description = $script:RightNote; createdOn = [DateTime]::UtcNow.AddHours(-$Hours).ToString('o') } } }
+        Reset-Fake -Installed; $script:LeftRights = @(& $left 30); Assert-Finding 'left 1 right behind' 'WARN' 'Update or Repair'; Assert-True ((Get-TdHealthText $script:All 'x') -match 'sam@contoso'); Assert-Equal @((Get-TdHealthText $script:All 'x' -NoNames) -match 'sam@').Count 0; $script:LeftRights = @(& $left 1); Assert-Finding 'No script left access' 'OK'
+    }
+    It 'says which stronger protection of the records is off' { Reset-Fake -Installed; $script:RecordLocks = @('touchdown-records'); $f = Get-Finding 'records cannot be changed'; Assert-Equal $f.Mark 'OK'; Assert-True ($f.Text -match 'not locked' -and $f.Text -notmatch 'delete lock') $f.Text }
+    It 'warns about another version, both ways' { Reset-Fake -Installed -Version '1.1.9'; Assert-Finding "Azure has Touchdown 1\.1\.9, and this folder has $fakeRelX" 'WARN' "Update to $fakeRelX"; Reset-Fake -Installed -Version '99.0.0'; Assert-Finding "the older $fakeRelX" 'WARN'; Reset-Fake -Installed -Version ''; Assert-Finding 'an older Touchdown' 'WARN' }
     It 'counts the days of the certificates' {
         $set = { param($Pem) $script:Settings.TOUCHDOWN_INTUNE_CA = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Pem)) }
         Reset-Fake -Installed; & $set ($global:TdFakePem + "`n" + (New-FakeCa 41 'Short')); Assert-Finding 'One of the 2 Intune certificates runs out in 4[01] days' 'WARN' 'Export-IntuneCa'
@@ -56,7 +87,7 @@ Describe 'Health' {
         Reset-Fake -Installed; Assert-Finding 'Everyone on the list' 'OK'; Set-FakeBlob 'touchdown-access/moved/access.json' '{"moved":true}'; Assert-Finding 'no Touchdown admin' 'FAIL'
     }
     It 'does not say there is no admin when it may not look' { Reset-Fake -Installed -Locked; Assert-Finding 'The list of people could not be checked' 'WARN' }
-    It 'goes on when one check cannot be done' { Reset-Fake -Installed; function Get-TdAlert { throw 'Key Vault said no (HTTP 403). You need the role Key Vault Secrets Officer.' }; Assert-Finding 'The alert places could not be checked' 'WARN' 'Key Vault Secrets Officer'; Assert-Equal $script:All.Count 11 }
+    It 'goes on when one check cannot be done' { Reset-Fake -Installed; function Get-TdAlert { throw 'Key Vault said no (HTTP 403). You need the role Key Vault Secrets Officer.' }; Assert-Finding 'The alert places could not be checked' 'WARN' 'Key Vault Secrets Officer'; Assert-Equal $script:All.Count 15 }
     It 'reads rows from the log, and nothing from a table that is not there yet' {
         function Invoke-Arm { $script:Answer }; $script:Answer = [pscustomobject]@{ Code = 200; Data = ('{"tables":[{"columns":[{"name":"A"},{"name":"B"}],"rows":[[1,"x"],[2,"y"]]}]}' | ConvertFrom-Json) }; $r = @(& $realQuery -Group g -Query q); Assert-Equal "$($r.Count) $($r[1].B)" '2 y'
         $script:Answer = [pscustomobject]@{ Code = 400; Data = ('{"error":{"message":"bad","innererror":{"message":"Failed to resolve table"}}}' | ConvertFrom-Json) }; Assert-Equal @(& $realQuery -Group g -Query q).Count 0

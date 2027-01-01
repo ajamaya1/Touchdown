@@ -3,7 +3,7 @@
   A pretend relay on this computer. It runs the real relay code, but keeps the
   data in a folder instead of Azure, and writes Teams/Slack messages to a file
   instead of posting them. It hands the relay a made-up Intune certificate.
-  Live view: http://localhost:8787/board
+  Live view: http://localhost:8787/live
   -LiveUpdates also starts a pretend Azure SignalR, so the page changes instantly. See Start-DevSignalR.ps1.
 #>
 param(
@@ -56,7 +56,7 @@ if ($LiveUpdates) {
     Write-Host "Pretend SignalR on http://localhost:$SignalRPort"
 }
 $listener = [Net.HttpListener]::new(); $listener.Prefixes.Add("http://localhost:$Port/"); $listener.Start()
-Write-Host "Pretend relay on http://localhost:$Port  (live view: /board)"
+Write-Host "Pretend relay on http://localhost:$Port  (live view: /live)"
 try {
     while ($listener.IsListening) {
         $ctx = $listener.GetContext(); $code = 200; $type = 'application/json'; $headers = @{}
@@ -72,7 +72,7 @@ try {
                     $r = Invoke-TdIngest -CertificateHeader $pki.DeviceHeader -Body $body -TrustedCa $pki.Ca
                     $code = $r.StatusCode; $out = $r.Body | ConvertTo-Json -Compress; break
                 }
-                '^GET /live$' {
+                '^GET /live/data$' {
                     $rows = @(Get-ChildItem $DataFolder -Filter 'run-*.json' | Where-Object Name -ne 'run-trouble.json' | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json -DateKind String })
                     $data = @{ version = 'dev'; trouble = Get-TdTrouble; serverUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); runs = @(ConvertTo-TdLiveRun $rows $ctx.Request.QueryString['log'] -All:($ctx.Request.QueryString['all'] -eq '1')) }
                     if (Get-TdPushEndpoint) { $data.push = $true }
@@ -83,9 +83,10 @@ try {
                     $out = Get-TdWallTotal -Row $rows -Now ([DateTimeOffset]::UtcNow) | ConvertTo-Json -Depth 5 -Compress; break
                 }
                 '^POST /negotiate$' { $ticket = Get-TdLiveTicket; if ($ticket) { $out = $ticket | ConvertTo-Json -Compress } else { $code = 404; $out = '{}' }; break }
-                '^GET /(board|wall)$' {
+                '^GET /(board)?$' { $code = 302; $type = 'text/plain'; $out = ''; $headers = @{ Location = "/live$($ctx.Request.Url.Query)" }; break }
+                '^GET /(live|wall)$' {
                     # Put together by the code that ships, so the shared look and script are pasted in the same way.
-                    $type = 'text/html; charset=utf-8'; $headers = Get-TdPageHeader; $out = Get-TdPageText "$PSScriptRoot\..\LiveView\$(if ($Matches[1] -eq 'wall') { 'Wall' } else { 'Page' })\index.html"; break
+                    $type = 'text/html; charset=utf-8'; $headers = Get-TdPageHeader; $out = Get-TdPageText "$PSScriptRoot\..\LiveView\$(if ($Matches[1] -eq 'wall') { 'Wall' } else { 'Page' })\index.html"; if (Get-TdPushEndpoint) { $out = $out.Replace('/*td-push*/false', 'true') }; break
                 }
                 default { $code = 404; $out = '{}' }
             }

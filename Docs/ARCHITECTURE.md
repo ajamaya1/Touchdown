@@ -1,6 +1,6 @@
 # Touchdown architecture
 
-This describes Touchdown 1.2.0 **as it works today**, traced from the code. It is tested with made-up data. What only a real run can prove is listed in [TASKS.md](../TASKS.md).
+This describes Touchdown 1.3.0 **as it works today**, traced from the code. It is tested with made-up data. What only a real run can prove is listed in [TASKS.md](../TASKS.md).
 
 For an IT security review, start with [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md).
 
@@ -42,7 +42,7 @@ There are four parts:
 | The window | Shows the checklist to the person and checks each item. |
 | The sender | Works in the background on the same computer. Keeps a log and sends news to Azure. |
 | The relay | A small service in your Azure. Checks that the computer is yours, then passes the news on. |
-| The pages | What IT looks at: Live, Metrics, Settings and Wall display. Only people you add can open them. |
+| The pages | What IT looks at: Live, Metrics, Settings and Wall display. Only people you add can open them. A TV can show the totals of Wall display with a code |
 
 Things worth knowing:
 
@@ -124,21 +124,27 @@ The History and Notify functions are part of the relay app. They are drawn on th
 | Relay | `Events` and `EventsApi` | Take reports from computers, at `/events` and `/api/events`. Both run the same code. |
 | Relay | `Config` | Hands the online checklist to computers, at `/api/config` |
 | Relay | `History` | Moves events from the history queue to Log Analytics |
-| Relay | `Notify` | Sends the alerts in the alert queue. It looks for new ones at least every 2 seconds (`maxPollingInterval` in `host.json`), so an alert leaves right after the report that caused it |
+| Relay | `Notify` | Sends the alerts in the alert queue. It looks for new ones at least every 2 seconds (`maxPollingInterval` in `host.json`), so an alert leaves right after the report that caused it. Each of the three queues runs at most 3 messages at a time (`batchSize` 2 plus `newBatchThreshold` 1), so a slow Teams cannot hold up the reports |
 | Relay | `TestAlert` | Sends the test an admin asks for in Settings. It takes only the ID of a place and a time from the queue, and drops anything older than 10 minutes |
 | Relay | `Watch` | Every 15 minutes: checks the health of Touchdown itself, queues an alert for each setup that went quiet, and removes old setups |
 | Relay | `Report` | Every 15 minutes: checks whether a daily summary is due, and puts it in the alert queue |
-| Web app | `Page` | Live, at `/board` |
-| Web app | `Live` | The data for Live, at `/live` |
+| Web app | `Page` | Live, at `/live` |
+| Web app | `Board`, `Home` | `/board`, the address Live had before, and `/` both go to `/live` and keep what comes after the `?`. So links in older alerts keep working |
+| Web app | `Live` | The data for Live, at `/live/data` |
 | Web app | `LiveOlder` | The setups last heard from 7 to 30 days ago, at `/live/older`. No logs |
 | Web app | `Metrics` | Metrics, at `/metrics` |
 | Web app | `MetricsData` | The numbers for Metrics, at `/metrics/data?days=1`, `7` or `30`. No names of people or computers |
 | Web app | `Wall` | Wall display, at `/wall` |
 | Web app | `WallData` | The totals for Wall display, at `/wall-data` |
+| Web app | `Tv` | Wall display on a TV, at `/tv`. Opens without a sign-in, and has no data in it |
+| Web app | `TvCode` | Takes the 8-digit code of a TV, at `POST /tv-code`. Opens without a sign-in |
+| Web app | `TvData` | The totals for a TV that was added, at `/tv-data`. Opens without a sign-in, and needs the cookie of that TV |
+| Web app | `WallTvs` | The page where an admin adds and removes TVs, at `/wall-tvs` |
+| Web app | `WallTvList`, `WallTvAdd`, `WallTvRemove` | The TVs and the codes that wait, at `/api/wall-tvs`, `/api/wall-tvs/add` and `/api/wall-tvs/remove`. Admins only |
 | Web app | `Negotiate` | A ticket for instant updates, at `/negotiate` |
 | Web app | `Record` | One policy record to read or print, at `/record/<number>`. Admins only |
 | Web app | `Me` | Who is signed in and their role, at `/api/me` |
-| Web app | `Builder` | Settings, at `/builder`. A viewer is sent to `/board` |
+| Web app | `Builder` | Settings, at `/builder`. A viewer is sent to `/live` |
 | Web app | `BuilderData` | The checklist online now, the versions before it and the access list, at `/api/builder` |
 | Web app | `BuilderVersion` | One older checklist, at `/api/builder/version?name=<name>` |
 | Web app | `BuilderPublish` | Puts a changed checklist online, at `/api/builder/publish` |
@@ -165,7 +171,7 @@ sequenceDiagram
     S->>R: Is there an online checklist?
     R->>S: The checklist, if there is one
     S->>R: setup: installed and reporting
-    R->>T: Live shows "Device setup", and the alert "Setup started" goes out
+    R->>T: Live shows "Device setup", and the alert "Autopilot enrollment started" goes out
     loop While apps install
         S->>R: Apps found, Intune and Windows news
     end
@@ -215,10 +221,11 @@ The platform script must be set to run as SYSTEM, in 64-bit PowerShell, with the
 3. If the scripts inside are signed, it puts each signature back at the end of its script. The files are then exactly the signed ones.
 4. It runs `Install-Touchdown.ps1`, then deletes the folder.
 
-**Size.** Intune takes a platform script of less than 200 KB. Unsigned it is about 116 KB. Two things keep a signed one below the limit:
+**Size.** Intune takes a platform script of less than 200 KB. Unsigned it is about 130 KB. Three things keep a signed one below the limit:
 
-- **The comments come out.** The build takes the comments and empty lines out of Touchdown's own scripts before it signs them (`Compress-TdClient` and `Remove-TdComment` in `Lib\Touchdown.Build.ps1`). It stops when that would change the code. Your own scripts in `Checks`, and scripts that are signed already, stay as they are. The scripts with comments are in the `Client` folder.
+- **The comments come out.** The build takes the comments, empty lines and the spaces at the start of a line (also in the XAML and the schema) out of Touchdown's own scripts before it signs them (`Compress-TdClient` and `Remove-TdComment` in `Lib\Touchdown.Build.ps1`). It stops when that would change the code. Your own scripts in `Checks`, and scripts that are signed already, stay as they are. The scripts with comments are in the `Client` folder.
 - **The signatures travel together.** Each one is 13 to 17 KB of text and nearly the same as the others, but as text a zip cannot see that. So the build keeps them in one file, `signatures.bin`, inside the package.
+- **The files are made smaller as one piece.** They go into the zip as they are, and the whole zip is compressed after that. The scripts look alike, so this saves about 6% more than each file by itself.
 
 The build says how much room is left. If the script is still too big, it warns you, and still makes the app package. Large logos are the usual reason.
 
@@ -238,7 +245,9 @@ The build says how much room is left. If the script is still too big, it warns y
 10. Adds the event log source and the two scheduled tasks, and starts both.
 11. Clears the list of app problems, and writes `Version` last, because that is what tells Intune the install worked.
 
-Other modes: `-Uninstall` removes everything including logs, `-Cleanup` is what the sender runs at the end, and `-AnyDevice` skips the new-computer rule for testing.
+An install and an uninstall do not run at the same time. The second one waits, 2 minutes at most. The sender is also started every 15 minutes, counted from a day ago, so a clock that is set back does not stop that.
+
+Other modes: `-Uninstall` removes everything including logs, but only from a folder that Touchdown made, and it never goes through a link. `-Cleanup` is what the sender runs at the end, and `-AnyDevice` skips the new-computer rule for testing.
 
 ### 4.3 Scheduled tasks
 
@@ -349,16 +358,30 @@ Accepting counts when the person checks the box and clicks Accept. After a decli
 2. Reads new notes from the drop folder. Notes that could not be handled are tried again about every 3 seconds.
 3. Looks at Windows and Intune for news (`Touchdown.SetupLog.ps1`), in two ways:
    - **A quick look**, as soon as one of Intune's log files gets longer or an event we care about is written. It reads only what is new. Its lines go out before the full look starts.
-   - **A full look** at everything: also the registry, running and installed programs, and health. It pauses at least twice as long as the look took: 2 to 5 seconds, and 5 seconds when nothing happened for 2 minutes.
-4. Gives up on setups that are too old: `giveUpHours` with the computer on, or 14 days (`Stop-TdOldRun`).
-5. Sends what is waiting, at most one round of reports every 2 seconds (`$breathe`), so a busy setup does not flood the relay. What Windows writes about its setup screens does not wait for that pause. After a failed report it waits, but [not longer than needed when the network comes back](#52-from-the-sender-to-the-relay). While a setup is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
-6. When the first person is done, writes the result to the registry and cleans up.
+   - **A full look** at everything: also the registry, running and installed programs, and health. It pauses at least 15 times as long as the look took: 5 to 20 seconds, and 30 seconds once all apps are there and the computer waits for its person. So looking takes a small part of one processor.
+   - **Nothing is done twice.** Each event is read and put into words once, and the same event again only counts (`Read-TdNewEvent`, `Get-TdKnownFact`). Intune's log files are only opened when they changed. The names to take out are looked up once a minute.
+4. Gives up on setups that are too old: `giveUpHours` with the computer on, or 14 days (`Stop-TdOldRun`). A computer that nobody has signed in to is never given up on. After an hour without news it only goes quiet: no health lines and no "still here". It keeps its setup and what it knows about pre-provisioning, also after weeks switched off, and goes on with the next news or the first person.
+5. Sends what is waiting, at most one round of reports every 2 seconds (`$breathe`), with half a second between the reports of one round, so a busy setup does not flood the relay. What Windows writes about its setup screens does not wait for that pause. After a failed report it waits, but [not longer than needed when the network comes back](#52-from-the-sender-to-the-relay). While a setup is active, or finished but the policy is not answered, it also says "still here" every 2 minutes.
+6. When the first person is done, writes the result to the registry. When something was still open, it [keeps looking for a while](#after-the-finish). Then it cleans up.
 
 With nothing to do for 10 minutes it stops. The task starts it again.
 
-**When a part fails or hangs.** Each part of a round works on its own. If one fails, the rest goes on, and IT gets one line: "Touchdown had a problem with ...". A question to Windows (CIM) gets 30 seconds. If a part gives no answer for 10 minutes while the computer is awake, the sender writes `sender-error.txt` and ends itself (`Start-TdWatch`). The task starts it again within 15 minutes, and IT gets a line that starts with "Touchdown stopped by surprise". The part that hung is then left out for the first hour, except reading notes and sending reports.
+**When a part fails or hangs.** Each part of a round works on its own. If one fails, the rest goes on, and IT gets one line: "Touchdown had a problem with ...". A question to Windows (CIM) gets 30 seconds. If a part gives no answer for 10 minutes while the computer is awake, the sender writes `sender-error.txt` and ends itself (`Start-TdWatch`). The task starts it again within 15 minutes, and IT gets a line that starts with "Touchdown stopped by surprise". The part that hung is then left out for the first hour, except reading notes and sending reports. When the full look hung, only that one is left out: the event logs and Intune's log files are still read, so a red screen is reported at once. When reading those hung, it is left out for 10 minutes.
 
 These lines are about Touchdown itself. On Live they have the warning color and the category Computer, and show under Problems. They never count as a failed app or a failed setup.
+
+**Other lines that Live treats in its own way:**
+
+| Line | Category | Color |
+|---|---|---|
+| The setup screen started again after the red screen. | Autopilot | None |
+| Other lines of Autopilot, the setup screen, the red and green screen, and Reseal | Autopilot | As the line says |
+| Starts, standby, updates, and errors from other Windows logs | Windows | As the line says |
+| All apps on the checklist are installed. Nobody has signed in yet. | App | Good |
+| The computer went into standby, or woke up | Windows | None |
+| ... no longer had its oldest events when it was read ... | Touchdown | Warning |
+| ... can be read again ... | Touchdown | None |
+| Any line with "This can also come in a setup that goes well." | As usual | None, and it is not under Problems |
 
 **How fast.** Measured with made-up lines and a pretend relay that needs about 1.2 seconds to answer, on a computer made twice as slow: a line typically reaches the relay after 2.4 seconds, and 1 in 10 takes longer than 4.7. Not measured yet on a real setup. Live adds its own wait of up to 3 seconds, or less with instant updates.
 
@@ -366,17 +389,58 @@ These lines are about Touchdown itself. On Live they have the warning color and 
 
 Measured with the real loop, a real Windows log and a pretend relay on the same computer: 0.1 to 0.3 seconds from the event to the relay. It can take longer when the sender is in the middle of something: a slow part of a full look (about 1 second), a report that gets no answer (30 seconds at most), or the online checklist (15 seconds at most). Without a network the line waits on the disk and keeps its own time. Not measured on a computer in Windows setup yet.
 
-**From the relay to Live.** With [instant updates](Instant-Updates.md) the line goes to every open page at the end of the same report. Without them the page finds it when it asks again: 3 seconds, and up to 2.5 more because the answer is shared for that long.
+**From the relay to Live.** With [instant updates](Instant-Updates.md) the line goes to every open page at the end of the same report. Without them the page finds it when it asks again: 3 seconds, and up to 2.5 more because the answer is shared for that long. With many setups it is shared longer, up to 30 seconds. See [Live](#live).
 
-**Kept cheap.** An event log is searched only when it has a new event with a number we use (`$script:EventIds`), and every 5 minutes to be safe. What was already said (`said.json`) stays in memory and is saved before new lines are queued, otherwise about every 30 seconds. After a restart the sender reads from the saved place again and repeats nothing. Waiting goes by a stopwatch, so a clock that is set back during setup does not stop it.
+**Kept cheap.** An event log is searched only when it has a new event with a number we use (`$script:EventIds`), and every 5 minutes to be safe. What was already said (`said.json`) stays in memory and is saved before new lines are queued, otherwise about every 30 seconds. The lines of one look are queued together (`Add-TdLine`), which is about 5 times less work than one by one.
+
+**When the computer stops halfway.** Each look saves in this order: `said.json` with the new lines in it, then the setup with their numbers, then the lines themselves. So after a power cut or with a full disk, the next look knows what is still to do. It queues the same lines under the same numbers. Nothing is lost and nothing comes twice. The relay only takes a higher number than the last one, so nothing else of that setup goes out before those lines are queued (`Restore-TdPending`). When that does not work for 5 minutes, the rest goes out first and the lines get new numbers. When `said.json` is only locked, the look is tried again later. Only a damaged one is started over. Waiting goes by a stopwatch, so a clock that is set back during setup does not stop it.
 
 **What the detailed log reads:** Intune's own log files, the setup screen status and app states in the registry, Windows event logs, installed programs, and the computer's health until setup is finished: every 30 seconds for about the first 2 hours, then every 5 minutes, later every 30 minutes, and 500 lines at most. The processor number is the average since the last health line, and only the first one is a snapshot. From an install command it sends only the program or package file name and the names of switches and properties. Every value becomes `***`. **Left out on purpose:** what scripts print, values in command lines, location, internet address, Wi-Fi and VPN names, and names of local accounts.
 
-**What Windows itself says about pre-provisioning** (`Get-TdShellFact`). The setup screens write what they do in the log `Microsoft-Windows-Shell-Core/Operational`, events 62406 and 62407. Each has a name, and that is what counts. The names are in one small table, `$script:ShellNames`. Every line gets Windows' own time, also when it is found later. Events from up to 4 hours before Touchdown arrived count too.
+**Every warning, error and critical event** of these logs becomes a line, whatever its number (`Get-TdTroubleFact`, `$script:ErrorLogs`):
+
+| Log | If it cannot be read |
+|---|---|
+| `Microsoft-Windows-ModernDeployment-Diagnostics-Provider/Autopilot` | one line says so |
+| the same provider: `/ManagementService` and `/Diagnostics` | nothing: not every Windows has them |
+| `Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin` | one line says so |
+| the same provider: `/Operational`, `/Enrollment`, `/Sync` and `/Autopilot`, where newer versions of Windows write about enrolling, syncing and the setup screen | nothing |
+| `Microsoft-Windows-AAD/Operational` | one line says so |
+| `Microsoft-Windows-User Device Registration/Admin` | one line says so |
+
+- They come in live, like the events of the setup screens. They keep the normal pause of 2 seconds between two reports. `said.json` holds the number of the last event of each log, so what was written while the computer was off, or before Touchdown started, is read at the next start. Each line has Windows' own time, however late it is found.
+- A line starts with plain words or Windows' own, then the level, server error code, HRESULT, HTTP status, and the MS-CV or correlation ID. Those come first, because a long line loses its end: "Autopilot: Windows did not get a device link address (error, PreassociationNotFound, status 404, MS-CV ...). This can also come in a setup that goes well. No preassociations found."
+- The same event with the same code and the same words is said once. Numbers, IDs and times in the words do not count, so three policies that fail give three lines, and one policy that fails three times gives one. It is said again only when it was seen 10 times, 100 times and so on, and not in the first 5 minutes: "Seen 12 times since 21:57 (computer time): ...".
+- Events 404 and 454 (a setting that Windows refused) say which setting, the code and Windows' reason: "A setting was not accepted by Windows: ./Device/Vendor/MSFT/... (HRESULT 0x80070032, The request is not supported)." Event 454 often comes a dozen times in a second. Settings with the same code then share one line: "12 settings were not accepted by Windows, in Policy (HRESULT ...). First: ...". It waits until no more came for 5 seconds, so it can be up to 30 seconds late. Details has the first event in full, and the record number and path of the others. Each setting is still counted by itself. "Autopilot policy [...] not found" (event 100) works the same way.
+- **LAPS** (the password of the local administrator): Windows refuses these settings until the computer is joined, and says so in its own log (`Microsoft-Windows-LAPS/Operational`, event 20000). That is one line: "The local administrator password settings (LAPS) wait until the computer is joined to Microsoft Entra ID." The same error after joining (event 10068) is a real one. After sign-in a line says whether the settings are in place, and "not in place yet" only when we saw them coming. Events 10029 and 10018 say that the password was saved in Microsoft Entra ID or Active Directory, 10028 and 10017 that it was not, and 10013 that the account is missing. The password and the account name are never sent. A few good events are read too: 170, 306, 72 and 75.
+- Some of these are written in good setups too. Windows even logs some things that went well as a warning. Touchdown gives the level Windows gave. The ones that came in a real pre-provisioning that ended green are in `$script:NormalTrouble`. Their lines say "This can also come in a setup that goes well." The log, the event number, every code and the deciding words all have to fit; the number alone is never enough. Two kinds count only for a while: a missing sign-in token until somebody signed in, and "OS Drive not protected" until BitLocker is on. Local users and groups, and the rotation of the recovery password, are never on that list.
+- These lines do not count as progress, and neither do the facts about the computer. So a setup that only repeats an error still counts as stuck.
+- "One line says so" means: after the second time in a row that the log cannot be read. Another line says when it can be read again.
+- When the oldest events of a log are gone before Touchdown read them, one line says that something can be missing.
+
+**Looking back.** Only the first look asks how old an event is, and after that only its number counts, because the clock can be hours wrong during setup.
+
+- *What the setup screens wrote:* all of it, however old.
+- *Warnings and errors:* from one day before Windows was installed, or one day before the 4 hours before Touchdown arrived (`$script:LookBack`) when that is earlier. From the first such event on everything counts, in the order Windows wrote it. When all events are older than that, the clock was wrong and all of them count.
+- *Updates, restarts and sleep:* 4 hours before Touchdown arrived.
+- *Intune's logs:* from their first line. The files Intune put aside in those 4 hours come after Windows' own logs, one in each look and the last two of each log, because one can hold 20,000 messages.
+
+**A time that is not sure.** When a time lies in the future, or is too old to be true in one of Intune's logs, the line gets another one and its source ends with "time estimated". The time in the log is then in `raw`, as `utc`. Live takes those words off the source and shows "estimated" under the time. An exported log has "(time estimated)" in that line.
+
+**Facts about the computer** (`Get-TdMachineFact`). Asked once a minute, and said only when they changed: last start, memory and disk kind, maker of the security chip, 2023 Secure Boot certificates, whether the time zone is automatic, network adapters with link speed, DNS servers, proxy of the system account, AC or battery, Windows Hello for Business policy and whose it is, and whether Windows Update or Windows itself waits for a restart.
+
+- *Setup screen settings* come from `HKLM\SOFTWARE\Microsoft\Enrollments\<id>\FirstSync`: which parts are shown, the time limit (`SyncFailureTimeout`) and the buttons (`BlockInStatusPage`). Checked on a real computer: the limit was the one set in Intune. A part that is skipped can have the value 1 or -1.
+- *Autopilot profile settings*: only what Microsoft documents is put in words. How the computer joins is in `AutopilotDDSZTDFile.json`, not in the registry. The number `CloudAssignedOobeConfig` is added as it is. Microsoft does not document which part of it means self-deploying, so Touchdown does not say that.
+- When Windows' setup account (`defaultuser0`) has a desktop, a line says that it is not a person's.
+
+**The original next to the line** (`raw`). A line from an event log carries `log`, `provider`, `id`, `level`, `record`, `utc` (Windows' own time) and `text` (1000 characters at most). A line from one of Intune's log files carries only `log` and `text`. Download progress, health, registry lines, counts and everything from the window have none. A report stays under 50,000 characters (`$script:MaxReport`). When it would be more, it goes out in parts.
+
+**What Windows itself says about pre-provisioning** (`Get-TdShellFact`). The setup screens write what they do in the log `Microsoft-Windows-Shell-Core/Operational`, events 62406 and 62407. Each has a name, and that is what counts. The names are in one small table, `$script:ShellNames`. Every line gets Windows' own time, also when it is found later. No event is left out for its age.
 
 | Mark (`itemId`) | Line |
 |---|---|
 | `win:pre:started` | Pre-provisioning started. |
+| `win:pre:again` | The setup screen started again after the red screen. |
 | `win:pre:done` | Windows says pre-provisioning succeeded (green screen). |
 | `win:pre:took` | Windows measured 9 min 32 s for pre-provisioning. |
 | `win:pre:failed` | Windows says pre-provisioning FAILED (red screen): device setup failed at the apps, 1 of 4 installed, after 7 min 56 s. |
@@ -386,17 +450,46 @@ Measured with the real loop, a real Windows log and a pretend relay on the same 
 
 - **A red screen is one line for each try.** Windows needs about 8 seconds and several events for it: first the step that failed (`..._SubcategoryProcessing_Failed`), how many items were installed (event 62406) and the part (`..._Category_Failed`), then `..._ESPProgress_WhiteGlove_Failed`, `Autopilot white glove error` and the result `Failure` with the time it took. Touchdown puts them together. The line goes out as soon as the result is there, or 6 seconds after `..._WhiteGlove_Failed` (10 seconds after `..._Category_Failed`) when the rest does not come. It has the time of `..._WhiteGlove_Failed`. It says "error" only when Windows gives a code, and never that the time ran out, because Windows does not write that down.
 - **These names are confirmed on a real computer** for one case: device setup ran out of time at the apps. Other failures are not seen yet. Their names (`..._TechnicianFlow_FailedDueTo...`, and the codes for enrolling and for the steps) come from the setup pages that are part of Windows 11. The names for account setup are not seen yet either. Only whole names in the list count, because several other names that end in `_Failed` are written in every good run too.
-- **Retry on the red screen is a new try.** It gives a new "Pre-provisioning started", its parts are said again, and it ends with its own line. What the registry still holds of the last try is left out.
+- **Retry on the red screen is a new try.** It gives a new "Pre-provisioning started" when Windows writes that, its parts are said again, and it ends with its own line. When only a part starts again, the line is "The setup screen started again after the red screen.", because that can also be a normal setup. What the registry still holds of the last try is left out.
 - Windows also writes "Applying the ESP Timeout value: 60 minutes". Touchdown does not use it: it is a default from before enrolling, and said 60 when the real limit was 5.
 - Windows says the good end three times. That is one line. What was read and how far it is stays in `said.json`, so a restart repeats nothing.
 - The end of a part of the setup screen is also in the registry. That is only the backup: it waits 10 seconds for the event.
 - Reseal switches the computer off within seconds. When the line cannot go out in time, it goes out after the next start, with the time Reseal was pressed.
 
+#### After the finish
+
+When the window closes and something is still open or wrong, the sender keeps looking (`Update-TdFollowUp`), so that "Finished with problems" can still become "Ready to work". It looks at:
+
+- the items on the checklist that were not done, also the optional ones,
+- apps that Intune could not install or is still installing, and scripts that failed,
+- BitLocker, until its protection is on.
+
+When everything was right, nothing of this happens and it cleans up at once. It also does not happen after "Setup failed".
+
+| After the finish | It looks |
+|---|---|
+| The first 15 minutes | Every minute |
+| Up to 2 hours | Every 5 minutes |
+| Up to 24 hours | Every 30 minutes, and right after each start of the computer |
+
+Only the time that the computer is on counts. What is open is kept with the setup, so a restart or a sign-out changes nothing. It sends only what changed, in the same words as during setup. Nobody sees anything: the task of the window is switched off, and there is no "still here", no health line and no new online checklist. With nothing to do, it used less than 1.5 seconds of processor time in 20 seconds in the test.
+
+It ends with one line, and then it cleans up:
+
+- "Everything that was still open is right now: Zoom and BitLocker."
+- "Still open 24 hours after the finish: Zoom. Touchdown stops checking."
+- "Not checked, because only the person's own window can see it: OneDrive." This can also stand behind one of the other two. It is said for OneDrive, a program that has to be loaded, a check script, and a file in the person's own folders. Such an item stays open.
+
+TPM and Secure Boot are not followed, because nobody turns them on from Windows. When one is off, the last line says so. An item never goes back from done to open.
+
+While the policy still has to be answered, the window and its task stay, and both go on side by side.
+
 **What the detailed log leaves out or says differently.** These four keep it from sounding worse than it is:
 
 - Windows reports a driver as failed while another install is running (code 0x80240016), again every few seconds. That becomes one line for each update: "Windows update waits for another install to finish". Every other code stays "Windows update FAILED".
-- Once device setup is done and nobody has signed in, the line after 15 quiet minutes is "Device setup is done. Nobody has signed in yet.", not "Nothing has moved". Neither counts as activity.
-- Until somebody signs in, Intune's own lines about "the person" are left out. So is its line about installing apps for the computer once they are all there, which it writes again after Reseal.
+- Once device setup is done and nobody has signed in, the line after 15 quiet minutes is "Device setup is done. Nobody has signed in yet.", not "Nothing has moved". Neither counts as activity. When only Touchdown's checklist says so, and not Windows, it is "All apps on the checklist are installed. Nobody has signed in yet." The line "All 9 of 9 apps are installed. Device setup is done." names the checklist as its source.
+- Until somebody signs in, Intune's own lines about "the person" are left out. So is its line about installing apps for the computer once they are all there, which it writes again after Reseal. One is not left out: when the Intune Management Extension cannot get a sign-in token, the line gives the error code and says that nobody has signed in yet.
+- Newer laptops sleep another way (Modern Standby, events 506 and 507). Only 3 minutes or more count: "The computer went into standby." and "The computer woke up from standby after about 45 minutes."
 - The line about a restart or a shutdown says who asked for it. Windows setup asks for it itself, after Reseal for one.
 - Intune first walks through all apps without installing them ("SimulatedExecution" in its log). Those lines are ignored.
 - A finished computer that waits for its person sends one health line every 5 minutes, not every 30 seconds, so there is room left in the log for the sign-in.
@@ -491,7 +584,7 @@ With `everyUser` it stays installed.
 
 A note with a policy answer that cannot be handled is tried again and never thrown away. Other notes are, after a day.
 
-**Limits.** A setup holds up to 2,000 events. Detailed log lines stop at 1,900, so they cannot push out the checklist. Health lines stop at 500 and download progress lines at 400 (`Test-TdLogRoom`), so at least 1,000 lines are left for what matters. Lines that are left out are not in the local logs either. One person has one setup for each reset by IT. When Windows does not say who the person is, at most 3 new setups start in 24 hours. A person can decline 20 times a day.
+**Limits.** A setup holds up to 2,000 events. Detailed log lines stop at 1,900, so they cannot push out the checklist. Three kinds still get through: what Windows says about pre-provisioning, a restart, and a part of the setup screen that failed. Health lines stop at 500 and download progress lines at 400 (`Test-TdLogRoom`), so at least 1,000 lines are left for what matters. Lines that are left out are not in the local logs either. One person has one setup for each reset by IT. When Windows does not say who the person is, at most 3 new setups start in 24 hours. A person can decline 20 times a day.
 
 ### 5.2 From the sender to the relay
 
@@ -522,7 +615,7 @@ Azure requires a client certificate on the relay, but does not check who issued 
 1. **Issued by Intune?** The certificate must be in date, meant for signing in, and lead back to a saved Intune root certificate. With no saved certificates, everyone is refused.
 2. **Names a device?** The name on it must be an Intune device ID.
 3. **Is it ours?** The relay looks that ID up in your Intune. The answer is remembered for 10 minutes, so a computer removed from Intune can still report for that long.
-4. **Is the report well formed?** Size (60,000 characters), number of events (25) and items (30), types and times are checked, and text is cleaned.
+4. **Is the report well formed?** Size (60,000 characters), number of events (25) and items (30), types and times are checked, and text is cleaned. An event can have a part `raw`: what the log on the computer itself said (`log`, `provider`, `id`, `level`, `record`, `utc` (Windows' own time of the event, kept exactly as sent) and up to 1,000 characters of `text`, with its line breaks). A field that is not right is dropped, and never a reason to refuse the report.
 5. **Is it within the daily limits?** See the table below.
 
 | Answer | When |
@@ -591,12 +684,12 @@ A local administrator controls everything on their own computer, so boundary 1 d
 
 **A deleted Key Vault** keeps its name until its retention ends. The script asks before it brings the vault back, and stops if the answer is no. Azure does not bring back its role assignments, so the script makes them again.
 
-**Access for the person at the keyboard.** Owner in Azure does not open files or secrets. When a script needs one, it gives your account that single right, waits until it works, and takes it away at the end, also after an error. The assignment says "Touchdown: only while a script runs". If a script was stopped hard, the next deployment removes what is older than a day.
+**Access for the person at the keyboard.** Owner in Azure does not open files or secrets. When a script needs one, it gives your account that single right, waits until it works, and takes it away at the end, also after an error. The assignment says "Touchdown: only while a script runs". If a script was stopped hard, such as by closing the window, the next deployment removes what is older than 4 hours. Setup's check reports it until then.
 
 **How the script tells its own old rights from yours.** It only takes away three kinds:
 
 1. *What an older template gave the person who deployed.* Those two assignments have a name that Azure works out from the resource group and the person. The template asks Azure for the same two names again (output `oldRights`), and only an assignment with exactly that name goes. One made in the portal has a random name, so it stays.
-2. *What a script gave for a moment.* Only with the description above, and older than a day.
+2. *What a script gave for a moment.* Only with the description above, and older than 4 hours, so a script that runs now keeps its own.
 3. *What the web app's own identity had on the relay's storage account.* Two roles, only for that identity.
 
 Nothing else is touched. Someone who has **Storage Blob Data Reader** on `policy-records`, for example to look up records for HR, keeps it.
@@ -607,7 +700,13 @@ Nothing else is touched. Someone who has **Storage Blob Data Reader** on `policy
 
 **The list of functions.** After an upload, the script waits until every function is listed. It asks Azure and the app itself, because Azure's own list can stay behind. Folders without `function.json`, such as `LiveView\Shared`, are uploaded but not expected in the list.
 
-**Versions.** `VERSION` holds the number of the release. Both apps know it as `TOUCHDOWN_VERSION`. Each upload is kept in `Output\Deployed\<version>`, and `-Package` puts one back. Setup gives the script for Intune the version of the release. When only the checklist is different, the last number goes up by one. `builtin.json` remembers which release its script was made from (`x-ms-meta-release`).
+**The pages first, then the relay.** Alerts of the new relay link to `/live?run=`, which only the new pages know. So the script uploads the web app first. It waits until Azure lists every new function, `/live` answers with the sign-in, and Azure says the app runs, for 12 minutes at most. If that does not happen, it stops before the relay and says so. The old relay then goes on, and its links to `/board` work with old and new pages. With `-Package`, a pair from before `/live` was the page goes the other way around.
+
+**When it says it is done.** At the end the script waits until both apps really answer, for 12 minutes at most. If they do not, it says "Built, but not everything answers yet" and what to do. With Wall display on a TV turned on, it then checks from outside that only those three addresses are open. When that check fails or cannot be done, the script switches the TVs off again by itself and says so. It also does that when it stops halfway.
+
+**Which sign-in app is yours.** Once the web app has one, the script finds it by its client ID. Before that it goes by the name `Touchdown live view`, and stops when two apps have that name, when that app has a secret or a certificate, or when it has a reply address that belongs to no Touchdown you can see. `-SignInAppId` says which one is right.
+
+**Versions.** `VERSION` holds the number of the release. Both apps know it as `TOUCHDOWN_VERSION`. Each upload is kept in `Output\Deployed\<version>_<date>_<time>`, and `-Package` puts one back. The last three stay, and always the newest one of another version, so that repairing a few times does not push out the way back. Setup gives the script for Intune the version of the release. When only the checklist is different, the last number goes up by one. `builtin.json` remembers which release its script was made from (`x-ms-meta-release`).
 
 ### 6.1 What the relay does with a report
 
@@ -616,7 +715,7 @@ Nothing else is touched. Someone who has **Storage Blob Data Reader** on `policy
 3. Looks up the group tag and the approximate location, when they are not known yet. If that fails, the report goes on without them. This comes before the alerts, so the first alert can have the tag already.
 4. Saves the setup in the `Runs` table, but only if nobody else changed it in the meantime.
 5. Puts the new events in the history queue. When the group tag was just found, its line goes there too.
-6. Puts one alert for each matching alert place in the alert queue. When the list of places could not be read, one alert goes in without a place and is split later. If that fails halfway, only the places that did not get it are tried again. After 10 declines from one computer in 24 hours, more declines send no alert. An accept still does.
+6. Puts one alert for each matching alert place in the alert queue. When the list of places could not be read, one alert goes in without a place and is split later. If that fails halfway, only the places that did not get it are tried again. After 10 declines from one computer in 24 hours, more declines send no alert. An accept still does. "Policy accepted" can wait 10 minutes first, see [alerts](#62-alerts).
 7. Saves a mark of how far the queues got.
 8. If instant updates are on, tells the open Live pages. If that fails, nothing else is held up.
 
@@ -626,7 +725,7 @@ If it stops halfway, the computer sends the report again and the relay carries o
 - **Notify function** (`Relay\Notify`) looks up the alert place, reads its link from Key Vault, sends the alert, and records in the history that it was sent.
 - **TestAlert function** (`Relay\TestAlert`) does the same for a test from Settings. It never tries again: a late or double test only confuses.
 - **Watch function** (`Relay\Watch`) does three things. When one fails, the others still go on.
-  1. It fills the row `relay/trouble`: what is in the two `-poison` queues, when the last report came in, how many reports were refused since the last turn and why, how many alerts were dropped in the last day, and when the first trusted Intune certificate ends. Reports fill part of this row too, at most once a minute. `/live` sends it as `trouble`, and the version of Touchdown as `version`.
+  1. It fills the row `relay/trouble`: what is in the two `-poison` queues, when the last report came in, how many reports were refused since the last turn and why, how many alerts were dropped in the last day, and when the first trusted Intune certificate ends. Reports fill part of this row too, at most once a minute. `/live/data` sends it as `trouble`, and the version of Touchdown as `version`.
   2. It looks for setups that went quiet. See [alerts](#62-alerts).
   3. It removes up to 100 old setups. One whose last mark was never saved goes after twice the time.
 - **Report function** (`Relay\Report`) queues the daily summary when it is due. See [the daily summary](#the-daily-summary).
@@ -651,29 +750,47 @@ The code is in `Relay\Modules\Touchdown.Relay\Touchdown.Sites.ps1`.
 
 | Type | Title | When it goes out |
 |---|---|---|
-| `started` | Setup started | With the first `setup` event, during Autopilot. At the desktop when there was none |
-| `provisioned` | Pre-provisioning done | During Autopilot pre-provisioning, when Windows shows the green screen. Nobody has signed in yet |
+| `started` | Autopilot enrollment started | With the first `setup` event, during Autopilot. At the desktop when there was none |
+| `provisioned` | Pre-provisioning completed | During Autopilot pre-provisioning, when Windows shows the green screen. Nobody has signed in yet |
 | `continued` | Setup resumed | The first time a computer starts after Reseal, or at the latest when its person reaches the desktop |
-| `completed` | Ready to work | With `done`, when the person finishes or closes the window |
-| `overdue` | Taking too long | Right away |
-| `failed` | Setup did not finish, or Pre-provisioning failed | Right away |
-| `quiet` | Gone quiet | When the relay did not hear from the computer for 30 minutes, or for a day after the person closed the window |
-| `accepted`, `declined` | Policy accepted, Policy declined | Right away |
+| `completed` | Ready to work, or Finished with problems | With `done`, when the person finishes or closes the window |
+| `overdue` | Running late | Right away |
+| `failed` | Setup failed, or Pre-provisioning failed | Right away |
+| `quiet` | No contact | When the relay did not hear from the computer for 30 minutes, or for a day after the person closed the window |
+| `accepted`, `declined` | Policy accepted, Policy declined | Right away. `accepted` can wait 10 minutes, see below |
+
+These names are in one list, `$script:TypeNames` in `Touchdown.Messages.ps1`. To rename one, change it there. Settings and Live have a copy, and the tests fail until those say the same. The daily summary uses them for its results. Live and Metrics use the same names for a status that means the same: Running late, No contact, Setup failed, Ready to work, Finished with problems and Policy declined. A test compares them.
+
+**Finished with problems.** "Ready to work" is only for a setup where nothing is wrong. Otherwise the same alert has the title "Finished with problems", in amber, with what is wrong on the first lines and "Do this". It counts as a problem when:
+
+- an item on the checklist is not done, also an optional one that is still installing,
+- an app did not install, or a script failed,
+- TPM, Secure Boot or BitLocker is off. BitLocker that is still encrypting is fine, and so is a protection that is not on yet. The alert still shows both, like "BitLocker not on yet",
+- the policy has to be answered (`accept.mustAnswer`) and is not accepted.
+
+What nobody knows is not a problem. The alert then leaves that line out.
+
+This is decided once, in the report with `done`, and kept on the row: `Finish` is `ready` or `problems`. Live, Metrics and the daily summary read the same word. It goes to every place that gets "Ready to work", and also to a place that gets `failed` but not `completed`. An admin's own title and wording for `completed` are not used for it, because they say that the computer is ready.
+
+When everything is right later, "Ready to work" goes out once, to every place that got "Finished with problems". So a place with only `failed` also hears that it is solved. `ReadySeq` is the number of the event it belongs to. There is never a third alert about the finish. If the daily limit stopped "Ready to work", it can still go out with a later event. 
+
+What makes it right can be any line after `done`: an item that is done, an app that finished installing or that Intune now skips, a script that worked, BitLocker, or the answer to the policy. The relay looks at the facts again with each report. The setup stays finished, and what goes wrong after "Ready to work" sends nothing. What the computer says in its last line about this, like "Everything that was still open is right now", decides nothing. An item that only the person's own window can see, like OneDrive, cannot be followed after the window closed. Such a setup stays "Finished with problems".
 
 Each alert place picks its types. `provisioned`, `continued`, `declined` and `quiet` must be asked for. New places get `provisioned` and `continued` with every choice that has start and finish in it, and `quiet` with every choice that has problems in it. A place that was saved before one of these existed does not get it until an admin turns it on in Settings.
 
 The list of places is in `alerts.json`, in the container `touchdown-access`, and is remembered for 5 minutes. A link is read from Key Vault for every alert, so a new one works right away. If the list or a link cannot be read, the report is still accepted and the alerts wait in the queue.
 
-**Pre-provisioning done.** This is for the technician part of Autopilot, which ends with the green screen and the button Reseal. Windows itself says how it goes, and the relay goes by that (`Step-TdWindowsPre`). It knows those lines by their mark, like `win:pre:done`, not by their words:
+**Pre-provisioning completed.** This is for the technician part of Autopilot, which ends with the green screen and the button Reseal. Windows itself says how it goes, and the relay goes by that (`Step-TdWindowsPre`). It knows those lines by their mark, like `win:pre:done`, not by their words:
 
 | What | Decided by |
 |---|---|
 | Began | `win:pre:started`. All durations count from there, not from when Touchdown arrived. A time of more than 4 hours earlier is not used: the clock was wrong then |
 | Done | `win:pre:done`, at the time in that line. If it is missing, Reseal itself: that button is only on the green screen |
-| Failed | `win:pre:failed`. The `failed` alert goes out with the title **Pre-provisioning failed** and Windows' reason, and the computer goes under Needs attention. A new try that works takes it back |
+| Failed | `win:pre:failed`. The `failed` alert goes out with the title **Pre-provisioning failed** and Windows' reason, and the computer goes under Needs attention. A new try takes it back: `win:pre:started`, or `win:pre:again` when only a part of the setup screen starts again. The setup is then in progress again. The failure stays in the log and in the number of tries |
 | Resealed | `win:pre:resealed` |
 | Resumed | The first start after Reseal. A restart before it does not count |
 | Switched off for | From Reseal to that start, both from Windows |
+| Once more | `win:pre:started` with a later time than the green screen. Durations, tries and the two alerts start again from there. The log stays. Lines that are older than this start count for nothing. When both rounds come in one report, only the second one gets the alert |
 
 The marks count only until somebody signs in at the desktop, and not at all when the person was known before the first one. The same mark twice counts once. The row keeps all this in `PreJson`, and the number of the line that sent a failure in `PreFailedSeq`. As soon as one of started, done, failed or resealed came, everything below about two lines no longer decides anything.
 
@@ -691,15 +808,15 @@ The alert goes out with the last of the two, once for each setup. They can come 
 
 A restart in the middle of setup does not stop the alert. The computer says only once that all the apps are installed, so the relay keeps that line. The two lines may also be hours apart, as long as the computer is on: Windows can go on with apps that are not on the checklist. A computer that is on sends a health line every 30 minutes at least, for the first days.
 
-**Off in between (backup only).** A computer can go off or to sleep with only one of the two lines sent, and be quiet for more than 40 minutes by its own clock. The alert then goes out as soon as the other line comes, if nobody has signed in by then. The relay cannot tell whether the computer was already resealed: a resealed one repeats Intune's line about 3 minutes after it starts, before anyone signs in. So this alert says `If the green screen is showing, press Reseal. Then hand the computer over.` The time it was off is not part of the duration.
+**Off in between (backup only).** A computer can go off or to sleep with only one of the two lines sent, and be quiet for more than 40 minutes by its own clock. The alert then goes out as soon as the other line comes, if nobody has signed in by then. The relay cannot tell whether the computer was already resealed: a resealed one repeats Intune's line about 3 minutes after it starts, before anyone signs in. So this alert says `If the green screen is showing, press Reseal. Then hand it over.` The time it was off is not part of the duration.
 
 A computer cannot ask for this alert by name. The row of the setup keeps `apps`, `screens`, `done` or `person` in `Provisioned`, with ` late` behind it when the computer was off in between, and the number of the line that sent the alert in `ProvisionedSeq`. Self-deploying mode has no person either, so there the alert goes out too, although there is nothing to reseal.
 
-**Setup resumed.** After Reseal the computer is off, often for days. The alert goes out once, with the first of these two after `ProvisionedSeq`: the line `The computer restarted at ...`, or the event `started`. A setup without `Pre-provisioning done` never sends it. When both come in one report, both alerts go out, in that order. With Windows' own lines only a start after Reseal counts. Without them, a computer that is restarted before it is resealed uses up this alert.
+**Setup resumed.** After Reseal the computer is off, often for days. The alert goes out once, with the first of these two after `ProvisionedSeq`: the line `The computer restarted at ...`, or the event `started`. A setup without "Pre-provisioning completed" never sends it. When both come in one report, both alerts go out, in that order. With Windows' own lines only a start after Reseal counts. Without them, a computer that is restarted before it is resealed uses up this alert.
 
 The row keeps `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`. When Windows said when Reseal was pressed, that is exact. Otherwise it is the time without a line just before the computer came back. It is not the longest one between the two alerts, because a long log loses its older health lines and that leaves holes. When it came back with `started`, it is the last silence of 10 minutes or more. That time is taken off the duration in later alerts and in the daily summary.
 
-**Gone quiet.** Only the relay's own timer can ask for it, never a computer. It looks every 15 minutes, for up to 50 setups at a time. Each setup gets this alert once. None goes out for:
+**No contact.** Only the relay's own timer can ask for it, never a computer. It looks every 15 minutes, for up to 50 setups at a time. Each setup gets this alert once. None goes out for:
 
 - a computer that has all its apps and waits for its person, such as a pre-provisioned one in its box,
 - a computer where Windows said that pre-provisioning failed: that alert went out already,
@@ -709,29 +826,56 @@ The row keeps `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`. When Windows s
 
 The row of the setup keeps `asked`, `sending`, `sent` or `skipped` in `QuietAlert`. When something stops halfway, it is tried again after an hour.
 
+**Policy accepted, next to Ready to work.** "Ready to work" has the answer in it and usually follows within seconds. So at a place that gets both, "Policy accepted" is queued right away but stays hidden for 10 minutes. It is then left out only when the row of the setup says that "Ready to work" or "Finished with problems", with this answer in it, was queued for that same place (`ReadyTo` has the places, `ToldRecord` the number of the answer), and the place still shows the policy line. The same happens when the answer comes after "Finished with problems" and was the only thing missing: a place that gets the finish hears only "Ready to work". It also happens when the window closes first and the answer is in the same report. In every other case it is sent, also when the row cannot be read. It does not wait when:
+
+- the place does not get "Ready to work", or hides the policy line,
+- "Ready to work" went out before the answer,
+- the person is not the primary user in Intune, because only this alert says so.
+
+When the window stays open for more than 10 minutes after the answer, both alerts arrive. "Policy declined" never waits.
+
 **Links.** A link must start with `https` and point to Teams workflows or Slack. This is checked when it is saved and again before each alert. The relay does not follow a redirect.
 
-**When Teams or Slack is busy** (HTTP 429), the alert goes back in the queue and stays hidden for as long as they ask, or 1 minute when they do not say. That does not count as a failed try. After 6 days in total it counts as a failure, because the queue keeps nothing longer than 7 days. An alert whose place has no link, or one that is not allowed, is not sent. It is counted, and Live says so. A test is never sent later and never counted.
+**When Teams, Slack or email does not take an alert,** it depends on what they answer:
+
+| Answer | What happens |
+|---|---|
+| Too busy (HTTP 429) | It waits as long as they ask, or 1 minute when they do not say |
+| Down (HTTP 408, 500 or 503), or no connection could be made | It waits 1, 2, 4 and 8 minutes, and then 15 minutes each time |
+| Not clear (HTTP 502 or 504, or the connection ended while waiting) | The alert can be there already. It is tried again after 5 minutes and after 1 hour. After that it is not sent again, but counted as dropped, and Live says so |
+| Refused (HTTP 400, 403, 404 and others) | The queue tries 8 times, about 15 minutes in all. Then it is kept apart for 7 days, and Live says so |
+
+An alert that waited more than 10 minutes this way says first when it happened: "Delayed: this happened at 9:14 AM", with the date when that was another day. When "Finished with problems" comes late and the computer is ready by then, the same line says so. No place can hide it.
+
+Waiting does not count as a failed try. After 6 days in total it does, because the queue keeps nothing longer than 7 days. This holds for every alert, also one that has the answer to the policy in it. The answer itself is always safe in the records.
+
+When an alert can be queued for one place and not for another, only the other one is tried again. An alert whose place has no link, or one that is not allowed, is not sent. It is counted, and Live says so. A test is never sent later and never counted.
 
 **Setups from before `alerts.json`** have the whole list in one secret, `touchdown-webhooks`. The relay uses it until `alerts.json` exists, and never after that. The same rules count for those links. `Deploy-TouchdownRelay.ps1` moves the list once: first the links, then the file. If one place cannot be moved, nothing is moved, and the script says which place and why. The old secret stays where it is.
 
-**What an alert looks like.** All but **Setup started** have the same short layout: a title that says what happened to which computer, the model, serial number and group tag, then one "Label: value" line for each thing that helps somebody act, and the links **Open in Intune**, **Open the live view** and **Open the record**.
+**What an alert looks like.** All have the same short layout: a title that says what happened to which computer, the person when known, then the model, serial number and group tag on one line. After that comes one "Label: value" line for each thing that helps somebody act, and the links **Live**, **Intune** and **Record**. There are no emoji or other marks in an alert: the words say what is wrong, and a test checks every kind in every channel. Only the color of the title in Teams and email shows how urgent it is. Wording that an admin or a person typed is not changed.
 
 | Alert | Lines |
 |---|---|
-| Ready to work | Started, Duration, Apps, After sign-in, Scripts, Security and Policy. Each line says how many went well, like "Apps: 3 of 3 installed", and names only what failed or is still open. The person is in the policy line, or has a line of their own |
-| Setup started | The longer list, in two parts with a title. Overview: Device name, Model, Serial and Status. Computer: Windows and Group tag. The person is above it |
-| Pre-provisioning done | Started, Duration, Apps, Scripts, Security, and Next: press Reseal, then hand the computer over |
-| Pre-provisioning failed | Started, Duration, Reason, What to do, the lines of "Ready to work" from Apps to Security, Last activity, Windows, and Log on the computer |
-| Setup resumed | Person when known, Pre-provisioned (when that was done), and Switched off for |
-| Taking too long, Setup did not finish | Person, Started, Duration, why the first 3 apps failed, What to do, the lines of "Ready to work" from Apps to Security, Last activity, Windows, and Log on the computer |
-| Gone quiet | Person, Started, Last heard from, What to do, the same lines from Apps to Security, and Last activity |
-| Policy accepted, Policy declined | Person, Policy, Answered and Record. For a decline also Reason, Times declined and What to do |
+| Finished with problems | What is wrong first: Policy (when it has to be accepted), Apps, After sign-in, Scripts and Security. Then Do this, Took, and what went well |
+| Ready to work | Took, Apps, After sign-in, Scripts, Security and Policy. Each line says how many went well, like "Apps: 3 of 3 installed", and names only what failed or is still open. A line with something wrong comes first |
+| Autopilot enrollment started | Started, and Windows |
+| Pre-provisioning completed | Next (press Reseal, then hand it over), Took, Apps, Scripts and Security |
+| Pre-provisioning failed | Why (the reason from Windows), Try, Do this, then Apps, Scripts and Security when something is wrong there |
+| Setup resumed | Switched off for. "Person: Nobody signed in yet" when nobody is known |
+| Setup failed, Running late | Why (the first 3 apps that failed), Try, Still open, Do this, then Apps, After sign-in, Scripts and Security when something is wrong there. Running late also has So far |
+| No contact | Last heard, Do this, and the same lines when something is wrong |
+| Policy accepted | Policy and Accepted |
+| Policy declined | Reason, Do this, and Times declined when it was more than once |
 
 - A line without content is left out.
+- "Try: 2" means that the same setup failed before. For pre-provisioning it counts the red screens, and only a new start of Windows' setup makes a new try. The row keeps the count in `Tries`, so it does not depend on old log lines. "Right away" means in less than a minute.
+- The title, the first text a phone shows and the subject of an email never have the name of a person in them. When an admin put `{user}`, `{email}` or `{reason}` in a title of their own, those places get the normal title instead. In Teams and Slack, the alert itself does show a name from such a title. Settings says so when it shows one.
+- In the subject of an email and the line a phone shows from Slack, the computer comes first: "PC-0001: Ready to work". So a phone cannot cut off its name.
+- An email begins with a fixed line without a name, long enough for what a phone shows on its lock screen.
 - The group tag is the one from Intune. If Intune has none, or it is not known yet, it is what the computer said about itself. If nobody knows it, it is left out. The relay looks it up before it makes the first alert. If that lookup fails, that alert goes out without it, and later alerts have it once it is found.
 - "Check the name" appears when the person is not the primary user in Intune. That is normal on a shared computer.
-- A place can hide lines: apps, after sign-in, scripts, security, policy, timing or computer. Lines with something wrong always stay, and so do the title, the person, "Last heard from", "What to do" and "Next".
+- A place can hide lines: apps, after sign-in, scripts, security, policy, timing or computer. Lines with something wrong always stay, and so do the title, the person, "Why", "Still open", "Last heard", "Do this" and "Next".
 - Log lines are not in an alert. They are on Live.
 
 **Which line an item is in.** The relay uses `group` (`app`, `person` or `security`) when a report has it for an item. Computers do not send it yet. Until then, an item with the word "security" in its name counts as security, an item that device setup waits for is an app, and so is one that reports a version or says it is not installed. The rest are steps after sign-in.
@@ -747,7 +891,7 @@ One email every morning about the setups of the day before. Only email places wi
 - **When:** at 7 AM in the relay's time zone (`TOUCHDOWN_TIMEZONE`, the same as for every other alert). Set another hour with `-ReportHour` in the deploy script (`TOUCHDOWN_REPORT_HOUR`). A new place gets its first one at the next 7 AM.
 - **What:** the totals, then each setup: person, computer, serial number, group tag, model, Windows version, start, finish, duration, result, apps that failed and are still not there and why (the same ones an alert would name), and the policy answer with its time, record number and file name. Setups that need somebody come first. The same rows are attached as a CSV file. A place without technical details gets no serial number, group tag, model, Windows version, app errors or link to Live. The reason for declining is never in it.
 - **Which setups:** the ones where something happened that day: heard from for the first time, a new state, finished, or a policy answer. This goes by the relay's clock (`FirstSeenUtc`, `ChangedUtc` and `ChangeTimes` in the `Runs` table), so a wrong clock or a report that came a day late does not hide a setup. `ChangeTimes` has one time for each day something changed, up to 31 days, so a setup that changes again before 7 AM is still in the email about yesterday. A setup that takes two days can be in two emails. The result is the one at the moment the email is made.
-- **Results:** the same as on Live. When everything is done but the person declined, it says "Policy declined" and counts as needing attention. Without an answer it says "Waiting for the policy" and counts as in progress.
+- **Results:** the same states as on Live, in the words of the alerts: "Ready to work", "Finished with problems" (with what is still open, and counted as finished), "Running late", "Setup failed". When everything is done but the person declined, it says "Policy declined" and counts as needing attention. Without an answer it says "Waiting for the policy" and counts as in progress.
 - **No setups:** no email. `-ReportWhenQuiet` sends one that says so.
 - **Large days:** the email shows about 90 KB of rows, and the file has up to 2 MB. The email says when something was left out. Looking in the logs for failed apps stops after 3 minutes.
 
@@ -784,8 +928,8 @@ If that becomes too slow, the fix is an index: a small table with one row per re
 |---|---|---|
 | Resource group | `rg-touchdown` by default | Holds everything below |
 | Storage account | `touchdown<suffix>` | Live status and queues. The relay also uses it to run. Storage keys and public blobs are off. |
-| Storage account | `touchdownlive<suffix>` | What the web app needs to run. Holds no setups and no records. Storage keys and public blobs are off. |
-| Table | `Runs` | One row per setup: current state plus recent log lines. Removed after 30 days without news (`-RunDays`). Unfinished setups stay 365 days. That includes setups where everything is done but the policy is still open or declined, or the window was never closed. A few small rows for the daily limits, the daily summary and the health of Touchdown (`relay/trouble`) are never removed. Five small columns, `Provisioned`, `ProvisionedSeq`, `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`, are for the alerts "Pre-provisioning done" and "Setup resumed". Two are for the pages: `Account` (empty, `running` or `done`: the account part of Windows' setup screen) and `StatsJson` (when each part began and ended, which items were ever late, whether the setup was ever overdue or failed, and for up to 40 apps the install time and whether it failed). They go when the setup goes. |
+| Storage account | `touchdownlive<suffix>` | What the web app needs to run, and the container `touchdown-tv` with the TVs for Wall display. Holds no setups and no records. Storage keys and public blobs are off. |
+| Table | `Runs` | One row per setup: current state plus recent log lines. Each line has the time the relay got it (`gotUtc`) and, when the computer sent it, `raw`. Device setup and the desktop each have a log of at most 1,000 lines and about 180,000 characters. When a log gets too big, `raw` and `gotUtc` of the oldest ordinary lines go first, then older health lines, then `raw` of the lines that matter most (the red screen, and what the log calls Critical or Error), and then the oldest lines. With more than 1,000 lines, older health lines go first, then the oldest lines. Removed after 30 days without news (`-RunDays`). Unfinished setups stay 365 days, unless the same computer was set up again after it: then they go after 30 days too, and before the setup that took their place. That includes setups where everything is done but the policy is still open or declined, or the window was never closed. A few small rows for the daily limits, the daily summary and the health of Touchdown (`relay/trouble`) are never removed. Five small columns, `Provisioned`, `ProvisionedSeq`, `ProvisionedUtc`, `ContinuedSeq` and `AwayMinutes`, are for the alerts "Pre-provisioning completed" and "Setup resumed". `Finish` says how it finished (`ready` or `problems`), and `ReadySeq` which event "Ready to work" belongs to. `ReadyTo` says which alert places got the answer to the policy with one of those two alerts, and `ToldRecord` which answer. `Tries` counts the failed tries. Two are for the pages: `Account` (empty, `running` or `done`: the account part of Windows' setup screen) and `StatsJson` (when each part began and ended, which items were ever late, whether the setup was ever overdue or failed, and for up to 40 apps the install time and whether it failed). They go when the setup goes. |
 | Queue | `touchdown-history` | Events waiting for Log Analytics |
 | Queue | `touchdown-notify` | Alerts waiting for Teams, Slack or email |
 | Queue | `touchdown-test` | Tests asked for in Settings |
@@ -808,8 +952,10 @@ If that becomes too slow, the fix is an index: a small table with one row per re
 | Publishing policies | On both apps | Turn off user name and password uploads |
 | Diagnostic settings | `to-logs`, on both apps | Send app logs to `touchdown-logs` |
 | Role assignments | 16, or 18 with SignalR | The access listed in [section 8](#8-who-can-access-what). None is for a person |
-| Alert rules (optional) | `touchdown-relay-quiet`, `touchdown-relay-refused` | The email about trouble with Touchdown itself. Only with `-TroubleEmail` |
+| Alert rules (optional) | `touchdown-relay-quiet`, `touchdown-relay-refused`, `touchdown-alerts-unsent` | The email about trouble with Touchdown itself. Only with `-TroubleEmail` |
 | Action group (optional) | `touchdown-trouble` | Who gets that email |
+| Delete lock (optional) | `touchdown-records`, on the container `policy-records` | Nobody can delete the container while it is there. Only with `-RecordsLock` |
+| Certificate (optional) | `touchdown-live-<suffix>-<own name>` | The free certificate of an own name. Only with `-CustomDomain` |
 | Custom roles | 4, or 6 with SignalR | Rights smaller than Azure's own roles offer, such as "add a record, but not change it" or "save a link, but not read it" |
 
 In Microsoft Entra, not in the resource group:
@@ -829,6 +975,7 @@ App settings both apps get, among others:
 | `TOUCHDOWN_TIMEZONE` | The time zone you chose | Both apps show and count days the same way |
 | `TOUCHDOWN_VERSION` | The version of the code | Shown on the pages and by `-Check` |
 | `FUNCTIONS_REQUEST_BODY_SIZE_LIMIT` | 1,048,576 bytes (1 MB) | Azure's own limit is about 210 MB. The largest real request is about 300 KB |
+| `PSWorkerInProcConcurrencyUpperBound` | 16 for the relay, 8 for Live | How many requests and queue messages run side by side. The rest waits its turn. Azure's own limit is 1,000, and everything then gets slow together |
 
 ### 6.5 Encryption
 
@@ -846,12 +993,14 @@ User sign-in name, email address, computer name, serial number, make and model, 
 
 | Page | Address | Who |
 |---|---|---|
-| Live | `/board` | Admins and viewers |
+| Live | `/live` | Admins and viewers |
 | Metrics | `/metrics` | Admins and viewers |
 | Settings | `/builder` | Admins |
 | Wall display | `/wall` | Admins and viewers |
+| TVs | `/wall-tvs` | Admins |
+| Wall display on a TV | `/tv` | A TV that an admin gave a code |
 
-**The look.** Every page is one sheet of glass over soft colors, and thin lines divide it instead of boxes. Text on it is checked for contrast against the worst color behind it (`Dev\design\contrast.mjs`). A computer that is set to less transparency gets a plain sheet, and high contrast keeps the colors of Windows.
+**The look.** Every page is one plain sheet, white or dark, and thin lines divide it instead of boxes. Nothing is see-through or blurred. Text on it is checked for contrast (`Dev\design\contrast.mjs`), and high contrast keeps the colors of Windows.
 
 **How a page is made.** Each page is one file that loads nothing from other sites. The look and the behavior they share come from `LiveView\Shared\td.css` and `td.js`. The server pastes both into the page when it sends it, at the marks `/*td-shared-css*/` and `/*td-shared-js*/`. Each mark must be in a page once. If a file or a mark is missing, the answer is error 500 and the app log says why, so nobody gets half a page.
 
@@ -869,6 +1018,9 @@ User sign-in name, email address, computer name, serial number, make and model, 
 - A person is matched by object ID. A line with only an address is an invitation. An admin line gives the admin role at the first sign-in within 7 days, and is tied to that person's ID from then on. It only counts once the ID is saved, so it works for one person. The server writes down who added it and when (`addedBy`, `addedUtc`).
 - When an admin invitation has run out, the person counts as a viewer, and Settings says so. Set the role again to renew it. A line without a date, from before this rule, has run out too, except when it is the only admin on the list.
 - Groups are matched by object ID. Entra only tells Touchdown about groups that are assigned directly to the app, and only for their direct members. People in a group inside that group do not count. *Not proven here: this is how Microsoft describes it, and it was not tried in a real tenant.* Assigning groups to an app also needs Entra ID P1.
+- The owners of a group decide who is in it, so they also decide who is an admin when that group has the admin role. Settings says so next to the group. The log says "admin through group" with the group's ID when such a person changes something or opens a record.
+- A new person is added by address only. The server refuses an object ID it has not seen for a person, because it has no right to look it up in Entra. That way a made-up ID can never be the last admin. A group does need its object ID, and a group alone is never enough.
+- A sign-in from another tenant is refused, when the app can tell. It reads its own tenant from the token Azure gives it for its storage.
 - If someone is in too many groups, Entra leaves the groups out. That person is then not matched through a group, and the log says so. Add them by name.
 - Not on the list: refused. No access list yet: nobody gets in, and the page says to run `Set-TouchdownAdmin.ps1` once. If the list cannot be read or is damaged, nobody gets in either.
 - The data of Live remembers the list for up to 30 seconds. Settings, policy records and `/api/me` read it every time.
@@ -879,36 +1031,39 @@ The deployment makes the person who runs it the first admin, but only when there
 
 **Getting data.**
 
-1. `/board` returns the page: `LiveView\Page\index.html`.
-2. The page asks `/live` for data every 3 seconds, or every 30 seconds when its tab is in the background. With [instant updates](Instant-Updates.md) connected, it asks every 10 seconds and changes as soon as news comes in.
-3. `/live` reads the `Runs` table with the app's own identity, which can read that table but not change it. It returns setups **heard from** in the last 7 days. The prepared answer stays in memory for 2.5 seconds after it is ready, so many open pages cost one reading. When the answer is made again, the text of a setup that did not change is used again. Admins and viewers each have their own answer. It says how old it is (`ageMs`), so the page never puts it over a newer instant update. Policy records are never kept this way. A browser that can read gzip gets the answer as gzip when it is longer than 4,000 characters, because Azure does not do that by itself.
-4. Log lines are only sent for the setup that is open, up to 600. They are read for each request and not shared. **Export log** gets every line the table still has, in CMTrace format. A very long log loses its oldest lines. The page and the file both say how many.
+1. `/live` returns the page: `LiveView\Page\index.html`. The server puts a page together and makes it smaller (gzip) once for each process. There is no data in a page, so the browser may use it again for 5 minutes. After that it asks if the page changed, and gets a short "no" (304) when it did not. Settings is never kept. A new version of the pages can therefore take 5 minutes to show, or one refresh. Before the rest of the page is there, it already asks for the data, for the role and, when instant updates are on, for their ticket, all at once. Until the data is there, gray lines stand where the rows will be.
+   Before this change `/live` was the data. A page that was open during the update still asks there. It gets 401, takes that as a sign-in that ended, and loads itself again.
+2. The page asks `/live/data` for data every 3 seconds, or every 30 seconds when its tab is in the background. With [instant updates](Instant-Updates.md) connected, it asks every 10 seconds and changes as soon as news comes in.
+3. `/live/data` reads the `Runs` table with the app's own identity, which can read that table but not change it. It returns setups **heard from** in the last 7 days, and the pre-provisioned computers that wait longer than that. The prepared answer stays in memory after it is ready, for 5 times as long as it took to make, with 2.5 seconds at least and 30 at most (`Get-TdSharedList`). So many open pages cost one reading, and making it takes at most about a sixth of the time for each role, as long as it takes 6 seconds or less. While one request makes a new one, the others get the last one at once. They never make it themselves. The last one is only given while its reading began less than 2 minutes ago, so **the list on a page is at most about 2 minutes old**, plus the time until the page asks again. (Only when making it takes more than 90 seconds can it be older: that time plus 30 seconds.) Normally it is the time to make it twice plus the time it is shared. Without a last one that is new enough they wait up to 10 seconds, and then hear "try again" (503, with `waiting`). Live, Metrics, Wall display and the TV page then say "Getting the list ready. This can take a minute after an update." and keep asking. They show an error after about 90 seconds. The last numbers stay on the page. The log of the open setup is always read fresh. When the answer is made again, the text of a setup that did not change is used again. Admins and viewers each have their own answer. It says how old it is (`ageMs`), so the page never puts it over a newer instant update. Policy records are never kept this way. A browser that can read gzip gets the answer as gzip when it is longer than 4,000 characters, because Azure does not do that by itself.
+4. Log lines are only sent for the setup that is open, up to 600, with `gotUtc` and `raw`. An instant update has the new lines without `raw`, to stay small, so `raw` comes with the next answer of `/live/data`. They are read for each request and not shared. **Export log** gets every line the table still has, in CMTrace format. What the log itself said about a line (`raw`) and when the relay got it (`gotUtc`) are under that line, indented, with the times in UTC. A very long log loses its oldest lines. The page and the file both say how many.
 5. For an admin, a setup with a policy answer has a link to its record, which opens at `/record/<number>`. The page asks `/api/me` for the role once. An admin also gets Settings in the header. If `/api/me` does not answer, Settings stays hidden and records still show a link. The server refuses what is not allowed.
-6. Instant updates go to every open page, so they never contain a record number or what a person wrote about declining. The page keeps the ones it already has for the same answer, and an admin's page asks `/live` for the rest.
-7. `/live/older` gives the setups last heard from 7 to 30 days ago, without logs. It has the same shape and the same rules for each role as `/live`. The page asks for it only when someone picks 30 days, and again every 5 minutes. The answer is shared for 60 seconds, one for each role.
-8. `/live?log=<setup ID>` also works for a setup in that older list. It is then added to the answer, with its log. A number that is not in either list adds nothing.
-9. The server decides for each setup: `status`, `needsAttention`, `preProvisioned`, `stage`, `stagePercent`, `startedAt` and `endedAt` on the relay's clock, and `replacedBy`. Metrics and the alert "Gone quiet" use the same functions. `state` is still what the computer said last. `now` says what is going on: which apps install, download or wait, what failed and why, the network, and how many scripts worked. It is made when a report is saved.
+6. Instant updates go to every open page, so they never contain a record number or what a person wrote about declining. The page keeps the ones it already has for the same answer, and an admin's page asks `/live/data` for the rest.
+7. `/live/older` gives the setups last heard from 7 to 30 days ago, without logs. It has the same shape and the same rules for each role as `/live/data`. The page asks for it only when someone picks 30 days, and again every 5 minutes. The answer is shared for 60 seconds, one for each role.
+8. `/live/data?log=<setup ID>` also works for a setup in that older list. It is then added to the answer, with its log. A number that is not in either list adds nothing.
+9. The server decides for each setup: `status`, `needsAttention`, `preProvisioned`, `stage`, `stagePercent`, `startedAt` and `endedAt` on the relay's clock, and `replacedBy`. Metrics and the alert "No contact" use the same functions. After a failed pre-provisioning, `stage` is the step Windows named and `stagePercent` goes no further, also when the apps went on installing: Apps when the apps are the only step in the reason, otherwise Device setup. A new try or a success clears that. `state` is still what the computer said last. `now` says what is going on: which apps install, download or wait, what failed and why, the network, and how many scripts worked. It is made when a report is saved.
 10. The page has a small copy of these rules, in one block between `<older>` and `</older>`. It is only used for the few minutes when the relay and the pages are updated one after the other. A test proves that both give the same answers.
 11. The page draws at most 4 times a second, however many instant updates come in.
 12. When the sign-in ends, the page loads itself again once, and Microsoft signs the person in again. If that does not work it says "Your sign-in has ended. Refresh the page." Someone who is taken off the access list sees nothing more: the page closes its connection, clears the screen and stops asking.
 
 **What it shows.** One row for each computer: status, computer, person, site, setup, apps, duration and when it started. Under the setup bar is what it is doing, or what went wrong. Every row is the same height, and long text ends in dots. A narrow window leaves out columns: Started below 1240 pixels, Site below 1101, Apps and Duration below 1001. `COLS()` in the page decides that in one place. What is left out is in the open row. On a phone, a closed row shows the person under the computer name instead of the model.
 
-Click a row to open it. It shows, in this order: the stages, what is happening or what went wrong, the network, the details with the apps and scripts, and the live log with **Export log**. A thin line down the left holds the row and its details together. One row is open at a time. Log lines that are on the page already are not made again at an update.
+Click a row to open it. It shows, in this order: the stages, what is happening or what went wrong, the network, the details of the computer, the apps, the scripts when there are any, and the live log with **Export log**. A thin line down the left holds the row and its details together. One row is open at a time. Log lines that are on the page already are not made again at an update. A line with `raw` or `gotUtc` has **Details**: when it was written and received, the log, the event number, the level, the record number, the source and the original text, with **Copy**. It is always shown as text, never as HTML, and it stays open when new lines come in.
 
-**Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that Windows calls done (or, without its word, that have all their apps) while nobody is known for them yet, so they can be handed out. Under the bar it says "Press Reseal", and after that "Resealed at 6:14 PM: waiting to be handed out". A computer leaves it when its person is known or when "Setup resumed" was sent. Without Windows' own lines, one that is restarted before it is resealed leaves it too. One where Intune already installs the apps for the person never gets there. The relay decides this in one place, `Test-TdPreProvisioned`, for Live and Wall display. With a relay from before `preProvisioned`, the page goes by the name and email alone. Like every tab it goes back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
+**Tabs.** In progress, Pre-provisioned, Needs attention and Finished, each with a count. Pre-provisioned holds the computers that Windows calls done (or, without its word, that have all their apps) while nobody is known for them yet, so they can be handed out. Under the bar it says "Press Reseal", and after that "Resealed at 6:14 PM: waiting to be handed out". A computer leaves it when its person is known or when "Setup resumed" was sent. Without Windows' own lines, one that is restarted before it is resealed leaves it too. One where Intune already installs the apps for the person never gets there. The relay decides this in one place, `Test-TdPreProvisioned`, for Live and Wall display. With a relay from before `preProvisioned`, the page goes by the name and email alone. **It does not go back only 7 days.** A computer in its box sends nothing, maybe for weeks. It never says No contact for that, and it stays under this tab for up to a year, until it is switched on or set up again. `Get-TdWaitingRow` reads these apart, once a minute at most, for Live and Wall display. The other tabs go back 7 days, or 30 when that is picked. A computer moves from tab to tab by itself. Searching looks in all of them, and the counts show where the match is. Finished shows the newest 25 until someone picks **Show all**. A link from an alert opens the tab that computer is in, with its details open.
+
+**Motion.** Only two things move: a row that opens or closes, and the length of a bar. A computer that is still there is never made again, so nothing blinks or jumps when new data comes in. When somebody has scrolled into the list, the row they look at stays where it is. All of it is off for people who asked their computer for less motion.
 
 **Duration.** From the start of the setup until now, or until it was finished. For a pre-provisioned computer that waits for its person, the clock stops when pre-provisioning is done. The time it was switched off in its box (`AwayMinutes`) is left out here, in Metrics, on the wall display, in alerts and in the daily summary.
 
 **Period.** The numbers at the top are for the last 1, 7 or 30 days. A computer that is still being set up is always shown. "Typical duration" is the middle value of all finished setups, so one very slow computer does not change it much. Metrics uses the same.
 
-**Stages.** The bar goes through Started, Device setup, Apps, Account setup, Desktop, Checklist, Policy and Finished. Only the stages your company uses are shown. There is no Policy stage when the checklist has no policy, and Account setup says Skipped only once the desktop is there, because only then is it certain. When a required app failed, Apps is marked, also when the computer is already at the desktop. The bar never goes back while the page is open, and only a finished computer reaches 100%.
+**Stages.** The bar goes through Started, Device setup, Apps, Account setup, Desktop, Checklist, Policy and Finished. Only the stages your company uses are shown. There is no Policy stage when the checklist has no policy, and Account setup says Skipped only once the desktop is there, because only then is it certain. When a required app failed, Apps is marked, also when the computer is already at the desktop. The bar never goes back while the page is open, except after a red screen or when a computer is pre-provisioned once more. Only a finished computer reaches 100%.
 
-**Sharing.** **Copy link** copies the view: `board?tab=help&site=Austin`, or `board?run=<setup ID>` for an open computer. **Export list** saves the computers on the tab as a CSV file.
+**Sharing.** **Copy link** copies the view: `live?tab=help&site=Austin`, or `live?run=<setup ID>` for an open computer. **Export list** saves the computers on the tab as a CSV file.
 
 **Site.** The page can show and filter by [site](#site-and-imaged-at) when at least one computer has one. An opened computer shows "Imaged at (approximate)".
 
-**Is the page itself working?** The foot of the page says when it was last updated, and whether instant updates are on or it checks every 3 seconds. When the connection is lost for more than one try, a note says so with the time of the last update, and the computers turn pale. One note at the top says what is wrong with Touchdown itself: refused reports and why, a certificate that ends within 60 days, alerts that were dropped or could not be sent, history that could not be saved, no check for 45 minutes, and no report from any computer for 3 days.
+**Is the page itself working?** The foot of the page says when it was last updated, and whether instant updates are on or it checks every 3 seconds. While they are being connected it says "connecting...". When the connection is lost for more than one try, a note says so with the time of the last update, and the computers turn pale. One note at the top says what is wrong with Touchdown itself: refused reports and why, a certificate that ends within 60 days, alerts that were dropped or could not be sent, history that could not be saved, no check for 45 minutes, and no report from any computer for 3 days.
 
 **Set up again.** When a computer was set up again, for example after it was wiped, the older setup says Replaced. It is under no tab and in no count. A search finds it under Finished. The page goes by the Intune device or the serial number, never by the name alone. Two people who share one computer both stay, unless it was set up from the start in between.
 
@@ -919,26 +1074,27 @@ The table keeps up to 1,000 lines each for device setup and the desktop, and few
 | Status | Meaning | Tab |
 |---|---|---|
 | In progress | Setup is going on. The card shows the stage it is in | In progress |
-| Ready for its person | All apps are there and nobody has signed in yet. It may still be in its box | Pre-provisioned, or In progress when its person is known already or it was switched on again |
+| Pre-provisioned, or Ready for its person | All apps are there and nobody has signed in yet. It may still be in its box | Pre-provisioned, or In progress when its person is known already or it was switched on again |
 | Window closed | The person closed the window before the end. It comes back at the next sign-in | In progress |
-| Taking too long | Past `overdueMinutes`, 120 by default, or a step is past its own time limit | Needs attention |
-| Gone quiet | No news for more than 10 minutes, or for a day after someone closed the window. The alert waits longer: 30 minutes | Needs attention |
+| Running late | Past `overdueMinutes`, 120 by default, or a step is past its own time limit | Needs attention |
+| No contact | No news for more than 10 minutes, or for a day after someone closed the window. The alert waits longer: 30 minutes | Needs attention |
 | Policy declined | The person declined. It stays here until they accept | Needs attention |
-| Not finished | Gave up after `giveUpHours` with the computer on, 48 by default, or after 14 days | Needs attention |
-| Finished | Every required item is done, and the policy is accepted. Without a policy: the window was closed at the end | Finished |
+| Setup failed, or Pre-provisioning failed | Windows said that pre-provisioning failed, or Touchdown gave up after `giveUpHours` with the computer on, 48 by default, or after 14 days | Needs attention |
+| Finished with problems | It finished, and something is still wrong. The relay sends `problems` with it | Finished |
+| Ready to work | Every required item is done, and the policy is accepted. Without a policy: the window was closed at the end | Finished |
 | Replaced | An older setup of a computer that was set up again | None |
 
 ### Metrics
 
 `/metrics` shows numbers over the last 1, 7 or 30 days. It starts at 7 days and remembers the choice. The boxes at the top are Finished, Typical duration, Without problems and Longest stage. Below them are the top problems, setups per day, time in each stage, slow apps, sites, network in use, policy answers, models and weekdays. Admins and viewers see the same.
 
-The page asks `/metrics/data` once for each period. The answer is one short line for each setup, without a person, a computer, a serial number or an ID. The page adds the lines up, so it can pick a site without asking again. The answer is shared for 60 seconds. With 1 or 7 days it also has `before`: the totals of the same number of days just before, to compare with. It is left out when nothing was set up then. For 30 days there is none, because finished setups are only kept 30 days. That is also why 90 days is not offered.
+The page asks `/metrics/data` once for each period. The first time it asks right away, before the rest of the page is there, for the period picked last time in this browser. The answer is one short line for each setup, without a person, a computer, a serial number or an ID. The page adds the lines up, so it can pick a site without asking again. The answer is shared for 60 seconds. With 1 or 7 days it also has `before`: the totals of the same number of days just before, to compare with. It is left out when nothing was set up then. For 30 days there is none, because finished setups are only kept 30 days. That is also why 90 days is not offered.
 
 **What counts**
 
 - **Finished** means that every required app and sign-in is done. The day is the day that happened, in the time zone from `TOUCHDOWN_TIMEZONE`.
 - **Typical duration** is the middle value, from the start of the setup to the moment every required item was done. The average stands next to it.
-- **A problem** is one of these: an app did not install, an item was late at any time, the setup took too long or did not finish, the computer went quiet, the policy was declined or never answered, or account setup was still going on at the end.
+- **A problem** is one of these: an app did not install, an item was late at any time, the setup ran late or failed, there was no contact with the computer, the policy was declined or never answered, or account setup was still going on at the end.
 - A setup in progress is not counted yet. One that has all its apps and waits for its person is not counted either, because it may still be in its box.
 - When a computer was set up again, only the newest setup counts. The rule is the same as on Live.
 - **Network in use** comes from the health line that a computer writes during setup, every 30 seconds at first and less often after about 2 hours. It is the traffic at that moment. The relay keeps the highest download and upload of each setup, and the page shows the average of those for each site, and the lowest. It is what setup used and not a speed test, so the connection itself can be faster. Setups from before this was kept have none.
@@ -964,10 +1120,21 @@ Setups from before this was kept still count. They have a total time, and someti
 
 `/wall` is made for a screen on the wall. It reads only `/wall-data`, every 15 seconds, and does not use instant updates.
 
-- **Totals only:** how many computers are in progress, need attention and finished today, how many are in each stage, the typical duration of the last 7 days, and the same three counts for each site. Pre-provisioned computers are not in progress: they are a number of their own, below that count, by the same rule as the tab on Live. The names of computers, people, models and locations are never in it. The totals are shared for 10 seconds.
-- **Sites** are named by their group tag, and only when at least 3 computers of the last 7 days have that tag. All others count under Other. So does a tag with an @ or a comma in it. The typical duration is there from 3 computers up.
+- **Totals only:** how many computers are in progress, need attention and finished today, how many are in each stage, the typical duration of the last 7 days, and the same three counts for each site. Pre-provisioned computers are not in progress: they are a number of their own, below that count, by the same rule as the tab on Live. The names of computers, people, models and locations are never in it. The totals are shared for 30 seconds. When they are being made again, others get the last ones at once.
+- **Sites** are named by their group tag, and only when at least 3 of the counted computers have that tag: those of the last 7 days, and pre-provisioned ones that wait longer. All others count under Other. So does a tag with an @ or a comma in it. The typical duration is there from 3 computers up.
 - **`/wall?site=Austin`** shows one site, with its three counts. **`/wall?theme=light`** is the light look. Dark is the default. Escape or a click on the logo goes to Live.
-- **It needs the same sign-in as the other pages.** The page loads itself again after 4 AM. When the sign-in ends, the screen says "Sign in again to keep this display going". The sign-in session in Entra decides how long that takes.
+- **`/wall` needs the same sign-in as the other pages.** The page loads itself again after 4 AM. When the sign-in ends, the screen says "Sign in again to keep this display going". The sign-in session in Entra decides how long that takes.
+
+**On a TV, without a Microsoft sign-in.** This is off until somebody turns it on, in Setup (also later, with an update) or with `-WallTv`, because it opens three addresses for everybody. An admin opens Wall display and chooses **Add a TV** (`/wall-tvs`). They give it a name, and if they want one site, and get the address `/tv` and a code of 8 digits to send to somebody. That person opens the address on the TV and types the code.
+
+- A code works once, for 24 hours or for 1 hour. The admin chooses, and 24 is the default. At most 5 wait at the same time. It is shown once: Touchdown keeps only a keyed fingerprint of it. A code that waits can be cancelled.
+- The TV then has a cookie of its own and shows the totals from `/tv-data`, also after it was switched off. It ends 90 days after the TV last asked for them, and in any case one year after the TV was added.
+- Names of sites are on a TV only when the admin turns that on for it. A TV for one site shows only the three counts of that site.
+- The page lists each TV: its name, what it shows, who added it, when, and when it was last seen (written down every 15 minutes). **Remove** works within about 45 seconds. The TV then goes back to the code.
+- 5 tries an hour for one internet address, and 20 an hour for everybody together. After that no code is taken until the next hour. TVs that were added keep working. When the 20 are used up, the places that get "Setup failed" get one alert, "Too many wrong TV codes", at most once a day.
+- At most 50 TVs and codes together.
+- `-WallTv:$false` turns all of it off. Admins can then still see and remove the TVs.
+- A problem with storage never throws a TV out: it keeps its cookie and tries again. The code is in `Touchdown.Tv.ps1`. Why it is safe to open: [security architecture](SECURITY-ARCHITECTURE.md#the-wall-display-on-a-tv).
 
 ### Settings
 
@@ -1029,8 +1196,9 @@ The page cannot add a mailbox for alerts, or change the words of the alerts, the
 | The sender (SYSTEM) | Everything on that computer. Get the online checklist from the relay. | Read anything else from Azure |
 | Relay identity | Blobs, queues and tables in its own storage account; read the online checklist, the access list and the alert places; add and read policy records; read secrets; send to Log Analytics; read Intune devices; send email from the one alert mailbox, if you set that up | Change or delete policy records, change the checklist or who is an admin, change anything in Intune, send from any other mailbox |
 | Web app identity | Read the table `Runs`; read policy records; read, add and change files in `touchdown-config` and `touchdown-access`; save secrets in Key Vault; add messages to the queue `touchdown-test`; everything in its own storage account, which it needs to run | Anything else in the relay's storage; read, list or delete secrets; delete files in the records account; Intune; change tables or records |
+| A TV that was added | See the totals of Wall display, or of one site | Anything else |
 | Viewers | Open Live, Metrics and Wall display, export lists and logs | Open policy records, see reasons, open Settings, change anything |
-| Admins | The same, open policy records, change the online checklist, the access list and where alerts go, and send a test | Change the relay address, add a program or task the built-in checklist does not have, change records, see a saved link, add a mailbox |
+| Admins | The same, add and remove TVs, open policy records, change the online checklist, the access list and where alerts go, and send a test | Change the relay address, add a program or task the built-in checklist does not have, change records, see a saved link, add a mailbox |
 | The person who ran Setup | Open the pages, as the first admin. Rights on files and secrets only while a script runs | Read files or secrets without giving themselves a role first. An Owner can do that, and it shows in the activity log of Azure |
 | Others with rights in the subscription | Whatever their Azure role allows, including the history | |
 | Members of the Teams or Slack channel, or people who get the emails | See the alerts | |
@@ -1050,11 +1218,12 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | The window crashes | `error.txt` is written. It returns at the next sign-in with progress kept. | Nothing |
 | The sender crashes | `sender-error.txt` is written. The task starts it again within 15 minutes, and IT gets one line about it. | Usually nothing |
 | The computer restarts | Both tasks start again and the same setup carries on | Nothing |
-| An app never installs | The item turns red, then the alert "Taking too long" goes out, and "Setup did not finish" after 48 hours with the computer on | Nothing |
+| An app never installs | The item turns red, then the alert "Running late" goes out, and "Setup failed" after 48 hours with the computer on | Nothing |
 | The computer is off for a night, a weekend or a holiday | The time does not count. The setup goes on, for 14 days at most. | Nothing |
 | A progress file is damaged, or the power fails during a save | The second copy is used. The audit log says `repaired`. | Nothing |
 | Both copies are damaged, or the progress file is gone | The audit log says `damaged`. The sender puts the setup together again from the audit log, so a finished setup stays finished and is tidied up. If the window lost its own progress, it goes on with the same setup. | Exact times, and how long the computer was on. A setup logged by an older Touchdown only comes back at that person's next event. |
 | The drop folder cannot be written | A policy answer waits in `state.json` and is tried again | Other notes from that moment |
+| Somebody keeps the drop folder open, so it cannot be read | The notes wait and the rest goes on. After 2 minutes IT gets one line | Nothing |
 | **On the way** | | |
 | No network, or a proxy that inspects traffic | Reports wait on the computer. The audit log says `send-delayed`. | Nothing for 7 days after the result, with the computer on for 48 hours of them. Then it cleans up, and the local log is the only record. It never cleans up while a policy answer is unsent. |
 | On for 48 hours without a connection, with nobody signed in | The waiting setup is closed. Its reports stay and are sent later. | Nothing |
@@ -1065,10 +1234,11 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | Key Vault is down | Reports are still accepted. The alerts wait in the queue and are tried 8 times. | Nothing, if someone runs `Azure\Restore-TouchdownQueue.ps1 -Restore` within 7 days |
 | `alerts.json` is damaged | No alert goes out. Each one is tried 8 times, for about 15 minutes, and the app log says "is damaged". The list from before is not used instead | Nothing, if someone repairs the list and restores the queue within 7 days |
 | One place in `alerts.json` cannot be used, or its link is missing | The other places get their alerts. The app log says which one. Live shows a count | The alerts for that place |
-| Teams or Slack is too busy (HTTP 429) | The alert waits as long as they ask. The app log says "is busy and asks to wait" | Nothing, for 6 days |
+| Teams, Slack or email is too busy or down (HTTP 408, 429, 500 or 503, or no connection) | The alert waits and is tried again. The app log says "is busy or cannot be reached" | Nothing, for 6 days |
 | `access.json` or `alerts.json` cannot be copied to `touchdown-access` during an update | Until the move is complete, the old one still counts, but nothing can be changed. The app log says "could not be moved to touchdown-access". Run the update again | Nothing |
 | Log Analytics is down | Tried 8 times, then moved to `touchdown-history-poison` | Nothing, if someone runs `Azure\Restore-TouchdownQueue.ps1 -Restore` within 7 days. Azure keeps it that long. |
-| Teams, Slack or email is down | Tried 8 times, then moved to `touchdown-notify-poison`. Live shows a count | Nothing, if someone runs `Azure\Restore-TouchdownQueue.ps1 -Restore` within 7 days |
+| Teams, Slack or email gives no clear answer (HTTP 502 or 504, or a timeout) | Tried 3 times in about an hour. Then counted as dropped, and Live shows it | Perhaps that alert. It can also have arrived, even more than once |
+| Teams, Slack or email refuses an alert | Tried 8 times, then moved to `touchdown-notify-poison`. Live shows a count | Nothing, if someone runs `Azure\Restore-TouchdownQueue.ps1 -Restore` within 7 days |
 | The daily summary cannot be sent | See [the daily summary](#the-daily-summary). Reports and other alerts are not affected. | That email, after a little over 2 hours. `Send-TouchdownReport.ps1` can send it later. |
 | An alert place was removed | Its waiting alerts are dropped, with a warning in the app log | Those alerts |
 | SignalR is down | Live still asks for data itself | Nothing |
@@ -1106,7 +1276,7 @@ For the Azure side, start with `.\Start-TouchdownSetup.ps1 -Check`. It shows OK,
 | `send-delayed` with `HTTP 403` | `touchdown-logs`, table `FunctionAppLogs`, search "Refused" | It gives the reason. For an unknown issuer, run `Azure\Export-IntuneCa.ps1` on that computer, add the result to `intune-ca.pem` and deploy again. For "not in this tenant's Intune", check that the computer is enrolled there. |
 | `send-delayed` with another message | Network and proxy | Turn off SSL inspection for the relay address. If `hasCertificate` is `false`, Intune enrollment is not finished. |
 | `send-delayed` with `HTTP 503` | `FunctionAppLogs`, search "Report failed" and "HELD BACK" | "Report failed": the relay could not reach Intune or storage. "HELD BACK": the computer reached a [daily limit](#53-how-the-relay-checks-the-computer), and sends the rest later. |
-| Live says "Gone quiet" | Is the computer on and online? | It is off, asleep, offline or was reset |
+| Live says "No contact" | Is the computer on and online? | It is off, asleep, offline or was reset |
 | Live says that Touchdown itself needs a look | The note at the top says what | Refused reports: see the row about `HTTP 403`. Alerts or history that could not be sent: repair the reason, then run `Azure\Restore-TouchdownQueue.ps1`. It shows what is waiting and changes nothing until you add `-Restore`. A certificate that ends: run `Export-IntuneCa.ps1` on a new computer and deploy with that file |
 | A line "Touchdown had a problem with ..." | The rest of the line, and `sender-error.old.txt` on that computer | It is about Touchdown itself, not about an app. The rest of the setup goes on |
 | No alerts | Settings, Alerts, send a test | If the test works, check which types the place gets, then the count of alerts that wait on Live. If not, search `FunctionAppLogs` for "Nothing was sent" or "was not sent". A new mailbox permission can take 2 hours to work. The alert "Ready to work" waits until the person finishes or closes the window. One computer sends at most 30 alerts in 24 hours. |
@@ -1128,7 +1298,8 @@ For the Azure side, start with `.\Start-TouchdownSetup.ps1 -Check`. It shows OK,
 | Settings refuses every button that opens a program | Is `builtin.json` in `touchdown-config`? | Run Setup and choose "Make the script for Intune again". Or run `Set-TouchdownChecklist.ps1` once |
 | Times say UTC | The time zone in the settings of the relay is not known | Run `Deploy-TouchdownRelay.ps1` with `-TimeZone` |
 | The deployment says a place cannot be moved | One of your alerts has a link or a setting the new list does not take | Nothing was changed, and alerts still work. Repair or remove that place with `Set-TouchdownWebhook.ps1`, then run it again |
-| The deployment warns that Azure does not list a function | That app in the Azure portal, under Functions | Restart the app and wait a minute |
+| The deployment warns that Azure does not list a function. It waited 12 minutes for that | That app in the Azure portal, under Functions | Restart the app and wait a minute |
+| `-Check` says that Azure answers, but Touchdown in the app is not running | That app in the Azure portal, under Overview and Log stream | Restart the app and wait 5 minutes. If it stays, choose Update or Repair in Setup |
 | One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Waiting reports are kept and sent first. |
 | Do not disturb stays on | `%LOCALAPPDATA%\AutopilotDND\Disable-DND-Once.log` | The log has each try. It stops after 3 sign-ins. |
 
@@ -1200,7 +1371,7 @@ All scripts need PowerShell 7.5 or newer, unless it says something else. Those t
 | `Dev\Start-DevBuilder.mjs` | A pretend web app for trying all pages on your own computer. Run `node Dev\Start-DevBuilder.mjs` and open `http://127.0.0.1:8797/cases`. It lists every page with every case, such as 40 computers, nothing yet, an error or a viewer. Everything is made up and kept in memory, and nothing is sent to Teams or Slack |
 | `Dev\design` | Tools for the look of the pages: `contrast.mjs`, `glass.mjs`, `parts.html`, the mock-ups, and `shoot.mjs`, which takes pictures of the pages (`node Dev/design/shoot.mjs <folder> <address>`) |
 | `Dev\sample-alerts.json` | The example alerts for the pretend web app, made by the relay's own code from a made-up setup. `Dev\New-AlertSample.ps1` makes it again |
-| `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder. Open `http://localhost:8787/board`. See [a pretend setup](#a-pretend-setup) |
+| `Dev\Start-DevRelay.ps1` | Runs the real relay code on your own computer with a made-up certificate, and keeps data in a folder. Open `http://localhost:8787/live`. See [a pretend setup](#a-pretend-setup) |
 | `Dev\Start-DevSignalR.ps1` | A pretend SignalR for the one above, started with `-LiveUpdates` |
 
 **Tests**
@@ -1212,6 +1383,7 @@ All scripts need PowerShell 7.5 or newer, unless it says something else. Those t
 | `Client`, `Window` | The sender, the checks, the installer, the checklist rules and the window |
 | `Relay`, `Report`, `Sites`, `Metrics` | The relay, the daily summary, sites and the numbers |
 | `Live`, `MetricsPage`, `Wall`, `Design` | The pages, their look, and that the words match those of the relay |
+| `Tv` | Wall display on a TV: the code, the limits, the cookie, and that nothing else opens without a sign-in |
 | `Builder`, `BuilderPage`, `Access`, `Alerts` | Settings on the server and in the browser, roles and invitations, alert places, and that a link never shows |
 | `Azure`, `Setup`, `Health`, `Package`, `Remove` | The scripts that build, check, package and remove Touchdown |
 | `Lab` | The test machines |
@@ -1227,7 +1399,7 @@ All scripts need PowerShell 7.5 or newer, unless it says something else. Those t
 
 ### Deploying with more options
 
-Setup runs `Azure\Deploy-TouchdownRelay.ps1` for you. Run that script yourself for the choices Setup does not ask about:
+Setup runs `Azure\Deploy-TouchdownRelay.ps1` for you. With `-Update` it also changes the TV page, the own address and the email about trouble: it shows what Azure has now, says what will be different, and passes `-WallTv`, `-CustomDomain` or `-TroubleEmail` on. At the end it reads from Azure what really came of it. Run that script yourself for the choices Setup does not ask about:
 
 ```powershell
 .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <tenant> -SubscriptionId <id> -IntuneCaPath .\intune-ca.pem
@@ -1244,6 +1416,10 @@ You can run it again at any time. What you leave out stays the way it is now, an
 | `-RunDays` | How long finished setups stay on Live and in Metrics. First run: 30. Policy records and the history are not touched |
 | `-ReportHour`, `-ReportWhenQuiet` | When the daily summary goes out, and whether it also comes when there were no setups |
 | `-ImagedAt:$false` | Turns the approximate location off. It stays off until you use `-ImagedAt`. Locations that were saved before stay until their setups are removed |
+| `-WallTv` | Turns Wall display on a TV on. Three addresses then open without a Microsoft sign-in. Off on a first run, and an update keeps what is there. `-WallTv:$false` closes them again. TVs that were added come back with the next `-WallTv`, if their time is not over |
+| `-CustomDomain touchdown.contoso.example` | An own name for the pages. See below. `-CustomDomain off` takes it away |
+| `-SignInAppId <client ID>` | Which sign-in app in Entra is yours. Only when the script says it is not sure |
+| `-RecordsLock` | A delete lock on the container with policy records. Off by default. `-RecordsLock:$false` takes it away. See [stronger protection](SECURITY-ARCHITECTURE.md#stronger-protection-for-policy-records) |
 | `-LiveUpdates` | [Instant updates](Instant-Updates.md) for Live |
 | `-TroubleEmail it@contoso.example` | See below. `-TroubleEmail off` removes it |
 | `-OnlyFileCertificates` | Trusts only the Intune certificates in the file. Left out: the ones the relay trusts already stay too |
@@ -1252,7 +1428,16 @@ You can run it again at any time. What you leave out stays the way it is now, an
 | `-CheckOnly` | Only asks Azure whether the plan is valid |
 | `-PassThru` | Gives the addresses back to another script |
 
-**An email when Touchdown itself is in trouble.** With `-TroubleEmail`, Azure sends an email when the relay's timer has been silent for an hour, or when the relay refused 20 or more reports in an hour. It comes from Azure Monitor, so it also works when the relay is down. It is off by default, because Azure charges for the two rules: about $1 a month together. Check the Azure pricing calculator for your region.
+**An email when Touchdown itself is in trouble.** With `-TroubleEmail`, Azure sends an email when the relay's timer has been silent for an hour, when the relay refused 20 or more reports in an hour, or when an alert could not be sent. Setup asks for the address. It comes from Azure Monitor, so it also works when the relay is down. It is off by default, because Azure charges for the three rules: about $1.50 a month together. An installation from before 1.3.0 has two of them. An update adds the third, and says so with the cost (about $0.50 a month) before anything changes. Check the Azure pricing calculator for your region.
+
+**An own name for the pages.** With `-CustomDomain touchdown.contoso.example` Live is at `https://touchdown.contoso.example/live` and the TV page at `/tv`. It needs two DNS records, which only your company can make:
+
+| Record | Name | Value |
+|---|---|---|
+| CNAME | `touchdown.contoso.example` | `touchdown-live-<suffix>.azurewebsites.net`, straight, without a proxy in between |
+| TXT | `asuid.touchdown.contoso.example` | The ID the script shows. It proves the name is yours |
+
+The script shows both and checks them. While they are not right, it stops and nothing is changed, so run it again when they are. If your domain has CAA records, allow `digicert.com`. Then it adds the name, asks Azure for the free certificate, adds the address to the sign-in app, and builds. Links in alerts use the new name. The name Azure gave keeps working. If there is no certificate in time, everything stays on the name from before. A TV has to be added again under the new name, because its cookie belongs to one name. The relay has no own name. **Delete both DNS records when you take the name away or remove Touchdown.** Azure renews the certificate as long as the CNAME stays.
 
 **Was the Key Vault deleted?** Azure keeps its name for a while. The script asks if it may bring the old one back.
 

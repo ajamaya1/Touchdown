@@ -117,8 +117,8 @@ Describe 'The rules for a link' {
 Describe 'The Alerts tab' {
     It 'gives an admin the places and a preview, and never a link' {
         Set-Start; $a = Send-Page BuilderAlerts; Assert-Equal $a.StatusCode 200; Assert-Equal ($a.Json.places.id -join ',') 'teams-it,slack-desk,mail'; Assert-Equal $a.Json.ready $true; Assert-Equal $a.Json.old $false; Assert-True ([bool]$a.Json.etag); Assert-True ($a.Body -notmatch 'TOPSECRET')
-        Assert-Equal (($a.Json.samples.PSObject.Properties.Name | Sort-Object) -join ',') 'accepted,completed,continued,declined,failed,overdue,provisioned,quiet,started'
-        $m = $a.Json.samples.failed.full; Assert-True ([bool]($m.Title -and $m.Lines -and $m.Links.'Open the live view' -and $m.Tone)); Assert-True ('attention' -in $m.Groups.Key) ; Assert-True (@($m.Groups | Where-Object { -not $_.Key }).Count -eq 0)
+        Assert-Equal (($a.Json.samples.PSObject.Properties.Name | Sort-Object) -join ',') 'accepted,completed,continued,declined,failed,overdue,problems,provisioned,quiet,started'; Assert-Equal $a.Json.samples.problems.full.Title 'Finished with problems: CONTOSO-PC-01'; Assert-Equal $a.Json.samples.completed.full.Title 'Ready to work: CONTOSO-PC-01'
+        $m = $a.Json.samples.failed.full; Assert-True ([bool]($m.Title -and $m.Lines -and $m.Links.Live -and $m.Tone)); Assert-True ('attention' -in $m.Groups.Key) ; Assert-True (@($m.Groups | Where-Object { -not $_.Key }).Count -eq 0)
         $seen = @($a.Json.samples.PSObject.Properties.Value.full.Groups.Key | Select-Object -Unique); foreach ($k in 'applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer') { Assert-True ($k -in $seen) "a preview without $k cannot show what hiding it does" }
         Assert-True (($a.Json.samples | ConvertTo-Json -Depth 12) -notmatch '@(?!contoso\.com)')
     }
@@ -162,7 +162,7 @@ Describe 'Saving a place' {
     It 'takes the alert for pre-provisioning, and does not add it to a place that names its own' {
         Set-Start; $a = Send-Page BuilderAlertSave @{ place = (New-Place @{ types = @('failed', 'provisioned') }); etag = (Get-Tag) }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal ($a.Json.places[0].types -join ',') 'provisioned,failed'
         Assert-Equal (& $mod { param($p) $h = [pscustomobject]$p; Test-TdHookWants $h provisioned } (New-Place)) $false; Assert-Equal (& $mod { Test-TdHookWants ([pscustomobject]@{ events = @('started', 'completed', 'failed') }) provisioned }) $false
-        $s = (Send-Page BuilderAlerts).Json.samples.provisioned.full; Assert-Equal $s.Title 'Pre-provisioning done: CONTOSO-PC-01'; Assert-True (($s | ConvertTo-Json -Depth 8) -notmatch 'Person|pat@|After sign-in|failed|yet')
+        $s = (Send-Page BuilderAlerts).Json.samples.provisioned.full; Assert-Equal $s.Title 'Pre-provisioning completed: CONTOSO-PC-01'; Assert-True (($s | ConvertTo-Json -Depth 8) -notmatch 'Person|pat@|After sign-in|failed|yet')
     }
     It 'takes the quiet alert, and does not add it to a place that names its own' {
         Set-Start; $a = Send-Page BuilderAlertSave @{ place = (New-Place @{ types = @('failed', 'quiet') }); etag = (Get-Tag) }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal ($a.Json.places[0].types -join ',') 'failed,quiet'
@@ -205,7 +205,7 @@ Describe 'The relay sends' {
     }
     It 'throws when it may work later, so the queue tries again, and never says the link' {
         Set-Start; foreach ($c in 403, 429, 503, -1) { Set-Var VaultCode $c; Assert-True ((Use-Relay { Send-TdNotification (New-Item1) }) -match 'THROWN') $c }; Set-Var VaultCode 0
-        foreach ($c in 307, 404, 500, -1) { Set-Var PostCode $c; $l = Use-Relay { Send-TdNotification (New-Item1) }; Assert-True ($l -match "THROWN Sending to the alert place 'IT alerts' failed \($(if ($c -gt 0) { "HTTP $c" } else { 'no answer' })\)" -and $l -notmatch 'TOPSECRET') "$c $l" }; Set-Var PostCode 200
+        foreach ($c in 307, 400, 403, 404) { Set-Var PostCode $c; $l = Use-Relay { Send-TdNotification (New-Item1) }; Assert-True ($l -match "THROWN Sending to the alert place 'IT alerts' failed \($(if ($c -gt 0) { "HTTP $c" } else { 'no answer' })\)" -and $l -notmatch 'TOPSECRET') "$c $l" }; Set-Var PostCode 200
         Set-Var HookCache $null; Set-Var BlobCode 503; Assert-True ((Use-Relay { Send-TdNotification (New-Item1) }) -match 'THROWN'); Set-Var BlobCode 0; Assert-Equal (Get-Var Posts).Count 0
     }
     It 'skips only the place it cannot use, and never goes back to the old list' {
@@ -244,7 +244,7 @@ Describe 'When Teams or Slack is busy' {
     It 'waits as long as it asks for, and does not count that as a failure' {
         Set-Start; Set-Var PostCode 429
         foreach ($c in @('90', 90), @('', 60), @([DateTimeOffset]::UtcNow.AddSeconds(300).ToString('R'), 300)) {
-            (Get-Var Queue).Clear(); (Get-Var Late).Clear(); Set-Var PostWait $c[0]; $l = Use-Relay { Send-TdNotification (New-Item1 -ById) }; Assert-True ($l -match 'False' -and $l -match 'asks to wait' -and $l -notmatch 'THROWN|TOPSECRET') $l
+            (Get-Var Queue).Clear(); (Get-Var Late).Clear(); Set-Var PostWait $c[0]; $l = Use-Relay { Send-TdNotification (New-Item1 -ById) }; Assert-True ($l -match 'False' -and $l -match 'is busy' -and $l -notmatch 'THROWN|TOPSECRET') $l
             Assert-Equal (Get-Var Queue).Count 1; Assert-True ((Get-Var Late)[0] -match '^\?visibilitytimeout=(\d+)&messagettl=604800$') "$((Get-Var Late)[0])"; Assert-True ([Math]::Abs([int]$Matches[1] - $c[1]) -le 5) "$($Matches[1])"
         }
         $i = (Get-Var Queue)[0].Item; Assert-Equal "$($i.Webhook) $($i.ById) $($i.Type) $($i.Run.DeviceName)" 'teams-it True failed CONTOSO-PC-01'; Assert-True ([bool]$i.WaitingSinceUtc)
@@ -253,6 +253,47 @@ Describe 'When Teams or Slack is busy' {
     It 'gives up when a queue could not keep it that long, or cannot take it' {
         Set-Start; Set-Var PostCode 429; Set-Var PostWait '60'; $i = New-Item1; $i.WaitingSinceUtc = [DateTime]::UtcNow.AddDays(-6).ToString('o'); Assert-True ((Use-Relay { Send-TdNotification $i }) -match 'THROWN.*HTTP 429'); Set-Var PostWait '900000'; Assert-True ((Use-Relay { Send-TdNotification (New-Item1) }) -match 'THROWN.*HTTP 429'); Assert-Equal (Get-Var Queue).Count 0
         Set-Var PostWait '60'; Set-Var QueueDown $true; Assert-True ((Use-Relay { Send-TdNotification (New-Item1) }) -match 'THROWN') 'then the queue tries this one again'
+    }
+    It 'waits longer each time when it is down, for up to 6 days, and never uses up a try' {
+        foreach ($code in 408, 500, 503) {
+            Set-Start; Set-Var PostCode $code; $i = New-Item1 -ById; $i.Extra = 'stays'; $waits = foreach ($n in 1..7) { (Get-Var Queue).Clear(); (Get-Var Late).Clear(); $l = Use-Relay { Send-TdNotification $i }; Assert-True ($l -match 'False' -and $l -notmatch 'THROWN|TOPSECRET') $l; $i = (Get-Var Queue)[0].Item; [int]((Get-Var Late)[0] -replace '^\D+(\d+).*', '$1') }
+            Assert-Equal ($waits -join ',') '60,120,240,480,900,900,900' $code; Assert-Equal $i.Extra 'stays'; Assert-Equal (Get-Var Posts).Count 0
+            Set-Var PostCode 200; Assert-Equal (Use-Relay { Send-TdNotification $i }) 'True' 'and then it arrives'; Assert-Equal (Get-Var Posts).Count 1
+            Set-Var PostCode $code; $i.WaitingSinceUtc = [DateTime]::UtcNow.AddDays(-6.1).ToString('o'); Assert-True ((Use-Relay { Send-TdNotification $i }) -match "THROWN.*HTTP $code") 'after that the queue tries it 8 times and keeps it apart, and Live shows it'
+        }
+        Set-Start; Set-Var PostCode 503; Set-Var PostWait '1200'; [void](Use-Relay { Send-TdNotification (New-Item1) }); Assert-True ((Get-Var Late)[0] -match '=1200&') 'it knows better itself'
+    }
+    It 'tries 3 times in all when it can be there already, and then counts it' {
+        $was = & $mod { ${function:script:Add-TdHealth} }; & $mod { $script:Dropped = 0; function script:Add-TdHealth { param([switch]$DroppedAlert, [switch]$Now) if ($DroppedAlert) { $script:Dropped++ } } }
+        try {
+            foreach ($code in 502, 504, -1) {
+                Set-Start; Set-Var Dropped 0; Set-Var PostCode $code; $i = New-Item1 -ById; $waits = foreach ($n in 1, 2) { (Get-Var Queue).Clear(); (Get-Var Late).Clear(); [void](Use-Relay { Send-TdNotification $i }); $i = (Get-Var Queue)[0].Item; [int]((Get-Var Late)[0] -replace '^\D+(\d+).*', '$1') }
+                Assert-Equal ($waits -join ',') '300,3600' $code; Assert-Equal (Get-Var Dropped) 0; (Get-Var Queue).Clear(); $l = Use-Relay { Send-TdNotification $i }; Assert-True ($l -match 'no clear answer' -and $l -match 'False' -and $l -notmatch 'THROWN|TOPSECRET') $l; Assert-Equal "$((Get-Var Queue).Count) $(Get-Var Dropped)" '0 1' $code
+            }
+            # Also when it was down for days before that.
+            Set-Start; Set-Var Dropped 0; Set-Var PostCode 504; $i = New-Item1 -ById; $i.WaitingSinceUtc = [DateTime]::UtcNow.AddDays(-7).ToString('o'); Assert-True ((Use-Relay { Send-TdNotification $i }) -notmatch 'THROWN'); Assert-Equal (Get-Var Dropped) 1
+        } finally { & $mod { param($w) Set-Item function:script:Add-TdHealth $w } $was }
+    }
+    It 'knows the difference between no connection and no answer' {
+        $was = & $mod { ${function:script:Invoke-WebRequest} }
+        try { foreach ($x in @('ConnectionError', 60), @('NameResolutionError', 60), @('ResponseEnded', 300), @('Unknown', 300)) {
+            Set-Start; & $mod { param($e) $script:NetError = $e; function script:Invoke-WebRequest { param($Uri, $Method, $Headers, $Body, $ContentType, $TimeoutSec, $MaximumRedirection, [switch]$SkipHttpErrorCheck) if ($Method -eq 'Post' -and $Uri -notlike '*queue.core*') { throw [Net.Http.HttpRequestException]::new([Net.Http.HttpRequestError]$script:NetError, 'no') }; Get-Fake $Uri $Method $Headers $Body $MaximumRedirection } } $x[0]
+            [void](Use-Relay { Send-TdNotification (New-Item1) }); Assert-True ((Get-Var Late)[0] -match "=$($x[1])&") "$($x[0]) $((Get-Var Late)[0]) $script:Log"
+        } } finally { & $mod { param($w) Set-Item function:script:Invoke-WebRequest $w } $was }
+    }
+    It 'says first when it happened after a wait of more than 10 minutes, and whether the computer is ready by now' {
+        $now = [DateTimeOffset]::UtcNow; $was = & $mod { ${function:script:Get-TdRun} }; $line = { param($Item) Set-Start; (Get-Var Posts).Clear(); Assert-Equal (Use-Relay { Send-TdNotification $Item }) 'True'; $t = (Get-Var Posts)[0].Body; $m = [regex]::Match($t, '\*\*Delayed:\*\* ([^"]+)'); if ($m.Success) { $m.Groups[1].Value } }
+        $make = { param($Type, $At, $Waited, $Trouble) $i = New-Item1 -Type $Type; $i.TimeUtc = $At.ToString('yyyy-MM-ddTHH:mm:ssZ'); if ($Waited) { $i.WaitingSinceUtc = $now.AddMinutes(-$Waited).ToString('yyyy-MM-ddTHH:mm:ssZ') }; if ($Trouble) { $i.Trouble = $true }; $i }
+        $say = { param($At) $text = & $mod { param($t, $f) Get-TdLocalTime $t $f } $At.ToString('o') "MMM d 'at' h:mm tt"; if ((& $mod { param($t) Get-TdLocalTime $t 'yyyyMMdd' } $At.ToString('o')) -eq (& $mod { param($t) Get-TdLocalTime $t 'yyyyMMdd' } $now.ToString('o'))) { "this happened $($text -replace '^\w+ \d+ ')" } else { "this happened on $text" } }
+        foreach ($type in 'started', 'completed', 'failed', 'accepted') { $at = $now.AddMinutes(-30); Assert-Equal (& $line (& $make $type $at 25)) (& $say $at) $type }
+        $at = $now.AddDays(-2); $t = & $line (& $make completed $at 2800); Assert-Equal $t (& $say $at); Assert-True ($t -cmatch '^this happened on [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M') $t
+        foreach ($w in 0, 5, 9) { Assert-True (-not (& $line (& $make completed $at $w))) "$w" }
+        try {
+            foreach ($x in @('ready', $true, '. By now it is ready to work.'), @('problems', $true, ''), @('ready', $false, '')) { & $mod { param($f) $script:NowFinish = $f; function script:Get-TdRun { [pscustomobject]@{ Finish = $script:NowFinish } } } $x[0]; Assert-Equal (& $line (& $make completed $at 2800 $x[1])) "$(& $say $at)$($x[2])" "$($x[0]) $($x[1])" }
+            & $mod { function script:Get-TdRun { throw 'the table is down' } }; $i = & $make completed $at 2800 $true; Set-Start; $l = Use-Relay { Send-TdNotification $i }; Assert-True ($l -match 'True' -and $l -notmatch 'THROWN') $l; Assert-True ((Get-Var Posts)[0].Body.Contains((& $say $at))) 'and it goes out'; Assert-True ((Get-Var Posts)[0].Body -notmatch 'ready to work')
+        } finally { & $mod { param($w) Set-Item function:script:Get-TdRun $w } $was }
+        # A place cannot hide this line, and it comes first.
+        $m = & $mod { param($i) Add-TdLateLine (Hide-TdGroup (Get-TdMessage -Run $i.Run -Type failed -TimeUtc $i.TimeUtc) @('overview', 'timing')) $i } (& $make failed $at 2800); Assert-Equal "$(@($m.Groups)[0].Key) $(@($m.Groups)[0].Rows.Keys)" 'attention Delayed'
     }
     It 'does not send a test later' { Set-Start; Set-Var PostCode 429; $l = Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item @{ id = 'teams-it'; whenUtc = [DateTime]::UtcNow.ToString('o') } }; Assert-True ($l -match 'was not sent') $l; Assert-Equal (Get-Var Queue).Count 0 }
 }
@@ -287,14 +328,14 @@ Describe 'An alert without a place, when the queue fails halfway' {
 Describe 'The quiet alert' {
     It 'counts the silence until now when the watch gives the last sign of life as the time' {
         $seen = [DateTime]::UtcNow.AddMinutes(-50).ToString('yyyy-MM-ddTHH:mm:ssZ'); $r = & $mod { New-TdSampleRun quiet }; $r.LastSeenUtc = $seen; $m = & $mod { param($r, $t) Get-TdMessage -Run $r -Type quiet -TimeUtc $t } $r $seen
-        Assert-True (@($m.Groups | ForEach-Object { $_.Rows['Last heard from'] } | Where-Object { $_ })[0] -match ', (49|50|51) min ago$')
+        Assert-True (@($m.Groups | ForEach-Object { $_.Rows['Last heard'] } | Where-Object { $_ })[0] -match ', (49|50|51) min ago$')
     }
     It 'goes out from what the watch queues, with only the numbers of the run too' {
         Set-Start; Set-Places (New-Place @{ types = @('quiet') }), (New-Place @{ id = 'slack-desk'; name = 'Desk'; kind = 'slack'; types = @('failed') }), (New-Mail @{ types = @('quiet') }); $q = & $mod { New-TdSampleRun quiet }; (Get-Var Marks)[$q.RowKey] = $q
         $full = @{ Type = 'quiet'; DeviceId = $q.PartitionKey; RunId = $q.RowKey; TimeUtc = '2026-01-15T16:10:00Z'; Detail = ''; Run = $q }; $small = @{ Type = 'quiet'; DeviceId = $q.PartitionKey; RunId = $q.RowKey; TimeUtc = '2026-01-15T16:10:00Z' }
         [void](Use-Relay { Send-TdNotification $full }); Assert-Equal (@((Get-Var Queue) | ForEach-Object { $_.Item.Webhook }) -join ',') 'teams-it,mail' 'only the places that want it'
         foreach ($i in $full, $small) { foreach ($to in 'teams-it', 'mail') { $i.Webhook = $to; Assert-Equal (Use-Relay { Send-TdNotification $i }) 'True' $script:Log } }
-        foreach ($p in (Get-Var Posts)) { Assert-True ($p.Body -match 'Gone quiet: CONTOSO-PC-01' -and $p.Body -match 'Last heard from' -and $p.Body -match '34 min ago' -and $p.Body -match 'has internet') $p.Body }
+        foreach ($p in (Get-Var Posts)) { Assert-True ($p.Body -match 'No contact: CONTOSO-PC-01' -and $p.Body -match 'Last heard' -and $p.Body -match '34 min ago' -and $p.Body -match 'has internet') $p.Body }
     }
 }
 Describe 'How a record and an email look' {
@@ -326,7 +367,9 @@ Describe 'Hiding parts of a message' {
         $hide = @('applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer'); Reset-Azure; $v = Get-Var Vault; $v['alert-teams-it'] = $teams; $v['alert-s'] = $slack
         foreach ($h in @(), $hide) { Set-Places (New-Place @{ hide = $h }), (New-Place @{ id = 's'; name = 'S'; kind = 'slack'; hide = $h }), (New-Mail @{ hide = $h }); foreach ($to in 'teams-it', 's', 'mail') { Assert-Equal (Use-Relay { Send-TdNotification (New-Item1 $to) }) 'True' } }
         $p = Get-Var Posts; Assert-Equal $p.Count 6
-        foreach ($i in 0..2) { foreach ($t in 'Security', 'Duration', 'Windows') { Assert-True ($p[$i].Body -cmatch "${t}:") "$i $t"; Assert-True ($p[$i + 3].Body -cnotmatch "${t}:") "$i $t" }; foreach ($t in 'What to do', 'Microsoft 365 failed', 'CONTOSO-PC-01') { Assert-True ($p[$i + 3].Body -match $t) "$i $t" }; Assert-True ($p[$i + 3].Body.Length -lt $p[$i].Body.Length) }
+        foreach ($i in 0..2) { foreach ($t in 'Why', 'Still open', 'Do this', 'Apps', 'Microsoft 365 did not install', 'CONTOSO-PC-01') { Assert-True ($p[$i].Body -match $t) "$i $t"; Assert-True ($p[$i + 3].Body -match $t) "$i $t" } }
+        $p.Clear(); foreach ($h in @(), $hide) { Set-Places (New-Place @{ hide = $h }), (New-Place @{ id = 's'; name = 'S'; kind = 'slack'; hide = $h }), (New-Mail @{ hide = $h }); foreach ($to in 'teams-it', 's', 'mail') { Assert-Equal (Use-Relay { Send-TdNotification @{ Webhook = $to; Type = 'completed'; Detail = ''; TimeUtc = '2026-01-15T15:48:00Z'; Run = (& $mod { New-TdSampleRun completed }) } }) 'True' } }
+        foreach ($i in 0..2) { foreach ($t in 'Apps', 'Scripts', 'Security', 'Policy') { Assert-True ($p[$i].Body -cmatch "${t}:") "$i $t"; Assert-True ($p[$i + 3].Body -cnotmatch "${t}:") "$i $t" }; Assert-True ($p[$i + 3].Body.Contains('CONTOSO-PC-01')) }
     }
     It 'takes out exactly the groups that were chosen' {
         $k = & $mod { $m = (Get-TdSample).completed.full; $all = @($m.Groups.Key); $m = Hide-TdGroup $m @('timing', 'security'); ($all -join ','), (@($m.Groups.Key) -join ',') }; Assert-Equal $k[1] (@($k[0] -split ',' | Where-Object { $_ -notin 'timing', 'security' }) -join ',')
@@ -334,7 +377,7 @@ Describe 'Hiding parts of a message' {
 }
 Describe 'The test from the page' {
     It 'sends the fixed message to one place' {
-        Set-Start; $l = Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item @{ id = 'slack-desk'; whenUtc = [DateTime]::UtcNow.ToString('o'); Type = 'failed'; text = 'my own words'; Run = $run } }; Assert-Equal (Get-Var Posts).Count 1 $l; $p = (Get-Var Posts)[0]; Assert-Equal $p.Uri $slack; Assert-True ($p.Body -match 'Touchdown alerts are working' -and $p.Body -match 'Alerts: Setup started, Ready to work, Setup did not finish' -and $p.Body -notmatch 'my own|CONTOSO')
+        Set-Start; $l = Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item @{ id = 'slack-desk'; whenUtc = [DateTime]::UtcNow.ToString('o'); Type = 'failed'; text = 'my own words'; Run = $run } }; Assert-Equal (Get-Var Posts).Count 1 $l; $p = (Get-Var Posts)[0]; Assert-Equal $p.Uri $slack; Assert-True ($p.Body -match 'Touchdown alerts are working' -and $p.Body -match 'Alerts: Autopilot enrollment started, Ready to work, Setup failed' -and $p.Body -notmatch 'my own|CONTOSO')
     }
     It 'always uses the newest place' { Set-Start; [void](Use-Relay { Send-TdNotification (New-Item1) }); Set-Blob 'alerts.json' (ConvertTo-Json @{ places = @(New-Place @{ id = 'fresh'; name = 'Fresh' }) } -Depth 5); (Get-Var Vault)['alert-fresh'] = "${teams}F"; [void](Use-Relay { & "$root\Relay\TestAlert\run.ps1" -Item @{ id = 'fresh'; whenUtc = [DateTime]::UtcNow.ToString('o') } }); Assert-Equal (Get-Var Posts)[1].Uri "${teams}F" }
     It 'drops an old one and anything strange, and never fails or tries again' {

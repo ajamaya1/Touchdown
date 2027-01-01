@@ -99,6 +99,14 @@ Describe 'Removing Touchdown' {
         Set-Azure; . $yes; [void](& $run); Assert-Equal $script:Got $true $script:Said; Assert-Equal ($script:Az[$rg].tags.Keys -join ',') 'made-by' 'the group stays with the records, without the mark'
         Set-Azure -NoRecords; $script:Az = @{ $rg = @{ tags = @{ 'made-by' = 'Touchdown'; 'touchdown-setup' = 'removing' } } }; $script:Apps = @(); . $yes; [void](& $run); Assert-Equal $script:Calls[-1] "DELETE $rg" 'only the empty group was left'
     }
+    It 'takes an own name, its certificate and its address along, and says which DNS records to delete' {
+        $cert = "touchdown-live-$sfx-touchdown.contoso.example"; Set-Azure; $script:Az["$rg/providers/Microsoft.Web/certificates/$cert"] = @{ name = $cert; properties = @{} }; $script:Apps[0].web.redirectUris = @($address, 'https://touchdown.contoso.example/.auth/login/aad/callback'); . $yes; $t = & $run; Assert-Equal $script:Got $true $t
+        Assert-True ($t -match 'DNS records of touchdown\.contoso\.example: the CNAME, and the TXT asuid\.touchdown\.contoso\.example') $t; $c = @(& $deleted); $at = { param($like) $i = 0; foreach ($x in $c) { if ($x -like $like) { return $i }; $i++ }; -1 }
+        Assert-True ((& $at "*sites/touchdown-live-$sfx") -lt (& $at "*certificates/$cert") -and (& $at "*certificates/$cert") -lt (& $at '*serverfarms/touchdown-plan')) ($c -join "`n"); Assert-Equal "$(@($script:Graph -like 'DELETE *'))" 'DELETE /applications/app1'
+    }
+    It 'stops before anything changes when there is a delete lock' {
+        Set-Azure; $l = "$rec/blobServices/default/containers/policy-records/providers/Microsoft.Authorization/locks"; $script:Az[$l] = @{ value = @(@{ id = "$l/touchdown-records"; name = 'touchdown-records'; properties = @{ level = 'CanNotDelete' } }) }; . $yes; $t = & $run; Assert-Equal $script:Got $false; Assert-True ($t -match 'delete lock on the policy records.*-RecordsLock:\$false') $t; Assert-Equal (& $deleted).Count 0
+    }
     It 'only takes its own address out of a sign-in app that others use' {
         Set-Azure; $script:Apps[0].web.redirectUris = @($address, 'https://other/callback'); . $yes; $t = & $run; Assert-True ($t -match 'The app stays') $t; Assert-Equal "$($script:Patched.web.redirectUris)" 'https://other/callback'; Assert-Equal @($script:Graph -like 'DELETE *').Count 0
     }

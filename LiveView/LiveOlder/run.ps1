@@ -10,6 +10,6 @@ try {
     $answer = New-TdAnswer 200 (Get-TdLiveText -Role $role -Older)
 } catch {
     Write-Error -ErrorAction Continue "Older runs failed: $($_.Exception.Message)"
-    $answer = New-TdAnswer 503 @{ message = 'Could not read the older setups.' }
+    $answer = New-TdLostAnswer $_ 'Could not read the older setups.'
 }
 Push-OutputBinding -Name Response -Value ([HttpResponseContext]$answer)

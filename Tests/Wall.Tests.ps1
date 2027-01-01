@@ -12,7 +12,7 @@ Describe 'The page of the wall display' {
     }
     It 'has a script a browser can read' -Skip:(-not $node) { Assert-True ($plain.Length -gt 1000); $said = @([IO.File]::ReadAllText("$root\LiveView\Shared\td.js") + $code | & $node --check - 2>&1); Assert-Equal $LASTEXITCODE 0 "$said" }
     It 'asks only for the totals, every 15 seconds, and never for instant updates' {
-        Assert-Equal (([regex]::Matches($code, "td\.ask\('([^']+)'") | ForEach-Object { $_.Groups[1].Value }) -join ',') 'wall-data'
+        Assert-Equal (([regex]::Matches($code, 'td\.ask\(([^,)]+)') | ForEach-Object { $_.Groups[1].Value }) -join ' ') "'api/me' 'tv-code' TV ? 'tv-data' : 'wall-data'" 'who you are only for the button, and the code only on a TV'
         Assert-True ($code -notmatch 'WebSocket|EventSource|negotiate|\bfetch\(|XMLHttpRequest|td\.header'); Assert-True ($code -match 'let next = 15;')
     }
     It 'takes only the allowed fields, by name' -Skip:(-not $node) {
@@ -34,7 +34,7 @@ console.log(JSON.stringify(read(d)));
     It 'never shows a text of the server when something is wrong' {
         Assert-True ($code -notmatch 'td\.trouble|td\.note|\bproblem\.(title|text|message|data)|\bp\.(title|text|message|data)|console\.') 'the words are its own'
         foreach ($w in 'No connection', 'Sign in again to keep this display going', 'This account has no access to the wall display') { Assert-True $code.Contains($w) $w }
-        Assert-True ($code -match "problem\.kind === 'denied'\) \{ data = null") 'numbers go when the account may not see them'; Assert-True ($code -cnotmatch 'el\([^\r\n]*\bHERE\b') 'the site in the address is not shown'
+        Assert-True ($code -match "problem\.kind === 'denied' \|\| \(TV && \['signedout', 'missing'\]\.includes\(problem\.kind\)\)\) \{ data = null") 'numbers go when the account may not see them'; Assert-True ($code -cnotmatch 'el\([^\r\n]*\bHERE\b') 'the site in the address is not shown'
     }
     It 'loads again once a night, only after a good answer' -Skip:(-not $node) {
         Assert-Equal (Invoke-Page "const t = (d, h, m) => +new Date(2026, 11, d, h, m); console.log([nextNight(t(30, 3, 59)) === t(30, 4, 0), nextNight(t(30, 4, 0)) === t(31, 4, 0), nextNight(t(31, 22, 0)) === +new Date(2027, 0, 1, 4)].join());") 'true,true,true'

@@ -78,6 +78,12 @@ function Test-TdHasPolicy {
     -not $c -or [bool](Get-TdProp $c.Json 'accept')
 }
 
+function Test-TdMustAccept {
+    <# True when the checklist says that the policy has to be answered. When that cannot be read: false, because nobody knows it. #>
+    try { $c = Get-TdChecklist 5 } catch { Write-Warning "Could not see whether the policy has to be answered: $($_.Exception.Message)"; return $false }
+    [bool]($c -and (Get-TdProp (Get-TdProp $c.Json 'accept') 'mustAnswer') -eq $true)
+}
+
 function Test-TdETagMatch {
     param([string]$IfNoneMatch, [string]$ETag)
     foreach ($t in $IfNoneMatch -split ',') { $t = $t.Trim() -creplace '^W/', ''; if ($t -eq '*' -or $t -ceq $ETag) { return $true } }

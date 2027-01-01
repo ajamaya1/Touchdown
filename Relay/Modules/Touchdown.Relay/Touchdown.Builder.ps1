@@ -15,7 +15,8 @@ $script:AccessContainer = 'touchdown-access'      # access.json, alerts.json and
 $script:AccessBlob   = 'access.json'
 $script:BuiltInBlob  = 'builtin.json'
 $script:StarterFile  = 'touchdown.starter.json'       # what the page shows before anything is online
-$script:PageCache    = @{}
+$script:PageCache    = $null          # the pages, ready to send. One store for the whole process, see Get-TdPageText
+$script:PageSeconds  = 300            # how long a browser may use a page again without asking
 $script:AccessCache  = $null
 $script:AccessSeconds = 30                    # the live view asks every 3 seconds. The builder, records and /api/me always read the list again
 $script:PinAfter     = [DateTime]::MinValue
@@ -71,7 +72,17 @@ function Get-TdSignedIn {
     $groups = @(& $get 'groups', 'http://schemas.microsoft.com/ws/2008/06/identity/claims/groups' | ForEach-Object { ConvertTo-TdObjectId $_ } | Where-Object { $_ })
     # With too many groups Entra leaves the list out, and says so in one of these ways.
     $many = -not $groups.Count -and [bool]@($claims | Where-Object { ($_['typ'] -ceq 'hasgroups' -and $_['val'] -eq 'true') -or ($_['typ'] -ceq '_claim_names' -and $_['val'] -match '"groups"') -or $_['typ'] -ceq 'http://schemas.microsoft.com/claims/groups.link' }).Count
-    [pscustomobject]@{ Id = $id; Name = $name; Groups = $groups; TooManyGroups = $many }
+    $tenant = [string](& $get 'http://schemas.microsoft.com/identity/claims/tenantid', 'tid' | ForEach-Object { ConvertTo-TdObjectId $_ } | Select-Object -First 1)
+    [pscustomobject]@{ Id = $id; Name = $name; Groups = $groups; TooManyGroups = $many; Tenant = $tenant }
+}
+
+function Get-TdOwnTenant {
+    <# The tenant this app lives in, or '' when it cannot be told. It is in the token Azure gives the app for its storage, so it needs no setting, and changing the sign-in of the app does not change it. #>
+    try {
+        $part = ([string](Get-TdToken 'https://storage.azure.com/')).Split('.'); if ($part.Count -ne 3) { return '' }
+        $b = $part[1].Replace('-', '+').Replace('_', '/'); $b += '=' * ((4 - $b.Length % 4) % 4)
+        ConvertTo-TdObjectId ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)) | ConvertFrom-Json -AsHashtable)['tid']
+    } catch { '' }
 }
 
 # ---------------------------------------------------------------- files next to the checklist
@@ -209,6 +220,13 @@ function Get-TdRole {
     if ('admin' -cin $use) { 'admin' } elseif ('viewer' -cin $use) { 'viewer' } else { '' }
 }
 
+function Get-TdThrough {
+    <# The ID of the group that makes this person an admin, or '' when they are one by their own line, or no admin. #>
+    param([Parameter(Mandatory)]$Who, [Parameter(Mandatory)]$Access)
+    if ((Get-TdRole $Who $Access) -cne 'admin' -or (Get-TdRole ([pscustomobject]@{ Id = $Who.Id; Name = $Who.Name; Groups = @() }) $Access) -ceq 'admin') { return '' }
+    [string]($Access.people | Where-Object { $_.kind -ceq 'group' -and $_.role -ceq 'admin' -and $_.id -cin $Who.Groups } | Select-Object -First 1).id
+}
+
 function Get-TdAccess {
     <# The list as it is online. Access is $null when there is no list yet. Throws when it cannot be read or is damaged, because then nobody gets in. #>
     param([switch]$Fresh)
@@ -243,7 +261,7 @@ function Set-TdPersonId {
 function Get-TdCaller {
     <# Who is asking and what they may do. Code is 200, or what to answer instead. #>
     param([Parameter(Mandatory)]$Request, [switch]$Fresh)
-    $out = [pscustomobject]@{ Code = 200; Message = ''; Id = ''; Name = ''; Role = ''; Who = $null; Access = $null; ETag = ''; Blob = $null }
+    $out = [pscustomobject]@{ Code = 200; Message = ''; Id = ''; Name = ''; Role = ''; Through = ''; Who = $null; Access = $null; ETag = ''; Blob = $null }
     $no = { param($code, $text) $out.Code = $code; $out.Message = $text; $out }
     # If sign-in is ever switched off by mistake, anyone could write these headers. Then nobody gets in.
     if ((Get-TdSetting WEBSITE_AUTH_ENABLED 'False') -ne 'True' -or -not $Request.Headers['x-ms-client-principal-id']) { return & $no 401 'You are not signed in. Sign in, then try again.' }
@@ -251,6 +269,13 @@ function Get-TdCaller {
     if (-not $who) { Write-Warning 'Refused: the sign-in details from Azure are missing, broken or do not agree.'; return & $no 403 'Your sign-in could not be read. Sign out, then sign in again.' }
     try { $stored = Get-TdAccess -Fresh:$Fresh }
     catch { Write-Error -ErrorAction Continue "The access list could not be read: $($_.Exception.Message)"; return & $no 503 'Could not check what you may open. Try again later.' }
+    # Entra only signs in people of our own tenant, guests too. This is for the day somebody opens that up by mistake. The storage was just read, so the token is there already.
+    $ours = Get-TdOwnTenant
+    if (-not $ours -or -not $who.Tenant) {
+        # Said once for each process. It can go on for a long time, and every request would say it again.
+        $told = Get-TdStore 'TenantUnknown'; if (-not $told.Data) { $told.Data = $true; Write-Warning "The tenant of a sign-in could not be compared with our own, because $(if ($ours) { 'the sign-in does not say which one it is from' } else { 'the storage token of this app does not say which one is ours' }). Only the access list decides now." }
+    }
+    elseif ($who.Tenant -cne $ours) { Write-Warning "Refused: $($who.Id) signed in from another tenant. Check the sign-in settings of the live view app."; return & $no 403 'Your account is from another company. Sign in with an account of this company.' }
     $out.Id = $who.Id; $out.Name = $who.Name; $out.Who = $who; $out.Access = $stored.Access; $out.ETag = $stored.ETag; $out.Blob = $stored.Blob
     if (-not $stored.Access) {
         Write-Warning "There is no $script:AccessBlob, so nobody gets in. Run Set-TouchdownAdmin.ps1 to make the first admin."
@@ -267,6 +292,7 @@ function Get-TdCaller {
         if ($again) { $out.Role = 'viewer'; Write-Warning "$($who.Id) was invited as admin, but their ID could not be saved on the list. Until that works they are a viewer." }
         if (-not $out.Role) { return & $no 403 'You are not on the list of people who can open this. Ask a Touchdown admin to add you.' }
     }
+    if ($out.Role -ceq 'admin') { $out.Through = Get-TdThrough $who $out.Access }
     $out
 }
 
@@ -404,12 +430,16 @@ function Invoke-TdRecord {
     <# One printable policy record. Admins only, and every time one is opened it is written down. #>
     param([Parameter(Mandatory)]$Request)
     $text = 'text/plain; charset=utf-8'; $me = Get-TdCaller $Request -Fresh
+    if ($me.Id -and ($me.Code -ne 200 -or $me.Role -cne 'admin')) {
+        # The number they asked for, and only when it is written like one: anything else could put a false line in the log.
+        $asked = [string]$Request.Params['id']; Write-TdAccessLine $me.Id 'record' "$(if ($asked -cmatch '\ATD-[0-9]{6}-[0-9A-F]{20}\z') { "$asked " })refused $(if ($me.Code -ne 200) { $me.Code } else { 403 })"
+    }
     $a = if ($me.Code -ne 200) { New-TdAnswer $me.Code $me.Message $text }
     elseif ($me.Role -cne 'admin') { New-TdAnswer 403 'Only an admin can open policy records.' $text }
     else {
         try {
             $id = [string]$Request.Params['id']; $page = Get-TdRecordPage $id
-            if ($page) { Write-TdAccessLine $me.Id 'record' $id; New-TdAnswer 200 $page 'text/html; charset=utf-8' } else { New-TdAnswer 404 'There is no record with this number.' $text }
+            if ($page) { Write-TdAccessLine $me.Id 'record' "$id$(if ($me.Through) { ", admin through group $($me.Through)" })"; New-TdAnswer 200 $page 'text/html; charset=utf-8' } else { New-TdAnswer 404 'There is no record with this number.' $text }
         } catch {
             Write-Error -ErrorAction Continue "Record failed: $($_.Exception.Message)"
             New-TdAnswer 503 'Could not read the record. Try again later.' $text
@@ -423,10 +453,10 @@ function Invoke-TdRecord {
 function Test-TdPost {
     <# True when a change really came from our own page. Another website can make a browser send a request, but not with these three together. #>
     param([Parameter(Mandatory)]$Request)
-    $h = $Request.Headers; $name = Get-TdSetting WEBSITE_HOSTNAME ''
+    $h = $Request.Headers; $name = Get-TdSetting WEBSITE_HOSTNAME ''; $own = Get-TdSetting TOUCHDOWN_LIVE_HOST ''          # Azure's name of this app, and the company's own short name when there is one
     if (-not $name) { return $false }
-    $site = if ($name -match '\Alocalhost(:[0-9]{1,5})?\z') { "http://$name" } else { "https://$name" }      # http only for trying it on this computer
-    [string]$h['x-touchdown'] -ceq '1' -and [string]$h['content-type'] -match '\Aapplication/json\s*(;|\z)' -and [string]::Equals([string]$h['origin'], $site, [StringComparison]::OrdinalIgnoreCase)
+    $sites = @(if ($name -match '\Alocalhost(:[0-9]{1,5})?\z') { "http://$name" } else { "https://$name" }) + @(if ($own -match '\A[a-z0-9-]+(\.[a-z0-9-]+)+\z') { "https://$own" })      # http only for trying it on this computer
+    [string]$h['x-touchdown'] -ceq '1' -and [string]$h['content-type'] -match '\Aapplication/json\s*(;|\z)' -and @($sites | Where-Object { [string]::Equals([string]$h['origin'], $_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
 }
 
 function Invoke-TdChange {
@@ -448,7 +478,7 @@ function Invoke-TdChange {
         $a = New-TdAnswer 503 @{ message = 'Could not save. Refresh the page to see what is online now.' }
     }
     $more = if ($a.Contains('Audit')) { $a.Audit; $a.Remove('Audit') }
-    Write-TdAccessLine $me.Id $What "$(if ($a.StatusCode -in 200, 202) { 'done' } elseif ($a.StatusCode -eq 409) { 'refused, somebody else was first' } elseif ($a.StatusCode -eq 503) { 'failed' } else { "refused $($a.StatusCode)" })$(if ($more) { ", $more" })"
+    Write-TdAccessLine $me.Id $What "$(if ($a.StatusCode -in 200, 202) { 'done' } elseif ($a.StatusCode -eq 409) { 'refused, somebody else was first' } elseif ($a.StatusCode -eq 503) { 'failed' } else { "refused $($a.StatusCode)" })$(if ($more) { ", $more" })$(if ($me.Through) { ", admin through group $($me.Through)" })"
     $a
 }
 
@@ -492,6 +522,9 @@ function Test-TdAccessChange {
     foreach ($p in @($New.people | Where-Object { $_.kind -ceq 'user' -and -not $_.id })) {
         foreach ($k in $known) { if ((Test-TdSameName $p.name $k.name) -and $k.id -cnotin @($New.people | ForEach-Object { $_.id })) { $p.id = $k.id; break } }
     }
+    # Touchdown has no right to look people up in Entra, so it cannot check a new ID. The page never sends one: a new person is added by address, and their first sign-in fills in the ID.
+    # So an ID it has not seen is refused. Otherwise a made-up one could count as the admin who is left.
+    if (@($New.people | Where-Object { $_.kind -ceq 'user' -and $_.id -and $_.id -cnotin $known.id }).Count) { 'A new person is added by work email only, without an object ID. Touchdown fills that in when they sign in.' }
     $twice = @($New.people | Where-Object { $_.id } | Group-Object { $_.id } | Where-Object Count -gt 1).Count + @($New.people | Where-Object { $_.kind -ceq 'user' } | Group-Object { $_.name.ToLowerInvariant() } | Where-Object Count -gt 1).Count
     if ($twice) { 'Someone is on the list twice.' }
     $admins = @($New.people | Where-Object { $_.kind -ceq 'user' -and $_.role -ceq 'admin' -and $_.id })          # an invitation may never be used
@@ -550,10 +583,11 @@ function Invoke-TdAccessChange {
     Invoke-TdChange $Request 'access' {
         param($me, $sent)
         $x = ConvertFrom-TdAccess $sent['access']
-        $bad = @($x.Problems); if (-not $bad.Count) { $bad = @(Test-TdAccessChange $me.Who $x.Access $me.Access) }
-        if ($bad.Count) { return New-TdAnswer 400 @{ problems = @($bad | Select-Object -First 50) } }
+        $no = { param($Bad) New-TdAnswer 400 @{ problems = @($Bad | Select-Object -First 50) } }
+        if ($x.Problems.Count) { return & $no $x.Problems }
         # The page says which list it started from. If that is not the one online, another admin changed it since, and this one would undo that.
         if ($sent['etag'] -cne $me.ETag) { return New-TdAnswer 409 @{ message = 'Someone else changed the list while you were working. Refresh the page to see it.' } }
+        $bad = @(Test-TdAccessChange $me.Who $x.Access $me.Access); if ($bad.Count) { return & $no $bad }
         if ($me.Blob.Old) { return New-TdAnswer 503 @{ message = $script:NotMoved } }
         Set-TdAdded $x.Access $me.Access $me.Id @($sent['access']['people'])
         $etag = Save-TdListBlob $script:AccessBlob (ConvertTo-Json $x.Access -Depth 5) $me.Blob $me.Id
@@ -565,9 +599,10 @@ function Invoke-TdAccessChange {
 
 # ---------------------------------------------------------------- the pages
 function Get-TdPageText {
-    <# A page with the shared styles and script from LiveView/Shared pasted into its two marks. Each server puts a page together once, and again when a file changed.
+    <# A page with the shared styles and script from LiveView/Shared pasted into its two marks. Each process puts a page together once, and again when a file changed.
        Throws when anything is missing, so nobody ever gets half a page. #>
     param([Parameter(Mandatory)][string]$Path)
+    if ($null -eq $script:PageCache) { $s = Get-TdStore 'Pages'; if (-not $s.Data) { $s.Data = [hashtable]::Synchronized(@{}) }; $script:PageCache = $s.Data }
     $shared = Join-Path (Split-Path (Split-Path $Path)) 'Shared'
     $files = [ordered]@{ page = $Path; css = (Join-Path $shared 'td.css'); js = (Join-Path $shared 'td.js') }
     $stamp = @(foreach ($f in $files.Values) { (Get-Item -LiteralPath $f -Force -ErrorAction Stop).LastWriteTimeUtc.Ticks }) -join ' '
@@ -579,23 +614,63 @@ function Get-TdPageText {
     }
     # Both in one go, so words inside one of them are never taken for the other mark.
     $made = [regex]::Replace($text.page, '/\*td-shared-(css|js)\*/', { param($m) $text[$m.Groups[1].Value] })
-    $script:PageCache[$Path] = @{ Stamp = $stamp; Text = $made }
+    $script:PageCache[$Path] = [hashtable]::Synchronized(@{ Stamp = $stamp; Text = $made; Pack = $null })
     $made
 }
 
+function Get-TdPagePack {
+    <# The same page ready to send: as text, as gzip, and with a tag that changes when the page or its security rules change. Made once for each process.
+       The live page also learns here if instant updates are on, so it can ask for its ticket at once. #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Rules)
+    $text = Get-TdPageText $Path; $kept = $script:PageCache[$Path]; $push = [bool](Get-TdPushEndpoint); $key = "$push $Rules"
+    $pack = $kept.Pack; if ($pack -and $pack.Key -ceq $key -and [object]::ReferenceEquals($pack.From, $text)) { return $pack }
+    $send = if ($push) { $text.Replace('/*td-push*/false', 'true') } else { $text }; $bytes = [Text.Encoding]::UTF8.GetBytes($send)
+    $out = [IO.MemoryStream]::new(); $zip = [IO.Compression.GZipStream]::new($out, [IO.Compression.CompressionLevel]::SmallestSize); $zip.Write($bytes, 0, $bytes.Length); $zip.Dispose()
+    $tag = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$Rules`n$send"))).Substring(0, 32).ToLowerInvariant()
+    $pack = @{ From = $text; Key = $key; Text = $send; Gzip = $out.ToArray(); ETag = "W/`"$tag`"" }; $kept.Pack = $pack; $pack
+}
+
+function New-TdLostAnswer {
+    <# The data could not be read. "waiting" only when somebody else is still making the list (see Get-TdSharedList): the page then waits and does not call it an error. #>
+    param([Parameter(Mandatory)][Management.Automation.ErrorRecord]$Problem, [Parameter(Mandatory)][string]$Message)
+    $body = [ordered]@{ message = $Message }; if ($Problem.Exception -is [TimeoutException]) { $body.waiting = $true }
+    New-TdAnswer 503 $body
+}
+
+function New-TdMoveAnswer {
+    <# Sends the browser to the live page and keeps what came after the ?. Always to our own /live, and every part is written anew, so a made-up link cannot send anyone somewhere else. Never kept: a browser would remember it for good. #>
+    param([Parameter(Mandatory)]$Request)
+    $q = @(if ($Request.Query) { foreach ($k in $Request.Query.Keys) { "$([uri]::EscapeDataString("$k"))=$([uri]::EscapeDataString("$($Request.Query[$k])"))" } }) -join '&'
+    $a = New-TdAnswer 302 '' 'text/plain; charset=utf-8'; $a.Headers['Location'] = "/live$(if ($q) { "?$q" })"; $a
+}
+
+function Test-TdOldPage {
+    <# Until version 1.2.0 /live was the data and not the page. A page that was open during the update still asks there for data. True when a script asks and not a person who opens the address. #>
+    param([Parameter(Mandatory)]$Request)
+    $h = @{}; foreach ($k in $Request.Headers.Keys) { if ($k -in 'Sec-Fetch-Dest', 'Accept') { $h[$k] = "$($Request.Headers[$k])" } }
+    if ($h['Sec-Fetch-Dest']) { $h['Sec-Fetch-Dest'] -eq 'empty' } else { [bool]$h['Accept'] -and $h['Accept'] -notmatch 'text/html' }          # a browser too old for the first one says what it wants
+}
+
 function New-TdPageAnswer {
-    <# A page for people who may see it. -Admin: a viewer goes to the live page instead. #>
+    <# A page for people who may see it. -Admin: a viewer goes to the live page instead.
+       A page has no names and no data in it, so the browser of that person may keep it: five minutes without asking, and after that it asks if the page is still the same. The pages for admins are never kept.
+       Who may see it is checked before anything else, also before "still the same". Everything that is not a page is never kept. #>
     param([Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$Path, [switch]$Admin)
     $me = Get-TdCaller $Request -Fresh:$Admin
     if ($me.Code -ne 200) { return New-TdAnswer $me.Code $me.Message 'text/plain; charset=utf-8' }
-    if ($Admin -and $me.Role -cne 'admin') { $a = New-TdAnswer 302 '' 'text/plain; charset=utf-8'; $a.Headers['Location'] = '/board'; return $a }
-    try { $html = Get-TdPageText $Path } catch {
+    if ($Admin -and $me.Role -cne 'admin') { $a = New-TdAnswer 302 '' 'text/plain; charset=utf-8'; $a.Headers['Location'] = '/live'; return $a }
+    $safe = Get-TdPageHeader
+    # The builder shows pictures the admin picks, before they are saved. They never come from another site.
+    if ($Admin) { $safe['Content-Security-Policy'] += '; img-src data: blob:' }
+    try { $page = Get-TdPagePack $Path $safe['Content-Security-Policy'] } catch {
         Write-Error -ErrorAction Continue "The page $(Split-Path (Split-Path $Path) -Leaf) could not be put together: $($_.Exception.Message)"
         return New-TdAnswer 500 'This page could not be shown. An admin has to run Deploy-TouchdownRelay.ps1 again.' 'text/plain; charset=utf-8'
     }
-    $a = New-TdAnswer 200 $html 'text/html; charset=utf-8'
-    $safe = Get-TdPageHeader; foreach ($k in $safe.Keys) { $a.Headers[$k] = $safe[$k] }
-    # The builder shows pictures the admin picks, before they are saved. They never come from another site.
-    if ($Admin) { $a.Headers['Content-Security-Policy'] += '; img-src data: blob:' }
+    $sent = @{}; foreach ($k in $Request.Headers.Keys) { if ($k -in 'Accept-Encoding', 'If-None-Match') { $sent[$k] = "$($Request.Headers[$k])" } }          # in any case, and both may be missing
+    $a = New-TdAnswer 200 $page.Text 'text/html; charset=utf-8'
+    foreach ($k in $safe.Keys) { $a.Headers[$k] = $safe[$k] }
+    $a.Headers['Vary'] = 'Accept-Encoding'; if (-not $Admin) { $a.Headers['Cache-Control'] = "private, max-age=$script:PageSeconds"; $a.Headers['ETag'] = $page.ETag }          # an answer is no-store when nothing else is said
+    if (-not $Admin -and $sent['If-None-Match'] -and $sent['If-None-Match'].Contains($page.ETag.Substring(2))) { $a.StatusCode = 304; $a.Body = '' }
+    elseif ($sent['Accept-Encoding'] -match '\bgzip\b') { $a.Body = [byte[]]$page.Gzip; $a.Headers['Content-Encoding'] = 'gzip' }          # Azure does not make it smaller by itself
     $a
 }

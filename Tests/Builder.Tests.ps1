@@ -10,7 +10,7 @@ $hideNames = 'applications', 'afterSignIn', 'scripts', 'security', 'policy', 'ti
 
 Describe 'Made-up alerts and news' {
     It 'has a made-up example of all nine, with a name on every group' {
-        Assert-Equal ($sample.PSObject.Properties.Name -join ' ') 'started provisioned continued completed overdue failed quiet accepted declined'
+        Assert-Equal ($sample.PSObject.Properties.Name -join ' ') 'started provisioned continued completed problems overdue failed quiet accepted declined'
         foreach ($t in $sample.PSObject.Properties) { foreach ($v in 'full', 'plain') { foreach ($g in $t.Value.$v.Groups) { Assert-True ($g.Key -cin 'overview', 'attention' -or $g.Key -cin $hideNames) "$($t.Name) $($g.Title)" } } }
         foreach ($m in [regex]::Matches($sampleText, '[\w.-]+@[\w.-]+|https://[\w.-]+')) { Assert-True ($m.Value -match 'contoso\.example$|^https://intune\.microsoft\.com$') $m.Value }
     }
@@ -48,9 +48,9 @@ Describe 'Pretend server' {
             Assert-Equal (& $ask '/api/builder/publish' @{ checklist = $b.checklist; etag = $b.etag }).StatusCode 409
             Assert-Equal (& $ask '/api/builder/access' @{ access = @{ people = @() } }).StatusCode 400
             Assert-Equal (& $ask '/api/builder/access' @{ access = $b.access; etag = 'old' }).StatusCode 409; Assert-Equal (& $ask '/api/builder/access' @{ access = $b.access; etag = $b.accessEtag }).StatusCode 200
-            Assert-True ((& $ask '/live').Content -match 'TD-2026.*my manager')
+            Assert-True ((& $ask '/live/data').Content -match 'TD-2026.*my manager')
             $v = $b.versions[0]; Assert-True $v.current; Assert-Equal (& $ask "/api/builder/version?name=$($v.name)").StatusCode 200
-            $a = '/api/builder/alerts'; $l = (& $ask $a).Content | ConvertFrom-Json; Assert-Equal @($l.places).Count 3; Assert-True $l.ready; Assert-Equal @($l.samples.PSObject.Properties).Count 9
+            $a = '/api/builder/alerts'; $l = (& $ask $a).Content | ConvertFrom-Json; Assert-Equal @($l.places).Count 3; Assert-True $l.ready; Assert-Equal @($l.samples.PSObject.Properties).Count 10
             $new = @{ name = 'New'; kind = 'slack'; types = @('failed'); details = $true; hide = @() }; $link = 'https://hooks.slack.com/services/T000/B000/made-up'
             Assert-Equal (& $ask $a @{ place = $new; link = $link; etag = $l.etag } @{ Origin = $at }).StatusCode 403; Assert-Equal (& $ask $a @{ place = $new; link = $link; etag = 'old' }).StatusCode 409
             foreach ($bad in 'http://hooks.slack.com/services/x', 'https://evil.example/services/x', '') { $w = & $ask $a @{ place = $new; link = $bad; etag = $l.etag }; Assert-Equal $w.StatusCode 400; Assert-True ($w.Content -notmatch 'evil') }
@@ -58,11 +58,11 @@ Describe 'Pretend server' {
             Assert-Equal (& $ask "$a/test" @{ id = 'slack-new' }).StatusCode 202; Assert-Equal (& $ask "$a/test" @{ id = 'slack-new' }).StatusCode 429
             Assert-Equal @(((& $ask "$a/remove" @{ id = 'slack-new'; etag = $s.etag }).Content | ConvertFrom-Json).places).Count 3
             [void](& $ask '/builder?alerts=old'); Assert-True ((& $ask $a).Content | ConvertFrom-Json).old
-            [void](& $ask '/board?as=viewer')
+            [void](& $ask '/live?as=viewer')
             Assert-Equal ((& $ask '/api/me').Content | ConvertFrom-Json).role 'viewer'
             foreach ($p in '/api/builder', '/api/builder/alerts', '/record/TD-202612-00000000000000000002') { Assert-Equal (& $ask $p).StatusCode 403 $p }
             Assert-Equal (& $ask '/api/builder/publish' @{ checklist = $b.checklist; etag = 'x' }).StatusCode 403
-            Assert-True ((& $ask '/live').Content -notmatch 'TD-2026|my manager'); Assert-Equal (& $ask '/builder').StatusCode 302
+            Assert-True ((& $ask '/live/data').Content -notmatch 'TD-2026|my manager'); Assert-Equal (& $ask '/builder').StatusCode 302
         } finally { Stop-Process -Id $run.Id -ErrorAction SilentlyContinue }
     }
 }

@@ -3,7 +3,7 @@
 //
 //   node Dev/Start-DevBuilder.mjs [port] [viewer]       then open http://127.0.0.1:8797/cases, a list of everything to try
 //
-// Pages: /board (Live), /metrics, /builder (Settings), /wall and /parts (every shared part). The shared styles and script are pasted in the way the server does it.
+// Pages: /live, /metrics, /builder (Settings), /wall and /parts (every shared part). The shared styles and script are pasted in the way the server does it.
 // Add these to the address of a page, one or more at a time. They stay until something else is picked:
 //   ?case=normal    a computer in every status, and everything starts over
 //   ?case=one | many | failed | empty     one computer, 40 computers, one that did not finish with its whole log, or none
@@ -18,6 +18,7 @@
 import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { tvAnswer } from './dev-tvs.mjs';          // /tv and /wall-tvs
 
 const root = new URL('../', import.meta.url), port = Number(process.argv.find(a => /^\d+$/.test(a))) || 8797;
 const at = 'http://127.0.0.1:' + port, id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -25,7 +26,7 @@ const PEOPLE = { admin: 'priya.shah@contoso.example', viewer: 'dana.ortiz@contos
 const PAGE = { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' };          // the same rules as Get-TdPageHeader
 const BUILDER = { ...PAGE, 'Content-Security-Policy': PAGE['Content-Security-Policy'] + '; img-src data: blob:' };          // and what the builder gets on top
 
-let which = 'normal', as = process.argv.includes('viewer') ? 'viewer' : 'admin', next = 0, now, history, access, alerts, links, tested, trouble;
+let RELEASE = readFileSync(new URL('VERSION', root), 'utf8').trim(), since = Date.now(), which = 'normal', as = process.argv.includes('viewer') ? 'viewer' : 'admin', next = 0, now, history, access, alerts, links, tested, trouble;
 const tag = o => '"' + createHash('sha256').update(JSON.stringify(o)).digest('hex').slice(0, 16) + '"';
 function builtIn() {
   const c = JSON.parse(readFileSync(new URL('touchdown.json', root), 'utf8'));
@@ -92,14 +93,14 @@ function pageText(path) {
   if (!told.has(path)) { told.add(path); console.log(path + ' does not use the shared parts yet. It is sent as it is.'); }
   return text;
 }
-const PAGES = { '/board': 'LiveView/Page/index.html', '/metrics': 'LiveView/Metrics/index.html', '/builder': 'LiveView/Builder/index.html', '/wall': 'LiveView/Wall/index.html', '/parts': 'Dev/design/parts.html' };
-const CASES = { normal: 'A computer in every status', one: 'One computer', many: '40 computers', failed: 'One that did not finish, with its whole log', empty: 'Nothing yet', loading: 'Loading, for ever', error: 'An error from the server', out: 'Signed out', viewer: 'A viewer', nobody: 'Somebody who is not on the list', first: 'No checklist online yet' };
+const PAGES = { '/live': 'LiveView/Page/index.html', '/metrics': 'LiveView/Metrics/index.html', '/builder': 'LiveView/Builder/index.html', '/wall': 'LiveView/Wall/index.html', '/parts': 'Dev/design/parts.html' };
+const CASES = { normal: 'A computer in every status', one: 'One computer', many: '40 computers', failed: 'One that did not finish, with its whole log', empty: 'Nothing yet', loading: 'Loading, for ever', getting: 'The list is still being made, for 25 seconds', stuck: 'The list is never ready', error: 'An error from the server', out: 'Signed out', viewer: 'A viewer', nobody: 'Somebody who is not on the list', first: 'No checklist online yet' };
 function pick(name) {
-  if (!Object.hasOwn(CASES, name)) return;
+  if (!Object.hasOwn(CASES, name)) return; since = Date.now();
   as = ['out', 'viewer', 'nobody'].includes(name) ? name : 'admin'; which = ['out', 'viewer', 'nobody', 'first'].includes(name) ? 'normal' : name; next = 0; fresh(name === 'first' ? 'none' : 'fresh'); if (name === 'empty') places('empty');
 }
-const caseList = () => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Things to try - Touchdown</title><style>/*td-shared-css*/</style></head><body><main class="page"><div class="head"><div><h1>Things to try</h1><p class="soft">Everything here is made up. What you pick stays until you pick something else.</p></div></div><div class="wrapx"><table class="rows"><tbody>${Object.entries(CASES).map(([k, t]) => `<tr><td class="name"><b>${t}</b><small>?case=${k}</small></td>${[['board', 'Live'], ['metrics', 'Metrics'], ['builder', 'Settings'], ['wall', 'Wall display']].map(([p, n]) => `<td><a href="${p}?case=${k}">${n}</a></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="foot"><span>Also: <a href="parts">every shared part</a> and <a href="parts?wall">the parts of the wall display</a></span></div></main></body></html>`.replace('/*td-shared-css*/', () => file('LiveView/Shared/td.css'));
-// ---- setups in the shape of /live. state is what the computer last said, status is the word for it.
+const caseList = () => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Things to try - Touchdown</title><style>/*td-shared-css*/</style></head><body><main class="page"><div class="head"><div><h1>Things to try</h1><p class="soft">Everything here is made up. What you pick stays until you pick something else.</p></div></div><div class="wrapx"><table class="rows"><tbody>${Object.entries(CASES).map(([k, t]) => `<tr><td class="name"><b>${t}</b><small>?case=${k}</small></td>${[['live', 'Live'], ['metrics', 'Metrics'], ['builder', 'Settings'], ['wall', 'Wall display']].map(([p, n]) => `<td><a href="${p}?case=${k}">${n}</a></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="foot"><span>Also: <a href="parts">every shared part</a> and <a href="parts?wall">the parts of the wall display</a></span></div></main></body></html>`.replace('/*td-shared-css*/', () => file('LiveView/Shared/td.css'));
+// ---- setups in the shape of /live/data. state is what the computer last said, status is the word for it.
 const ago = m => new Date(Date.now() - m * 60000).toISOString().slice(0, 19) + 'Z', APPS = ['Company Portal', 'Microsoft 365 Apps', 'Microsoft Teams', 'Zscaler Client Connector', 'OneDrive', 'Windows Hello'];
 const MODELS = [['Dell Inc.', 'Latitude 5450', 'Laptop'], ['LENOVO', 'ThinkPad T14 Gen 5', 'Laptop'], ['HP', 'EliteDesk 800 G9', 'Desktop'], ['HP', 'EliteBook 840 G11', 'Laptop']], SITES = ['Austin', 'Lyon', 'Chicago', ''], WHO = ['jordan.lee', 'alex.kim', 'casey.moore', 'sam.rivera', 'morgan.diaz', 'taylor.nguyen', 'robin.haas'];
 const LOG = [
@@ -109,10 +110,18 @@ const LOG = [
   [38, 'info', 'setup', 'Zscaler Client Connector FAILED to install. The installer ended with code 1603. (Log: C:\\ProgramData\\Microsoft\\IntuneManagementExtension\\Logs\\AppWorkload.log)'], [36, 'info', 'setup', 'The computer restarted at 10:41.'], [30, 'started', 'desktop'], [29, 'info', 'desktop', 'The window is on screen.'], [29, 'info', 'desktop', 'Do not disturb is off.'],
   [28, 'info', 'desktop', 'Touchdown opened Company Portal for the person. It is open and loaded.'], [28, 'info', 'desktop', 'Touchdown had a problem with the online checklist. It carries on. The relay gave no answer.'],
   [28, 'info', 'desktop', 'A made-up <b>line</b> with <img src=x onerror=alert(1)>, to see that it is shown as text.'], [25, 'check', 'desktop', '', 'i4', 'ok'], [12, 'check', 'desktop', '', 'i3', 'late'], [5, 'failed', 'desktop', 'Zscaler Client Connector did not install.'],
-].map(([m, type, phase, detail = '', itemId = '', status = ''], i) => ({ seq: i + 1, timeUtc: ago(m), type, phase, itemId, status, detail }));
+].map(([m, type, phase, detail = '', itemId = '', status = ''], i) => ({ seq: i + 1, timeUtc: ago(m), type, phase, itemId, status, detail, ...more(ago(m), detail) }));
+// What the log itself said, for a few made-up lines. The first lines have nothing of it, like those of an older Touchdown.
+function more(at, detail) {
+  const got = s => new Date(Date.parse(at) + s * 1000).toISOString(), ime = 'C:\\ProgramData\\Microsoft\\IntuneManagementExtension\\Logs\\AppWorkload.log';
+  if (/^Zscaler.*FAILED/.test(detail)) return { gotUtc: got(.4), raw: { log: ime, level: 'Error', text: '<![LOG[[Win32App] Made-up app Zscaler Client Connector, exit code 1603.\r\nlpExitCode 1603 is not in the list of codes that mean success.]LOG]!><time="09:24:20.1234567" date="12-31-2026" component="AppWorkload" context="" type="3" thread="12" file="">' } };
+  if (/restarted at/.test(detail)) return { gotUtc: got(312), raw: { log: 'System', provider: 'Microsoft-Windows-Kernel-General', id: 12, level: 'Information', record: 4821, utc: new Date(Date.parse(at) - 1400).toISOString(), text: 'The operating system started at system time 2026-12-31T10:41:07Z.\n\nBoot type: 0x0\nFast startup: off' } };
+  if (/<b>line/.test(detail)) return { gotUtc: got(1.2), raw: { log: 'Application', provider: 'Made-up <i>source</i>', id: 0, level: 'Warning', record: 77, text: '<img src=x onerror=alert(1)> is only text. ' + 'C:\\A\\very\\long\\path\\without\\a\\space'.repeat(6) } };
+  return /^(The window is|Do not disturb)/.test(detail) ? { gotUtc: got(2.5) } : {};
+}
 const HOW = {          // what each case looks like: state, stage, percent, apps done, minutes since the last report, and more
   progress: ['setup', 'Apps', 42, 2, 0], desktop: ['active', 'Checklist', 71, 5, 0], policy: ['completed', 'Policy', 81, 6, 1], ready: ['setup', 'Desktop', 56, 4, 95], paused: ['paused', 'Checklist', 68, 5, 120], late: ['overdue', 'Apps', 55, 3, 1],
-  quiet: ['active', 'Checklist', 64, 4, 47], declined: ['completed', 'Policy', 81, 6, 30], failed: ['failed', 'Apps', 70, 3, 5], red: ['setup', 'Apps', 42, 3, 2], finished: ['completed', 'Finished', 100, 6, 0], replaced: ['active', 'Apps', 30, 2, 4000],
+  quiet: ['active', 'Checklist', 64, 4, 47], declined: ['completed', 'Policy', 81, 6, 30], failed: ['failed', 'Apps', 70, 3, 5], red: ['setup', 'Apps', 28, 1, 2], finished: ['completed', 'Finished', 100, 6, 0], replaced: ['active', 'Apps', 30, 2, 4000],
 };
 function setup(n, how, more = {}) {
   const [state, stage, stagePercent, got, seen] = HOW[how], [manufacturer, model, deviceType] = MODELS[n % 4], start = more.start ?? 20 + n * 7, status = { desktop: 'progress', policy: 'progress', declined: 'progress', red: 'failed' }[how] || how, over = ['finished', 'failed', 'red'].includes(how), end = Math.max(1, start - 44 - n % 20), last = how === 'finished' ? end : Math.min(seen, start), nobody = state === 'setup';
@@ -123,6 +132,7 @@ function setup(n, how, more = {}) {
     checks: APPS.map((name, i) => ({ id: 'i' + i, name, required: i < 4, setup: i < 4, status: i < got ? 'ok' : how === 'late' && i === got ? 'late' : 'waiting' })), about: { manufacturer, model, deviceType, windows: '11 Pro 24H2', build: '26100.2605', groupTag: SITES[n % 4] ? SITES[n % 4] + '-STD' : '', touchdownVersion: '1.1.7', email: nobody ? '' : WHO[n % 7] + '@contoso.example' },
     now: { ...(over || how === 'ready' ? {} : { net: { down: 12 + n * 9 % 90, peak: 190 } }), scripts: { done: how === 'failed' ? 3 : Math.min(4, got), total: 4 }, doing, more: how === 'progress' ? 2 : 0, wrong }, ...(SITES[n % 4] ? { site: SITES[n % 4] } : {}), imagedAt: 'Austin, Texas' };
   if (how === 'finished' || how === 'declined') r.decision = { type: how === 'declined' ? 'declined' : 'accepted', timeUtc: ago(last), timesDeclined: how === 'declined' ? 1 : 0, recordId: as === 'admin' ? 'TD-202612-' + String(n).padStart(20, '0') : '' };
+  if (how === 'finished' && n % 2) r.problems = true;          // finished with something still wrong
   return { ...r, ...more.extra };
 }
 // Pre-provisioning as Windows itself tells it: waits for Reseal, resealed, worked out by Touchdown, and failed.
@@ -131,7 +141,8 @@ const preLog = (start, ...more) => [[start, 'Pre-provisioning started.' + SHELL,
   .map(([m, detail, itemId = '', type = 'info'], i) => ({ seq: i + 1, timeUtc: ago(m), type, phase: 'setup', itemId, status: '', detail }));
 const GREEN = m => [m, 'Windows says pre-provisioning succeeded (green screen).' + SHELL, 'win:pre:done'], preRun = (n, how, start, log, extra) => setup(n, how, { start, extra: { log: preLog(start, ...log), logTotal: preLog(start, ...log).length, lastSeq: preLog(start, ...log).length, ...extra } });
 const preRuns = () => [
-  preRun(30, 'ready', 62, [GREEN(20), [20, 'Windows measured 41 min 32 s for pre-provisioning.' + SHELL, 'win:pre:took']], { preBy: 'windows', preparedAt: ago(20) }),
+  preRun(30, 'ready', 62, [[40, 'The computer went into standby. (Log: Event Viewer System, event 506)'], [33, 'The computer woke up from standby after about 7 minutes. (Log: Event Viewer System, event 507)'], [31, 'The log where Windows writes about this no longer had its oldest events when it was read: installs by Windows Installer. Something can be missing here.'],
+    [26, "Autopilot wrote an error (HRESULT 0x80180014). This can also come in a setup that goes well. (Log: Event Viewer, time estimated)"], [21, "All apps on the checklist are installed. Nobody has signed in yet. (Log: Touchdown's own checklist, not Windows)"], GREEN(20), [20, 'Windows measured 41 min 32 s for pre-provisioning.' + SHELL, 'win:pre:took']], { preBy: 'windows', preparedAt: ago(20) }),
   preRun(31, 'ready', 150, [GREEN(108), [104, 'Reseal was pressed.' + SHELL.replace('62407', '62406'), 'win:pre:resealed']], { preBy: 'windows', preparedAt: ago(108), resealedAt: ago(104) }),
   preRun(32, 'ready', 75, [[74, 'The log where Windows writes about pre-provisioning could NOT be read.', 'win:pre:unread'], [34, 'All 4 of 4 apps are installed. Device setup is done.']], { preBy: 'touchdown', preparedAt: ago(34) }),
   preRun(33, 'red', 68, [[5, 'Windows says pre-provisioning FAILED (red screen): ' + RED + '.' + SHELL, 'win:pre:failed']], { preFailed: RED, endedAt: ago(5) })];
@@ -147,9 +158,9 @@ const trouble2 = () => which === 'failed' ? { history: 0, notify: 2, droppedAler
 function metrics(days) {
   const base = { days, today: new Date().toISOString().slice(0, 10), policy: true, replaced: 0, stages: ['Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy'], sites: [], makers: [], models: [], apps: [], issues: [], setups: [] }; if (which === 'empty') return base;
   const all = which === 'one' || which === 'failed' ? 1 : which === 'many' ? 40 : { 1: 9, 7: 60 }[days] || 140;
-  return { ...base, replaced: all > 1 ? 3 : 0, sites: ['Austin', 'Lyon', 'Chicago'], makers: ['Dell', 'Lenovo', 'HP'], models: ['Latitude 5450', 'ThinkPad T14 Gen 5', 'EliteDesk 800 G9', 'EliteBook 840 G11'], apps: APPS, issues: ['Zscaler Client Connector did not install', 'Microsoft 365 Apps took too long', "Script 'Map printers' failed", 'Gone quiet during device setup', 'A <b>made-up</b> problem, shown as text'],
+  return { ...base, replaced: all > 1 ? 3 : 0, sites: ['Austin', 'Lyon', 'Chicago'], makers: ['Dell', 'Lenovo', 'HP'], models: ['Latitude 5450', 'ThinkPad T14 Gen 5', 'EliteDesk 800 G9', 'EliteBook 840 G11'], apps: APPS, issues: ['Zscaler Client Connector did not install', 'Microsoft 365 Apps took too long', "Script 'Map printers' failed", 'No contact', 'A <b>made-up</b> problem, shown as text'],
     ...(days <= 7 && all > 1 ? { before: { all: 52, finished: 48, minutes: 58, average: 63.4, fine: 44, sites: { 0: { all: 30, finished: 28, minutes: 55, average: 60, fine: 25 }, 1: { all: 22, finished: 20, minutes: 61, average: 66, fine: 19 } } } } : {}),
-    setups: Array.from({ length: all }, (_, n) => { const bad = n % 9 === 0; return { day: days === 1 ? 0 : (n * 5) % days, done: which === 'failed' || n % 17 === 16 ? 0 : 1, site: n % 7 === 6 ? -1 : n % 3, maker: [0, 1, 2, 2][n % 4], model: n % 4, min: 30 + (n * 37) % 70, down: 20 + (n * 13) % 180, up: 5 + (n * 7) % 40, stages: [8 + n % 6, 18 + n % 25, n % 4 ? null : 6, 4 + n % 3, 5 + n % 4, 2 + n % 9], answer: n % 11 === 1 ? 'd' : n % 13 === 1 ? 'n' : 'a', issues: bad ? [n % 5] : [], apps: APPS.map((_, i) => [i, 1 + (n * (i + 3)) % (i === 1 ? 30 : 8), bad && i === 3 ? 1 : 0]) }; }) };
+    setups: Array.from({ length: all }, (_, n) => { const bad = n % 9 === 0; return { day: days === 1 ? 0 : (n * 5) % days, done: which === 'failed' || n % 17 === 16 ? 0 : 1, problems: bad && n % 2 && which !== 'failed' ? 1 : 0, site: n % 7 === 6 ? -1 : n % 3, maker: [0, 1, 2, 2][n % 4], model: n % 4, min: 30 + (n * 37) % 70, down: 20 + (n * 13) % 180, up: 5 + (n * 7) % 40, stages: [8 + n % 6, 18 + n % 25, n % 4 ? null : 6, 4 + n % 3, 5 + n % 4, 2 + n % 9], answer: n % 11 === 1 ? 'd' : n % 13 === 1 ? 'n' : 'a', issues: bad ? [n % 5] : [], apps: APPS.map((_, i) => [i, 1 + (n * (i + 3)) % (i === 1 ? 30 : 8), bad && i === 3 ? 1 : 0]) }; }) };
 }
 // ---- the shape of /wall-data: totals only
 function wallTotals() {
@@ -173,21 +184,25 @@ const server = http.createServer(async (q, r) => {
   try {
     if (q.headers.host !== `127.0.0.1:${port}` && q.headers.host !== `localhost:${port}`) return plain(403, 'Only from this computer.');
     if (q.method === 'GET' && path === '/cases') return send(200, caseList(), 'text/html; charset=utf-8', PAGE);
-    if (q.method === 'GET' && (Object.hasOwn(PAGES, path) || path === '/')) {
+    if (/^\/(live\/data|live\/older|metrics\/data|wall-data|tv-data)$/.test(path) && as !== 'out' && (path !== '/tv-data' || q.headers.cookie) && (which === 'stuck' || (which === 'getting' && Date.now() - since < 25000))) return send(503, { message: 'Could not read this.', waiting: true });
+    if (await tvAnswer(q, url, { send, role: as, totals: wallTotals, page: f => send(200, pageText(f), 'text/html; charset=utf-8', PAGE) })) return;
+    if (q.method === 'GET' && ['/', '/board', '/live/'].includes(path)) { r.writeHead(302, { Location: '/live' + url.search, 'Cache-Control': 'no-store' }); return r.end(); }          // where the live page was before
+    if (path === '/live' && q.headers['sec-fetch-dest'] === 'empty') return send(401, { message: 'This page is from before an update. Refresh it.' });          // a page from before asks here for its data
+    if (q.method === 'GET' && Object.hasOwn(PAGES, path)) {
       const p = url.searchParams; if (p.has('case')) pick(p.get('case')); if (p.has('start')) fresh(p.get('start')); if (['admin', 'viewer', 'nobody', 'out'].includes(p.get('as'))) as = p.get('as'); if (p.has('alerts')) places(p.get('alerts')); if (p.has('next')) next = Number(p.get('next')) || 0;
-      if (path === '/' || (path === '/builder' && as === 'viewer')) { r.writeHead(302, { Location: path === '/' ? '/builder' : '/board' }); return r.end(); }
+      if (path === '/builder' && as === 'viewer') { r.writeHead(302, { Location: '/live' }); return r.end(); }
       if (as === 'nobody' && path !== '/parts') return plain(403, 'You are not on the list of people who can open this. Ask a Touchdown admin to add you.');
       if (!existsSync(new URL(PAGES[path], root))) return plain(404, 'This page is not in this copy yet: ' + PAGES[path]);
       try { return send(200, pageText(PAGES[path]), 'text/html; charset=utf-8', path === '/builder' ? BUILDER : PAGE); } catch (e) { console.error(e.message); return plain(500, 'This page could not be shown. ' + e.message); }
     }
-    if (path === '/.auth/logout') { as = 'out'; return plain(200, 'Signed out. Open /board?as=admin to come back.'); }
+    if (path === '/.auth/logout') { as = 'out'; return plain(200, 'Signed out. Open /live?as=admin to come back.'); }
     if (as === 'out') { r.writeHead(302, { Location: 'https://login.contoso.example/' }); return r.end(); }          // what Azure does when the sign-in has ended
     if (!can) return send(403, { message: 'You are not on the list of people who can open this. Ask a Touchdown admin to add you.' });
     if (path === '/api/me') return send(200, me);
     if (q.method === 'GET' && which === 'loading') return;          // the answer never comes
     if (q.method === 'GET' && which === 'error') return send(503, { message: 'Try again later.' });
-    if (path === '/live') return send(200, { serverUtc: utc(), ageMs: 0, version: '1.2.0', trouble: trouble2(), runs: liveRuns(url.searchParams.get('log')) });
-    if (path === '/live/older') return send(200, { serverUtc: utc(), ageMs: 0, version: '1.2.0', trouble: trouble2(), runs: which === 'normal' ? [21, 22, 23].map(n => setup(n, 'finished', { start: 1440 * (n - 10) })) : [] });
+    if (path === '/live/data') return send(200, { serverUtc: utc(), ageMs: 0, version: RELEASE, trouble: trouble2(), runs: liveRuns(url.searchParams.get('log')) });
+    if (path === '/live/older') return send(200, { serverUtc: utc(), ageMs: 0, version: RELEASE, trouble: trouble2(), runs: which === 'normal' ? [21, 22, 23].map(n => setup(n, 'finished', { start: 1440 * (n - 10) })) : [] });
     if (path === '/metrics/data') return send(200, metrics([1, 7, 30].includes(+url.searchParams.get('days')) ? +url.searchParams.get('days') : 30));
     if (path === '/wall-data') return send(200, wallTotals());
     if (path.startsWith('/record/')) return as === 'admin' ? plain(200, 'A policy record would be here.') : plain(403, 'Only admins can open policy records.');

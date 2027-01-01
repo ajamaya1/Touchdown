@@ -9,6 +9,6 @@ if ($days -cnotin '1', '7', '30') { Push-OutputBinding -Name Response -Value ([H
 try { $answer = New-TdAnswer 200 (Get-TdMetricsText -Days ([int]$days)) }
 catch {
     Write-Error -ErrorAction Continue "Metrics failed: $($_.Exception.Message)"
-    $answer = New-TdAnswer 503 @{ message = 'Could not read the numbers.' }
+    $answer = New-TdLostAnswer $_ 'Could not read the numbers.'
 }
 Push-OutputBinding -Name Response -Value ([HttpResponseContext]$answer)

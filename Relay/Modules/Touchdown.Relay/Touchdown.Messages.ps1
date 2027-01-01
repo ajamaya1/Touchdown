@@ -9,20 +9,25 @@
   and its name in ConvertFrom-TdWebhookList and Touchdown.PlaceRules.ps1.
 #>
 $script:MessageTypes = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined'
-# What people call each alert. The titles start with it.
-$script:TypeNames = [ordered]@{ started = 'Setup started'; provisioned = 'Pre-provisioning done'; continued = 'Setup resumed'; completed = 'Ready to work'; overdue = 'Taking too long'; failed = 'Setup did not finish'; quiet = 'Gone quiet'; accepted = 'Policy accepted'; declined = 'Policy declined'; daily = 'Daily summary' }
+# What people call each alert. The titles start with it, and the daily summary, Live and the numbers use the same words. To rename one, change it here: the tests then name the pages that have a copy (ALERTS on the Settings page, td.js and Page\index.html for Live).
+$script:TypeNames = [ordered]@{ started = 'Autopilot enrollment started'; provisioned = 'Pre-provisioning completed'; continued = 'Setup resumed'; completed = 'Ready to work'; overdue = 'Running late'; failed = 'Setup failed'; quiet = 'No contact'; accepted = 'Policy accepted'; declined = 'Policy declined'; daily = 'Daily summary' }
+$script:PreFailedName = 'Pre-provisioning failed'          # the title of "failed" when Windows says so
+$script:TroubleName = 'Finished with problems'          # the title of "completed" when something is still wrong. See Test-TdFinishTrouble
+$script:AnswerWaitSeconds = 600               # how long "Policy accepted" waits for "Ready to work" at a place that gets both. See Add-TdAlert
+$script:MailStart = 'This is an automatic message from Touchdown about the setup of one computer. What happened, how it went, and what to do next if something is needed, is in the lines below.'
 $script:MaxSilentMinutes = 40                 # longer without any line, and the computer was off or asleep. A computer that is on says something every 30 minutes at least. See Test-TdLogRoom on the computer
 $script:MaxEarlyMinutes = 240                 # how long before Touchdown pre-provisioning can have begun. The setup screen gives up long before that
+$script:LateMinutes = 10                      # an alert that had to wait longer than this says when it happened. See Add-TdLateLine
 $script:MaxWaitHours = 144                    # how long an alert may wait because Teams or Slack is busy. A queue keeps a message for at most 7 days
 # What some common codes mean, and what to try.
 $script:ErrorHelp = @{
     '1602'       = 'the install was cancelled', 'Start the install again and leave its window open.'
-    '1603'       = 'the installer ran into a problem', 'Restart the computer. If it fails again, look at the app''s own install log.'
+    '1603'       = 'the installer ran into a problem', 'Restart the computer. If it fails again, look at the app''s install log.'
     '1618'       = 'another install was already running', 'Wait a few minutes. Intune tries again by itself.'
     '1619'       = 'the installer file could not be opened', 'Check the app''s files in Intune and upload them again.'
     '1625'       = 'a company rule blocks this install', 'Check the rules that limit installs on this computer.'
     '1638'       = 'another version is already installed', 'Remove the other version, or allow an update in Intune.'
-    '0x80070643' = 'the installer ran into a problem', 'Restart the computer. If it fails again, look at the app''s own install log.'
+    '0x80070643' = 'the installer ran into a problem', 'Restart the computer. If it fails again, look at the app''s install log.'
     '0x80070005' = 'Windows refused access', 'In Intune, check that the app''s install behavior is System.'
     '0x80070070' = 'the disk is full', 'Free up space on the disk, then try again.'
     '0x80072EE7' = 'the download address could not be found', 'Check the network connection and any proxy.'
@@ -35,20 +40,37 @@ function Get-TdMessageType {
     <# Which message an event sends, or nothing. "Started" goes out when Touchdown lands on the computer, during Autopilot, or at the desktop when it was
        installed later than that. "Completed" goes out when everything is done and the person has finished or closed the window. "Provisioned" goes out when Autopilot
        has set up a computer that has no person yet. See Step-TdWindowsPre and Step-TdProvisioned. "Continued" goes out when such a computer starts again, or at the latest when its person signs in. Each goes out once.
-       "Failed" also goes out when Windows itself says that pre-provisioning failed. #>
+       "Failed" also goes out when Windows itself says that pre-provisioning failed.
+       ReadySeq: after "Finished with problems", the event that made everything right. Then "Ready to work" goes out once. That can be the answer to the policy itself, and then one event has two alerts. See Update-TdFinish. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Event)
     if ($Event.Seq -eq $Run.StartSeq) { return 'started' }
     if ($Event.Seq -eq $Run.DoneSeq) { return 'completed' }
+    if ($Run.DoneSeq -and $Event.Seq -eq (Get-TdProp $Run 'ReadySeq')) { 'completed' }
     if ($Event.Seq -eq (Get-TdProp $Run 'ProvisionedSeq')) { return 'provisioned' }
     if ($Event.Seq -eq (Get-TdProp $Run 'ContinuedSeq')) { return 'continued' }
     if ($Event.Seq -eq (Get-TdProp $Run 'PreFailedSeq')) { return 'failed' }
     if ($Event.Type -in $script:MessageTypes -and $Event.Type -notin 'started', 'provisioned', 'continued', 'completed', 'quiet') { $Event.Type }          # quiet comes from the relay's own watch, never from a computer
 }
 
+function Add-TdTry {
+    <# Counts one more failed try of a setup, kept on the run in Tries as "pre:1:12,own:1:40": which kind, which try, and the number of its event. Pre is a red screen of Windows, own is Touchdown that gave up.
+       On the run and not in the log, because a long log loses its old lines. Only the newest 20 stay. #>
+    param([string]$Tries, [Parameter(Mandatory)][ValidateSet('pre', 'own')][string]$Kind, [Parameter(Mandatory)][int]$Seq)
+    $all = @($Tries -split ',' | Where-Object { $_ }); $last = $all | Where-Object { $_ -like "${Kind}:*" } | Select-Object -Last 1
+    @(@($all) + "${Kind}:$(1 + [int]$(if ($last) { ($last -split ':')[1] })):$Seq" | Select-Object -Last 20) -join ','
+}
+
+function Get-TdTry {
+    <# Which try the newest failure up to this event was. 0 when nothing is known, and then the alert says nothing about it. #>
+    param([string]$Tries, [int]$Seq = [int]::MaxValue)
+    $hit = $Tries -split ',' | Where-Object { $_ -and [int]($_ -split ':')[2] -le $Seq } | Select-Object -Last 1
+    if ($hit) { [int]($hit -split ':')[1] } else { 0 }
+}
+
 function Read-TdPre {
-    <# What Windows said about pre-provisioning, kept on the run in PreJson: by ('windows' once it said anything), start, done, failed with why, reseal, and back (the first start after Reseal). All times are from the computer's own clock. #>
+    <# What Windows said about pre-provisioning, kept on the run in PreJson: by ('windows' once it said anything), start, done, failed with why, reseal, back (the first start after Reseal), and round (when a second pre-provisioning began). All times are from the computer's own clock. #>
     param($Run)
-    $pre = @{ by = ''; start = ''; done = ''; failed = ''; why = ''; reseal = ''; back = ''; boot = '' }; $json = [string](Get-TdProp $Run 'PreJson')
+    $pre = @{ by = ''; start = ''; done = ''; failed = ''; why = ''; reseal = ''; back = ''; boot = ''; round = '' }; $json = [string](Get-TdProp $Run 'PreJson')
     if ($json) { try { foreach ($p in ($json | ConvertFrom-Json -DateKind String).PSObject.Properties) { $pre[$p.Name] = [string]$p.Value } } catch { Write-Warning 'What Windows said about pre-provisioning could not be read from a run.' -WarningAction Continue } }
     $pre
 }
@@ -57,6 +79,14 @@ function Get-TdPreWhy {
     <# Why pre-provisioning failed, out of the line from the computer. #>
     param([string]$Text)
     if ((Remove-TdLogSource $Text) -cmatch '\(red screen\): (.+?)\.?\z') { Limit-TdText $Matches[1] 200 } else { '' }
+}
+
+function ConvertTo-TdPreText {
+    <# The same reason the way an alert says it: "device setup failed at the apps, after 7 min 56 s" is "Device setup stopped at the apps, after 8 min". Words of Windows itself stay as they are. #>
+    param([string]$Why)
+    $t = [regex]::Replace($Why, '\bafter (\d+) min (\d+) s\b', { param($m) $s = 60 * [int]$m.Groups[1].Value + [int]$m.Groups[2].Value; if ($s -lt 60) { 'right away' } else { "after $([Math]::Round($s / 60, [MidpointRounding]::AwayFromZero)) min" } })
+    $t = $t -creplace '^([a-z][a-z ]*?) failed(?= at |,|\z)', '$1 stopped'
+    if ($t -cmatch '^[a-z]') { $t.Substring(0, 1).ToUpperInvariant() + $t.Substring(1) } else { $t }
 }
 
 function Step-TdWindowsPre {
@@ -70,7 +100,11 @@ function Step-TdWindowsPre {
         if (-not $Pre.reseal) { $Pre.boot = $t } elseif (-not $Pre.back -and (& $gap $Pre.reseal $t) -ge 0) { $Pre.back = $t }          # a restart before Reseal is part of pre-provisioning
         return
     }
+    # Started again after the green screen: a new pre-provisioning, which counts from there. What belongs to the one before, and comes late or again, is older than that.
+    if ($Event.ItemId -eq 'win:pre:started' -and $Pre.done -and (& $gap $Pre.done $t) -gt 0) { foreach ($k in @($Pre.Keys)) { $Pre[$k] = '' }; $Pre.start = $Pre.round = $t; $Pre.by = 'windows'; return }
+    if ($Pre.round -and $Event.ItemId -like 'win:pre:*' -and (& $gap $Pre.round $t) -lt 0) { return }
     switch ($Event.ItemId) {
+        'win:pre:again'    { if (-not $Pre.failed -or (& $gap $Pre.failed $t) -lt 0) { return }; $Pre.failed = '' }          # a part of the setup screen began again after the red screen. The time still counts from the first start
         'win:pre:started'  { $m = & $gap $t $StartedUtc; if (-not $Pre.start -and $m -ge 0 -and $m -le $script:MaxEarlyMinutes) { $Pre.start = $t }; if (-not $Pre.done) { $Pre.failed = '' } }          # tried again after a red screen
         'win:pre:done'     { if (-not $Pre.done -or (& $gap $t $Pre.done) -gt 0) { $Pre.done = $t }; $Pre.failed = '' }          # after the line about Reseal it still has the right time
         'win:pre:failed'   { if (-not $Pre.done -and -not $Pre.failed) { $Pre.failed = $t; $Pre.why = Get-TdPreWhy $Event.Detail } }
@@ -131,21 +165,14 @@ function Test-TdHookWants {
     $topic -in @(Get-TdProp $Hook 'events')
 }
 
-# ---------------------------------------------------------------- the facts, from the run
-function Get-TdLineText {
-    <# One log line in plain words. #>
-    param($Line, [hashtable]$Names)
-    $more = [string]$Line.detail
-    if ($Line.type -eq 'info') { return $more }
-    $text = switch ($Line.type) {
-        'check' { $n = if ($Names[$Line.itemId]) { $Names[$Line.itemId] } else { $Line.itemId }; switch ($Line.status) { 'ok' { "$n is done" } 'late' { "$n is late" } default { "$n is waiting again" } } }
-        'setup' { 'Device setup started' } 'started' { 'Signed in, checklist started' } 'resumed' { 'Setup picked up again' } 'paused' { 'Window closed' } 'overdue' { 'Taking too long' }
-        'completed' { 'Apps and sign-ins are done' } 'failed' { 'Setup did not finish' } 'policy' { 'Policy opened' } 'ticked' { 'Policy box checked' } 'unticked' { 'Policy box unchecked' }
-        'accepted' { 'Policy accepted' } 'declined' { 'Policy declined' } 'done' { 'Done, window closed' } default { $Line.type }
-    }
-    if ($more) { "$text - $more" } else { $text }
+function Test-TdPlaceWants {
+    <# The same for one alert. "Finished with problems" goes to every place that gets "Ready to work", and also to a place that gets only problems. So does the "Ready to work" after it, so that place hears that it is solved.
+       Trouble: it is one of those two. See Invoke-TdIngest. #>
+    param([Parameter(Mandatory)]$Hook, [Parameter(Mandatory)][string]$Type, [bool]$Trouble)
+    (Test-TdHookWants $Hook $Type) -or ($Trouble -and $Type -eq 'completed' -and (Test-TdHookWants $Hook 'failed'))
 }
 
+# ---------------------------------------------------------------- the facts, from the run
 function Remove-TdLogSource {
     <# Touchdown puts where a line came from behind it: "... (Log: C:\...\AppWorkload.log)". The live view takes it apart the same way. #>
     param([string]$Text)
@@ -229,8 +256,7 @@ function Get-TdBareName { param([string]$Name) ($Name -replace ' *\([^()]*\) *\z
 function New-TdMessageInfo {
     <# Only what a message needs, small enough for the queue. The log itself stays behind. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Type, [int]$Seq = [int]::MaxValue, $Policy, [string]$RecordId)
-    $checks = @($Run.ChecksJson | ConvertFrom-Json -DateKind String); $names = @{}; $own = @{}; $said = @{}; $seen = @{}; $tries = @{}; $bad = [ordered]@{}; $busy = @{}; $scripts = [ordered]@{}
-    foreach ($c in $checks) { $names[$c.id] = $c.name }
+    $checks = @($Run.ChecksJson | ConvertFrom-Json -DateKind String); $own = @{}; $end = 0; $late = @{}; $said = @{}; $seen = @{}; $tries = @{}; $bad = [ordered]@{}; $busy = @{}; $scripts = [ordered]@{}
     $all = @(@(Read-TdLogColumn $Run 'SetupLogJson') + @(Read-TdLogColumn $Run 'LogJson') | Sort-Object { [int]$_.seq })
     $log = @($all | Where-Object { [int]$_.seq -lt $Seq }); $after = @($all | Where-Object { [int]$_.seq -gt $Seq -and $_.type -eq 'check' })
     # The run has the checks as they are now. One that changed after this event goes back to how it was then.
@@ -247,20 +273,22 @@ function New-TdMessageInfo {
             if ($d -match '^Version (\S+)') { $own[$l.itemId] = $Matches[1]; $said[$l.itemId] = '' } else { $said[$l.itemId] = $d }
             continue
         }
+        if ($l.type -eq 'completed') { $end = [int]$l.seq }
         if ($l.type -ne 'info') { continue }
+        if ($d -cmatch '^(.+?) (?:was skipped \(state -?\d+\)|does not apply to this computer, so it was skipped)') { $bad.Remove($Matches[1]); $busy[$Matches[1]] = $false; continue }          # Intune does not want it here any more, so its failure is over
         if ($d -like 'Health: *' -or (Test-TdOwnTrouble $d)) { continue }
         # Each script counts once, by its last result. "Started" can arrive after the result, so it never replaces one.
         if ($d -cmatch "^Script '(.+)' (?:finished: (.+)|ended with code (-?\d+)|started)\.$") {
             $n = $Matches[1]
             if ($Matches[2] -or $Matches[3]) { $scripts[$n] = if ($Matches[2] -eq 'Success' -or $Matches[3] -eq '0') { 'ok' } else { 'failed' } } elseif (-not $scripts.Contains($n)) { $scripts[$n] = 'running' }
         }
-        elseif ($d -match '^(.+?) (?:version (\S+) is on the computer|are on the computer, version (\S+))\.$') { $seen[$Matches[1]] = if ($Matches[2]) { $Matches[2] } else { $Matches[3] } }
+        elseif ($d -match '^(.+?) (?:version (\S+) is on the computer|are on the computer, version (\S+))\.$') { $app = $Matches[1]; $seen[$app] = if ($Matches[2]) { $Matches[2] } else { $Matches[3] }; if ($end) { $late[(Get-TdBareName $app)] = $true } }
         elseif ($d -cmatch '^(?!Intune |Windows |Setup screen)(.+?) (is installing\.$|finished installing|is installed and needs a restart|was found on the computer|FAILED to |took too long to install|installer ended with code )') {
             $app = $Matches[1]; $what = $Matches[2]
             # Intune can say "is installing" twice for one install: at the start, and again after the download. A new try only begins when the one before has ended.
             if ($what -eq 'is installing.') { if (-not $busy[$app]) { $tries[$app] = 1 + [int]$tries[$app]; $busy[$app] = $true }; continue }
             $busy[$app] = $false
-            if ($what -in 'finished installing', 'is installed and needs a restart', 'was found on the computer') { $bad.Remove($app); if (-not $seen[$app]) { $seen[$app] = '' } }
+            if ($what -in 'finished installing', 'is installed and needs a restart', 'was found on the computer') { $bad.Remove($app); if (-not $seen[$app]) { $seen[$app] = '' }; if ($end) { $late[(Get-TdBareName $app)] = $true } }
             else {
                 $code = Get-TdErrorCode $d; $old = $bad[$app]
                 if ($what -like 'installer*' -and $code -in '', '3010', '1641') { continue }                                # worked, or worked and wants a restart
@@ -274,9 +302,12 @@ function New-TdMessageInfo {
     $bareVersion = @{}; foreach ($k in $seen.Keys) { if ($seen[$k]) { $bareVersion[(Get-TdBareName $k)] = $seen[$k] } }
     $bareTries = @{}; foreach ($k in $tries.Keys) { $bareTries[(Get-TdBareName $k)] = $tries[$k] }
     $others = @($seen.Keys | Where-Object { -not $bad.Contains($_) } | Sort-Object); $ran = { param($State) @($scripts.Keys | Where-Object { $scripts[$_] -eq $State }) }
-    $calm = @($log | Where-Object { -not ($_.type -eq 'info' -and $_.detail -like 'Health: *') })
-    # What has its own row in the message is not said again.
-    $last = $calm | Where-Object { -not ($_.type -eq 'check' -and $_.status -eq 'late') } | Select-Object -Last 1
+    # Until the window closes, the computer stops checking when all required items are done. An app that came after that is there, unless its check wanted more than the install.
+    if ($Type -eq 'completed') {
+        $broken = @($bad.Keys | ForEach-Object { Get-TdBareName $_ })
+        foreach ($c in $checks) { $b = Get-TdBareName $c.name; if ($c.status -ne 'ok' -and $late[$b] -and $b -notin $broken -and "$($said[$c.id])" -match '^(Not installed\b.*)?\z' -and (Get-TdItemGroup $c) -eq 'app') { $c.status = 'ok' } }
+    }
+    $try = if ($Type -eq 'failed') { Get-TdTry (Get-TdProp $Run 'Tries') $Seq } else { 0 }          # which try of this setup failed
     [pscustomobject][ordered]@{
         checks   = @($checks | ForEach-Object {
             $bare = Get-TdBareName $_.name; $mine = $own[$_.id]
@@ -287,9 +318,10 @@ function New-TdMessageInfo {
         problems = @($bad.Values | Select-Object -Last 10)      # apps that did not install
         scripts  = $(if ($scripts.Count) { [ordered]@{ total = $scripts.Count; ok = @(& $ran ok).Count; failed = @(& $ran failed).Count; running = @(& $ran running).Count; names = @(@(& $ran failed) + @(& $ran running) | Select-Object -First 8 | ForEach-Object { [ordered]@{ name = Limit-TdText $_ 60; status = $scripts[$_] } }) } })
         security = Read-TdSecurity $Run
-        last     = $(if ($last) { Get-TdLineText $last $names } else { '' })
+        try      = $try
         policy   = $Policy
         recordId = $RecordId
+        mustAnswer = $Type -eq 'completed' -and (Get-TdProp $Run 'Decision') -ne 'accepted' -and -not (Get-TdProp $Run 'AcceptedUtc') -and (Test-TdMustAccept)          # not accepted, and the checklist says that it has to be
     }
 }
 
@@ -325,34 +357,78 @@ function Join-TdName {
     "$($n[0]), $($n[1]) and $($n.Count - 2) more"
 }
 
+function New-TdLine {
+    <# One "Label: value" line of an alert. Key: the name a place can hide it by, and "attention" always stays. Wrong: it says that something is not right, so it goes before the others. #>
+    param([Parameter(Mandatory)][string]$Key, [Parameter(Mandatory)][string]$Label, $Text, [bool]$Wrong)
+    if (-not $Text) { return }
+    $r = [ordered]@{}; Add-TdRow $r $Label $Text; [pscustomobject]@{ Title = ''; Key = $Key; Rows = $r; More = 0; Wrong = $Wrong }
+}
+
+function Test-TdSafetyOff {
+    <# True when this word says that TPM, Secure Boot or BitLocker does not protect the computer. Encrypting now is fine, and so is a protection that is not on yet, because Windows turns that on by itself. The alert still shows both. A word nobody knows says nothing. #>
+    param([string]$Value)
+    $Value -in 'off', 'not ready', 'not found', 'not encrypted yet', 'paused'
+}
+
+function Test-TdFinishTrouble {
+    <# True when a setup ended with something still wrong, so it is not "Ready to work": an item on the checklist is not done (also an optional one), an app did not install, a script failed,
+       TPM, Secure Boot or BitLocker is off, or the policy has to be answered and is not accepted. What nobody knows is not a problem.
+       Asked by Update-TdFinish, which keeps the answer on the run. The alert, the live view, the daily summary and the numbers go by that. It never depends on what a place may see. #>
+    param([Parameter(Mandatory)]$Info)
+    if (@(Get-TdProp $Info 'checks' | Where-Object { $_ -and $_.status -ne 'ok' }).Count -or @(Get-TdOpenProblem $Info).Count) { return $true }
+    if ([int](Get-TdProp (Get-TdProp $Info 'scripts') 'failed')) { return $true }
+    foreach ($k in 'TPM', 'Secure Boot', 'BitLocker') { if (Test-TdSafetyOff (Get-TdProp (Get-TdProp $Info 'security') $k)) { return $true } }
+    (Get-TdProp $Info 'mustAnswer') -eq $true
+}
+
+function Update-TdFinish {
+    <# Puts on the run how it finished, for the live view, the daily summary, the numbers and the alerts. Finish: '' not finished, 'ready', or 'problems'.
+       Decided once, in the report with "done". After that only 'problems' can still become 'ready', so there are never more than two alerts.
+       ReadySeq: the event that "Ready to work" belongs to, 0 when it has not gone out. DoneSeq is the same for the alert at the finish. A run that finished before this was kept has no word and is never told again.
+       A problem here may not hold back a report. Then the word stays as it was. #>
+    param([Parameter(Mandatory)]$Run, $Previous, [object[]]$New)
+    $done = [int]$Run.DoneSeq; $ready = Get-TdProp $Previous 'ReadySeq'; $word = [string](Get-TdProp $Previous 'Finish')
+    $ready = if ($null -ne $ready) { [int]$ready } elseif ([int](Get-TdProp $Previous 'DoneSeq')) { $done } else { 0 }
+    if ($New.Count -and -not $ready) {
+        try {
+            $atEnd = [bool]@($New | Where-Object { $_.Seq -eq $done }).Count
+            if (-not $done -or $word -ne 'ready' -or $atEnd) { $word = if (-not $done -and -not (Test-TdRunDone $Run)) { '' } elseif (Test-TdFinishTrouble (New-TdMessageInfo -Run $Run -Type completed)) { 'problems' } else { 'ready' } }
+            if ($done -and $word -eq 'ready') {
+                # At the finish, or later with the answer to the policy, or else an event that has no alert of its own.
+                $yes = $New | Where-Object { $_.Type -eq 'accepted' } | Select-Object -Last 1; $any = $New | Where-Object { $_.Type -notin $script:MessageTypes } | Select-Object -Last 1
+                $ready = if ($atEnd) { $done } elseif ($yes) { [int]$yes.Seq } elseif ($any) { [int]$any.Seq } else { 0 }
+            }
+        } catch { Write-Warning "Could not see how run $($Run.RowKey) finished: $($_.Exception.Message)" -WarningAction Continue }
+    }
+    $Run | Add-Member -Force -NotePropertyMembers ([ordered]@{ Finish = $word; ReadySeq = $ready })
+}
+
 function New-TdShortGroup {
-    <# How each part went, in one line each, with how many went well and the names of what did not.
-       Every line is a group without a title, so a place can still leave one out. A line with something wrong has the key of "Needs attention", which always stays. #>
-    param([string]$Started, [string]$Duration, [object[]]$Apps, [object[]]$Steps, [object[]]$Tools, [object[]]$Wrong, [int]$More, $Scripts, [Collections.IDictionary]$Safe, [string]$Policy)
-    $yes = "`u{2705}"; $no = "`u{274C}"; $wait = "`u{23F3}"; $wrongIn = { param($Group) @($Wrong | Where-Object { $_ -and $_.Group -eq $Group }) }
-    $out = { param($Key, $Label, $Text) if ($Text) { $r = [ordered]@{}; Add-TdRow $r $Label $Text; [pscustomobject]@{ Title = ''; Key = $(if ("$Text".StartsWith($no)) { 'attention' } else { $Key }); Rows = $r; More = 0 } } }
-    $top = [ordered]@{}; Add-TdRow $top 'Started' $Started; Add-TdRow $top 'Duration' $Duration
-    if ($top.Count) { [pscustomobject]@{ Title = ''; Key = 'overview'; Rows = $top; More = 0 } }
-    $count = { param($Entry, $Bad, $Extra, $Word)
-        $Bad = @($Bad | Where-Object { $_ }); $list = @($Entry | Where-Object { $_ }); $good = @($list | Where-Object { $_.Done }).Count + $Extra; $all = $list.Count + $Extra + $Bad.Count; if (-not $all) { return }
-        $failed = @($Bad | Where-Object { $_.Problem } | ForEach-Object { $_.Name }); $late = @($Bad | Where-Object { -not $_.Problem } | ForEach-Object { $_.Name }); $open = @($list | Where-Object { -not $_.Done } | ForEach-Object { $_.Name })
-        $said = @("$good of $all$(if ($good -eq $all) { " $Word" })", $(if ($failed.Count) { "$(Join-TdName $failed) failed" }), $(if ($late.Count + $open.Count) { "$(Join-TdName ($late + $open)) not $Word yet" }) | Where-Object { $_ }) -join ', '
-        "$(if ($Bad.Count) { $no } elseif ($open.Count) { $wait } else { $yes }) $said"
+    <# How each part went, in one line each, with how many went well and the names of what did not. The lines with something wrong come first and cannot be hidden.
+       Safe: the word on TPM, Secure Boot and BitLocker. Brief: another line names the apps and steps already, so only the count is here, and only what is not complete. #>
+    param([object[]]$Apps, [object[]]$Steps, [object[]]$Tools, [object[]]$Wrong, [int]$More, $Scripts, [Collections.IDictionary]$Safe, [switch]$Brief)
+    $wrongIn = { param($Group) @($Wrong | Where-Object { $_ -and $_.Group -eq $Group }) }
+    $part = { param($Key, $Label, $Text, $Bad) New-TdLine $(if ($Bad) { 'attention' } else { $Key }) $Label $Text ([bool]$Bad) }
+    $count = { param($Key, $Label, $Entry, $Bad, $Extra, $Word)
+        $Bad = @($Bad | Where-Object { $_ }); $list = @($Entry | Where-Object { $_ }); $good = @($list | Where-Object { $_.Done }).Count + $Extra; $all = $list.Count + $Extra + $Bad.Count; if (-not $all -or ($Brief -and $good -eq $all)) { return }
+        $failed = @($Bad | Where-Object { $_.Problem } | ForEach-Object { $_.Name }); $open = @($Bad | Where-Object { -not $_.Problem } | ForEach-Object { $_.Name }) + @($list | Where-Object { -not $_.Done } | ForEach-Object { $_.Name })
+        & $part $Key $Label (@("$good of $all $Word", $(if (-not $Brief -and $failed.Count) { "$(Join-TdName $failed) failed" }), $(if (-not $Brief -and $open.Count) { "$(Join-TdName $open) still open" }) | Where-Object { $_ }) -join ', ') $Bad.Count
     }
-    & $out applications 'Apps' (& $count $Apps (& $wrongIn app) $More 'installed')
-    & $out afterSignIn 'After sign-in' (& $count $Steps (& $wrongIn person) 0 'done')
-    if ($Scripts) {
-        $bad = @($Scripts.names | Where-Object status -eq 'failed' | ForEach-Object { $_.name }); $busy = @($Scripts.names | Where-Object status -eq 'running' | ForEach-Object { $_.name })
-        $names = if ([int]$Scripts.failed -gt $bad.Count -and $bad.Count -ge 2) { "$($bad[0]), $($bad[1]) and $([int]$Scripts.failed - 2) more" } else { Join-TdName $bad }
-        & $out scripts 'Scripts' "$(if ($Scripts.failed) { $no } elseif ($Scripts.running) { $wait } else { $yes }) $($Scripts.ok) of $($Scripts.total)$(if ($names) { ", $names failed" })$(if ($busy.Count) { ", $(Join-TdName $busy) still running" })"
-    }
-    # First what is wrong, then what finishes by itself, then what is on.
-    $list = { param($n) if ($n.Count -gt 1) { "$($n[0..($n.Count - 2)] -join ', ') and $($n[-1])" } else { "$n" } }
-    $wrongTools = @(& $wrongIn security); $goodTools = @($Tools | Where-Object { $_ -and $_.Done } | ForEach-Object { $_.Name }); $openTools = @($Tools | Where-Object { $_ -and -not $_.Done } | ForEach-Object { $_.Name })
-    $on = @(); $soon = @(); $off = @(); foreach ($k in $Safe.Keys) { $v = [string]$Safe[$k]; if ($v.StartsWith($yes)) { $on += $k } elseif ($v.StartsWith($wait)) { $soon += "$k $($v.Substring(1).Trim())" } else { $off += "$k $($v -replace '^\S+ ')" } }
-    $said = @($(foreach ($x in $wrongTools) { "$($x.Name) $(if ($x.Problem) { 'failed' } else { 'not in place yet' })" }), $off, $soon, $(if ($openTools.Count) { "$(Join-TdName $openTools) not in place yet" }), $(if ($on.Count) { "$(& $list $on) on" }), $(if ($goodTools.Count) { "$(Join-TdName $goodTools) in place" }) | ForEach-Object { $_ } | Where-Object { $_ }) -join ', '
-    if ($said) { & $out security 'Security' "$(if ($wrongTools.Count + $off.Count) { $no } elseif ($soon.Count + $openTools.Count) { $wait } else { $yes }) $said" }
-    & $out policy 'Policy' $Policy
+    $lines = @(
+        & $count applications 'Apps' $Apps (& $wrongIn app) $More 'installed'
+        if (-not $Brief) { & $count afterSignIn 'After sign-in' $Steps (& $wrongIn person) 0 'done' }
+        if ($Scripts) {
+            $bad = @($Scripts.names | Where-Object status -eq 'failed' | ForEach-Object { $_.name }); $busy = @($Scripts.names | Where-Object status -eq 'running' | ForEach-Object { $_.name })
+            $names = if ([int]$Scripts.failed -gt $bad.Count -and $bad.Count -ge 2) { "$($bad[0]), $($bad[1]) and $([int]$Scripts.failed - 2) more" } else { Join-TdName $bad }
+            & $part scripts 'Scripts' "$($Scripts.ok) of $($Scripts.total)$(if ($names) { ", $names failed" })$(if ($busy.Count) { ", $(Join-TdName $busy) still running" })" $Scripts.failed
+        }
+        # First what is wrong, then what is on, then what finishes by itself.
+        $list = { param($n) if ($n.Count -gt 1) { "$($n[0..($n.Count - 2)] -join ', ') and $($n[-1])" } else { "$n" } }
+        $wrongTools = @(& $wrongIn security); $goodTools = @($Tools | Where-Object { $_ -and $_.Done } | ForEach-Object { $_.Name }); $openTools = @($Tools | Where-Object { $_ -and -not $_.Done } | ForEach-Object { $_.Name })
+        $on = @(); $soon = @(); $off = @(); foreach ($k in $Safe.Keys) { switch -CaseSensitive ([string]$Safe[$k]) { 'on' { $on += $k } 'encrypting now' { $soon += "$k encrypting" } 'not on yet' { $soon += "$k $_" } default { $off += "$k $_" } } }
+        & $part security 'Security' (@($(foreach ($x in $wrongTools) { "$($x.Name) $(if ($x.Problem) { 'failed' } else { 'not in place yet' })" }), $off, $(if ($on.Count) { "$(& $list $on) on" }), $(if ($goodTools.Count) { "$(Join-TdName $goodTools) in place" }), $soon, $(if ($openTools.Count) { "$(Join-TdName $openTools) not in place yet" }) | ForEach-Object { $_ } | Where-Object { $_ }) -join ', ') ($wrongTools.Count + $off.Count)
+    )
+    $lines | Where-Object { $_.Wrong }; $lines | Where-Object { -not $_.Wrong }
 }
 
 function Get-TdItemGroup {
@@ -389,47 +465,56 @@ function Get-TdMessageTag {
     $tag = ([string](Get-TdProp $Run 'GroupTag')).Trim(); if ($tag) { $tag } else { ([string](Get-TdProp $About 'groupTag')).Trim() }
 }
 
+function Get-TdWhyText {
+    <# "Google Chrome did not install (error 1603), 3 tries". What the code means is there only when it says more than that. #>
+    param([Parameter(Mandatory)]$Wrong)
+    $p = $Wrong.Problem; $why = (Get-TdProblemText $p) -replace '^(the install did not work|the installer ran into a problem)(?= \(|\z)'
+    if ($why -and -not $why.StartsWith(' ')) { $why = ": $why" }
+    "$($Wrong.Name) did not install$why$(if ([int]$p.tries -gt 1) { ", $($p.tries) tries" })"
+}
+
 function Get-TdMessage {
     <# The words, the same for every kind of channel. Details $false leaves out the technical parts, for example for HR.
-       Every alert but "started" has the same short layout: a title that says what happened to which computer, a line with the model, serial number and group tag, then one "Label: value" line for each
-       thing that helps somebody act, and links at the end. Those lines are in Groups: a group has no title, and its Key is the name a place can hide it by.
-       A line that must always stay has the key "attention". Who is the person when only the policy line names them, for a place that leaves that line out.
-       "completed" was approved word for word: see New-TdShortGroup. PersonDiffers: the relay saw that the name is not the primary user in Intune. #>
-    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Type, [string]$Detail, [Parameter(Mandatory)][string]$TimeUtc, $Info, $Wording, [bool]$Details = $true, [string]$LiveUrl = (Get-TdSetting TOUCHDOWN_LIVE_URL ''), [bool]$PersonDiffers)
+       Every alert has the same short layout: a title that says what happened to which computer, the person when somebody signed in, a line with the model, serial number and group tag,
+       then one "Label: value" line for each thing that helps somebody act, and links at the end. Those lines are in Groups: a group has no title, and its Key is the name a place can hide it by.
+       A line that must always stay has the key "attention". No marks or emoji: the words and the color of the title say how it went.
+       PersonDiffers: the relay saw that the name is not the primary user in Intune.
+       Trouble: what was decided at the finish, so the title never changes afterwards. Without it, it is worked out from the facts. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Type, [string]$Detail, [Parameter(Mandatory)][string]$TimeUtc, $Info, $Wording, [bool]$Details = $true, [string]$LiveUrl = (Get-TdSetting TOUCHDOWN_LIVE_URL ''), [bool]$PersonDiffers, $Trouble)
     if (-not $Info) { $Info = New-TdMessageInfo -Run $Run -Type $Type }
+    $rough = $Type -eq 'completed' -and $(if ($null -ne $Trouble) { [bool]$Trouble } else { Test-TdFinishTrouble $Info }); if ($rough) { $Wording = $null }          # the owner's own words for a finished computer say that it is ready
     $aj = Get-TdProp $Run 'AboutJson'; $a = if ($aj) { $aj | ConvertFrom-Json -DateKind String }
     $get = { param($n) [string](Get-TdProp $a $n) }; $short = { param($t) Get-TdLocalTime $t 'MMM d, h:mm tt' }
-    $yes = "`u{2705}"; $no = "`u{274C}"; $warn = "`u{26A0}`u{FE0F}"; $wait = "`u{23F3}"
+    $clock = { param($t, $Near) if ((Get-TdLocalTime $t 'yyyyMMdd') -eq (Get-TdLocalTime $Near 'yyyyMMdd')) { Get-TdLocalTime $t 'h:mm tt' } else { & $short $t } }          # the date only when it is another day
     # The person can close the window hours after everything was done, and that is when this message goes out.
     $when = if ($Type -eq 'completed' -and (Get-TdProp $Run 'FinishedUtc')) { [string]$Run.FinishedUtc } else { $TimeUtc }
     $email = & $get 'email'; if (-not $email -and "$($Run.User)" -match '^[^@\s]+@[^@\s]+$') { $email = $Run.User }
-    $user  = if ($Run.User) { $Run.User } elseif ($email) { $email } else { 'Nobody signed in yet' }
+    $known = [bool]($Run.User -or $email); $user = if ($Run.User) { $Run.User } elseif ($email) { $email } else { 'Nobody signed in yet' }
     $person = if ($email -and $email -ne $user) { "$user, $email" } else { $user }
-    $by    = if ($Run.User -or $email) { " by $user" } else { '' }
-    $model = Get-TdModelName (& $get 'manufacturer') (& $get 'model')
+    $model = Get-TdModelName (& $get 'manufacturer') (& $get 'model'); $kind = & $get 'deviceType'
     $build = if (& $get 'build') { & $get 'build' } else { [string](Get-TdProp $Run 'OsBuild') }
     $windows = (@((& $get 'windows'), $(if ($build) { "build $build" })) | Where-Object { $_ }) -join ', '
     $checks = @($Info.checks | Where-Object { $_ }); $openNames = @($checks | Where-Object { $_.required -and $_.status -ne 'ok' } | ForEach-Object { $_.name })
     $wasOff = $Type -eq 'provisioned' -and (Get-TdProp $Run 'Late')          # off for a while just before it was done. See Step-TdProvisioned
     $signed = [string](Get-TdProp $Run 'SignedInUtc'); $away = [int](Get-TdProp $Run 'AwayMinutes'); $took = Get-TdSpan $Run.StartedUtc $when $(if ($wasOff -or $Type -notin 'started', 'provisioned') { $away })
-    $red = if ($Type -eq 'failed') { [string](Get-TdProp $Run 'PreFailed') }          # Windows says that pre-provisioning failed, and why. Only on the alert of that very line
-    $decision = $Type -in 'accepted', 'declined'; $stuck = $Type -in 'overdue', 'failed'; $full = $Type -in 'provisioned', 'completed', 'overdue', 'failed', 'quiet'; $ahead = $Type -eq 'provisioned'; $again = $Type -eq 'continued'; $p = $Info.policy
+    $red = if ($Type -eq 'failed') { ConvertTo-TdPreText ([string](Get-TdProp $Run 'PreFailed')) }          # Windows says that pre-provisioning failed, and why. Only on the alert of that very line
+    $stuck = $Type -in 'overdue', 'failed'; $full = $Type -in 'provisioned', 'completed', 'overdue', 'failed', 'quiet'; $ahead = $Type -eq 'provisioned'; $p = $Info.policy
 
     # Apps that did not install, the newest first.
     $problems = @(); if ($Details) { $problems = @(Get-TdOpenProblem $Info); [array]::Reverse($problems) }
     $value = @{
         user = $user; email = $email; device = $Run.DeviceName; time = Get-TdLocalTime $when; duration = $took
-        deviceType = (& $get 'deviceType'); model = $model; serial = $Run.Serial; windows = $windows; error = $(if ($problems.Count) { Get-TdProblemText $problems[0] } elseif ($red) { $red } else { $Detail })
+        deviceType = $kind; model = $model; serial = $Run.Serial; windows = $windows; error = $(if ($problems.Count) { Get-TdProblemText $problems[0] } elseif ($red) { $red } else { $Detail })
         apps = @($checks | ForEach-Object { $_.name }) -join ', '; waiting = $openNames -join ', '
         policy = $(if ($p) { $p.name } else { 'the policy' }); reason = $(if ($p -and $p.reason) { $p.reason } else { 'none given' })
     }
     if (-not $Details) { foreach ($k in 'deviceType', 'model', 'serial', 'windows', 'error', 'reason') { $value[$k] = '(ask IT)' } }
     # Older versions of Touchdown send a sentence and no policy part. The three ways a computer says that the time was up are said by the title and the duration already.
-    $note = if ($Detail -and -not $p -and ($Details -or $Type -eq 'accepted') -and $Detail -notmatch '^Not finished after (the computer was on for )?\d+ (hours?|days?)\.$') { $Detail }
+    $note = if ($Detail -and -not $p -and -not $red -and ($Details -or $Type -eq 'accepted') -and $Detail -notmatch '^Not finished after (the computer was on for )?\d+ (hours?|days?)\.$') { $Detail }
 
     # Every item goes in one place: with what is wrong, or in its own part.
     $row = { param($Name, $Done = $false) [pscustomobject]@{ Name = $Name; Done = $Done } }
-    $bad = { param($Rank, $Name, $Group, $Text, $Problem) [pscustomobject]@{ Rank = $Rank; Name = $Name; Group = $Group; Text = $Text; Problem = $Problem } }
+    $bad = { param($Rank, $Name, $Group, $Text, $Problem) [pscustomobject]@{ Rank = $Rank; Name = $Name; Group = $Group; Text = $Text; SignIn = $Text -match 'sign in with your work account|\b(nobody is|not) signed in\b'; Problem = $Problem } }
     $apps = @(); $steps = @(); $tools = @(); $wrong = @(); $matched = @()
     foreach ($c in $checks) {
         $group = Get-TdItemGroup $c; if ($group -eq 'security' -and -not $Details) { $group = 'app' }
@@ -438,9 +523,9 @@ function Get-TdMessage {
         if (-not $e.Done) {
             $problem = $problems | Where-Object { (Get-TdBareName $_.item) -eq (Get-TdBareName $c.name) } | Select-Object -First 1
             if ($full -and $problem) { $matched += $problem; $wrong += & $bad 1 $c.name $group '' $problem; continue }
-            if ($full -and ($c.status -eq 'late' -or ($c.required -and $stuck))) {
-                # What the check itself says, like "Installed but not signed in." Only when it says more than the line of its part. The name is the label already.
-                $is = if ($Details) { ([string](Get-TdProp $c 'detail')).Trim().TrimEnd('.') -replace "^$([regex]::Escape($c.name)) (is )?" }; if ($is -match '^Not (installed|done|in place) yet$') { $is = '' }
+            if ($full -and ($c.status -eq 'late' -or $rough -or ($c.required -and $stuck))) {
+                # What the check itself says, like "Installed but not running." Only when it says more than that it is open.
+                $is = if ($Details) { ([string](Get-TdProp $c 'detail')).Trim().TrimEnd('.') -replace "^$([regex]::Escape($c.name)) (is )?" }; if ($is -match '^Not (installed|done|in place|open|set|there) yet$') { $is = '' }
                 $wrong += & $bad $(if ($c.required) { 3 } else { 5 }) $c.name $group $is; continue
             }
         }
@@ -453,118 +538,127 @@ function Get-TdMessage {
         foreach ($o in @($Info.others | Where-Object { $_ })) { if ((Get-TdBareName $o.name) -notin $here) { $apps += & $row $o.name $true } }
         foreach ($x in $problems) { if ($x -notin $matched) { $wrong += & $bad $(if ($Type -eq 'failed') { 2 } else { 4 }) $x.item 'app' '' $x } }
         $scripts = Get-TdProp $Info 'scripts'
-        # Encrypting takes a while and finishes by itself. Anything else that is not on is worth a look.
         foreach ($k in 'TPM', 'Secure Boot', 'BitLocker') {
-            $v = [string](Get-TdProp (Get-TdProp $Info 'security') $k); if (-not $v) { continue }; $soon = $v -cin 'encrypting now', 'not on yet'
-            Add-TdRow $safe $k "$(if ($v -ceq 'on') { $yes } elseif ($soon) { $wait } else { $warn }) $v"
+            $v = [string](Get-TdProp (Get-TdProp $Info 'security') $k); if ($Type -eq 'completed' -and $v -notin 'on', 'encrypting now', 'not on yet' -and -not (Test-TdSafetyOff $v)) { continue }          # not sure, so nothing is said
+            Add-TdRow $safe $k $v
         }
     }
     $wrong = @($wrong | Sort-Object Rank -Stable); $main = $wrong | Select-Object -First 1
     $answer = [string](Get-TdProp $Run 'Decision'); if (-not $answer -and (Get-TdProp $Run 'AcceptedUtc')) { $answer = 'accepted' }      # runs from before declining
 
-    $title = "$(if ($red) { 'Pre-provisioning failed' } else { $script:TypeNames[$Type] }): $($Run.DeviceName)"
-    $ownTitle = [string](Get-TdProp $Wording 'Title')
-    $title = (ConvertTo-TdFilled $(if ($ownTitle.Trim()) { $ownTitle } else { $title }) $value 150) -replace '\n', ' '
+    $normal = "$(if ($red) { $script:PreFailedName } elseif ($rough) { $script:TroubleName } else { $script:TypeNames[$Type] }): $($Run.DeviceName)"; $own = ([string](Get-TdProp $Wording 'Title')).Trim()
+    $title = (ConvertTo-TdFilled $(if ($own) { $own } else { $normal }) $value 150) -replace '\n', ' '
     $device = if (-not (Test-TdNamesDevice $title $Run.DeviceName)) { $Run.DeviceName }          # the owner's own title can leave the computer out
-    $tag = Get-TdMessageTag $Run $a
-    $which = if ($Details) { @($model, $(if ($Run.Serial) { "serial $($Run.Serial)" }), $(if ($tag) { "group tag $tag" }) | Where-Object { $_ }) -join ', ' }
-    $who = ''; $record = [string]$Info.recordId
-    if ($Type -eq 'completed') {
-        $agreed = if ($answer -eq 'accepted') { "$yes accepted$by" } elseif ($answer) { "$warn not accepted yet" }
-        $groups = @(New-TdShortGroup -Started (& $short $Run.StartedUtc) -Duration $took -Apps $apps -Steps $steps -Tools $tools -Wrong $wrong -More $more -Scripts $scripts -Safe $safe -Policy $agreed)
-        if ($answer -eq 'accepted') { $record = [string](Get-TdProp $Run 'RecordId'); if ($by) { $who = $person } }          # the record only for the button. The policy line names the person already
-        $lines = @($device, $(if (-not $who) { $person }), $which | Where-Object { $_ })
-    }
-    elseif ($Type -eq 'started') {
-        # The first alert introduces the computer, so it has the full list, in two parts with a title.
-        $lines = @($device, $person | Where-Object { $_ }); $kind = & $get 'deviceType'; $edition = (& $get 'windows') -replace '^Windows (?=\S)', ''; $top = [ordered]@{}; $computer = [ordered]@{}
-        Add-TdRow $top 'Device name' $Run.DeviceName
-        if ($Details) {
-            Add-TdRow $top 'Model' $(if ($model -and $kind -and $model -notmatch [regex]::Escape($kind)) { "$model ($kind)" } elseif ($model) { $model } else { $kind })
-            Add-TdRow $top 'Serial' $Run.Serial
-            Add-TdRow $computer 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition })
-            Add-TdRow $computer 'Group tag' $tag
-        }
-        Add-TdRow $top 'Status' 'Setting up'
-        $groups = @([pscustomobject]@{ Title = 'Overview'; Key = 'overview'; Rows = $top; More = 0 }; if ($computer.Count) { [pscustomobject]@{ Title = 'Computer'; Key = 'computer'; Rows = $computer; More = 0 } })
-    }
-    else {
-        $lines = @($device, $which | Where-Object { $_ })
-        $line = { param($Key, $Label, $Text) if ($Text) { $r = [ordered]@{}; Add-TdRow $r $Label $Text; [pscustomobject]@{ Title = ''; Key = $Key; Rows = $r; More = 0 } } }
-        # What would help now, in one sentence. A finished setup and a saved answer need nothing.
-        $names = { param($Entry) Join-TdName @($Entry | ForEach-Object { $_.Name }) }; $theirs = @($wrong | Where-Object { $_.Group -eq 'person' -and $signed }); $help = if ($main -and $main.Problem) { $script:ErrorHelp[[string]$main.Problem.code] }
-        $do = switch ($Type) {
-            'declined' { 'Talk to the person about it. The policy comes back at the next sign-in.' }
-            'quiet'    { 'Check that the computer is on and has internet. It reports again by itself once it is back.' }
-            { $stuck -and -not $Details } { 'Ask IT for the reason.'; break }
-            { $red } { "$(if ($help) { $help[1] } else { 'Look at the red screen on the computer.' }) Then start pre-provisioning again."; break }
-            { $stuck -and $main -and $main.Problem } { if ($help) { $help[1] } else { 'Restart the computer, then check the app in Intune.' }; break }
-            { $stuck -and $theirs.Count -and $theirs.Count -eq $wrong.Count } { "Ask the person to finish $(& $names $theirs)."; break }
-            { $stuck -and $theirs.Count } { "Ask the person to finish $(& $names $theirs). If the rest does not finish by itself, check it in Intune."; break }
-            'overdue'  { 'It can still finish by itself. If it does not, check it in Intune.' }
-            'failed'   { if ($wrong.Count) { 'Restart the computer, then check it in Intune.' } else { 'Restart the computer, then open the live view to see what is left.' } }
-        }
-        # The watch can give the last sign of life as the time of this alert. Then the silence is counted until now.
-        $seen = [string](Get-TdProp $Run 'LastSeenUtc'); if (-not $seen) { $seen = $TimeUtc }; $until = if ([DateTimeOffset]$TimeUtc -gt [DateTimeOffset]$seen) { $TimeUtc } else { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
-        $edition = (& $get 'windows') -replace '^Windows (?=\S)', ''
-        $groups = @(
-            if (-not $ahead -and -not $red -and -not ($again -and -not $by)) { & $line overview 'Person' $person }
-            if ($PersonDiffers -and $by) { & $line attention 'Check the name' "$warn not the primary user in Intune. This is normal on a shared computer." }
-            if ($again) {
-                & $line overview 'Pre-provisioned' $($t = [string](Get-TdProp $Run 'ProvisionedUtc'); if ($t) { & $short $t })
-                if ($away) { & $line timing 'Switched off for' (Get-TdSpan ([DateTimeOffset]$TimeUtc).AddMinutes(-$away).ToString('o') $TimeUtc) }
-            }
-            elseif (-not $decision) { & $line overview 'Started' (& $short $Run.StartedUtc) }
-            if ($stuck -or $ahead) { & $line timing 'Duration' $took }
-            if ($Type -eq 'quiet') { & $line attention 'Last heard from' "$(& $short $seen), $(Get-TdSpan $seen $until) ago" }
-            if ($decision) {
-                & $line policy 'Policy' $(if ($p -and $p.name) { $p.name })
-                & $line policy 'Answered' (& $short $(if ($p -and $p.decidedUtc) { $p.decidedUtc } else { $TimeUtc }))
-                if ($Type -eq 'declined') {
-                    if ($Details -and $p) { & $line policy 'Reason' $(if ($p.reason) { $p.reason } else { 'None given' }) }          # a reason can be private
-                    $n = [Math]::Max([int]$(if ($p) { $p.timesDeclined } else { 0 }), [int](Get-TdProp $Run 'DeclineCount')); if ($n -gt 1) { & $line policy 'Times declined' "$n" }
-                }
-                & $line policy 'Record' $record; & $line policy 'Note' $note
-            }
-            if ($red -and $Details) { & $line attention 'Reason' "$no $red" }
-            # Why, for the first few. The parts below count all of them.
-            $why = @(if (-not $ahead) { $wrong | Where-Object { $_.Problem -or $_.Text } })
-            foreach ($w in $why | Select-Object -First 3) { & $line attention $w.Name $(if ($w.Problem) { "$no $(Get-TdProblemText $w.Problem)$(if ([int]$w.Problem.tries -gt 1) { ", $($w.Problem.tries) tries" })" } else { "$wait $(if ($w.Text -cmatch '^[A-Z][a-z]*\b') { $w.Text.Substring(0, 1).ToLowerInvariant() + $w.Text.Substring(1) } else { $w.Text })" }) }
-            if ($why.Count -gt 3) { & $line attention "And $($why.Count - 3) more" 'see the live view' }
-            & $line attention 'What to do' $do
-            if ($full) { New-TdShortGroup -Apps $apps -Steps $steps -Tools $tools -Wrong $wrong -More $more -Scripts $scripts -Safe $safe }
-            if ($ahead) { & $line attention 'Next' $(if (Get-TdProp $Run 'ResealedUtc') { 'Reseal was pressed already. Hand the computer over.' } elseif ($wasOff) { 'If the green screen is showing, press Reseal. Then hand the computer over.' } else { 'Press Reseal, then hand the computer over.' }) }
-            elseif ($full -and $Details) { & $line attention 'Last activity' (Limit-TdText $Info.last 250) }
-            if ($stuck -and $Details) {
-                if (-not $red) { & $line attention 'Note' $note }
-                & $line computer 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition })
-                $log = $wrong | ForEach-Object { if ($_.Problem) { Get-TdProp $_.Problem 'log' } } | Where-Object { $_ } | Select-Object -First 1
-                & $line attention 'Log on the computer' $(if ($log) { $log } else { 'C:\ProgramData\Touchdown\Logs\Touchdown.log' })
-            }
-        )
-    }
+    $which = if ($Details) { @($(if ($model) { $model } else { $kind }), $(if ($Run.Serial) { "serial $($Run.Serial)" }), (Get-TdMessageTag $Run $a) | Where-Object { $_ }) -join ', ' }
+    $record = [string]$Info.recordId; if ($Type -eq 'completed' -and $answer -eq 'accepted') { $record = [string](Get-TdProp $Run 'RecordId') }
+    $base = $LiveUrl.TrimEnd('/')
 
-    $links = [ordered]@{}; $rowKey = [string](Get-TdProp $Run 'RowKey'); $base = $LiveUrl.TrimEnd('/'); $id = [guid]::Empty
-    # A run is kept under the number Intune gave the computer.
-    if ($Details -and [guid]::TryParseExact([string](Get-TdProp $Run 'PartitionKey'), 'D', [ref]$id)) { $links['Open in Intune'] = "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/$id" }
-    if ($base) {
-        if ($rowKey -and ($Details -or -not $Info.recordId)) { $links['Open the live view'] = "$base/board?run=$([uri]::EscapeDataString($rowKey))" }
-        if ($record) { $links['Open the record'] = "$base/record/$([uri]::EscapeDataString($record))" }
-    }
+    $parts = @{ Apps = $apps; Steps = $steps; Tools = $tools; Wrong = $wrong; More = $more; Scripts = $scripts; Safe = $safe }
+    $nobody = if (-not $known) { New-TdLine overview 'Person' $user }
+    $differs = if ($PersonDiffers -and $known) { New-TdLine attention 'Check the name' 'Not the primary user in Intune. That is normal on a shared computer.' }
+    $groups = @(switch ($Type) {
+        'started' {
+            $edition = (& $get 'windows') -replace '^Windows (?=\S)', ''
+            New-TdLine overview 'Started' (& $short $Run.StartedUtc)
+            if ($Details) { New-TdLine computer 'Windows' $(if ($edition -and $build) { "$edition ($build)" } elseif ($build) { "build $build" } else { $edition }) }
+            $nobody
+        }
+        'continued' {
+            if ($away) { New-TdLine timing 'Switched off for' (Get-TdSpan ([DateTimeOffset]$TimeUtc).AddMinutes(-$away).ToString('o') $TimeUtc) }
+            $nobody
+        }
+        'provisioned' {
+            New-TdLine attention 'Next' $(if (Get-TdProp $Run 'ResealedUtc') { 'Reseal was pressed already. Hand it over.' } elseif ($wasOff) { 'If the green screen is showing, press Reseal. Then hand it over.' } else { 'Press Reseal, then hand it over.' })
+            $said = @(New-TdShortGroup @parts); $said | Where-Object Wrong
+            New-TdLine timing 'Took' $took
+            $said | Where-Object { -not $_.Wrong }
+        }
+        'completed' {
+            $said = @(New-TdShortGroup @parts); $unsigned = (Get-TdProp $Info 'mustAnswer') -eq $true
+            if ($unsigned -or ($answer -and $answer -ne 'accepted')) { New-TdLine $(if ($unsigned) { 'attention' } else { 'policy' }) 'Policy' 'Not accepted yet' }
+            $said | Where-Object Wrong
+            # What would help, in one sentence, for the first thing on this list that is wrong.
+            if ($rough) { New-TdLine attention 'Do this' $(
+                $off = @($safe.Keys | Where-Object { Test-TdSafetyOff $safe[$_] }); $chip = @($off | Where-Object { $_ -ne 'BitLocker' }); $theirs = @($wrong | Where-Object { -not $_.Problem -and $_.Group -eq 'person' })
+                if (-not $Details) { 'Ask IT for the reason.' }
+                elseif ($main -and $main.Problem) { $help = $script:ErrorHelp[[string]$main.Problem.code]; if ($help) { $help[1] } else { 'Restart the computer, then check the app in Intune.' } }
+                elseif ($theirs.Count) { $x = @($theirs | Where-Object SignIn); $y = @($theirs | Where-Object { -not $_.SignIn }); "Ask the person to $(@($(if ($x.Count) { "sign in to $(Join-TdName @($x.Name))" }), $(if ($y.Count) { "finish $(Join-TdName @($y.Name))" }) | Where-Object { $_ }) -join ' and ')." }
+                elseif ($wrong.Count) { 'Restart the computer, then check it in Intune.' }
+                elseif ([int](Get-TdProp $scripts 'failed')) { 'Check the script in Intune.' }
+                elseif ($chip.Count) { "Turn on $($chip -join ' and ') in the computer's BIOS settings." }
+                elseif ($off.Count) { 'Check the disk encryption policy in Intune.' }
+                elseif ($unsigned) { 'Talk to the person. The policy comes back at the next sign-in.' }) }
+            New-TdLine overview 'Took' "$took, started $(& $clock $Run.StartedUtc $when)"
+            $said | Where-Object { -not $_.Wrong }
+            if ($answer -eq 'accepted') { $at = [string](Get-TdProp $Run 'AcceptedUtc'); New-TdLine policy 'Policy' "Accepted$(if ($known) { " by $(($user -split '@')[0])" })$(if ($at) { ", $(& $clock $at $when)" })" }
+        }
+        { $_ -in 'accepted', 'declined' } {
+            if ($Type -eq 'accepted') {
+                New-TdLine policy 'Policy' $(if ($p) { $p.name })
+                New-TdLine policy 'Accepted' (& $short $(if ($p -and $p.decidedUtc) { $p.decidedUtc } else { $TimeUtc }))
+            }
+            else {
+                if ($Details -and $p) { New-TdLine policy 'Reason' $(if ($p.reason) { $p.reason } else { 'None given' }) }          # a reason can be private
+                New-TdLine attention 'Do this' 'Talk to the person. The policy comes back at the next sign-in.'
+                $n = [Math]::Max([int]$(if ($p) { $p.timesDeclined } else { 0 }), [int](Get-TdProp $Run 'DeclineCount')); if ($n -gt 1) { New-TdLine policy 'Times declined' "$n" }
+            }
+            $differs
+            if (-not $base) { New-TdLine policy 'Record' $record }          # without the pages there is no button for it
+            New-TdLine policy 'Note' $note
+        }
+        'quiet' {
+            # The watch can give the last sign of life as the time of this alert. Then the silence is counted until now.
+            $seen = [string](Get-TdProp $Run 'LastSeenUtc'); if (-not $seen) { $seen = $TimeUtc }; $until = if ([DateTimeOffset]$TimeUtc -gt [DateTimeOffset]$seen) { $TimeUtc } else { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+            New-TdLine attention 'Last heard' "$(& $clock $seen $until), $(Get-TdSpan $seen $until) ago"
+            New-TdLine attention 'Do this' 'Check that it is on and has internet. It reports again by itself.'
+            New-TdShortGroup @parts | Where-Object Wrong
+        }
+        { $_ -in 'overdue', 'failed' } {
+            $failed = @($wrong | Where-Object { $_.Problem }); $open = @($wrong | Where-Object { -not $_.Problem -and $_.Group -ne 'security' }); $theirs = @($open | Where-Object { $_.Group -eq 'person' -and $signed })
+            $why = if ($red) { if ($Details) { "$red" } } elseif ($failed.Count) { (@($failed | Select-Object -First 3 | ForEach-Object { Get-TdWhyText $_ }) -join '. ') + $(if ($failed.Count -gt 3) { ". And $($failed.Count - 3) more" }) } elseif ($Type -eq 'failed') { if ($note) { $note; $note = '' } else { "Not finished after $took" } }
+            New-TdLine attention 'Why' $why
+            if ([int](Get-TdProp $Info 'try') -gt 1) { New-TdLine attention 'Try' "$($Info.try)" }
+            New-TdLine attention 'Still open' (Join-TdName @($open | ForEach-Object { if ($_.SignIn) { "$($_.Name) sign-in" } elseif ($_.Text) { $t = ($_.Text -split '\. ')[0]; if ($t -cmatch '^[A-Z][a-z]*\b') { $t = $t.Substring(0, 1).ToLowerInvariant() + $t.Substring(1) }; "$($_.Name) ($t)" } else { $_.Name } }))
+            # What would help now, in one sentence.
+            $names = { param($Entry) Join-TdName @($Entry | ForEach-Object { $_.Name }) }; $help = if ($main -and $main.Problem) { $script:ErrorHelp[[string]$main.Problem.code] }
+            $ask = "Ask the person to $(@($(if ($x = @($theirs | Where-Object SignIn)) { "sign in to $(& $names $x)" }), $(if ($x = @($theirs | Where-Object { -not $_.SignIn })) { "finish $(& $names $x)" }) | Where-Object { $_ }) -join ' and ')."
+            New-TdLine attention 'Do this' $(
+                if (-not $Details) { 'Ask IT for the reason.' }
+                elseif ($red) { if ($help) { "$($help[1]) Then start pre-provisioning again." } elseif ($red -match '\bapps?\b') { 'Check the apps in Intune, then start pre-provisioning again.' } else { 'Look at the red screen on the computer. Then start pre-provisioning again.' } }
+                elseif ($main -and $main.Problem) { if ($help) { $help[1] } else { 'Restart the computer, then check the app in Intune.' } }
+                elseif ($theirs.Count) { "$ask$(if ($theirs.Count -lt $wrong.Count) { ' If the rest does not finish by itself, check it in Intune.' })" }
+                elseif ($Type -eq 'overdue') { 'It can still finish by itself. If it does not, check it in Intune.' }
+                elseif ($wrong.Count) { 'Restart the computer, then check it in Intune.' }
+                else { 'Restart the computer, then open Live to see what is left.' })
+            # Of the rest only what is not right. The reason of Windows has the count of apps already.
+            $said = @(New-TdShortGroup @parts -Brief)
+            $said | Where-Object { $_.Wrong -or $_.Key -eq 'applications' } | Where-Object { -not ($Details -and $red -match '\d+ of \d+ installed' -and $_.Rows.Contains('Apps')) }
+            if ($Type -eq 'overdue') { New-TdLine timing 'So far' $took }
+            if ($Details) { New-TdLine attention 'Note' $note }
+        }
+    })
+
+    $links = [ordered]@{}; $rowKey = [string](Get-TdProp $Run 'RowKey'); $id = [guid]::Empty
+    if ($base -and $rowKey -and ($Details -or -not $Info.recordId)) { $links['Live'] = "$base/live?run=$([uri]::EscapeDataString($rowKey))" }
+    # A run is kept under the number Intune gave the computer. An answer to the policy has nothing to look up there.
+    if ($Details -and $Type -notin 'accepted', 'declined' -and [guid]::TryParseExact([string](Get-TdProp $Run 'PartitionKey'), 'D', [ref]$id)) { $links['Intune'] = "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/$id" }
+    if ($base -and $record) { $links['Record'] = "$base/record/$([uri]::EscapeDataString($record))" }
     [pscustomobject]@{
-        Title = $title; Device = [string]$Run.DeviceName
+        Title = $title; Device = [string]$Run.DeviceName; Notice = $(if ($own -match '\{(user|email|reason)\}') { $normal } else { '' })
         Body  = ConvertTo-TdFilled ([string](Get-TdProp $Wording 'Body')) $value
-        Lines = $lines; Who = $who; Groups = $groups; Log = @(); Note = $(if ($Type -eq 'completed' -and $note) { $note } else { '' }); Links = $links
-        Tone  = $(switch ($Type) { { $_ -in 'provisioned', 'completed', 'accepted' } { 'good' } { $_ -in 'started', 'continued' } { 'accent' } 'failed' { 'attention' } default { 'warning' } })
+        Lines = @($device, $(if ($known) { $person }), $which | Where-Object { $_ }); Groups = $groups; Log = @(); Note = $(if ($Type -eq 'completed' -and $note) { $note } else { '' }); Links = $links
+        Tone  = $(if ($rough) { 'warning' } else { switch ($Type) { { $_ -in 'provisioned', 'completed', 'accepted' } { 'good' } { $_ -in 'started', 'continued' } { 'accent' } 'failed' { 'attention' } default { 'warning' } } })
     }
 }
 
 function Test-TdNamesDevice { param([string]$Title, [string]$Device) -not $Device -or $Title -match "(?<![\w-])$([regex]::Escape($Device))(?![\w-])" }
 
 function Get-TdMessageSubject {
-    <# The title with the computer's name in it, for the places that show nothing else: an email subject and a phone notification. #>
+    <# The title with the computer's name in it, for the places that show nothing else: an email subject and a phone notification. Anyone can read those, so a title with a person in it is not used there: Notice then has the normal one. #>
     param([Parameter(Mandatory)]$Message, [int]$Max = 200)
-    $title = Limit-TdText $Message.Title $Max; $device = Limit-TdText (Get-TdProp $Message 'Device') 64
+    $title = Limit-TdText $(if (Get-TdProp $Message 'Notice') { $Message.Notice } else { $Message.Title }) $Max; $device = Limit-TdText (Get-TdProp $Message 'Device') 64
+    # A phone cuts off the end of a long line, so in the standard titles the computer goes first here.
+    if ($device -and $title.EndsWith(": $device") -and $title.Substring(0, $title.Length - $device.Length - 2) -cin @(@($script:TypeNames.Values) + $script:PreFailedName + $script:TroubleName)) { return "${device}: $($title.Substring(0, $title.Length - $device.Length - 2))" }
     if (Test-TdNamesDevice $title $device) { return $title }      # the standard titles have it already
     "$(Limit-TdLength $title ($Max - $device.Length - 3)) - $device"
 }
@@ -618,7 +712,7 @@ function ConvertTo-TdSlackBody {
     $body = Get-TdProp $Message 'Body'; $lines = @(Get-TdProp $Message 'Lines' | Where-Object { $_ }); $log = @(Get-TdProp $Message 'Log' | Where-Object { $_ }); $links = Get-TdProp $Message 'Links'; $note = Get-TdProp $Message 'Note'
     $plain = { param($t) @{ type = 'plain_text'; text = (Limit-TdLength ([string]$t) 2990); emoji = $false } }
     $top = @(
-        @{ type = 'header'; text = @{ type = 'plain_text'; text = (Limit-TdText $Message.Title 150); emoji = $true } }
+        @{ type = 'header'; text = @{ type = 'plain_text'; text = (Limit-TdText $Message.Title 150); emoji = $false } }
         if ($body) { @{ type = 'section'; text = (& $plain $body) } }
         if ($lines.Count) { @{ type = 'section'; text = (& $plain ($lines -join "`n")) } }
         $flat = @(foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ -and -not $_.Title })) { foreach ($r in $g.Rows.GetEnumerator()) { "$($r.Key): $($r.Value)" } })
@@ -643,14 +737,15 @@ function ConvertTo-TdSlackBody {
 
 # ---------------------------------------------------------------- email
 function ConvertTo-TdEmailBody {
-    <# What Microsoft Graph wants for one email. Text from devices is made safe for HTML. #>
+    <# What Microsoft Graph wants for one email. Text from devices is made safe for HTML.
+       It begins with a fixed line, long enough for what a phone shows of an email on its lock screen. Otherwise the person's name would be there. #>
     param([Parameter(Mandatory)]$Message, [Parameter(Mandatory)][string[]]$To)
     $esc = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }
     $body = Get-TdProp $Message 'Body'; $log = @(Get-TdProp $Message 'Log' | Where-Object { $_ }); $links = Get-TdProp $Message 'Links'; $note = Get-TdProp $Message 'Note'
     # The light colors of LiveView/Shared/td.css, as fixed values, because a mail cannot read that file.
     $color = switch ($Message.Tone) { 'good' { '#17754a' } 'accent' { '#1a5fd0' } 'attention' { '#b3261e' } default { '#855300' } }
     $head = { param($t) "<p style=`"font-size:16px;font-weight:600;margin:16px 0 4px;padding-top:12px;border-top:1px solid #e0e3e7`">$(& $esc $t)</p>" }
-    $html = "<div style=`"font:14px/1.45 'Segoe UI',Arial,sans-serif;color:#15181c;max-width:640px`"><p style=`"font-size:18px;font-weight:600;color:$color;margin:0 0 4px`">$(& $esc $Message.Title)</p>"
+    $html = "<div style=`"font:14px/1.45 'Segoe UI',Arial,sans-serif;color:#15181c;max-width:640px`"><p style=`"margin:0 0 12px;font-size:12px;color:#565e67`">$(& $esc $script:MailStart)</p><p style=`"font-size:18px;font-weight:600;color:$color;margin:0 0 4px`">$(& $esc $Message.Title)</p>"
     if ($body) { $html += "<p style=`"margin:0 0 12px`">$((& $esc $body).Replace("`n", '<br>'))</p>" }
     foreach ($l in @(Get-TdProp $Message 'Lines' | Where-Object { $_ })) { $html += "<p style=`"margin:0`">$(& $esc $l)</p>" }
     $first = 12; foreach ($g in @(Get-TdProp $Message 'Groups' | Where-Object { $_ -and -not $_.Title })) { foreach ($r in $g.Rows.GetEnumerator()) { $html += "<p style=`"margin:$($first)px 0 0`"><b>$(& $esc $r.Key):</b> $(& $esc $r.Value)</p>"; $first = 4 } }
@@ -687,6 +782,46 @@ function Add-TdLateAlert {
     [void](Invoke-WebRequest -Method Post -Uri $uri -Headers (Get-TdStorageHeader) -Body "<QueueMessage><MessageText>$b64</MessageText></QueueMessage>" -ContentType 'application/xml' -TimeoutSec 15)
 }
 
+function Add-TdAlert {
+    <# Queues an alert for one place. "Policy accepted" waits a while at a place that also gets "Ready to work", because that has the answer in it and usually follows within seconds.
+       It is queued right away and only hidden, so it cannot get lost. AnswerSeq: the number of that answer, when the other alert can have it too. See Test-TdAnswerTold. #>
+    param([Parameter(Mandatory)]$Hook, [Parameter(Mandatory)][hashtable]$Message)
+    $m = New-TdPlaceMessage $Hook $Message
+    if ($m['AnswerSeq'] -and $m.Type -eq 'accepted' -and (Test-TdHookWants $Hook 'completed') -and 'policy' -notin @(Get-TdProp $Hook 'hide')) { Add-TdLateAlert $m $script:AnswerWaitSeconds; return }
+    if (Get-TdProp $Hook 'name') { $m.Remove('AnswerSeq') }          # no name: the list of places could not be read, and Split-TdNotification decides later
+    Add-TdQueueMessage -Queue touchdown-notify -Message $m
+}
+
+function Add-TdAlertSet {
+    <# Queues one alert for each of these places, and gives back the ones that have it. When some fail, only those are tried again: one more message goes in the queue, and Places in it says which.
+       When even that cannot be queued, this process remembers under Key who has it, and throws, so it comes again. When it comes again, the ones that have it are skipped.
+       When nothing worked it also throws: it then uses up one of the 8 tries, and does not go round forever.
+       Keep: remembers who has it also when all went well, because the same event has one more alert that can still fail. #>
+    param([object[]]$Hook, [Parameter(Mandatory)][hashtable]$Message, [Parameter(Mandatory)][string]$Key, [switch]$Keep)
+    $store = Get-TdStore 'Split'; $had = @(if ($store.Data) { $store.Data[$Key] }); $done = @(); $left = @(); $failed = $null
+    foreach ($h in $Hook) {
+        $place = Get-TdPlaceKey $h; if ($place -in $had) { continue }
+        try { Add-TdAlert $h $Message; $done += $place } catch { $failed = $_; $left += $place }
+    }
+    $note = { param($Who) [Threading.Monitor]::Enter($store.SyncRoot); try { if (-not $store.Data -or $store.Data.Count -ge 1000) { $store.Data = @{} }; $store.Data[$Key] = $Who } finally { [Threading.Monitor]::Exit($store.SyncRoot) } }
+    if ($left.Count) {
+        if ($done.Count -and @($left | Where-Object { $_ }).Count) { try { $copy = $Message.Clone(); $copy.Places = $left; Add-TdLateAlert $copy 60; Write-Warning "The alert '$($Message.Type)' could not be queued for: $($left -join ', '). Only those are tried again."; $failed = $null } catch { $failed = $_ } }
+        if ($failed) { & $note (@($had) + $done); throw $failed }
+    }
+    if ($Keep) { & $note (@($had) + $done + @($left)) } elseif ($store.Data) { [Threading.Monitor]::Enter($store.SyncRoot); try { $store.Data.Remove($Key) } finally { [Threading.Monitor]::Exit($store.SyncRoot) } }
+    @($had) + $done | Where-Object { $_ }
+}
+
+function Test-TdAnswerTold {
+    <# True only when "Ready to work" or "Finished with problems" with this very answer in it was queued for this place. In doubt it is false, and then the alert goes out. #>
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Hook)
+    try {
+        $run = Get-TdRun ([string]$Item.Run.PartitionKey) ([string]$Item.Run.RowKey); $json = [string](Get-TdProp $run 'ReadyTo'); if (-not $json) { return $false }
+        $told = [string](Get-TdProp $run 'ToldRecord'); if ('policy' -in @(Get-TdProp $Hook 'hide')) { return $false }          # the place hides that line by now
+        (Get-TdProp $run 'Decision') -eq 'accepted' -and $told -and $told -ceq [string](Get-TdProp $Item.Info 'recordId') -and (Get-TdPlaceKey $Hook) -cin @($json | ConvertFrom-Json)
+    } catch { Write-Warning "Could not see whether 'Ready to work' went out, so 'Policy accepted' is sent. $($_.Exception.Message)"; $false }
+}
+
 function New-TdTestMessage {
     param([Parameter(Mandatory)]$Hook)
     $rows = [ordered]@{ 'Alert place' = $Hook.name; Alerts = @($script:TypeNames.Keys | Where-Object { Test-TdHookWants $Hook $_ } | ForEach-Object { $script:TypeNames[$_] }) -join ', ' }
@@ -694,26 +829,27 @@ function New-TdTestMessage {
 }
 
 function Split-TdNotification {
-    <# Queues one message for each place that wants this alert. When some fail, only those are tried again: Places in the new message says which. That also holds after Restore-TouchdownQueue.ps1.
-       When even that message cannot be queued, this process remembers who has it, and throws so the queue tries again. #>
+    <# Queues one message for each place that wants this alert, or only for those in Places. See Add-TdAlertSet. That also holds after Restore-TouchdownQueue.ps1. #>
     param([Parameter(Mandatory)]$Item)
-    $store = Get-TdStore 'Split'; $key = Get-TdSha256 ($Item | ConvertTo-Json -Depth 8 -Compress); $had = @(if ($store.Data) { $store.Data[$key] }); $only = @(Get-TdProp $Item 'Places' | Where-Object { $_ })
+    $key = Get-TdSha256 ($Item | ConvertTo-Json -Depth 8 -Compress); $only = @(Get-TdProp $Item 'Places' | Where-Object { $_ })
     $copy = @{}; foreach ($p in $Item.PSObject.Properties) { if ($p.Name -ne 'Places') { $copy[$p.Name] = $p.Value } }
-    $done = @(); $left = @(); $failed = $null
-    foreach ($h in @(Get-TdWebhook | Where-Object { Test-TdHookWants $_ $Item.Type })) {
-        $place = Get-TdPlaceKey $h; if ($place -in $had -or ($only.Count -and $place -notin $only)) { continue }
-        try { Add-TdQueueMessage -Queue touchdown-notify -Message (New-TdPlaceMessage $h $copy); $done += $place } catch { $failed = $_; $left += $place }
+    $want = @(Get-TdWebhook | Where-Object { (Test-TdPlaceWants $_ $Item.Type ((Get-TdProp $Item 'Trouble') -eq $true -or (Get-TdProp $Item 'Solved') -eq $true)) -and (-not $only.Count -or (Get-TdPlaceKey $_) -in $only) })
+    [void](Add-TdAlertSet -Hook $want -Message $copy -Key $key)
+}
+
+function Add-TdLateLine {
+    <# An alert that had to wait because Teams, Slack or email was down says first when it really happened. Otherwise people read it as something that happens now.
+       The computer can be ready by the time that "Finished with problems" gets through. Then the same line says so. When that cannot be looked up, it is left out. #>
+    param([Parameter(Mandatory)]$Message, [Parameter(Mandatory)]$Item, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
+    $since = ConvertTo-TdUtc (Get-TdProp $Item 'WaitingSinceUtc'); if (-not $since -or ($Now - [DateTimeOffset]$since).TotalMinutes -le $script:LateMinutes) { return $Message }
+    $at = if ($Item.Type -eq 'quiet') { $since } else { [string]$Item.TimeUtc }; if (-not $at) { return $Message }          # the time of "No contact" can be the last sign of life, and that has its own line
+    $text = "this happened $(if ((Get-TdLocalTime $at 'yyyyMMdd') -eq (Get-TdLocalTime $Now.ToString('o') 'yyyyMMdd')) { "at $(Get-TdLocalTime $at 'h:mm tt')" } else { "on $(Get-TdLocalTime $at "MMM d 'at' h:mm tt")" })"
+    if ($Item.Type -eq 'completed' -and (Get-TdProp $Item 'Trouble') -eq $true) {
+        try { if ((Get-TdProp (Get-TdRun ([string]$Item.Run.PartitionKey) ([string]$Item.Run.RowKey)) 'Finish') -eq 'ready') { $text += '. By now it is ready to work.' } }
+        catch { Write-Warning "Could not see whether the computer is ready by now: $($_.Exception.Message)" -WarningAction Continue }
     }
-    if ($left.Count) {
-        # Nothing worked this time: throw, so it uses up one of its 8 tries and does not go round forever.
-        if ($done.Count) { try { $copy.Places = $left; Add-TdLateAlert $copy 60; Write-Warning "The alert '$($Item.Type)' could not be queued for: $($left -join ', '). Only those are tried again."; $failed = $null } catch { $failed = $_ } }
-        if ($failed) {
-            [Threading.Monitor]::Enter($store.SyncRoot)
-            try { if (-not $store.Data -or $store.Data.Count -ge 1000) { $store.Data = @{} }; $store.Data[$key] = @($had) + $done } finally { [Threading.Monitor]::Exit($store.SyncRoot) }
-            throw $failed
-        }
-    }
-    if ($store.Data) { [Threading.Monitor]::Enter($store.SyncRoot); try { $store.Data.Remove($key) } finally { [Threading.Monitor]::Exit($store.SyncRoot) } }
+    $Message.Groups = @(New-TdLine attention 'Delayed' $text) + @($Message.Groups)
+    $Message
 }
 
 function Send-TdNotification {
@@ -735,6 +871,7 @@ function Send-TdNotification {
     }
     $hook = Find-TdPlace $Item
     if (-not $hook) { Write-Warning "The alert place '$($Item.Webhook)' no longer exists. The alert was not sent."; return $false }
+    if ((Get-TdProp $Item 'AnswerSeq') -and (Test-TdAnswerTold $Item $hook)) { Write-Host "'Ready to work' or 'Finished with problems' told '$($hook.name)' about the policy answer already. 'Policy accepted' was not sent."; return $false }
     $ask = if ($again) { $again } elseif ($Item.Type -eq 'quiet' -and -not (Get-TdProp $Item 'Run')) { $Item }          # the relay's watch may only say which run it is about
     if ($ask) {
         $device = [string](Get-TdProp $ask 'DeviceId'); $id = [string](Get-TdProp $ask 'RunId')
@@ -744,12 +881,14 @@ function Send-TdNotification {
         # "Started" went out when Touchdown landed on the computer, or at the desktop when it was installed later than that. See Get-TdMessageType.
         $times, $mark = if ($Item.Type -eq 'quiet') { @(), 'None' } elseif ($Item.Type -eq 'started') { ('SetupUtc', 'SignedInUtc', 'StartedUtc'), 'StartSeq' } else { ('FinishedUtc', 'LastSeenUtc'), 'DoneSeq' }
         $time = $times | ForEach-Object { Get-TdProp $run $_ } | Where-Object { $_ } | Select-Object -First 1; if (-not $time) { $time = [string](Get-TdProp $Item 'TimeUtc') }; if (-not $time) { $time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
-        $seq = [int](Get-TdProp $run $mark); if (-not $seq) { $seq = [int]::MaxValue }      # runs from before these marks show the checks as they are now
+        $seq = if ($Item.Type -eq 'completed') { 0 } else { [int](Get-TdProp $run $mark) }; if (-not $seq) { $seq = [int]::MaxValue }      # runs from before these marks show the checks as they are now
         $Item | Add-Member -Force -NotePropertyMembers @{ Run = $run; Detail = ''; TimeUtc = $time; Info = (New-TdMessageInfo -Run $run -Type $Item.Type -Seq $seq) }
+        if ($Item.Type -eq 'completed') { $Item | Add-Member -Force Trouble ((Get-TdProp $run 'Finish') -eq 'problems') }          # the title it went out with last
     }
-    $m = if ($test) { New-TdTestMessage $hook } else { Get-TdMessage -Run $Item.Run -Type $Item.Type -Detail ([string](Get-TdProp $Item 'Detail')) -TimeUtc $Item.TimeUtc -Info (Get-TdProp $Item 'Info') -Wording (Get-TdWording $Item.Type) -Details ((Get-TdProp $hook 'details') -ne $false) -PersonDiffers ((Get-TdProp $Item 'PersonDiffers') -eq $true) }
+    $m = if ($test) { New-TdTestMessage $hook } elseif ($Item.Type -eq 'tvlimit') { New-TdTvLimitMessage } else { Get-TdMessage -Run $Item.Run -Type $Item.Type -Detail ([string](Get-TdProp $Item 'Detail')) -TimeUtc $Item.TimeUtc -Info (Get-TdProp $Item 'Info') -Wording (Get-TdWording $Item.Type) -Details ((Get-TdProp $hook 'details') -ne $false) -PersonDiffers ((Get-TdProp $Item 'PersonDiffers') -eq $true) -Trouble (Get-TdProp $Item 'Trouble') }
     if ($again) { $m.Note = 'Sent again by an admin.' }          # so nobody takes it for something new
     $hide = @(Get-TdProp $hook 'hide' | Where-Object { $_ }); if ($hide.Count -and -not $test) { $m = Hide-TdGroup $m $hide }
+    if (-not $test -and $Item.Type -ne 'tvlimit') { $m = Add-TdLateLine $m $Item }
     $b = switch ($hook.kind) { 'slack' { ConvertTo-TdSlackBody $m } 'email' { ConvertTo-TdEmailBody $m @($hook.to) } default { ConvertTo-TdTeamsBody $m @(Get-TdProp $hook 'mention') } }
     # Email leaves from one mailbox, with the relay's own identity. Exchange decides which mailbox that may be. See Azure\Set-TouchdownMailbox.ps1.
     $where = if ($hook.kind -eq 'email') { @{ Uri = "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($hook.from))/sendMail"; Headers = @{ Authorization = 'Bearer ' + (Get-TdToken 'https://graph.microsoft.com') } } }
@@ -769,13 +908,23 @@ function Send-TdNotification {
     } catch {
         # The raw error can contain the webhook address, so it is not logged.
         $back = if ($_.Exception.PSObject.Properties['Response']) { $_.Exception.Response }; $code = if ($back) { [int]$back.StatusCode } else { 0 }
-        if ($code -eq 429 -and -not $test) {
-            # Too many messages at once. That is not a failure: wait as long as it asks, and only give up when the queue could not keep it that long.
-            $wait = Get-TdWaitSeconds $back; $since = ConvertTo-TdUtc (Get-TdProp $Item 'WaitingSinceUtc'); if (-not $since) { $since = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
-            if ([DateTimeOffset]::UtcNow.AddSeconds($wait) -le ([DateTimeOffset]$since).AddHours($script:MaxWaitHours)) {
-                $late = $Item | Select-Object * -ExcludeProperty $(if ($ask) { 'Run', 'Info', 'WaitingSinceUtc' } else { 'WaitingSinceUtc' }); $late | Add-Member -NotePropertyName WaitingSinceUtc -NotePropertyValue $since
-                Add-TdLateAlert $late $wait
-                Write-Warning "'$($hook.name)' is busy and asks to wait $wait s. The alert is sent after that."; return $false
+        # Busy, or it cannot be reached: the alert is surely not there. That does not use up one of the 8 tries: it waits as long as it asks for, or 1, 2, 4, 8 and then 15 minutes, until the queue could not keep it any longer.
+        # Unclear: it can be there already. Then 3 tries in all, so an alert is hardly ever there twice, and after that it is counted, so the live view can say it.
+        $net = $_.Exception; while ($net -and $net -isnot [Net.Http.HttpRequestException]) { $net = $net.InnerException }
+        $never = -not $code -and $net -and "$($net.HttpRequestError)" -in 'NameResolutionError', 'ConnectionError', 'SecureConnectionError', 'ProxyTunnelError'
+        $busy = $never -or $code -in 408, 429, 500, 503; $unclear = -not $busy -and $code -in 0, 502, 504
+        if (-not $test -and ($busy -or $unclear)) {
+            $kind = if ($busy) { 'Waits' } else { 'Unclear' }; $n = 1 + [int](Get-TdProp $Item $kind); $since = ConvertTo-TdUtc (Get-TdProp $Item 'WaitingSinceUtc'); if (-not $since) { $since = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+            $wait = if ($unclear) { @(300, 3600, 0)[[Math]::Min($n, 3) - 1] } elseif ($code -eq 429) { Get-TdWaitSeconds $back } else { [Math]::Max($(if ($back) { Get-TdWaitSeconds $back } else { 60 }), [Math]::Min(900, 60 * [Math]::Pow(2, [Math]::Min($n - 1, 4)))) }
+            $fits = [DateTimeOffset]::UtcNow.AddSeconds($wait) -le ([DateTimeOffset]$since).AddHours($script:MaxWaitHours)
+            if ($unclear -and ($n -ge 3 -or -not $fits)) {
+                Write-Error -ErrorAction Continue "'$($hook.name)' gave no clear answer. The alert can be there already, so it is not sent again.$(if ($Item.Type -eq 'completed' -and (Get-TdProp $Item.Run 'Decision') -eq 'accepted') { ' It also had the answer to the policy. That is safe in the records.' })"
+                Add-TdHealth -DroppedAlert -Now; return $false
+            }
+            if ($fits) {
+                $late = $Item | Select-Object * -ExcludeProperty $(if ($ask) { 'Run', 'Info' } else { '-' }); $late | Add-Member -Force -NotePropertyMembers @{ WaitingSinceUtc = $since; $kind = $n }
+                Add-TdLateAlert $late ([long]$wait)
+                Write-Warning "'$($hook.name)' $(if ($busy) { 'is busy or cannot be reached' } else { 'gave no clear answer' }). The alert is tried again in $wait s."; return $false
             }
         }
         throw "Sending to the alert place '$($hook.name)' failed ($(if ($code) { "HTTP $code" } else { 'no answer' })).$(if ($hook.kind -eq 'email' -and $code -in 403, 404) { ' Run Set-TouchdownMailbox.ps1 again. A new permission can take 2 hours to start working.' })"

@@ -10,7 +10,7 @@ try {
     $answer = New-TdAnswer 200 (Get-TdLiveText -Role $role -LogRunId ([string]$Request.Query['log']) -All:([string]$Request.Query['all'] -eq '1'))
 } catch {
     Write-Error -ErrorAction Continue "Live view failed: $($_.Exception.Message)"
-    $answer = New-TdAnswer 503 @{ message = 'Could not read the live status.' }
+    $answer = New-TdLostAnswer $_ 'Could not read the live status.'
 }
 # This goes out every few seconds to every open page, and Azure does not make it smaller by itself. So a browser that can read gzip gets it that way.
 $accept = foreach ($k in $Request.Headers.Keys) { if ($k -eq 'Accept-Encoding') { $Request.Headers[$k] } }          # in any case, and it may be missing

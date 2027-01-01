@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 804" width="1000" height="804" role="img" aria-labelledby="t d" font-family="'Segoe UI', Arial, Helvetica, sans-serif">
+<title id="t">One setup from start to finish</title><desc id="d">The order in which the computer, the relay, storage, the Live page and the alerts talk to each other during one setup.</desc>
+<defs><marker id="ink" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="#1f2933"/></marker><marker id="hot" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="#b4481e"/></marker></defs>
+<rect width="1000" height="804" fill="#fff"/>
+<text x="14" y="24" font-size="16" fill="#1f2933" font-weight="600">Touchdown: a setup from start to finish</text>
+<rect x="14" y="98" width="972" height="320" rx="3" fill="#fff" stroke="#aab3bc"/>
+<rect x="14" y="426" width="972" height="190" rx="3" fill="#fff" stroke="#aab3bc"/>
+<rect x="14" y="624" width="972" height="126" rx="3" fill="#fff" stroke="#aab3bc"/>
+<path d="M70 84V758" stroke="#aab3bc"/>
+<path d="M232 84V758" stroke="#aab3bc"/>
+<path d="M486 84V758" stroke="#aab3bc"/>
+<path d="M680 84V758" stroke="#aab3bc"/>
+<path d="M810 84V758" stroke="#aab3bc"/>
+<path d="M930 84V758" stroke="#aab3bc"/>
+<text x="80" y="115" font-size="12" fill="#55616d" font-weight="600">Device setup</text>
+<text x="80" y="443" font-size="12" fill="#55616d" font-weight="600">At the desktop</text>
+<text x="80" y="641" font-size="12" fill="#55616d" font-weight="600">End</text>
+<rect x="16" y="40" width="108" height="44" rx="3" fill="#f5f6f7" stroke="#aab3bc"/>
+<text x="70" y="66" font-size="13" fill="#1f2933" font-weight="600" text-anchor="middle">Intune</text>
+
+<rect x="178" y="40" width="108" height="44" rx="3" fill="#f5f6f7" stroke="#aab3bc"/>
+<text x="232" y="58" font-size="13" fill="#1f2933" font-weight="600" text-anchor="middle">New computer</text>
+<text x="232" y="75" font-size="12" fill="#55616d" text-anchor="middle">runs Touchdown</text>
+<rect x="432" y="40" width="108" height="44" rx="3" fill="#edf4f9" stroke="#1f5f8b"/>
+<text x="486" y="58" font-size="13" fill="#1f2933" font-weight="600" text-anchor="middle">Relay</text>
+<text x="486" y="75" font-size="12" fill="#55616d" text-anchor="middle">your Azure</text>
+<rect x="626" y="40" width="108" height="44" rx="3" fill="#edf4f9" stroke="#1f5f8b"/>
+<text x="680" y="58" font-size="13" fill="#1f2933" font-weight="600" text-anchor="middle">Storage</text>
+<text x="680" y="75" font-size="12" fill="#55616d" text-anchor="middle">your Azure</text>
+<rect x="756" y="40" width="108" height="44" rx="3" fill="#edf4f9" stroke="#1f5f8b"/>
+<text x="810" y="58" font-size="13" fill="#1f2933" font-weight="600" text-anchor="middle">Live</text>
+<text x="810" y="75" font-size="12" fill="#55616d" text-anchor="middle">your Azure</text>
+<rect x="876" y="40" width="108" height="44" rx="3" fill="#fcf1ec" stroke="#b4481e"/>
+<text x="930" y="58" font-size="13" fill="#1f2933" font-weight="600" text-anchor="middle">Alerts</text>
+<text x="930" y="75" font-size="12" fill="#55616d" text-anchor="middle">Teams, Slack, mail</text>
+<path d="M232 144H70" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="232" cy="144" r="10" fill="#1f2933"/><text x="232" y="148.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">1</text>
+<text x="216" y="137" font-size="12" fill="#1f2933" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Gets Touchdown</text>
+<path d="M232 176H486" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="232" cy="176" r="10" fill="#1f2933"/><text x="232" y="180.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">2</text>
+<text x="248" y="169" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Is there a checklist? With certificate</text>
+<path d="M486 208H70" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="486" cy="208" r="10" fill="#1f2933"/><text x="486" y="212.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">3</text>
+<text x="470" y="201" font-size="12" fill="#1f2933" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Is this device ID yours? Remembered for 10 minutes</text>
+<path d="M486 240H232" fill="none" stroke="#1f2933" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ink)"/>
+<text x="470" y="233" font-size="12" fill="#1f2933" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Checklist, or 403 when refused</text>
+<path d="M232 272H486" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="232" cy="272" r="10" fill="#1f2933"/><text x="232" y="276.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">4</text>
+<text x="248" y="265" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">First report: setup started</text>
+<path d="M486 304H680" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="486" cy="304" r="10" fill="#1f2933"/><text x="486" y="308.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">5</text>
+<text x="502" y="297" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Status, then the queues</text>
+<path d="M486 336H930" fill="none" stroke="#b4481e" stroke-width="1.5" marker-end="url(#hot)"/>
+<circle cx="486" cy="336" r="10" fill="#b4481e"/><text x="486" y="340.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">6</text>
+<text x="502" y="329" font-size="12" fill="#b4481e" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Autopilot enrollment started</text>
+<path d="M810 368H680" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="810" cy="368" r="10" fill="#1f2933"/><text x="810" y="372.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">7</text>
+<text x="794" y="361" font-size="12" fill="#1f2933" text-anchor="end" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Reads setups</text>
+<path d="M486 400H930" fill="none" stroke="#b4481e" stroke-width="1.5" marker-end="url(#hot)"/>
+<circle cx="486" cy="400" r="10" fill="#b4481e"/><text x="486" y="404.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">8</text>
+<text x="502" y="393" font-size="12" fill="#b4481e" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Pre-provisioning completed, if you use it</text>
+<rect x="227" y="457" width="10" height="18" fill="#1f2933"/>
+<text x="248" y="470" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">The person signs in, and the window opens</text>
+<path d="M232 502H486" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="232" cy="502" r="10" fill="#1f2933"/><text x="232" y="506.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">9</text>
+<text x="248" y="495" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">What changed, or a sign of life</text>
+<path d="M232 534H486" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="232" cy="534" r="10" fill="#1f2933"/><text x="232" y="538.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">10</text>
+<text x="248" y="527" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Policy accepted or declined</text>
+<path d="M486 566H680" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="486" cy="566" r="10" fill="#1f2933"/><text x="486" y="570.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">11</text>
+<text x="502" y="559" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">The record first, then status</text>
+<path d="M486 598H930" fill="none" stroke="#b4481e" stroke-width="1.5" marker-end="url(#hot)"/>
+<circle cx="486" cy="598" r="10" fill="#b4481e"/><text x="486" y="602.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">12</text>
+<text x="502" y="591" font-size="12" fill="#b4481e" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Policy accepted or declined</text>
+<path d="M232 670H486" fill="none" stroke="#1f2933" stroke-width="1.5" marker-end="url(#ink)"/>
+<circle cx="232" cy="670" r="10" fill="#1f2933"/><text x="232" y="674.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">13</text>
+<text x="248" y="663" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Done</text>
+<path d="M486 702H930" fill="none" stroke="#b4481e" stroke-width="1.5" marker-end="url(#hot)"/>
+<circle cx="486" cy="702" r="10" fill="#b4481e"/><text x="486" y="706.2" font-size="12" fill="#fff" font-weight="600" text-anchor="middle">14</text>
+<text x="502" y="695" font-size="12" fill="#b4481e" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">The result: all right, or finished with problems</text>
+<rect x="227" y="719" width="10" height="18" fill="#1f2933"/>
+<text x="248" y="732" font-size="12" fill="#1f2933" paint-order="stroke" stroke="#fff" stroke-width="6" stroke-linejoin="round">Cleans up. Logs and a few notes stay</text>
+<text x="14" y="778" font-size="12" fill="#55616d">Live asks again every few seconds while it is open. The computer looks for a new checklist every 15 minutes. Every call is checked as in 2 and 3.</text><text x="14" y="795" font-size="12" fill="#55616d">No answer from the relay: the computer keeps its reports and sends them later. No report for 30 minutes during a setup: one alert "No contact".</text>
+</svg>

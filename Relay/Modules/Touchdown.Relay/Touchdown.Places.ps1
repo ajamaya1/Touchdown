@@ -158,15 +158,15 @@ function Invoke-TdPlaceTest {
 # ---------------------------------------------------------------- the messages in the preview
 function New-TdSampleRun {
     <# A made-up computer at the moment of one alert, the way the relay would have it. Nobody and nothing in it is real. #>
-    param([Parameter(Mandatory)][string]$Type)
+    param([Parameter(Mandatory)][string]$Type, [switch]$Trouble)
     $at = { param([int]$Minute) [DateTime]::new(2026, 1, 15, 15, 0, 0).AddMinutes($Minute).ToString('yyyy-MM-ddTHH:mm:ssZ') }
     $early = $Type -eq 'started'; $ahead = $Type -in 'provisioned', 'continued'; $nobody = $early -or $ahead; $done = $Type -in 'completed', 'accepted', 'declined'
-    $check = { param($Id, $Name, $Group, $Setup, $State) [ordered]@{ id = $Id; name = $Name; required = $true; setup = $Setup; group = $Group; status = $(if ($early) { 'waiting' } elseif ($done -or ($ahead -and $Setup)) { 'ok' } elseif ($ahead) { 'waiting' } elseif ($Type -eq 'quiet' -and $State -eq 'late') { 'waiting' } else { $State }); timeUtc = '' } }
+    $check = { param($Id, $Name, $Group, $Setup, $State) [ordered]@{ id = $Id; name = $Name; required = $true; setup = $Setup; group = $Group; status = $(if ($early) { 'waiting' } elseif ($Trouble -and $State -eq 'late' -and $Setup) { 'late' } elseif ($done -or ($ahead -and $Setup)) { 'ok' } elseif ($ahead) { 'waiting' } elseif ($Type -eq 'quiet' -and $State -eq 'late') { 'waiting' } else { $State }); timeUtc = '' } }
     $log = [Collections.Generic.List[object]]::new(); $line = { param($Minute, $Text, $What = 'info') $log.Add([ordered]@{ seq = $log.Count + 1; timeUtc = (& $at $Minute); type = $What; itemId = ''; status = ''; detail = $Text; phase = 'setup' }) }
     & $line 0 '' 'setup'
     if (-not $early) {
         & $line 6 'Company Portal version 11.2 is on the computer.'; & $line 9 "Script 'Set the time zone' finished: Success."; & $line 12 "Script 'Add printers' finished: Success."
-        & $line 20 'Microsoft 365 is installing.'; if ($done -or $ahead) { & $line 31 'Microsoft 365 finished installing.' } elseif ($Type -eq 'failed') { & $line 31 'Microsoft 365 FAILED to install (state 5000, error 1603).' }
+        & $line 20 'Microsoft 365 is installing.'; if (($done -and -not $Trouble) -or $ahead) { & $line 31 'Microsoft 365 finished installing.' } elseif ($Type -eq 'failed' -or $Trouble) { & $line 31 'Microsoft 365 FAILED to install (state 5000, error 1603).' }
         & $line 36 'Health: processor 12%, memory 48% used, 182 GB disk free, network 240 Mbps down and 35 Mbps up'
     }
     [pscustomobject]@{
@@ -183,15 +183,16 @@ function New-TdSampleRun {
 }
 
 function Get-TdSample {
-    <# One made-up message of each type, with and without details, made by the same code as the real ones. #>
+    <# One made-up message of each type, with and without details, made by the same code as the real ones. "problems" is the other way a setup can finish: the same type as completed, with another title. #>
     $out = [ordered]@{}; $site = Get-TdSetting WEBSITE_HOSTNAME ''
-    foreach ($type in $script:MessageTypes) {
+    foreach ($key in @($script:MessageTypes) + 'problems') {
+        $type = if ($key -eq 'problems') { 'completed' } else { $key }
         $time = if ($type -in 'quiet', 'continued') { '2026-01-15T16:10:00Z' } else { '2026-01-15T15:48:00Z' }
-        $run = New-TdSampleRun $type; $answer = $type -in 'accepted', 'declined'
+        $run = New-TdSampleRun $type -Trouble:($key -eq 'problems'); $answer = $type -in 'accepted', 'declined'
         $policy = if ($answer) { [pscustomobject]@{ name = 'Computer use policy'; decidedUtc = $time; reason = $(if ($type -eq 'declined') { 'I would like to ask a question first.' } else { '' }); timesDeclined = [int]($type -eq 'declined') } }
         $say = @{ Run = $run; Type = $type; TimeUtc = $time; Wording = (Get-TdWording $type); LiveUrl = $(if ($site) { "https://$site" } else { '' }) }
         $say.Info = New-TdMessageInfo -Run $run -Type $type -Policy $policy -RecordId $(if ($answer) { 'TD-202601-00000000000000000000' } else { '' })
-        $out[$type] = [ordered]@{ full = (Get-TdMessage @say); plain = (Get-TdMessage @say -Details $false) }
+        $out[$key] = [ordered]@{ full = (Get-TdMessage @say); plain = (Get-TdMessage @say -Details $false) }
     }
     $out
 }
@@ -240,7 +241,6 @@ function Hide-TdGroup {
     <# Takes out the groups this place does not want. "Needs attention" always stays. #>
     param([Parameter(Mandatory)]$Message, [string[]]$Hide)
     $Message.Groups = @($Message.Groups | Where-Object { $_.Key -eq 'attention' -or $_.Key -cnotin $Hide })
-    $who = Get-TdProp $Message 'Who'; if ($who -and 'policy' -cin $Hide) { $Message.Lines = @($who) + @($Message.Lines) }          # only the policy line said who it is
     $Message
 }
 
@@ -248,7 +248,7 @@ function Send-TdPlaceTest {
     <# Sends the fixed test message to one place. Takes only an id and a time from the queue. Never tries again: a test that comes minutes later, or twice, only confuses. #>
     param($Item)
     $j = $null; try { $j = $Item | ConvertTo-Json -Depth 3 | ConvertFrom-Json -AsHashtable -DateKind String } catch { }
-    if ($j -isnot [Collections.IDictionary]) { $j = @{} }; $id = $j['id']; $when = ConvertTo-TdUtc $j['whenUtc']
+    if ($j -isnot [Collections.IDictionary]) { $j = @{} }; if ($j['about'] -ceq 'tvLimit') { return Send-TdTvLimit $j }; $id = $j['id']; $when = ConvertTo-TdUtc $j['whenUtc']
     if ($id -isnot [string] -or $id -cnotmatch $script:PlaceId -or -not $when) { Write-Warning 'A test without a place or a time was not sent.'; return }
     if ([Math]::Abs(([DateTimeOffset]::UtcNow - [DateTimeOffset]$when).TotalMinutes) -gt $script:TestMinutes) { Write-Warning "A test for '$id' waited too long, so it was not sent."; return }
     try { if (Send-TdNotification @{ Webhook = $id; ById = $true; Type = 'test' }) { Write-Host "Sent a test to '$id'." } }

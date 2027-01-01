@@ -116,22 +116,22 @@ while ($true) {
             $quick = $part -ne 'all'; if (-not $quick -and $from -ge $nextItems) { . $safely 'checking the apps' { Update-TdSetupRun $paths $config }; $nextItems = $from + 4 }      # asking about apps is the most work
             . $safely 'the detailed log' { try { Update-TdSetupLog $paths $config -Part $part } catch { $nextQuick = (& $tick) + 2; $script:EventTold = @{}; Write-TdAudit $paths 'log-problem' @{ reason = $_.Exception.Message } } }
             if ($crash.Part -eq 'the detailed log') { $script:EventTold = @{} }          # left out for now, so nothing would take these away
-            # Close to real time, but never a burden: the pause is at least twice as long as the look took. A quick computer looks again after 2 seconds, a busy one after up to 5, and so does one where nothing happened for 2 minutes.
-            $now = & $tick; $pause = [Math]::Min(5, 2 * ($now - $from))
-            if ($quick) { $nextQuick = [Math]::Max($nextQuick, $now + [Math]::Min(2, $now - $from)) }
-            if ($part -ne 'ime') { $nextTold = $now + 1; $nextEvents = $now + [Math]::Max(1, $pause) }
-            if (-not $quick) { $nextLook = $now + $(if ($now - $script:LastNews -gt 120) { 5 } else { [Math]::Max(2, $pause) }) }
+            # Close to real time, but never a burden: Windows tells about its events itself, and Intune's logs are watched, so the full look is only for the rest: the registry, programs and health. The pause is at least 6 times as long as the look took, so looking takes a small part of one processor. A quick computer looks again after 4 seconds, a busy one after up to 15, and one where nothing happened for 2 minutes after 5 or more.
+            $now = & $tick; $pause = [Math]::Min(15, 6 * ($now - $from))
+            if ($quick) { $nextQuick = [Math]::Max($nextQuick, $now + [Math]::Min(2, 4 * ($now - $from))) }
+            if ($part -ne 'ime') { $nextTold = $now + [Math]::Min(3, [Math]::Max(1, $pause)); $nextEvents = $now + [Math]::Max(1, $pause) }
+            if (-not $quick) { $nextLook = $now + $(if ($now - $script:LastNews -gt 120) { if (Test-TdPrepared) { 30 } else { [Math]::Max(5, $pause) } } else { [Math]::Max(4, $pause) }) }
         }
     }
     . $safely 'the time limits' { Stop-TdOldRun $paths $config }
 
     $sent = $false; $now = & $tick; $later = $now -lt $script:LastPost + $breathe
-    if ($script:SendNow) { $script:SendNow = $false; $later = $false; $nextSend = 0 }          # the computer can be off in a second
+    $hurry = $script:SendNow; if ($hurry) { $script:SendNow = $false; $later = $false; $nextSend = 0 }          # the computer can be off in a second
     . $safely 'sending the reports' {
         if ($now -ge $nextSend -and -not $later) {
             $nextSend = $now + $wait          # when this breaks off, not again at once
             $cert = Get-TdDeviceCertificate; $script:LastSendError = ''
-            $sent = Send-TdQueue $paths $config $cert
+            $sent = Send-TdQueue $paths $config $cert -Now:$hurry
             # Only something the relay refused is left, and that has its own slow retry. The rest goes on as normal. Get-TdNextStep never tidies up while it waits.
             if ($script:OnlyHeld) { $sent = $true }
             if ($sent) { $wait = 5; $lastWarned = ''; $nextSend = 0 }
@@ -152,7 +152,7 @@ while ($true) {
     }
 
     $runs     = @(Read-TdRun $paths)
-    $active   = @($runs | Where-Object { -not $_.result })
+    $active   = @($runs | Where-Object { -not $_.result -and -not (Get-TdProp $_ 'waitingUtc') })          # one that waits for its person does not keep us busy
     $finished = @($runs | Where-Object { $_.result } | Sort-Object finishedUtc)
     $last     = Get-TdMainRun $finished
     $watch    = [bool]@($runs | Where-Object { $_.result -ne 'failed' -and -not (Test-TdRunClosed $config $_) }).Count
@@ -182,14 +182,14 @@ while ($true) {
         elseif ($step -in 'tidy', 'giveup') {
             if ($step -eq 'giveup') { Write-TdAudit $paths 'unsent' @{ reason = 'Could not reach the relay for 7 days. This log is the only record.' } }
             Write-TdAudit $paths 'cleanup' @{ result = $last.result }
-            $script:Beat.Stop = $true
+            $script:Beat.Stop = $true; Stop-TdEventWatch
             & "$PSScriptRoot\Install-Touchdown.ps1" -Cleanup
             return
         }
     }
     if ($Once) { return }
     # Nothing going on for 10 minutes: stop. The task starts us again every 15 minutes and at sign-in.
-    if (-not $active.Count -and $sent -and (& $tick) - $idleSince -ge 600) { $script:Beat.Stop = $true; return }
+    if (-not $active.Count -and $sent -and (& $tick) - $idleSince -ge 600) { $script:Beat.Stop = $true; Stop-TdEventWatch; return }
     # A desktop, a note or a new log line does not have to wait for the next round, and that starts as soon as a look or a report is due.
     # The event logs and the desktop are asked once a second, the rest twice. Windows itself tells about a new event, and that is looked at ten times a second.
     for ($n = 1; $n -le 6; $n++) {

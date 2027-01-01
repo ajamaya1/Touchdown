@@ -14,6 +14,7 @@ $env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12
     function script:Get-TdStorageHeader { @{} }
     function script:Get-TdTrouble { }
     function script:Get-TdLiveRow { param($Days) $script:Rows }
+    function script:Get-TdWaitingRow { }
     function script:Get-TdRun { param($DeviceId, $RunId) $script:Rows | Where-Object RowKey -eq $RunId }
     $script:LiveSeconds = 0
     function script:Set-Fake { param($Uri, [byte[]]$Bytes, $Who = '') $script:Tag++; $script:Blobs[$Uri] = @{ Bytes = $Bytes; ETag = "`"0x$($script:Tag)`""; When = [DateTime]::new(2026, 12, 1, 10, 0, 0).AddMinutes($script:Tag); Who = $Who } }
@@ -75,9 +76,9 @@ if (-not ('HttpResponseContext' -as [type])) { Add-Type 'public class HttpRespon
 function global:Push-OutputBinding { param($Name, $Value) $global:TdAnswer = $Value }
 # Runs the real run.ps1. What it wrote to the log is in $script:Log.
 function Invoke-Function {
-    param($Name, $Headers = (New-SignIn), $Query = @{}, $Params = @{}, $Body, $From = "$root\LiveView", $Method)
+    param($Name, $Headers = (New-SignIn), $Query = @{}, $Params = @{}, $Body, $From = "$root\LiveView", $Method, $Url)
     $global:TdAnswer = $null; $h = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase); foreach ($k in $Headers.Keys) { $h[$k] = $Headers[$k] }
-    $script:Log = (& "$From\$Name\run.ps1" -Request ([pscustomobject]@{ Method = $Method; Headers = $h; Query = $Query; Params = $Params; RawBody = $Body }) *>&1 | ForEach-Object { "$_" }) -join "`n"
+    $script:Log = (& "$From\$Name\run.ps1" -Request ([pscustomobject]@{ Method = $Method; Url = $Url; Headers = $h; Query = $Query; Params = $Params; RawBody = $Body }) *>&1 | ForEach-Object { "$_" }) -join "`n"
     if ($global:TdAnswer.Body -is [string] -and $global:TdAnswer.ContentType -like 'application/json*') { $global:TdAnswer | Add-Member -NotePropertyName Json -NotePropertyValue ($global:TdAnswer.Body | ConvertFrom-Json -DateKind String) }
     $global:TdAnswer
 }
@@ -259,6 +260,26 @@ Describe 'The live data as gzip' {
     It 'is plain when the browser does not ask' { foreach ($x in $null, '', 'br', 'identity') { $a = Get-Live $x 5000; Assert-True ($a.Body -is [string]) "$x"; Assert-Equal $a.Headers['Content-Encoding'] $null; Assert-Equal $a.Json.runs[0].runId 'r1' } }
     It 'is plain when it is small' { $a = Get-Live 'gzip' 10; Assert-True ($a.Body -is [string]); Assert-True ($a.Body.Length -le 4000); Assert-Equal $a.Headers['Content-Encoding'] $null }
 }
+Describe 'A sign-in from another tenant' {
+    $ours = 'cccccccc-0000-0000-0000-000000000001'; $other = 'cccccccc-0000-0000-0000-000000000002'
+    function Set-Token { param($Text) & $mod { param($t) $script:Tokens['https://storage.azure.com/'] = @{ Token = $t; Expires = [DateTimeOffset]::UtcNow.AddHours(1) } } $Text }
+    function New-Token { param($Claims) 'e30.' + (ConvertTo-Header $Claims).TrimEnd('=').Replace('+', '-').Replace('/', '_') + '.c2ln' }
+    function From { param($Tenant, $Type = 'http://schemas.microsoft.com/identity/claims/tenantid') New-SignIn -More @{ typ = $Type; val = $Tenant } }
+    try {
+        It 'is refused when the app knows its own tenant, and the warning has only an id' {
+            Reset-Azure; Set-Token (New-Token @{ tid = $ours; x = 'a?>~' })
+            foreach ($type in 'tid', 'http://schemas.microsoft.com/identity/claims/tenantid') { Assert-Equal (Get-Role (From $ours $type)) 'admin'; Assert-Equal (Get-Role (From $ours.ToUpper() $type)) 'admin'; Assert-Equal (Get-Role (From $other $type)) 403; Assert-True ($script:Log -match "$sam signed in from another tenant" -and $script:Log -notmatch 'contoso') $script:Log }
+            Set-List (Person 'sam@contoso.com' $sam), (Invite 'lee@contoso.com' 1); $was = Get-Blob 'access.json'
+            Assert-Equal (Get-Role (New-SignIn $lee 'lee@contoso.com' -More @{ typ = 'tid'; val = $other })) 403; Assert-Equal (Get-Blob 'access.json') $was 'an invitation cannot be used from another tenant'
+        }
+        It 'locks nobody out when one of the two is not known' {
+            $store = & $mod { Get-TdStore 'TenantUnknown' }; $said = { ([regex]::Matches($script:Log, 'could not be compared')).Count }; $store.Data = $null
+            Reset-Azure; Assert-Equal (Get-Role) 'admin' 'no tenant in the sign-in'; Assert-Equal (& $said) 1; Assert-True ($script:Log -notmatch 'contoso|AUDIT') $script:Log
+            Assert-Equal (Get-Role) 'admin'; Assert-Equal (& $said) 0 'said once for each process'
+            foreach ($t in 'opaque', 'a.b.c', 'a.!!.c', (New-Token @{ x = 1 }), (New-Token @{ tid = 'x' })) { Set-Token $t; Assert-Equal (Get-Role (From $other)) 'admin' $t }
+        }
+    } finally { & $mod { $script:Tokens.Remove('https://storage.azure.com/') } }
+}
 Describe 'What a viewer never sees' {
     $record = 'TD-202612-0123456789ABCDEF0123'; $viewer = New-SignIn $kim 'kim@contoso.com'
     $row = [pscustomobject]@{ PartitionKey = 'd'; RowKey = 'r1'; DeviceName = 'PC-1'; Serial = 'S'; User = 'pat@contoso.com'; State = 'completed'; StartedUtc = '2026-12-19T15:00:00Z'; FinishedUtc = ''; LastSeenUtc = '2026-12-19T15:05:00Z'; LastSeq = 3; NewsSeq = 3; OsBuild = '1'; ChecksJson = '[]'
@@ -275,7 +296,10 @@ Describe 'What a viewer never sees' {
     }
     It 'opens a record for an admin only, and writes down who opened which' {
         Reset-Azure; & $mod { param($id) Set-Fake "https://recs.blob.core.windows.net/policy-records/2026/12/$id.html" ([Text.Encoding]::UTF8.GetBytes('<p>the record</p>')) } $record
-        $a = Invoke-Function Record $viewer -Params @{ id = $record }; Assert-Equal $a.StatusCode 403; Assert-True ($a.Body -notmatch 'the record'); Assert-True ($script:Log -notmatch 'AUDIT')
+        $a = Invoke-Function Record $viewer -Params @{ id = $record }; Assert-Equal $a.StatusCode 403; Assert-True ($a.Body -notmatch 'the record'); Assert-True ($script:Log -match "(?m)^AUDIT \S+Z $kim record $record refused 403$") $script:Log
+        $a = Invoke-Function Record $viewer -Params @{ id = "x`nAUDIT fake" }; Assert-Equal $a.StatusCode 403; Assert-True ($script:Log -match "(?m)^AUDIT \S+Z $kim record refused 403$") $script:Log; Assert-True ($script:Log -notmatch 'fake') 'only a number that is written like one'
+        $a = Invoke-Function Record (New-SignIn $lee 'lee@contoso.com') -Params @{ id = $record }; Assert-Equal $a.StatusCode 403; Assert-True ($script:Log -match "AUDIT \S+Z $lee record $record refused 403") $script:Log
+        Set-List (Person 'sam@contoso.com' $sam), (Person 'IT' $staff admin group); $a = Invoke-Function Record (New-SignIn $lee 'lee@contoso.com' $staff) -Params @{ id = $record }; Assert-Equal $a.StatusCode 200; Assert-True ($script:Log -match "(?m)^AUDIT \S+Z $lee record $record, admin through group $staff$") $script:Log; Set-List (Person 'sam@contoso.com' $sam), (Person 'kim@contoso.com' $kim viewer)
         $a = Invoke-Function Record -Params @{ id = $record }; Assert-Equal $a.StatusCode 200; Assert-Equal $a.Body '<p>the record</p>'; Assert-Equal $a.ContentType 'text/html; charset=utf-8'; Assert-Equal $a.Headers['Content-Security-Policy'] "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
         Assert-Equal ([regex]::Matches($script:Log, "AUDIT \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ $sam record $record").Count) 1; Assert-True ($script:Log -notmatch 'contoso')
         $a = Invoke-Function Record -Params @{ id = "x`nAUDIT fake" }; Assert-Equal $a.StatusCode 404; Assert-True ($script:Log -notmatch 'AUDIT')
@@ -300,6 +324,25 @@ Describe 'The pages' {
         Reset-Azure; New-Site; [void](Invoke-Function Page -From $site); $key = & $mod { @($script:PageCache.Keys)[0] }; & $mod { param($k) $script:PageCache[$k].Text = 'kept' } $key; Assert-Equal (Invoke-Function Page -From $site).Body 'kept'
         [IO.File]::WriteAllText("$site\Shared\td.css", 'new{}'); (Get-Item "$site\Shared\td.css").LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(1); Assert-True ((Invoke-Function Page -From $site).Body -match '<style>new\{\}')
     }
+    It 'lets the browser of that person keep a page, and says when it is still the same' {
+        Reset-Azure; New-Site; $a = Invoke-Function Page -From $site; $tag = $a.Headers['ETag']; Assert-True ($tag -cmatch '^W/"[0-9a-f]{32}"$') $tag; Assert-Equal $a.Headers['Cache-Control'] 'private, max-age=300'; Assert-Equal $a.Headers['Vary'] 'Accept-Encoding'
+        foreach ($k in 'If-None-Match', 'if-none-match') { $h = New-SignIn $kim 'kim@contoso.com'; $h[$k] = $tag; $a = Invoke-Function Page $h -From $site; Assert-Equal $a.StatusCode 304 $k; Assert-Equal $a.Body ''; Assert-Equal $a.Headers['ETag'] $tag 'the same for every role'; Assert-True ($a.Headers['Content-Security-Policy'] -match "default-src 'none'") }
+        $h = New-SignIn; $h['If-None-Match'] = 'W/"0"'; Assert-Equal (Invoke-Function Page $h -From $site).StatusCode 200
+        $h = New-SignIn $lee 'lee@contoso.com'; $h['If-None-Match'] = $tag; $a = Invoke-Function Page $h -From $site; Assert-Equal $a.StatusCode 403 'who may see it comes first'; Assert-Equal $a.Headers['Cache-Control'] 'no-store'
+        $set = Invoke-Function Builder -From $site; Assert-Equal $set.Headers['Cache-Control'] 'no-store' 'Settings is never kept'; Assert-True (-not $set.Headers['ETag']); $of = [regex]::Match((& $mod { param($p) (Get-TdPagePack $p (Get-TdPageHeader)['Content-Security-Policy']).ETag } "$site\Builder\index.html"), '"[^"]+"').Value
+        $h = New-SignIn; $h['If-None-Match'] = "W/$of"; Assert-Equal (Invoke-Function Builder $h -From $site).StatusCode 200 'never "still the same"'
+        [IO.File]::WriteAllText("$site\Shared\td.css", 'new{}'); (Get-Item "$site\Shared\td.css").LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(1); $h = New-SignIn; $h['If-None-Match'] = $tag; $a = Invoke-Function Page $h -From $site; Assert-Equal $a.StatusCode 200 'a new version'; Assert-True ($a.Headers['ETag'] -cne $tag)
+    }
+    It 'sends a page as gzip when the browser can read it' {
+        Reset-Azure; New-Site; $h = New-SignIn; $h['accept-encoding'] = 'gzip, deflate, br'; $a = Invoke-Function Page $h -From $site; Assert-True ($a.Body -is [byte[]]); Assert-Equal $a.Headers['Content-Encoding'] 'gzip'; Assert-Equal $a.ContentType 'text/html; charset=utf-8'
+        Assert-Equal ([IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new($a.Body), [IO.Compression.CompressionMode]::Decompress), [Text.Encoding]::UTF8).ReadToEnd()) "live $made"
+        $real = & $mod { param($p) $script:PageCache = $null; Get-TdPagePack $p 'x' } "$root\LiveView\Page\index.html"; Assert-True ($real.Gzip.Length -lt 50000) "$($real.Gzip.Length)"
+        $other = [powershell]::Create().AddScript({ param($m, $p) Import-Module $m; & (Get-Module Touchdown.Relay) { param($p) Get-TdPagePack $p 'x' } $p }).AddArgument("$root\Relay\Modules\Touchdown.Relay").AddArgument("$root\LiveView\Page\index.html"); try { Assert-True ([object]::ReferenceEquals(@($other.Invoke())[0].Gzip, $real.Gzip)) 'one copy for requests that run side by side' } finally { $other.Dispose() }
+    }
+    It 'tells the live page if instant updates are on, in a tag of its own' {
+        Reset-Azure; New-Site @{ 'Page\index.html' = "push = /*td-push*/false; $marks" }; $off = Invoke-Function Page -From $site; Assert-True ($off.Body.StartsWith('push = /*td-push*/false;'))
+        try { $env:TOUCHDOWN_SIGNALR = 'https://x.service.signalr.net'; $on = Invoke-Function Page -From $site } finally { $env:TOUCHDOWN_SIGNALR = '' }; Assert-True ($on.Body.StartsWith('push = true;')) $on.Body; Assert-True ($on.Headers['Content-Security-Policy'] -match 'wss://x\.service'); Assert-True ($on.Headers['ETag'] -cne $off.Headers['ETag'])
+    }
     It 'never sends half a page, and says why in the log' {
         foreach ($x in @(@{ 'Shared\td.css' = $null }, 'td\.css'), @(@{ 'Shared\td.js' = $null }, 'td\.js'), @(@{ 'Page\index.html' = 'x /*td-shared-css*/' }, 'td\.js is in the page 0 times'), @(@{ 'Page\index.html' = "$marks /*td-shared-css*/" }, 'td\.css is in the page 2 times'), @(@{ 'Page\index.html' = $null }, 'index\.html'), @(@{ 'Shared\td.js' = '"</script>"' }, 'would end its own part')) {
             Reset-Azure; New-Site $x[0]; $a = Invoke-Function Page -From $site; Assert-Equal $a.StatusCode 500 $x[1]; Assert-True ($a.Body -match 'could not be shown' -and $a.Body -notmatch 'td\.|LiveView|<') $a.Body; Assert-True ($script:Log -match "The page Page could not be put together: .*$($x[1])") $script:Log
@@ -308,13 +351,42 @@ Describe 'The pages' {
     }
     It 'shows the live page to every role, and the builder to an admin' {
         Reset-Azure; $viewer = New-SignIn $kim 'kim@contoso.com'; New-Site; $a = Invoke-Function Page $viewer -From $site; Assert-Equal $a.StatusCode 200; Assert-Equal (Invoke-Function Wall $viewer -From $site).StatusCode 200; Assert-True ($a.Headers['Content-Security-Policy'] -match "frame-ancestors 'none'")
-        $a = Invoke-Function Builder $viewer -From $site; Assert-Equal $a.StatusCode 302; Assert-Equal $a.Headers['Location'] '/board'
+        $a = Invoke-Function Builder $viewer -From $site; Assert-Equal $a.StatusCode 302; Assert-Equal $a.Headers['Location'] '/live'
         $a = Invoke-Function Builder -From $site; Assert-Equal $a.StatusCode 200; Assert-True ($a.Headers['Content-Security-Policy'] -match "default-src 'none'.*connect-src 'self';.*; img-src data: blob:$")
     }
     It 'has the addresses from the plan' {
-        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; Builder = 'get builder'; Live = 'get live'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get board'; Wall = 'get wall' }
+        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
         foreach ($n in $want.Keys) { $b = (Get-Content "$root\LiveView\$n\function.json" -Raw | ConvertFrom-Json).bindings[0]; Assert-Equal "$($b.methods) $($b.route)" $want[$n] }
-        Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData' }).Count $want.Count 'a new address needs a role check and a line here'
+        Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
+    }
+}
+Describe 'The short addresses' {
+    $app = 'https://touchdown-live-ab12.azurewebsites.net'
+    It 'send /board and / to /live and keep what came after the ?' {
+        Reset-Azure; $run = '00000000-0000-4000-8000-000000000001'
+        foreach ($f in 'Board', 'Home') {
+            $a = Invoke-Function $f; Assert-Equal "$($a.StatusCode) $($a.Headers['Location']) $($a.Body)" '302 /live ' $f; Assert-Equal $a.Headers['Cache-Control'] 'no-store' 'or a browser remembers it for good'
+            Assert-Equal (Invoke-Function $f -Query @{ run = $run }).Headers['Location'] "/live?run=$run"; Assert-Equal (Invoke-Function $f -Query ([ordered]@{ tab = 'help'; site = 'New York & Co' })).Headers['Location'] '/live?tab=help&site=New%20York%20%26%20Co'
+            foreach ($bad in '//evil.example', "x`r`nSet-Cookie: a=b", '#@evil.example') { Assert-True ((Invoke-Function $f -Query @{ $bad = $bad }).Headers['Location'] -cmatch '\A/live\?[A-Za-z0-9%._~-]+=[A-Za-z0-9%._~-]+\z') $bad }
+        }
+        $a = Invoke-Function Page -Url "$app/live/?run=$run" -Query @{ run = $run }; Assert-Equal "$($a.StatusCode) $($a.Headers['Location'])" "302 /live?run=$run" 'the links in the page count from /live'
+    }
+    It 'let a page that was open during an update load itself again, and show a person the page' {
+        Reset-Azure; $with = { param($More) $h = New-SignIn; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; Invoke-Function Page $h -Url "$app/live" }
+        foreach ($old in @{ 'Sec-Fetch-Dest' = 'empty'; Accept = '*/*' }, @{ 'sec-fetch-dest' = 'empty' }, @{ accept = '*/*' }) { $a = & $with $old; Assert-Equal $a.StatusCode 401; Assert-Equal $a.Headers['Cache-Control'] 'no-store'; Assert-True ($a.Body -match 'Refresh it') }
+        foreach ($new in @{ 'Sec-Fetch-Dest' = 'document'; Accept = 'text/html,*/*;q=0.8' }, @{ Accept = 'text/html,*/*;q=0.8' }, @{}) { $a = & $with $new; Assert-Equal $a.StatusCode 200 $script:Log; Assert-Equal $a.ContentType 'text/html; charset=utf-8' }
+    }
+    It 'open nothing to somebody without a sign-in, and no other address begins with /tv' {
+        $open = @(Get-ChildItem "$root\LiveView\*\function.json" | ForEach-Object { '/' + (Get-Content $_ -Raw | ConvertFrom-Json).bindings[0].route } | Where-Object { $_ -like '/tv*' } | Sort-Object); Assert-Equal ($open -join ' ') '/tv /tv-code /tv-data'
+    }
+    It 'take a change from the own name of the company too, and from no other' {
+        Reset-Azure; $send = { param($Origin) (Send-Change BuilderAlertTest '{}' -Guard @{ 'x-touchdown' = '1'; 'content-type' = 'application/json'; origin = $Origin }).Body -match 'did not come from the Touchdown page' }
+        try {
+            Assert-True (& $send 'https://touchdown.contoso.example') 'not set'; $env:TOUCHDOWN_LIVE_HOST = 'touchdown.contoso.example'
+            foreach ($good in 'https://touchdown.contoso.example', 'https://Touchdown.Contoso.example', $app) { Assert-True (-not (& $send $good)) $good }
+            foreach ($bad in 'http://touchdown.contoso.example', 'https://contoso.example', 'https://x.touchdown.contoso.example', 'https://touchdown.contoso.example.evil.example', '', 'null') { Assert-True (& $send $bad) $bad }
+            $env:TOUCHDOWN_LIVE_HOST = 'https://x y'; Assert-True (& $send 'https://https://x y')
+        } finally { $env:TOUCHDOWN_LIVE_HOST = $null }
     }
 }
 Describe 'The builder reads' {
@@ -481,8 +553,14 @@ Describe 'Changing who may do what' {
     It 'never leaves the list without an admin, and does not let the last one step down' {
         Reset-Azure; $why = { param($l, $h = (New-SignIn)) $a = Send-List $l $h; Assert-Equal $a.StatusCode 400 $a.Body; $a.Json.problems -join '|' }
         Assert-True ((& $why @()) -match 'At least one person'); Assert-True ((& $why @((Person 'sam@contoso.com' $sam viewer), (Person 'IT' $staff admin group)) (New-SignIn -Group $staff)) -match 'A group alone is not enough')
-        Assert-True ((& $why @(Person 'sam@contoso.com' $lee)) -match 'You would stop being an admin') 'a wrong id is not you'
+        $made = { param($r) Person 'x@contoso.com' $lee $r }; Assert-True ((& $why @(Person 'sam@contoso.com' $lee)) -match 'work email only') 'a wrong id is not you'
+        foreach ($l in @((& $made admin)), @((Person 'sam@contoso.com' $sam viewer), (& $made admin)), @((Person 'sam@contoso.com' $sam), (& $made viewer))) { Assert-True ((& $why $l) -match 'work email only, without an object ID') 'a made-up id, also as a first step' }
         Assert-Equal (Send-List (Person 'sam@contoso.com' $sam viewer), (Person 'kim@contoso.com' $kim)).StatusCode 200 'fine when somebody else takes over'; Assert-Equal (Get-Role) 'viewer'
+    }
+    It 'says in the log when somebody is an admin through a group' {
+        $now = @((Person 'sam@contoso.com' $sam), (Person 'Desk' $desk viewer group), (Person 'IT' $staff admin group)); Reset-Azure; Set-List $now
+        $a = Send-List ($now + @(Person 'kim@contoso.com' '' viewer)) (New-SignIn $lee 'lee@contoso.com' $desk, $staff); Assert-Equal $a.StatusCode 200 $a.Body; Assert-True ($script:Log -match "(?m)^AUDIT \S+Z $lee access done, added user without an ID as viewer, admin through group $staff$") $script:Log
+        $a = Send-List $now (New-SignIn $sam 'sam@contoso.com' $staff); Assert-Equal $a.StatusCode 200 $a.Body; Assert-True ($script:Log -notmatch 'through group') 'their own line makes them admin'
     }
     It 'refuses strange lines in plain words, without repeating them' {
         Reset-Azure; $me = Person 'sam@contoso.com' $sam
@@ -493,7 +571,7 @@ Describe 'Changing who may do what' {
     }
     It 'does not undo what another admin saved while this page was open' {
         Reset-Azure; $old = (Invoke-Function BuilderData).Json.accessEtag; Assert-Equal $old (Get-Tag); $me = Person 'sam@contoso.com' $sam
-        $a = Send-List $me, (Person 'lee@contoso.com' $lee viewer) -Tag $old; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal $a.Json.etag (Get-Tag); $now = Get-Blob 'access.json'
+        $a = Send-List $me, (Person 'lee@contoso.com' '' viewer) -Tag $old; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal $a.Json.etag (Get-Tag); $now = Get-Blob 'access.json'
         foreach ($t in $old, '', $null) { Assert-Equal (Send-List $me -Tag $t).StatusCode 409 "[$t]" }; Assert-Equal (Get-Blob 'access.json') $now; Assert-Equal (Send-List $me -Tag $a.Json.etag).StatusCode 200
     }
     It 'does not overwrite a change made at the same moment' {

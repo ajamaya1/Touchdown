@@ -1,6 +1,8 @@
 # A pretend person, Azure, Entra and Intune for the tests of Setup and of the health check. Loaded after the real files, so these take the place of everything that reaches out.
 # $script:Screen has every line that was shown, with the answers. $script:Writes has everything that would change something.
 $fakeCompany = 'aaaaaaaa-0000-0000-0000-000000000001'; $fakeSub = 'bbbbbbbb-0000-0000-0000-000000000001'; $fakeSub2 = 'bbbbbbbb-0000-0000-0000-000000000002'
+# The release of this folder, so that a new number needs no change in the tests. fakeRelX is for a pattern.
+$fakeRel = (Get-Content "$root\VERSION" -TotalCount 1).Trim(); $fakeRelX = [regex]::Escape($fakeRel)
 $fakeLink = 'https://prod-00.westeurope.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?sig=SECRETLINK'
 
 function New-FakeCa {
@@ -14,12 +16,12 @@ function Reset-Fake {
     <# A company with two subscriptions and nothing of Touchdown. The person is Owner and Global Administrator, and this computer is in Intune. #>
     param([string[]]$Answer = @(), [switch]$Installed, [switch]$Locked, [string]$Version = '1.1.9')
     $script:Screen = [Collections.Generic.List[string]]::new(); $script:Half = ''; $script:Writes = [Collections.Generic.List[string]]::new(); $script:Opened = @(); $script:Answers = [Collections.Generic.Queue[string]]::new([string[]]$Answer); $script:SignIns = @(); $script:Locked = $Locked -or -not $Installed; $script:Right = $false; $script:RightLog = @()
-    $script:Module = 'ok'; $script:Companies = @(@{ Id = $fakeCompany; Name = 'Contoso'; Domain = 'contoso.com'; Who = 'sam@contoso.com' }); $script:Zone = 'Europe/Amsterdam'; $script:Pem = $global:TdFakePem; $script:Stop = 0; $script:Polls = 0
+    $script:Module = 'ok'; $script:Companies = @(@{ Id = $fakeCompany; Name = 'Contoso'; Domain = 'contoso.com'; Who = 'sam@contoso.com' }); $script:Zone = 'Europe/Amsterdam'; $script:Pem = $global:TdFakePem; $script:PcCompany = $fakeCompany; $script:Stop = 0; $script:Polls = 0
     $script:Subs = @(@{ id = "/subscriptions/$fakeSub"; subscriptionId = $fakeSub; displayName = 'Contoso Production'; state = 'Enabled'; tenantId = $fakeCompany }, @{ id = "/subscriptions/$fakeSub2"; subscriptionId = $fakeSub2; displayName = 'Contoso Test'; state = 'Enabled'; tenantId = $fakeCompany })
     $script:Rights = @(@{ actions = @('*'); notActions = @() }); $script:GroupRights = $null; $script:Off = @('Microsoft.Web'); $script:Roles = @(@{ displayName = 'Global Administrator'; roleTemplateId = '62e90394-69f5-4237-9190-012177145e10' }); $script:Taken = @(); $script:GoneVault = $null
     $script:Things = @(); $script:GroupThere = $false; $script:Code = $false; $script:Settings = @{}; $script:Blobs = @{}; $script:Places = @(); $script:Tests = @(); $script:SaveFails = 0; $script:Queues = @{}; $script:CertOn = $true
     $script:Deploys = @(); $script:DeployFails = @(); $script:DeployWarns = @(); $script:Report = @{ DeviceName = 'LAPTOP-7F3K'; Serial = '5CG1234567' }; $script:Refuse = $null; $script:Last = @{ Last = [DateTime]::UtcNow.AddHours(-2).ToString('o'); Setups = 14; Failed = 1 }
-    $script:Web = @{ relay = 403; live = 401 }; $script:IntuneScripts = $null; $script:InApp = @('id-sam'); $script:Tags = @{}; $script:NoTags = $false; $script:Ran = $false; $script:MoreSettings = @{}; $script:People = @(@{ name = 'sam@contoso.com'; id = 'id-sam'; kind = 'user'; role = 'admin' })
+    $script:Web = @{ relay = 403; live = 401 }; $script:IntuneScripts = $null; $script:InApp = @('id-sam'); $script:AppRights = @{ relay = @('read', 'tags'); live = @() }; $script:LeftRights = @(); $script:RecordLocks = @(); $script:OpenPaths = ''; $script:Dns = @{}; $script:TvRefused = $false; $script:Dead = @(); $script:Behind = @(); $script:NotThere = @(); $script:NewAlarm = $false; $script:TroubleEmail = 'it@contoso.com'; $script:Tags = @{}; $script:NoTags = $false; $script:Ran = $false; $script:MoreSettings = @{}; $script:People = @(@{ name = 'sam@contoso.com'; id = 'id-sam'; kind = 'user'; role = 'admin' })
     if ($Installed) {
         $script:Sfx = Get-TdSuffix $fakeSub2 'rg-touchdown'; Set-FakeBuilt $Version; $script:Off = @()
         $c = New-TdStarterText -Path "$root\touchdown.starter.json" -Company 'Contoso' -HelpDesk 'https://help.contoso.com' -RelayUrl "https://touchdown-relay-$script:Sfx.azurewebsites.net" -Version '1.1.9'
@@ -40,6 +42,7 @@ function Read-TdHidden { param($Ask) if (-not $script:Answers.Count) { throw "No
 function Open-TdThing { param($What) $script:Opened += $What }
 function Test-TdStopKey { $script:Polls++; $script:Stop -and $script:Polls -ge $script:Stop }
 function Start-Sleep { }
+function Get-AzContext { [pscustomobject]@{ Tenant = [pscustomobject]@{ Id = $fakeCompany } } }
 function Get-TdClock { '9:18 AM' }
 function Get-TdLocalZone { $script:Zone }
 
@@ -47,8 +50,10 @@ function Get-TdLocalZone { $script:Zone }
 function Test-TdAzModule { $script:Module }
 function Install-TdAzModule { $script:Writes.Add('module'); $script:Module = 'ok' }
 function Get-TdMissingFile { }
-function Get-TdRelease { '1.2.0' }
+function Get-TdRelease { $fakeRel }
 function Get-TdLocalCa { $script:Pem }
+$realLocalCompany = ${function:Get-TdLocalCompany}          # the tests try the real one on a key of their own
+function Get-TdLocalCompany { $script:PcCompany }
 function Connect-TdSetup { param($Tenant, [switch]$Saved) $n = [Math]::Min($script:SignIns.Count, $script:Companies.Count - 1); $script:SignIns += "$Tenant"; $script:At = $script:Companies[$n]; if ($Tenant -and $Tenant -ne $script:At.Id) { throw "You signed in to another company ($($script:At.Id)). Nothing was changed." }; [pscustomobject]@{ Account = [pscustomobject]@{ Id = $script:At.Who }; Tenant = [pscustomobject]@{ Id = $script:At.Id } } }
 function Set-TdSubscription { }
 
@@ -76,10 +81,18 @@ function Invoke-AzRestMethod {
         }
         '/resourceGroups/[^/]+/resources$' { return & $say 200 @{ value = @($script:Things | ForEach-Object { @{ name = $_; location = 'westeurope' } }) } }
         'appsettings/list$' { return & $say $(if ($script:Settings.Count) { 200 } else { 404 }) @{ properties = $script:Settings + $script:MoreSettings } }
-        'authsettingsV2/list$' { return & $say 200 @{ properties = @{ identityProviders = @{ azureActiveDirectory = @{ registration = @{ clientId = 'app-id' } } } } } }
-        '/functions$' { return $(if ($script:Code) { & $say 200 @{ value = (& $names $(if ($at -match 'touchdown-relay') { 'Relay' } else { 'LiveView' })) } } else { & $say 404 @{} }) }
+        'authsettingsV2/list$' { return & $say 200 @{ properties = $(if ($script:SignInSet) { $script:SignInSet } else { @{ platform = @{ enabled = $true }; globalValidation = @{ requireAuthentication = $true; unauthenticatedClientAction = 'RedirectToLoginPage' }; identityProviders = @{ azureActiveDirectory = @{ registration = @{ clientId = 'app-id'; openIdIssuer = 'https://login.microsoftonline.com/aaaaaaaa-0000-0000-0000-000000000001/v2.0' }; validation = @{ allowedAudiences = @('app-id') } } } } }) } }
+        '/hostruntime/admin/host/status$' { return $(if ($script:Code -and -not @($script:Dead | Where-Object { $at -match "touchdown-$_-" }).Count) { & $say 200 @{ state = 'Running' } } else { & $say 503 @{} }) }
+        '/hostruntime/admin/functions$' { return $(if ($script:Code) { & $say 200 @(& $names $(if ($at -match 'touchdown-relay') { 'Relay' } else { 'LiveView' }) | ForEach-Object { @{ name = ($_.name -split '/')[-1] } } | Where-Object { $_.name -notin $script:NotThere }) } else { & $say 404 @{} }) }
+        '/scheduledQueryRules/touchdown-alerts-unsent$' { return $(if ($script:GroupThere -and $script:TroubleEmail -and -not $script:NewAlarm) { & $say 200 @{ properties = @{} } } else { & $say 404 @{} }) }
+        '/functions$' { return $(if ($script:Code) { & $say 200 @{ value = @(& $names $(if ($at -match 'touchdown-relay') { 'Relay' } else { 'LiveView' }) | Where-Object { ($_.name -split '/')[-1] -notin $script:Behind }) } } else { & $say 404 @{} }) }
         '/queues/([^/]+)$' { $q = ($at -split '/')[-1]; return $(if ($script:Queues.ContainsKey($q)) { & $say 200 @{ properties = @{ approximateMessageCount = $script:Queues[$q] } } } else { & $say 404 @{} }) }
-        '/sites/touchdown-relay-\w+$' { return & $say 200 @{ properties = @{ state = 'Running'; clientCertEnabled = $script:CertOn; clientCertMode = 'Required' } } }
+        '/sites/touchdown-(relay|live)-\w+$' { return & $say 200 @{ identity = @{ principalId = "id-$($Matches[1])" }; properties = @{ state = 'Running'; clientCertEnabled = $script:CertOn; clientCertMode = 'Required'; defaultHostName = "$(($at -split '/')[-1]).azurewebsites.net"; customDomainVerificationId = 'ABC123'; hostNameSslStates = @(); clientCertExclusionPaths = $script:OpenPaths } } }
+        '/analyzeCustomHostname$' { return & $say 200 @{ properties = $script:Dns } }
+        '/actionGroups/touchdown-trouble$' { return $(if ($script:GroupThere -and $script:TroubleEmail) { & $say 200 @{ properties = @{ emailReceivers = @(@{ emailAddress = $script:TroubleEmail }) } } } else { & $say 404 @{} }) }
+        '/immutabilityPolicies/default$' { return $(if ($script:GroupThere) { & $say 200 @{ properties = @{ immutabilityPeriodSinceCreationInDays = 365; state = 'Unlocked' } } } else { & $say 404 @{} }) }
+        '^(.+)/providers/Microsoft\.Authorization/locks$' { $b = $Matches[1]; return & $say 200 @{ value = @($script:RecordLocks | ForEach-Object { @{ id = "$b/providers/Microsoft.Authorization/locks/$_"; name = $_; properties = @{ level = 'CanNotDelete' } } }) } }
+        '/roleAssignments$' { return & $say 200 @{ value = @($script:LeftRights) } }
         '/query$' {
             $q = ($Payload | ConvertFrom-Json).query; $row = if ($q -match 'take 1 ') { if ($script:Ran) { @{ RunId = 'r' } } } elseif ($q -match 'Refused') { $script:Refuse } elseif ($q -match 'DeviceName') { $script:Report } else { $script:Last }
             return & $say 200 @{ tables = @(@{ columns = @(if ($row) { $row.Keys | ForEach-Object { @{ name = $_ } } }); rows = @(if ($row) { , @($row.Values) }) }) }
@@ -91,6 +104,9 @@ function Invoke-TdGraph {
     param($Method, $Path, $Body, $Allow, $Need)
     if ($Method -ne 'GET') { $script:Writes.Add("Graph $Method $Path") }
     if ($Path -like '/me/transitiveMemberOf*') { return [pscustomobject]@{ value = @($script:Roles | ForEach-Object { [pscustomobject]$_ }) } }
+    if ($Path -like '/servicePrincipals[?]*00000003-0000*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'graph'; appRoles = @(@('read', 'DeviceManagementManagedDevices.Read.All'), @('tags', 'DeviceManagementServiceConfig.Read.All'), @('write', 'DeviceManagementServiceConfig.ReadWrite.All') | ForEach-Object { [pscustomobject]@{ id = $_[0]; value = $_[1] } }) }) } }
+    if ($Path -match '^/servicePrincipals/id-(relay|live)/appRoleAssignments') { return [pscustomobject]@{ value = @($script:AppRights[$Matches[1]] | ForEach-Object { [pscustomobject]@{ appRoleId = $_; resourceId = 'graph'; resourceDisplayName = 'Microsoft Graph' } }) } }
+    if ($Path -match '^/users/[^/]+\?') { return [pscustomobject]@{ userPrincipalName = 'sam@contoso.com' } }
     if ($Path -like '/servicePrincipals[?]*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'sp-id' }) } }
     if ($Path -like '*/appRoleAssignedTo') { return [pscustomobject]@{ value = @($script:InApp | ForEach-Object { [pscustomobject]@{ principalId = $_ } }) } }
     if ($Path -like '/users/*/appRoleAssignments*') { return [pscustomobject]@{ value = @() } }
@@ -101,6 +117,7 @@ function Invoke-TdGraph {
 function Start-TdRight { param($Suffix, $Group, $UserId) $script:Right = $true; $script:RightLog += 'open' }
 function Stop-TdRight { if ($script:Right) { $script:RightLog += 'close' }; $script:Right = $false }
 function Test-FakeOpen { if (-not $script:Locked) { return $true }; if ($script:Right -and $script:RightLog[-1] -eq 'open') { $script:RightLog += 'used'; $script:Writes.Add('right') }; $script:Right }
+function Get-TdRawAnswer { param($Server, $Path) [pscustomobject]@{ Code = $(if ($Path -eq '/tv' -and $script:Settings['TOUCHDOWN_TV'] -eq 'on') { 200 } else { 401 }); Own = $false } }
 function Get-TdWebCode { param($Uri, $Method) if ($Uri -match 'touchdown-relay') { $script:Web.relay } else { $script:Web.live } }
 function Invoke-TdBlob {
     param($Storage, $Method, $Name, $Container = 'touchdown-config', $Header = @{}, $Body)
@@ -121,8 +138,9 @@ function Start-TdDeployScript {
         if ($s -like 'Building*' -and $fail) { $script:Things = @("touchdown$script:Sfx", "touchdown-relay-$script:Sfx"); throw $fail }
         if ($s -like 'Uploading*') { foreach ($w in $script:DeployWarns) { Write-Warning $w } }
     }
-    Set-FakeBuilt '1.2.0'
-    [pscustomobject]@{ RelayUrl = "https://touchdown-relay-$script:Sfx.azurewebsites.net"; LiveView = "https://touchdown-live-$script:Sfx.azurewebsites.net/board"; Builder = "https://touchdown-live-$script:Sfx.azurewebsites.net/builder"; KeyVault = "touchdown-$script:Sfx"; Records = "touchdownrec$script:Sfx"; Version = '1.2.0'; First = $true }
+    $had = $script:Settings; Set-FakeBuilt $fakeRel; foreach ($k in 'TOUCHDOWN_TV', 'TOUCHDOWN_LIVE_HOST') { if ($had[$k]) { $script:Settings[$k] = $had[$k] } }
+    if ($Arguments.ContainsKey('WallTv')) { $script:Settings.TOUCHDOWN_TV = $(if ($Arguments.WallTv -and -not $script:TvRefused) { 'on' } else { 'off' }) }; if ($Arguments.CustomDomain) { $script:Settings.TOUCHDOWN_LIVE_HOST = $Arguments.CustomDomain -replace '^off$' }; if ($Arguments.TroubleEmail) { $script:TroubleEmail = $Arguments.TroubleEmail -replace '^off$' }
+    [pscustomobject]@{ RelayUrl = "https://touchdown-relay-$script:Sfx.azurewebsites.net"; LiveView = "https://touchdown-live-$script:Sfx.azurewebsites.net/live"; Builder = "https://touchdown-live-$script:Sfx.azurewebsites.net/builder"; KeyVault = "touchdown-$script:Sfx"; Records = "touchdownrec$script:Sfx"; Version = $fakeRel; First = $true }
 }
 
 # ---------------------------------------------------------------- alerts

@@ -231,7 +231,7 @@ function peopleProblems(x) {
 const NAMES = {
   'brand.company': 'Company name', 'brand.title': 'Heading while installing', 'brand.subtitle': 'Text under the heading', 'brand.doneTitle': 'Heading when finished', 'brand.doneText': 'Text when finished', 'brand.stuckTitle': 'Heading on the Problems screen', 'brand.stuckText': 'Text on the Problems screen', 'brand.support': 'Help line', 'brand.ticketUrl': 'Help desk link', 'brand.accent': 'Color', 'brand.logo': 'Logo', 'brand.logoDark': 'Logo for dark mode', 'brand.icon': 'Taskbar icon', 'brand.theme': 'Light or dark', 'brand.glass': 'See-through window',
   'accept.mode': 'Where the policy is', 'accept.title': 'Name of the policy', 'accept.text': 'Policy wording', 'accept.linkLabel': 'Words on the policy link', 'accept.linkUrl': 'Policy link', 'accept.allowDecline': 'Decline button', 'accept.mustAnswer': 'Policy has to be answered', 'accept.signOutOnDecline': 'Sign out after declining', 'accept.declineReasonMin': 'Shortest reason for declining',
-  'timing.waitForProcess': 'When the window opens', 'timing.checkSeconds': 'Seconds between checks', 'timing.openDelaySeconds': 'Wait before opening', 'timing.openAnywayMinutes': 'Open anyway after', 'timing.overdueMinutes': 'Taking too long after', 'timing.giveUpHours': 'Give up after',
+  'timing.waitForProcess': 'When the window opens', 'timing.checkSeconds': 'Seconds between checks', 'timing.openDelaySeconds': 'Wait before opening', 'timing.openAnywayMinutes': 'Open anyway after', 'timing.overdueMinutes': 'Running late after', 'timing.giveUpHours': 'Give up after',
   runFor: 'Who sees it', newDevicesOnly: 'New computers only', messages: 'Wording of the messages to IT', startTasks: 'Tasks started at sign-in', intuneNames: 'App names for the detailed log',
   name: 'name', help: 'help text', required: 'required', latch: 'stays green once done', timeoutMinutes: 'turns red after', slowAfterMinutes: 'calm note after', slowNote: 'calm note', check: 'how it is checked', when: 'when it installs', autoOpen: 'opens by itself', fix: 'button',
 };
@@ -286,18 +286,21 @@ function older(was, live) {
 }
 
 // ---- alerts: which place hears what, and what the message shows
-const ALERTS = [['started', 'Setup started'], ['provisioned', 'Pre-provisioning done'], ['continued', 'Setup resumed'], ['completed', 'Ready to work'], ['overdue', 'Taking too long'], ['failed', 'Setup did not finish'], ['quiet', 'Gone quiet'], ['accepted', 'Policy accepted'], ['declined', 'Policy declined']];
+const ALERTS = [['started', 'Autopilot enrollment started'], ['provisioned', 'Pre-provisioning completed'], ['continued', 'Setup resumed'], ['completed', 'Ready to work'], ['overdue', 'Running late'], ['failed', 'Setup failed'], ['quiet', 'No contact'], ['accepted', 'Policy accepted'], ['declined', 'Policy declined']];
 const DAILY = ['daily', 'Daily summary'];          // only for email
+// What the preview can show. A finished setup has two titles, and both are the alert "completed". A place that only gets problems gets the second one too.
+const SHOWS = ALERTS.flatMap(a => a[0] === 'completed' ? [a, ['problems', 'Finished with problems']] : [a]), gets = (e, k) => e.types.includes(k === 'problems' ? 'completed' : k) || (k === 'problems' && e.types.includes('failed'));
+const MAIL_START = 'This is an automatic message from Touchdown about the setup of one computer. What happened, how it went, and what to do next if something is needed, is in the lines below.';          // the same as in Touchdown.Messages.ps1
 const SETS = [['all', 'Every alert', ALERTS.map(a => a[0])], ['ends', 'Start and finish', ['started', 'provisioned', 'continued', 'completed']], ['bad', 'Only problems', ['overdue', 'failed', 'quiet']], ['work', 'Start, finish and problems', ['started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet']], ['hr', 'Policy answers without technical details (HR)', ['accepted', 'declined']]];
 // The groups in a message. The names on the left are the ones in "hide". "Overview" and "Needs attention" are not here, because they always stay.
-const GROUPS = [['applications', 'Apps', 'Which apps are installed.'], ['afterSignIn', 'After sign-in', 'What the person does themselves, like OneDrive.'], ['scripts', 'Scripts', 'How many scripts finished.'], ['security', 'Security', 'Encryption and other protection.'], ['policy', 'Policy', 'The answer, when, and the record number.'], ['timing', 'Timing', 'How long each part took.'], ['computer', 'Computer', 'Windows version and group tag.']];
+const GROUPS = [['applications', 'Apps', 'Which apps are installed.'], ['afterSignIn', 'After sign-in', 'What the person does themselves, like OneDrive.'], ['scripts', 'Scripts', 'How many scripts finished.'], ['security', 'Security', 'Encryption and other protection.'], ['policy', 'Policy', 'The answer, who gave it and when.'], ['timing', 'Timing', 'How long it took, and how long it was off.'], ['computer', 'Computer', 'The Windows version when setup starts.']];
 const TECH = ['scripts', 'security', 'computer'];          // never there without technical details
 const KIND = { teams: 'Teams', slack: 'Slack', email: 'Email' };
 const PLACE = { most: 20, name: 60, mention: 10, to: 20, link: 2000 };
 const MAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const mails = t => [...new Set(String(t ?? '').split(/[\s,;]+/).filter(Boolean))];
 const setOf = p => SETS.find(s => same([...p.types].sort(), [...s[2]].sort()) && (s[0] !== 'hr' || !p.details))?.[0] || 'own';
-// Places from before "Pre-provisioning done", "Setup resumed" or "Gone quiet" do not get them until someone switches them on, so that is said.
+// Places from before "Pre-provisioning completed", "Setup resumed" or "No contact" do not get them until someone switches them on, so that is said.
 const NEW_ALERTS = [['provisioned', 'continued'], ['quiet'], ['provisioned', 'continued', 'quiet']];
 const getsText = p => {
   const s = SETS.find(x => x[0] === setOf(p)), without = !s && NEW_ALERTS.find(n => !n.some(t => p.types.includes(t)) && setOf({ types: [...p.types, ...n], details: true }) !== 'own'), old = without && SETS.find(x => x[0] === setOf({ types: [...p.types, ...without], details: true }));
@@ -339,7 +342,7 @@ function placeProblems(e, link) {
 // The example the way one place gets it: with or without technical details, and without the groups it leaves out.
 function shown(sample, e) {
   const m = e && !e.details ? sample.plain : sample.full; if (!isBox(m)) return null;
-  return { ...m, Lines: [...(m.Who && e?.hide.includes('policy') ? [m.Who] : []), ...(m.Lines || [])], Groups: (m.Groups || []).filter(g => g.Key === 'attention' || !e?.hide.includes(g.Key)) };
+  return { ...m, Lines: m.Lines || [], Groups: (m.Groups || []).filter(g => g.Key === 'attention' || !e?.hide.includes(g.Key)) };
 }
 const parts = m => ({ body: String(m.Body ?? ''), lines: (m.Lines || []).filter(Boolean), flat: (m.Groups || []).filter(g => !g.Title).flatMap(g => Object.entries(g.Rows || {})), groups: (m.Groups || []).filter(g => g.Title).map(g => [g.Title, Object.entries(g.Rows || {})]), log: (m.Log || []).filter(Boolean), links: Object.keys(m.Links || {}), tone: ['good', 'accent', 'attention'].includes(m.Tone) ? m.Tone : 'warning' });
 // The same parts in the same order as New-TdTeamsCard, ConvertTo-TdSlackBody and ConvertTo-TdEmailBody. A test compares them.
@@ -359,7 +362,7 @@ function drawSlack(m) {
 }
 function drawMail(m) {
   const p = parts(m);
-  return part('div', 'in', start(m, p, true), each(p.lines, ''), p.flat.map(fact), p.groups.map(([t, rows]) => part('div', 'g', part('b', '', t), rows.map(two('mr')))), p.log.length && part('div', 'g', part('b', '', 'Last log lines'), each(p.log, 'small')),
+  return part('div', 'in', part('div', 'small', MAIL_START), start(m, p, true), each(p.lines, ''), p.flat.map(fact), p.groups.map(([t, rows]) => part('div', 'g', part('b', '', t), rows.map(two('mr')))), p.log.length && part('div', 'g', part('b', '', 'Last log lines'), each(p.log, 'small')),
     m.Note && part('div', 'small gap', String(m.Note)), p.links.length && part('div', 'lk', p.links.map(l => part('span', '', l))));
 }
 // </rules>
@@ -454,7 +457,7 @@ const linkTo = (href, name, fresh) => el('div', '', el('a', { class: 'btn', href
 async function trouble(e, what) {
   if (!e.why) throw e;
   let still = false; if (e.why === 'role') try { still = (await ask('me')).role === 'admin'; } catch (x) { if (x.why === 'out') e = x; }
-  halt('bad', ...wordsFor(e, what, still), e.why === 'out' ? linkTo('builder', 'Sign in', true) : e.why === 'role' && !still ? linkTo('board', 'Open Live') : null);
+  halt('bad', ...wordsFor(e, what, still), e.why === 'out' ? linkTo('builder', 'Sign in', true) : e.why === 'role' && !still ? linkTo('live', 'Open Live') : null);
 }
 // Nobody can work here anymore: the whole page says why.
 function door(title, text, ...more) { shut = true; guard(); $('changes').hidden = true; $('notes').hidden = true; $('set').className = ''; $('set').replaceChildren(td.empty('no', title, text, ...more)); }
@@ -462,7 +465,7 @@ function door(title, text, ...more) { shut = true; guard(); $('changes').hidden 
 const peopleOf = x => ({ ...(isBox(x) ? x : {}), people: Array.isArray(x?.people) ? x.people : [] });
 function takePeople(d) { const n = peopleOf(d.access); A = A && !same(A, liveA) ? merge(liveA, A, n) : copy(n); liveA = n; etagA = d.accessEtag; peopleBad = null; if (d.me) me = isBox(d.me) ? d.me : { name: String(d.me) }; }
 function take(d) { live = noTrue(d.checklist); etag = d.etag ?? ''; builtIn = !!d.builtIn; first = !!d.first; cannot = d.canPublish === false ? d.message || 'Nothing can be published yet. Run Set-TouchdownChecklist.ps1 once, then refresh this page.' : ''; versions = Array.isArray(d.versions) ? d.versions : []; listBad = null; }
-const closed = e => { if (e.why === 'role') door('Only admins can open Settings', e.message || 'An admin can add you under People.', linkTo('board', 'Open Live')); else if (e.why === 'out') door('Your sign-in has ended', 'Sign in again to go on.', button('Sign in', () => location.reload())); return ['role', 'out'].includes(e.why); };
+const closed = e => { if (e.why === 'role') door('Only admins can open Settings', e.message || 'An admin can add you under People.', linkTo('live', 'Open Live')); else if (e.why === 'out') door('Your sign-in has ended', 'Sign in again to go on.', button('Sign in', () => location.reload())); return ['role', 'out'].includes(e.why); };
 async function loadList() {
   listBad = null; if (!NOT_LIST.includes(tab)) form();
   try { const d = await ask('builder'); if (shut) return; take(d); if (isBox(d.access)) takePeople(d); S = copy(live); for (const p of problems(live)) touched.add(keyOf(p[2])); await useOlds(); }
@@ -504,7 +507,7 @@ async function catchUp() {
 async function savePeople() {
   if (busy) return;
   const left = liveA.people.filter(x => !A.people.some(y => tag(y) === tag(x))), less = A.people.filter(y => y.role !== 'admin' && liveA.people.some(x => tag(x) === tag(y) && x.role === 'admin'));
-  if (left.length + less.length && !await td.confirm('Save these people?', [left.length ? `${left.map(x => x.name).join(', ')} can no longer open these pages.` : '', less.length ? `${less.map(x => x.name).join(', ')} can no longer change anything.` : ''].filter(Boolean).join(' '), 'Save people', { no: 'Go back', danger: false })) return;
+  if (left.length + less.length && !await td.confirm('Save these people?', [left.length ? `${left.map(x => x.name).join(', ')} can no longer open these pages.` : '', less.length ? `${less.map(x => x.name).join(', ')} can no longer change anything.` : '', [...left, ...less].some(x => isMe(x) && liveA.people.some(y => tag(y) === tag(x) && y.role === 'admin')) ? 'Check that another admin on the list still works here, because an account that has left still counts as an admin.' : ''].filter(Boolean).join(' '), 'Save people', { no: 'Go back', danger: false })) return;
   busy = 'people'; form(); let sent;
   try {
     // The server says no when someone else changed the list since this page read it.
@@ -514,7 +517,7 @@ async function savePeople() {
       A = merge(liveA, A, now); liveA = now; etagA = n.accessEtag; return send();          // only a first sign-in was written down, nobody changed anything
     });
     etagA = d.etag; liveA = peopleOf(d.access); A = merge(sent, A, liveA); refusedPeople = []; halt(); say('People saved.');          // what was typed while it was saving stays
-    try { if ((await ask('me')).role !== 'admin') { keep(); return door('You are not an admin anymore', 'The list is saved. You can still open Live if you are on it as a viewer.', linkTo('board', 'Open Live')); } } catch { }
+    try { if ((await ask('me')).role !== 'admin') { keep(); return door('You are not an admin anymore', 'The list is saved. You can still open Live if you are on it as a viewer.', linkTo('live', 'Open Live')); } } catch { }
   } catch (e) {
     if (!e.why) throw e;
     if (e.why === 'problems') { refusedPeople = e.problems.length ? e.problems : ['The server did not accept this list, and did not say why.']; halt(); }
@@ -539,7 +542,7 @@ const linkNow = () => hook?.value.trim() || '';
 const unsaved = () => !!E && (!same(E, E0) || linkGone || !!linkNow());
 function noLink() { if (hook) { hook.value = ''; hook = null; } }
 const newPlace = () => ({ id: '', kind: 'teams', name: alerts?.places.some(p => p.name === 'IT alerts') ? '' : 'IT alerts', types: [...SETS[0][2]], details: true, hide: [], who: '' });
-function openPlace(e) { noLink(); E = e; E0 = copy(e); pickEach = setOf(e) === 'own'; linkGone = false; news = {}; refusedPlace = []; alertAs = e.kind; if (!e.types.includes(alertType)) alertType = ALERTS.find(a => e.types.includes(a[0]))?.[0] || alertType; }
+function openPlace(e) { noLink(); E = e; E0 = copy(e); pickEach = setOf(e) === 'own'; linkGone = false; news = {}; refusedPlace = []; alertAs = e.kind; if (!gets(e, alertType)) alertType = ALERTS.find(a => e.types.includes(a[0]))?.[0] || alertType; }
 function closePlace() { noLink(); E = E0 = null; linkGone = false; refusedPlace = []; }
 // Going to another section: the link goes, the rest stays until it is saved or cancelled.
 function leaveAlerts() { news = {}; if (busy || !E) return noLink(); if (!unsaved()) return closePlace(); if (linkNow()) linkGone = true; noLink(); }
@@ -715,9 +718,9 @@ function size() {
 // A made-up alert, for the place that is open.
 const build = x => typeof x === 'object' ? el(x.t, x.c, x.k.map(build)) : String(x);
 function letter() {
-  const m = shown(alerts?.samples?.[alertType] || {}, E), box = $('msg'), had = box.scrollTop, off = !E.types.includes(alertType), only = same(E.types, ['daily']);
+  const m = shown(alerts?.samples?.[alertType] || {}, E), box = $('msg'), had = box.scrollTop, off = !gets(E, alertType), only = same(E.types, ['daily']), named = /\{(user|email)\}/.test(S?.messages?.[alertType]?.title || '');
   $('desk').hidden = true; box.hidden = !m; $('show').setAttribute('aria-label', 'What the alert looks like. Everything in it is made up.');
-  $('made').textContent = !m ? 'There is no example of this one.' : 'A made-up example, not a real computer.' + (off ? only ? ' This alert place only gets the daily summary, which has no example.' : ' This alert place does not get this alert.' : '');
+  $('made').textContent = !m ? 'There is no example of this one.' : 'A made-up example, not a real computer.' + (off ? only ? ' This alert place only gets the daily summary, which has no example.' : ' This alert place does not get this alert.' : '') + (named ? ' Your own title for this alert has {user} or {email} in it, so Teams and Slack show who it is.' : '');
   box.className = alertAs + (dark && alertAs !== 'email' ? ' dk' : ''); const [letterOf, name, small] = { teams: ['W', 'Workflows', 'Posts in the channel'], slack: ['T', 'Touchdown', 'App'], email: ['T', 'Touchdown', 'Email'] }[alertAs];
   box.replaceChildren(...(m ? [el('div', 'from', el('i', { 'aria-hidden': 'true' }, letterOf), el('div', '', el('b', '', name), ' ', el('span', '', small))), build(alertAs === 'slack' ? drawSlack(m) : alertAs === 'email' ? drawMail(m) : drawTeams(m, E.kind === 'teams' ? mails(E.who).slice(0, PLACE.mention) : []))] : []));
   box.scrollTop = had; choose();
@@ -731,7 +734,7 @@ function choices(id, label, list, picked, pick) {
 function choose() {
   const mode = [['0', 'Light'], ['1', 'Dark']], turn = v => { dark = v === '1'; paint(); };
   if (tab === 'alerts') {
-    choices('stage', 'Alert', ALERTS, alertType, k => { alertType = k; $('msg').scrollTop = 0; paint(); });
+    choices('stage', 'Alert', SHOWS, alertType, k => { alertType = k; $('msg').scrollTop = 0; paint(); });
     choices('as', 'Teams or Slack', []); return choices('view', 'Light or dark', alertAs === 'email' ? [] : mode, dark ? '1' : '0', turn);
   }
   choices('stage', 'Moment', moments(), stage, k => { stage = k; lit = ''; paint(); });
@@ -873,9 +876,9 @@ function placeEdit() {
   const whoF = told(mail ? field('Who gets the emails', whoBox, `Up to ${PLACE.to} addresses, with a comma or a new line between them. They come from ${E.from}. To use another mailbox, run Add-TouchdownAlerts.ps1.`) : field('Work email', whoBox, `Optional. Teams then tells them about each alert. Up to ${PLACE.mention}, with a comma between them.`), 'alWho');
   const setBox = select('alSet', [...SETS, ['own', 'Pick each one']], set, v => {
     const s = SETS.find(x => x[0] === v), hr = setOf(E) === 'hr'; pickEach = !s; if (s) { E.types = [...s[2]]; if (s[0] === 'hr') E.details = false; else if (hr) E.details = true; } refusedPlace = refusedPlace.filter(w => w[1] !== 'alSet');
-    if (s && !E.types.includes(alertType)) alertType = E.types[0]; show();
+    if (s && !gets(E, alertType)) alertType = E.types[0]; show();
   });
-  const TYPE_NOTES = { provisioned: 'Autopilot set up a computer before anyone signed in, and it can be resealed.', continued: 'A computer from pre-provisioning was switched on again.', quiet: 'A computer that stopped reporting before its setup was finished.', daily: 'One email a day with everything from the day before.' };
+  const TYPE_NOTES = { completed: 'When something is still wrong at the end, this alert says "Finished with problems" instead.', provisioned: 'Autopilot set up a computer before anyone signed in, and it can be resealed.', continued: 'A computer from pre-provisioning was switched on again.', quiet: 'A computer that stopped reporting before its setup was finished.', daily: 'One email a day with everything from the day before.' };
   const types = set === 'own' ? [...ALERTS, ...(mail ? [DAILY] : [])].map(([k, t]) => named(td.toggle(t, E.types.includes(k), on => { E.types = [...ALERTS, DAILY].map(a => a[0]).filter(x => x === k ? on : E.types.includes(x)); if (on && k !== 'daily') alertType = k; refusedPlace = refusedPlace.filter(w => w[1] !== 'alSet'); show(); }, TYPE_NOTES[k]), 'at-' + k)) : null;
   const groups = GROUPS.filter(g => E.details || !TECH.includes(g[0])).map(([k, t, n]) => named(td.toggle(t, !E.hide.includes(k), on => {          // shows an alert that has this group, so the change can be seen
     E.hide = GROUPS.map(g => g[0]).filter(x => x === k ? !on : E.hide.includes(x)); const has = x => shown(alerts.samples[x] || {}, { ...E, hide: [] })?.Groups.some(g => g.Key === k); if (!has(alertType)) alertType = ALERTS.map(a => a[0]).find(x => E.types.includes(x) && has(x)) || alertType; show();
@@ -906,10 +909,12 @@ function placeRow(p) {
 const isMe = x => x.kind !== 'group' && !!me.name && String(x.name).toLowerCase() === String(me.name).toLowerCase();
 // The server only keeps the number of the account. Show the name when the list of people has it.
 function whoWas(id) { const p = id && liveA?.people.find(x => x.id === id); return p ? 'By ' + p.name : id ? 'By someone who is not on the list of people' : ''; }
+const OWNERS = 'The owners of this group decide who is in it';          // said wherever a group has the admin role
 function addWho() {
   const name = el('input', { id: 'whoName', maxlength: 200, autocomplete: 'off', spellcheck: 'false', placeholder: 'name@contoso.example' }), id = el('input', { id: 'whoId', maxlength: 36, autocomplete: 'off', spellcheck: 'false', placeholder: '00000000-0000-0000-0000-000000000000' });
-  const f1 = field('Work email', name), f2 = field('Object ID of the group', id, 'In the Microsoft Entra admin center: Groups, open the group, copy Object ID.'), role = select('whoRole', ROLES, 'viewer', () => { }); f2.hidden = true; name.oninput = () => f1.wrong(); id.oninput = () => f2.wrong();
-  const kind = select('whoKind', [['user', 'A person'], ['group', 'A group']], 'user', k => { const g = k === 'group'; f2.hidden = !g; f1.firstChild.textContent = g ? 'A name you will recognize' : 'Work email'; name.placeholder = g ? 'Help desk' : 'name@contoso.example'; f1.wrong(); f2.wrong(); });
+  const f1 = field('Work email', name), f2 = field('Object ID of the group', id, 'In the Microsoft Entra admin center: Groups, open the group, copy Object ID.'), role = select('whoRole', ROLES, 'viewer', () => warn()); f2.hidden = true; name.oninput = () => f1.wrong(); id.oninput = () => f2.wrong();
+  const kind = select('whoKind', [['user', 'A person'], ['group', 'A group']], 'user', k => { const g = k === 'group'; f2.hidden = !g; f1.firstChild.textContent = g ? 'A name you will recognize' : 'Work email'; name.placeholder = g ? 'Help desk' : 'name@contoso.example'; f1.wrong(); f2.wrong(); warn(); });
+  const owners = note('warn', OWNERS, 'Everyone they add becomes a Touchdown admin.'), warn = () => { owners.hidden = kind.value !== 'group' || role.value !== 'admin'; }; warn();
   return el('form', { novalidate: true, onsubmit: e => {
     e.preventDefault(); const k = kind.value, n = clean(name.value).trim(), i = id.value.trim().toLowerCase(), no = (f, box, t) => { f1.wrong(); f2.wrong(); f.wrong(t); box.focus(); };
     if (k === 'user' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(n)) return no(f1, name, 'Type the full work email address.');
@@ -918,7 +923,7 @@ function addWho() {
     if (A.people.some(x => String(x.name).toLowerCase() === n.toLowerCase() || (k === 'group' && String(x.id).toLowerCase() === i))) return no(f1, name, 'Already on the list.');
     if (A.people.length >= MOST.people) return no(f1, name, `${MOST.people} is the most there can be.`);
     A.people.push({ name: n, ...(k === 'group' ? { id: i } : {}), kind: k, role: role.value }); refusedPeople = []; show(); focusOn('whoName'); say(`${n} is added. Save to make it count.`);
-  } }, field('Who', kind), f1, f2, field('Role', role), el('div', 'acts', button('Add to the list', null, { type: 'submit' })));
+  } }, field('Who', kind), f1, f2, field('Role', role), owners, el('div', 'acts', button('Add to the list', null, { type: 'submit' })));
 }
 
 const waiting = (bad, f) => bad ? again(bad, f) : td.loading('rows', 4);
@@ -956,7 +961,7 @@ const PAGES = {
     return [panel('Timing', 'When the window opens and who sees it. What is set here suits most companies.', pick('opens', 'When the window opens', [['CompanyPortal', 'After Company Portal opens'], ['', 'Right at the desktop'], ...(own ? [[own, `After ${own} opens`]] : [])], w ?? '', v => set('timing.waitForProcess', v, true)),
       w ? number('timing.openAnywayMinutes', 'Open anyway after this many minutes', 'If that program never opens.') : null, number('timing.openDelaySeconds', 'Wait this many seconds before opening'), pick('runs', 'Who sees it', [['firstUser', 'First person only'], ['everyUser', 'Every new person']], S.runFor, v => set('runFor', v, true)),
       note('idle', S.newDevicesOnly === false ? 'Also on computers in use' : 'Only on new computers', S.newDevicesOnly === false ? 'Touchdown also runs on computers that are already in use.' : 'Only brand-new computers get Touchdown. Computers already in use are left alone.')),
-    panel('While it runs', 'How often Touchdown looks, and when it says that something is wrong.', number('timing.checkSeconds', 'Seconds between checks'), number('timing.overdueMinutes', 'Setup is taking too long after this many minutes', 'Live then shows it under Needs attention.'), number('timing.giveUpHours', 'Give up after this many hours', 'Touchdown then stops, and Live says Not finished.'))];
+    panel('While it runs', 'How often Touchdown looks, and when it says that something is wrong.', number('timing.checkSeconds', 'Seconds between checks'), number('timing.overdueMinutes', 'Setup is running late after this many minutes', 'Live then shows it under Needs attention.'), number('timing.giveUpHours', 'Give up after this many hours', 'Touchdown then stops, and Live says Setup failed.'))];
   },
   alerts: () => {
     if (E && alerts) return placeEdit();
@@ -977,7 +982,7 @@ const PAGES = {
     return [peopleBad ? again(peopleBad, loadPeople) : null, panel('People', text, A.people.map((x, n) => {
       const out = x.expired && x.role === 'admin' && !x.renew, saved = liveA.people.some(y => tag(y) === tag(x)), role = td.select('Role for ' + x.name, out ? [['', 'Set the role'], ...ROLES] : ROLES, out ? '' : x.role, v => { if (!v) return; const p = A.people[n]; p.role = v; if (p.expired && v === 'admin') p.renew = true; else delete p.renew; refusedPeople = []; show(); }, { id: 'role-' + n }), name = x.kind === 'group' ? el('input', { class: 'field name', id: 'gname-' + n, maxlength: 200, autocomplete: 'off', 'aria-label': 'Name of this group', value: x.name, oninput: () => {          // only the parts around it change, so the box keeps its place
         A.people[n].name = clean(name.value); refusedPeople = []; const w = peopleProblems(A), d = unsavedPeople(); bad.replaceChildren(...[list('Not saved', w)].filter(Boolean)); save.disabled = !d || !!w.length || !!busy; back.hidden = !d; says.textContent = d ? 'Not saved yet.' : ''; status(); } }) : null;
-      return el('div', 'line', el('span', 'grow', name || el('b', '', x.name, isMe(x) ? [' ', td.tag('You')] : null), x.kind === 'group' ? el('small', '', 'Group ' + x.id) : !saved ? el('small', '', 'Added when you save') : x.id ? null : el('small', out ? 'err' : '', out ? 'The invitation ran out. Set the role again.' : x.renew ? 'Invited again when you save' : x.role === 'admin' ? 'Invited, waiting for the first sign-in' : 'Has not signed in yet')), el('span', 'do', role, button('Remove', () => { A.people.splice(n, 1); refusedPeople = []; show(); focusOn('whoName'); say(`${x.name} is removed. Save to make it count.`); }, { kind: 'text danger', label: 'Remove ' + x.name, disabled: !!busy })));
+      return el('div', 'line', el('span', 'grow', name || el('b', '', x.name, isMe(x) ? [' ', td.tag('You')] : null), x.kind === 'group' ? [el('small', '', 'Group ' + x.id), x.role === 'admin' ? el('small', '', OWNERS + '.') : null] : !saved ? el('small', '', 'Added when you save') : x.id ? null : el('small', out ? 'err' : '', out ? 'The invitation ran out. Set the role again.' : x.renew ? 'Invited again when you save' : x.role === 'admin' ? 'Invited, waiting for the first sign-in' : 'Has not signed in yet')), el('span', 'do', role, button('Remove', () => { A.people.splice(n, 1); refusedPeople = []; show(); focusOn('whoName'); say(`${x.name} is removed. Save to make it count.`); }, { kind: 'text danger', label: 'Remove ' + x.name, disabled: !!busy })));
     }), bad, was?.role === 'admin' && mine?.role !== 'admin' ? note('warn', 'You take away your own admin role', 'After saving, you can no longer change anything here.') : null, el('div', 'row', says, back, save), el('p', 'soft part', 'Someone who is on the list and also in a group gets the role on their own line. Someone who is only in groups gets the highest one. An admin you add by work email has 7 days to sign in for the first time. Until they do, check that the address is right.')),
     panel('Add someone', 'They also have to be allowed to sign in: in Entra, Enterprise applications, Touchdown live view, Users and groups.', addWho()),
     panel('What each role can do', '', el('div', 'list', ROLES.map(r => el('div', '', el('b', '', r[1]), el('small', '', r[2])))))];

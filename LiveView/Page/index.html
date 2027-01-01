@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Live - Touchdown</title>
+<script id="early">
+// The first questions to the server, all at once and before the rest of the page is here. The script at the end picks up the answers.
+// The server turns false into true when instant updates are on, so their ticket does not have to wait for the first answer.
+const early = (() => {
+  const run = (new URLSearchParams(location.search).get('run') || '').toLowerCase(), asked = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(run) ? run : '', push = /*td-push*/false;
+  const go = (url, more) => { const p = fetch(url, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(20000), ...more }); p.catch(() => { }); return p; };
+  return { at: Date.now(), asked, push, live: go('live/data' + (asked ? '?log=' + asked : '')), me: go('api/me'), ticket: push && !document.hidden ? go('negotiate', { method: 'POST' }) : null };
+})();
+</script>
 <style>/*td-shared-css*/
 /* Only what this page alone needs */
 .rows tbody tr[data-run]{cursor:pointer}.rows tr.on>td{border-bottom:0}.rows .btn.text{padding:0 6px}
@@ -15,33 +24,44 @@
 .rows .name small{overflow:hidden;text-overflow:ellipsis}.busy .st{display:flex}.busy .st>span{overflow:hidden;text-overflow:ellipsis}
 .inside .now li{grid-template-columns:14px minmax(0,20rem) auto;justify-content:start}.inside .meters{max-width:34rem}
 .inside .kv{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.inside .kv>div:first-child{grid-column:span 2}
-.rows tr.on>td:first-child,.rows tr.inside>td{box-shadow:inset 2px 0 0 var(--accent)}.rows .inside>td{padding:var(--s2) 12px var(--s5)}}
+.rows tr.on>td:first-child,.rows tr.inside>td{box-shadow:inset 2px 0 0 var(--accent)}.rows .inside .fold>div{padding:var(--s2) 12px var(--s5)}}
 @media (min-width:1240px){.inside .facts{display:none}}
 @media (min-width:641px) and (max-width:1340px){.rows th:not(:first-child),.rows tr[data-run]>td:not(:first-child){padding-inline:8px}.rows .c-state{width:172px}.rows .c-name{width:164px}.rows .c-who{width:150px}.rows .c-site{width:92px}.rows .c-apps{width:68px}.rows .c-long{width:86px}.rows .c-when{width:126px}.rows .c-go{width:48px}}
 @media (min-width:1240px) and (max-width:1340px){.rows .c-site{width:144px}.rows tr>.grow .bar{width:100px}}
 @media (min-width:641px) and (max-width:860px){.rows .c-state{width:160px}.rows .c-name{width:20%}.rows .c-who{width:18%}}
 .inside .now{border-top:0;padding-top:0}
-.rows tr.inside>td{animation:td-open .18s ease-out}@keyframes td-open{from{opacity:0;transform:translateY(-6px)}}
+/* What opens and closes: its height changes, so the space inside belongs to the part in it */
+.rows tr.inside>td{padding:0}.fold{display:flow-root}.rows .go [aria-expanded=true]>svg{transform:rotate(180deg)}
+/* Room for the header until the script makes it */
+.top>div:empty{min-height:52px}
 .detail+.said,.said{margin-top:var(--s3);font-size:var(--t-sm);color:var(--soft)}
 .said .st{align-items:baseline}.said .st>svg{align-self:flex-start}
 .below{margin-top:var(--s3)}.inside .more{margin-top:var(--s3)}.now .more,.doc .more{margin-top:0}
-.rest{margin-top:var(--s4)}.lost{display:block}
+.doc+.doc{margin-top:var(--s5)}
+/* Apps and scripts are two lists under each other, so their columns are equally wide */
+@media (min-width:641px){.doc .tbl{table-layout:fixed}.doc .tbl th:nth-child(2){width:38%}.doc .tbl th:last-child{width:84px}.doc .tbl .st{white-space:normal}}.rest{margin-top:var(--s4)}.lost{display:block}
 .log .hush{display:block;color:var(--soft)}
+/* Details under one log line */
+.log .deep{grid-template-columns:84px 70px 1fr auto}.log .deep>.more{align-self:start;font-size:var(--t-xs);color:var(--soft);margin:-4px 0;padding:4px 0}.log .raw{grid-column:3/-1}.raw>div{padding:var(--s1) 0 var(--s3)}
+.log .raw .kv{gap:var(--s2) var(--s4)}.log .raw .kv>div:first-child{grid-column:auto}.raw pre{margin:var(--s3) 0 0;font:var(--t-xs)/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.raw .more{margin-top:var(--s2);padding:4px 0}
+@media (max-width:640px){.log .deep{grid-template-columns:auto 1fr auto}.log .raw{grid-column:1/-1}}
 .kv .st{color:var(--c)}
 /* A small table inside an open row: not the cells of the list */
 @media (min-width:641px){.rows .tbl th{padding:0 12px 6px 0}.rows .tbl td{padding:7px 12px 7px 0;white-space:normal;vertical-align:top}.rows .tbl .r{white-space:nowrap}.rows .tbl th:last-child,.rows .tbl td:last-child{padding-right:0}}
 .rows .inside .tbl tbody tr:not(.inside):hover{background:none}.tbl.stack .st{vertical-align:bottom}
-@media (max-width:640px){#pickers select{grid-column:1/-1}.rows tr.on,.rows tr.inside{box-shadow:inset 2px 0 0 var(--accent)}.rows tr.inside{border-top:0}.sec .btn{flex:none}.rows .go{margin:-12px -6px -8px 0}}
+@media (max-width:900px){.rows tr{scroll-margin-top:96px}}
+@media (max-width:640px){#pickers select{grid-column:1/-1}.rows tr.on,.rows tr.inside{box-shadow:inset 2px 0 0 var(--accent)}.rows tr.inside{border-top:0;padding:0 12px}.rows .inside .fold>div{padding-bottom:12px}.top>div:empty{min-height:84px}.sec .btn{flex:none}.rows .go{margin:-12px -6px -8px 0}}
 </style>
 </head>
 <body>
+<header class="top"><div></div></header>
 <main class="page" id="page">
   <div class="head"><div><h1>Live</h1><p class="soft" id="about"></p></div><div class="pickers" id="period"></div></div>
   <div class="counts" id="counts"></div>
   <div class="tools" id="tools"><h2 id="tabname">In progress</h2><div class="pickers" id="pickers"></div></div>
   <div id="notes"></div>
-  <div id="panel" role="tabpanel" aria-labelledby="tabname"></div>
-  <div class="foot" id="foot"><span id="fresh">Loading</span><div id="ends"></div></div>
+  <div id="panel" role="tabpanel" aria-labelledby="tabname"><p class="soft" data-key="wait">Loading</p></div>
+  <div class="foot" id="foot"><span id="fresh">Connecting…</span><div id="ends"></div></div>
   <p class="sr" role="status" id="said"></p>
   <p hidden id="nethelp">What setup is using right now, and the most it has used. This is not a speed test.</p>
 </main>
@@ -50,11 +70,10 @@ const { el, STATUS } = td, $ = id => document.getElementById(id);
 const FEW = 25;           // finished computers shown before "Show all"
 let runs = [], older = [], olderAt = 0, olderNo = '', tab = 'now', allDone = false, lastGood = 0, openRun = '', timer = 0, turn = 0, show = 'all', jumped = false;
 let days = 7, spot = '', find = '', sites = false, trouble = {}, fails = 0, problem = null, stopped = false, noPolicy = false;          // noPolicy: the checklist online has no policy, so nobody waits for one
-const longApps = new Set();           // computers whose table of apps is shown whole
-// A link in an alert opens one computer: board?run=<number>. Anything that is not such a number is ignored. Copy link also makes board?tab=help&site=Austin.
+const longApps = new Set();           // computers whose table of apps is shown whole, and with "+" behind it whose table of scripts is
+// A link in an alert opens one computer: live?run=<number>. Anything that is not such a number is ignored. Copy link also makes live?tab=help&site=Austin.
 const link = new URLSearchParams(location.search);
-let asked = (link.get('run') || '').toLowerCase();
-if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked)) openRun = asked; else asked = '';
+let asked = openRun = early.asked;
 if (Object.hasOwn(td.TABS, link.get('tab') || '')) tab = link.get('tab');
 spot = (link.get('site') || '').slice(0, 120);
 // Policy records and reasons for declining are for admins. The server decides that. This only keeps links that would not open off the page. Without an answer, everything stays visible.
@@ -111,18 +130,24 @@ const inPeriod = (r, days) => ['now', 'prep'].includes(groupOf(r)) || td.now() -
 
 // Touchdown puts where a line came from behind it: "… (Log: C:\…\AppWorkload.log)". Take that apart, so the sentence can be read on its own.
 function splitSource(run) {
-  for (const e of (run && run.log) || []) { const m = / \(Log: ([^()]*(?:\([^()]*\)[^()]*)*)\)$/.exec(e.detail || ''); if (m) { e.source = m[1]; e.detail = e.detail.slice(0, m.index); } }
+  for (const e of (run && run.log) || []) {
+    const m = / \(Log: ([^()]*(?:\([^()]*\)[^()]*)*)\)$/.exec(e.detail || ''); if (!m) continue;
+    // The log had no time that can be trusted, so the computer worked one out. That is said next to the time.
+    e.guess = /(?:^|, )time estimated$/.test(m[1]); e.source = m[1].replace(/(?:^|, )time estimated$/, ''); e.detail = e.detail.slice(0, m.index);
+  }
   return run;
 }
 // A problem of Touchdown itself: worth a look, never a failed setup. The reason behind it can be any text. The relay has the same words in Test-TdOwnTrouble.
 const OWN = /^Touchdown (?:had a problem with |stopped by surprise )/;
+// Errors that Windows also writes in a setup that goes well. They are in the log, but they are no problem.
+const USUAL = / This can also come in a setup that goes well\.(?: |$)/;
 // One log line in plain words, its color, and any extra detail. 1707, 3010 and 1641 are installer codes that mean it worked.
 function logText(e, r) {
-  if (e.type === 'info') return [e.detail, /^Group tag: /.test(e.detail) ? '' : OWN.test(e.detail) || /^The log where Windows/.test(e.detail) ? 'warn' : /FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|properly/.test(e.detail) ? 'bad' : /Nothing has moved|^A setting was not accepted|ended with code (?!(?:0|1707|3010|1641)\b)/.test(e.detail) ? 'warn' : /finished installing|is done\.|\(green screen\)|set up and registered/.test(e.detail) ? 'ok' : '', ''];
+  if (e.type === 'info') return [e.detail, /^Group tag: /.test(e.detail) || USUAL.test(e.detail) || /^The log where Windows .* can be read again: /.test(e.detail) ? '' : OWN.test(e.detail) || /^The log where Windows/.test(e.detail) ? 'warn' : /FAILED|finished: Fail|\bNOT\b|LOW|OFF\.|too long|properly/.test(e.detail) ? 'bad' : /Nothing has moved|^A setting was not accepted|ended with code (?!(?:0|1707|3010|1641)\b)/.test(e.detail) ? 'warn' : /finished installing|is done\.|^All apps on the checklist are installed\.|\(green screen\)|set up and registered/.test(e.detail) ? 'ok' : '', ''];
   const item = (r.checks.find(c => c.id === e.itemId) || {}).name || e.itemId;
   const [text, cls] = {
     setup: ['Device setup started', ''], started: ['Signed in, checklist started', ''], resumed: ['Setup picked up again', ''], paused: ['Window closed', 'warn'],
-    overdue: ['Taking too long', 'warn'], completed: ['Apps and sign-ins are done', 'ok'], failed: ['Setup did not finish', 'bad'], accepted: ['Policy accepted', 'ok'], declined: ['Policy declined', 'warn'],
+    overdue: ['Running late', 'warn'], completed: ['Apps and sign-ins are done', 'ok'], failed: ['Setup failed', 'bad'], accepted: ['Policy accepted', 'ok'], declined: ['Policy declined', 'warn'],
     policy: ['Policy opened', ''], ticked: ['Policy box checked', ''], unticked: ['Policy box unchecked', 'warn'], done: ['Done, window closed', 'ok'],
     check: { ok: [item + ' is done', 'ok'], late: [item + ' is late', 'warn'], waiting: [item + ' is waiting again', 'warn'] }[e.status] || [item + ': ' + e.status, '']
   }[e.type] || [e.type, ''];
@@ -133,9 +158,9 @@ const APP = /^(.+?) (is not on the computer yet|is installing|is downloading(?::
 const SCRIPT = /^(?:Health script|Script) '(.+)'(?: started|: | finished: | ended with code )/;
 function about(e) {
   if (e.type === 'check') return 'App'; if (e.type !== 'info') return 'Person';
-  const d = e.detail;
-  return OWN.test(d) ? 'Computer' : SCRIPT.test(d) ? 'Script' : /^Setup screen/.test(d) ? 'Setup' : /^Health:/.test(d) ? 'Health' : /^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)/.test(d) ? 'Person'
-    : /^(Intune|A setting)/.test(d) ? 'Intune' : /^(Windows (?:update|says|waits|measured)|Autopilot|Pre-provisioning|Reseal|The log where Windows|A (?:restart|shutdown)|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / are on the computer, version | download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
+  const d = e.detail.replace(/^Seen \d+ times since [^()]* \(computer time\): /, '');
+  return OWN.test(d) ? 'Computer' : /^The log where Windows .* (?:no longer had its oldest events|can be read again)/.test(d) ? 'Touchdown' : /^(?:The setup screen started again|Setup screen|Autopilot|Pre-provisioning|Reseal|Windows (?:says|measured) .*pre-provisioning)/.test(d) ? 'Autopilot' : SCRIPT.test(d) ? 'Script' : /^Health:/.test(d) ? 'Health' : /^(Windows Hello|Signed in|The desktop|The window|Do [Nn]ot [Dd]isturb|Turning off Do)/.test(d) ? 'Person'
+    : /^(Intune|A setting)/.test(d) ? 'Intune' : /^(Windows (?:update|says|waits|measured)|The log where Windows|A (?:restart|shutdown)|The computer (stopped|went|woke|restarted))/.test(d) ? 'Windows' : APP.test(d) || / are on the computer, version | download: /.test(d) || / (?:install command|writes its own log here): |^(All \d|All apps on the checklist|Program |Windows Installer)/.test(d) ? 'App' : 'Computer';
 }
 // Key steps leaves out the small print. Problems keeps only what went wrong.
 function wanted(e, r) {
@@ -190,7 +215,7 @@ function digest(r) {
 // The way from the first setup screen to the end, as stages, with the words under each one.
 function journey(r) {
   const { got, all: most } = installed(r), all = r.checks.filter(c => c.status === 'ok').length, no = r.status === 'declined', over = r.status === 'finished', desk = r.state !== 'setup', close = noPolicy && !r.decision, names = way(r);
-  const now = { 'Device setup': 'Running', Apps: got + ' of ' + most, 'Account setup': r.account === 'running' ? 'Running' : 'Waiting', Desktop: 'Waiting', Checklist: all + ' of ' + r.checks.length, Policy: no ? 'Declined' : 'Waiting', Finished: 'Close the window' };
+  const now = { 'Device setup': r.preFailed ? 'Failed' : 'Running', Apps: got + ' of ' + most, 'Account setup': r.account === 'running' ? 'Running' : 'Waiting', Desktop: 'Waiting', Checklist: all + ' of ' + r.checks.length, Policy: no ? 'Declined' : 'Waiting', Finished: 'Close the window' };
   const after = { Apps: got + ' of ' + most, 'Account setup': r.account ? 'Done' : desk ? 'Skipped' : '', Policy: 'Accepted' }, at = over ? names.length : Math.max(0, names.indexOf(r.stage));
   // Where it went wrong. That can be a stage it already passed: the desktop is there, but one app is not.
   const failed = ((r.now || {}).wrong || []).filter(w => w.what === 'failed').length, short = got < most && names.indexOf('Apps') < at && (r.status === 'failed' || (r.status === 'late' && failed > 0));
@@ -204,9 +229,14 @@ function journey(r) {
   return { steps, say, percent: over ? 100 : Math.min(99, r.stagePercent || 0) };
 }
 // </journey>
-// The bar never goes back, also when an app is checked again.
+// <forward>
+// The bar never goes back, also when an app is checked again. Only a red screen takes it back, to the step that failed.
 const highest = new Map();
-function forward(id, pct) { const p = Math.max(pct, highest.get(id) || 0); highest.set(id, p); return p; }
+function forward(r) {
+  const now = journey(r).percent, was = highest.get(r.runId) || { p: 0 }, anew = was.prep && !r.preparedAt && r.state === 'setup';          // pre-provisioned once more: from the start again
+  const p = r.preFailed || anew ? now : Math.max(now, was.p); highest.set(r.runId, { p, prep: r.preparedAt }); return p;
+}
+// </forward>
 
 // ---------------------------------------------------------------- the words in a row
 // <words>
@@ -219,7 +249,9 @@ function model(r) {
   return !name || !maker || (name.toLowerCase().startsWith(maker.toLowerCase()) && !/^[\w-]/.test(name.slice(maker.length))) ? name || maker : maker + ' ' + name;
 }
 // The word on the pill: the stage while it goes on, the status otherwise.
-const word = r => r.status !== 'progress' ? '' : r.stage === 'Finished' ? 'Window not closed yet' : r.stage;
+const rough = r => r.status === 'finished' && r.problems === true;          // it finished with something still wrong. The relay says so
+const word = r => prepped(r) ? td.TABS.prep : r.status === 'failed' && r.preFailed ? 'Pre-provisioning failed' : rough(r) ? 'Finished with problems' : r.status !== 'progress' ? '' : r.stage === 'Finished' ? 'Window not closed yet' : r.stage;
+const said = r => word(r) && r.status !== 'progress' ? word(r) : STATUS[r.status].word;          // the status in a file
 // Nothing goes on here, so one line is enough.
 const calm = r => ['paused', 'quiet', 'declined', 'replaced', 'finished'].includes(r.status);
 // The time a pre-provisioned computer is switched off in its box does not count. While it waits there, the clock stands still.
@@ -258,15 +290,15 @@ const keyed = (e, key) => { e.dataset.key = key; return e; }, keyOf = n => n.dat
 const laptop = r => !/desktop|virtual/i.test((r.about || {}).deviceType || '');
 const name = r => r.device || 'No name yet';
 function open(id, to) {
-  const was = openRun, back = id || was; openRun = id; asked = id && asked; paint(); if (id) load();
-  const box = document.querySelector(`[data-run="${back}"]`), log = to === 'log' && document.querySelector('.log'); if (!box) return;
+  const was = openRun, back = id || was; openRun = id; held = back; asked = id && asked; paint(); held = ''; if (id) load();
+  const box = rowOf(back), log = to === 'log' && logOf(); if (!box) return;
   if (log) { log.focus({ preventScroll: true }); log.scrollIntoView({ block: 'center' }); return; }
   if (to || !box.contains(document.activeElement)) box.querySelector('[aria-expanded]').focus({ preventScroll: true });
   if (box.getBoundingClientRect().top < 60) box.scrollIntoView();
 }
 // What is happening, the bars, and the quiet line, in an open row. Only the network is new on a wide screen: the row above says the rest already.
 function body(r, x) {
-  const kind = KIND[r.status] || 'go', { got, all } = installed(r), pct = forward(r.runId, journey(r).percent), n = r.now || {}, net = n.net || (x && x.net && { down: x.net.now, peak: x.net.down }), own = x ? [...x.scripts.values()].filter(s => !s.health) : [], sc = n.scripts || (own.length ? { done: own.filter(s => s.cls === 'ok').length, total: own.length } : null);
+  const kind = KIND[r.status] || 'go', { got, all } = installed(r), pct = forward(r), n = r.now || {}, net = n.net || (x && x.net && { down: x.net.now, peak: x.net.down }), own = x ? [...x.scripts.values()].filter(s => !s.health) : [], sc = n.scripts || (own.length ? { done: own.filter(s => s.cls === 'ok').length, total: own.length } : null);
   // The two bars that the row has already
   const twice = m => { m.classList.add('twice'); return m; };
   const meters = keyed(el('div', 'meters', twice(td.meter('Setup', pct + '%', pct, 100, { kind, wide: !all })), all ? twice(td.meter('Apps', got + ' of ' + all, got, all, { kind: got === all ? 'ok' : kind })) : null), 'meters');
@@ -284,25 +316,25 @@ function busyLine(r) {
 // The one place that decides which columns there are. A narrow window leaves out Started first, then Site, then Apps and Duration. What is left out is in the open row.
 // Never hide a column with CSS: the open row spans all of them. On a phone the cells are not columns, and td.css leaves out the ones with "hide".
 const fits = [1240, 1101, 1001].map(w => matchMedia('(min-width:' + w + 'px)')), phone = matchMedia('(max-width:640px)'); for (const m of [...fits, phone]) m.onchange = () => paint();
-const HEAD = { state: ['Status', 'c-state'], name: ['Computer', 'c-name'], who: ['Person', 'hide c-who'], site: ['Site', 'hide c-site'], grow: ['Setup', 'c-grow'], apps: ['Apps', 'hide c-apps'], long: ['Duration', 'hide c-long'], when: ['Started', 'hide c-when'] };
-const COLS = () => { const f = i => phone.matches || fits[i].matches; return ['state', 'name', 'who', sites && f(1) && 'site', 'grow', f(2) && 'apps', f(2) && 'long', f(0) && 'when'].filter(Boolean); };
+const HEAD = { state: ['Status', 'c-state'], name: ['Computer', 'c-name'], who: ['Person', 'hide c-who'], site: ['Site', 'hide c-site'], grow: ['Progress', 'c-grow'], apps: ['Apps', 'hide c-apps'], long: ['Time', 'hide c-long'], when: ['Started', 'hide c-when'] };
+const COLS = () => { const f = i => phone.matches || fits[i].matches; return ['name', 'who', sites && f(1) && 'site', 'state', 'grow', f(2) && 'apps', f(2) && 'long', f(0) && 'when'].filter(Boolean); };
 function row(r) {
-  const on = r.runId === openRun, pct = forward(r.runId, journey(r).percent), { got, all } = installed(r), say = hint(r, true), flip = () => open(on ? '' : r.runId);
+  const on = r.runId === openRun, pct = forward(r), { got, all } = installed(r), say = hint(r, true), flip = () => open(on ? '' : r.runId);
   const tr = keyed(el('tr', { 'data-run': r.runId, class: on ? 'on' : null }), r.runId);
   // A click anywhere on the row opens it, but not at the end of selecting text.
   tr.onclick = e => { if (!e.target.closest('a,button') && !String(getSelection())) flip(); };
   // A phone has no column for the person, so a closed row says it under the name.
   const under = phone.matches && !on ? person(r) : model(r) || r.serial;
   const began = td.time(r.startedAt); began.textContent = began.textContent.replace(/, \d{4}/, '');          // no year, so it fits. The full date is behind it
-  const cell = { state: () => el('td', 'state', td.pill(r.status, word(r))), name: () => el('td', { class: 'name', title: [name(r), under].filter(Boolean).join('\n') }, el('b', '', name(r)), el('small', '', under)), who: () => el('td', { class: 'hide', title: r.user }, person(r)), site: () => el('td', { class: 'hide', title: site(r) }, site(r)),
+  const cell = { state: () => el('td', 'state', td.pill(r.status, word(r), rough(r) && 'warn')), name: () => el('td', { class: 'name', title: [name(r), under].filter(Boolean).join('\n') }, el('b', '', name(r)), el('small', '', under)), who: () => el('td', { class: 'hide', title: r.user }, person(r)), site: () => el('td', { class: 'hide', title: site(r) }, site(r)),
     grow: () => el('td', 'grow', say ? el('span', 'soft', say) : [td.bar(pct, 100, { kind: KIND[r.status] || 'go', name: 'Setup', text: pct + '%' }), el('span', 'num', pct + '%'), on ? null : busyLine(r)]), apps: () => el('td', 'hide num', all ? got + ' of ' + all : ''), long: () => el('td', 'hide num long', long(r)), when: () => el('td', 'hide num', began) };
   tr.append(...COLS().map(c => cell[c]()),
-    el('td', 'go', el('button', { type: 'button', class: 'btn text', 'aria-expanded': String(on), 'aria-label': (on ? 'Hide' : 'Show') + ' details of ' + name(r), onclick: flip }, td.icon(on ? 'up' : 'chev'))));
+    el('td', 'go', el('button', { type: 'button', class: 'btn text', 'aria-expanded': String(on), 'aria-label': (on ? 'Hide' : 'Show') + ' details of ' + name(r), onclick: flip }, td.icon('chev'))));
   if (!on) return [tr];
-  const x = digest(r); return [tr, keyed(el('tr', 'inside', el('td', { colspan: COLS().length + 1 }, inside(r, x))), r.runId + '+')];
+  const x = digest(r); return [tr, keyed(el('tr', 'inside', el('td', { colspan: COLS().length + 1 }, el('div', 'fold', el('div', '', inside(r, x))))), r.runId + '+')];
 }
 
-// ---------------------------------------------------------------- the details of the open computer: stages, computer, apps and scripts, live log
+// ---------------------------------------------------------------- the details of the open computer: stages, computer, apps, scripts, live log
 const PARTS = [['setup', 'Device setup'], ['desktop', 'At the desktop']];
 function inside(r, x) {
   const j = journey(r), a = r.about || {}, gone = r.log ? Math.max(0, (r.lastSeq || 0) - (r.logTotal || r.log.length)) : 0, cut = !!r.log && r.logTotal > r.log.length, live = !['quiet', 'replaced', 'finished', 'failed'].includes(r.status);
@@ -317,12 +349,16 @@ function inside(r, x) {
 
   const took = (from, to) => !from ? '' : to ? to >= from ? td.took(to - from) : '' : live ? td.took(td.now() - from) : '';
   const cell = (n, small) => [n, small ? el('small', '', small) : null], state = (text, cls) => cls ? td.mark(cls, text) : el('span', 'soft', text);
-  let list = [...[...x.apps].map(([n, v]) => [v.cls, cell(n, v.why || [v.version && 'Version ' + v.version, v.size].filter(Boolean).join(', ')), state(v.text, v.cls), took(v.from, v.end)]),
-    ...[...x.scripts].map(([n, v]) => [v.cls, cell((v.health ? 'Health script "' : 'Script "') + n + '"', v.cls === 'bad' && v.why && !/^failed$/i.test(v.why) ? v.why[0].toUpperCase() + v.why.slice(1) : ''), state(v.text, v.cls), v.to ? took(v.from, v.to) : took(v.from)])];
-  const whole = longApps.has(r.runId), total = list.length; if (total > 5 && !whole) list = [...list.filter(v => v[0] === 'bad'), ...list.filter(v => v[0] === 'go'), ...list.filter(v => !['bad', 'go'].includes(v[0]))].slice(0, 5);          // what failed is never behind the button
-  const apps = el('div', 'doc', el('h3', '', 'Apps and scripts'), !r.log ? el('p', 'soft', 'Loading') : total ? td.table(['Name', 'Status', ['Duration', 'r']], list.map(v => v.slice(1)), { label: 'Apps and scripts' }) : el('p', 'soft', 'Nothing yet'),
-    total > 5 ? el('button', { type: 'button', class: 'more', 'aria-expanded': String(whole), onclick: () => { if (whole) longApps.delete(r.runId); else longApps.add(r.runId); paint(); } }, whole ? 'Show fewer' : 'Show all ' + total) : null,
-    r.log && (cut || gone) ? el('p', 'faint small below', 'Read from the newest ' + td.plural(r.log.length, 'line') + ' of the log, so an early app can be missing here.') : null);
+  const { apps, scripts } = work(x, took, cell, state);
+  // One list with its heading and how many there are. The first five, and a button for the rest.
+  const part = (title, list, key) => {
+    const whole = longApps.has(key), total = list.length; if (total > 5 && !whole) list = [...list.filter(v => v[0] === 'bad'), ...list.filter(v => v[0] === 'go'), ...list.filter(v => !['bad', 'go'].includes(v[0]))].slice(0, 5);          // what failed is never behind the button
+    return keyed(el('div', 'doc', el('h3', '', title, total ? el('span', { class: 'soft', style: 'font-weight:400' }, ' \u00b7 ' + total) : null), !r.log ? el('p', 'soft', 'Loading') : total ? td.table(['Name', 'Status', ['Duration', 'r']], list.map(v => v.slice(1)), { label: title }) : el('p', 'soft', 'Nothing yet'),
+      total > 5 ? el('button', { type: 'button', class: 'more', 'aria-expanded': String(whole), onclick: () => { if (whole) longApps.delete(key); else longApps.add(key); paint(); } }, whole ? 'Show fewer' : 'Show all ' + total) : null), title);
+  };
+  // Many computers have no scripts. Then there is no heading for them either.
+  const lists = el('div', '', part('Apps', apps, r.runId), scripts.length ? part('Scripts', scripts, r.runId + '+') : null,
+    r.log && (cut || gone) ? keyed(el('p', 'faint small below', 'Read from the newest ' + td.plural(r.log.length, 'line') + ' of the log, so an early app or script can be missing here.'), 'cut') : null);
 
   const seg = td.seg('Which lines to show', [['all', 'Everything'], ['key', 'Key steps'], ['bad', 'Problems']], show, k => { show = k; paint(); }), s = saves.get(r.runId) || {};
   const save = td.button(s.text || 'Export log', () => exportLog(r.runId), { icon: s.busy ? null : 'down', 'aria-disabled': s.busy ? 'true' : null });
@@ -330,8 +366,8 @@ function inside(r, x) {
 
   const log = keyed(el('ul', { class: 'log', tabindex: '0', 'aria-label': 'Live log, newest first' }), 'log'), { got, all } = installed(r), later = r.checks.filter(c => c.setup === false), over = r.status === 'finished', done = r.state === 'completed';
   // A log line that is on the page already is left alone: fill() sees the same mark and skips it.
-  const had = new Map([...document.querySelectorAll('.log li')].map(n => [keyOf(n), n]));
-  const line = e => { const k = e.phase + '-' + e.seq, same = [r.runId, records, e.source, e.itemId && (r.checks.find(c => c.id === e.itemId) || {}).name].join(), o = had.get(k); if (o && o.same === same) { const s = keyed(el('li'), k); s.same = same; return s; } const n = logRow(e, r); n.same = same; return n; };
+  const had = new Map([...(logOf()?.querySelectorAll('li') || [])].map(n => [keyOf(n), n]));
+  const line = e => { const k = e.phase + '-' + e.seq, same = [r.runId, records, e.source, e.itemId && (r.checks.find(c => c.id === e.itemId) || {}).name, e.gotUtc, e.raw && JSON.stringify(e.raw), spread.has(r.runId + '/' + k)].join(), o = had.get(k); if (o && o.same === same) { const s = keyed(el('li'), k); s.same = same; return s; } const n = logRow(e, r); n.same = same; return n; };
   for (const [phase, title] of r.state === 'setup' ? PARTS : [...PARTS].reverse()) {
     const some = r.log && byTime(r.log.filter(e => e.phase === phase && wanted(e, r))).reverse();
     log.append(keyed(td.logPart(title, phase === 'setup' ? done || (all > 0 && got === all) ? td.mark('ok', done ? 'Finished' : got + ' of ' + all + ' installed') : got + ' of ' + all + ' installed'
@@ -339,17 +375,59 @@ function inside(r, x) {
       ...(!some ? [el('li', 'hush', 'Loading')] : some.length ? some.map(line) : [el('li', 'hush', show !== 'all' && r.log.some(e => e.phase === phase) ? 'Nothing here with this filter' : phase === 'setup' ? 'No log lines yet' : 'Starts when the person signs in')]));
   }
   const few = [cut && 'Showing ' + r.log.length.toLocaleString('en-US') + ' of ' + td.plural(r.logTotal, 'line') + '. Export the log to see ' + (gone ? 'the rest.' : 'all of them.'), gone && 'The log was very long: ' + td.plural(gone, 'older line') + (gone === 1 ? ' is' : ' are') + ' no longer kept.'].filter(Boolean).join(' ');
-  return [keyed(td.steps(j.steps), 'steps'), keyed(el('p', 'said', j.say), 'say'), r.decision ? keyed(answer(r.decision), 'answer') : null, ...body(r, x), keyed(el('div', 'detail', el('div', '', el('h3', '', 'Computer'), td.kv(facts)), apps), 'detail'), sec, log, few ? keyed(el('p', 'faint small below', few), 'few') : null].filter(Boolean);
+  return [keyed(td.steps(j.steps), 'steps'), keyed(el('p', 'said', j.say), 'say'), r.decision ? keyed(answer(r.decision), 'answer') : null, ...body(r, x), keyed(el('div', 'detail', el('div', '', el('h3', '', 'Computer'), td.kv(facts)), lists), 'detail'), sec, log, few ? keyed(el('p', 'faint small below', few), 'few') : null].filter(Boolean);
 }
+// What installs, as two lists: apps, and scripts with the health scripts. Each line has its color, its name with a smaller line under it, how it went, and how long it took.
+// <work>
+function work(x, took, cell, state) {
+  const why = v => v.cls === 'bad' && v.why && !/^failed$/i.test(v.why) ? v.why[0].toUpperCase() + v.why.slice(1) : '';
+  return { apps: [...x.apps].map(([n, v]) => [v.cls, cell(n, v.why || [v.version && 'Version ' + v.version, v.size].filter(Boolean).join(', ')), state(v.text, v.cls), took(v.from, v.end)]),
+    scripts: [...x.scripts].map(([n, v]) => [v.cls, cell(n, [v.health && 'Health script', why(v)].filter(Boolean).join(': ')), state(v.text, v.cls), v.to ? took(v.from, v.to) : took(v.from)]) };
+}
+// </work>
 function answer(d) {
   const no = d.type === 'declined', p = el('p', 'said', td.mark(no ? 'warn' : 'ok', (no ? 'Policy declined ' : 'Policy accepted ') + td.when(d.timeUtc) + (no && d.timesDeclined > 1 ? ', ' + d.timesDeclined + ' times' : ''), no ? 'no' : 'ok'));
   if (records && /^TD-\d{6}-[0-9A-F]{20}$/.test(d.recordId)) p.append(' ', el('a', { href: 'record/' + d.recordId, target: '_blank', rel: 'noopener' }, 'Record'));
   return p;
 }
 function logRow(e, r) {
-  const [text, cls, more] = logText(e, r), all = text + (more ? ' - ' + more : ''), late = cls === 'warn' && /too long|is late|has moved/.test(text);
-  return keyed(td.logLine({ time: e.timeUtc, about: about(e), text: cls ? td.mark(cls, all, late ? 'late' : '') : all, source: e.source }), e.phase + '-' + e.seq);
+  const [text, cls, more] = logText(e, r), all = text + (more ? ' - ' + more : ''), late = cls === 'warn' && /Running late|too long|is late|has moved/.test(text);
+  const n = keyed(td.logLine({ time: e.timeUtc, about: about(e), text: cls ? td.mark(cls, all, late ? 'late' : '') : all, source: e.source, note: e.guess && 'estimated' }), e.phase + '-' + e.seq), facts = rawFacts(e); if (!facts.length) return n;
+  const key = r.runId + '/' + e.phase + '-' + e.seq, on = spread.has(key), b = el('button', { type: 'button', class: 'more', 'aria-expanded': String(on), 'aria-label': 'Details: ' + all }, 'Details'); b.onclick = ev => openLine(key, ev.currentTarget);
+  n.classList.add('deep'); n.append(b); if (on) n.append(rawPart(e, facts)); return n;
 }
+// The lines whose details are open, by computer and line.
+const spread = new Set();
+function openLine(key, b) {
+  const n = b.closest('li'), old = n.querySelector('.raw'); n.same = '';          // so the next update looks at this line again
+  if (spread.delete(key)) { b.setAttribute('aria-expanded', 'false'); if (!old) return; if (td.fold(old, () => old.remove())) old.inert = true; else old.remove(); return; }
+  spread.add(key); if (old) old.remove(); paint(); const part = n.querySelector('.raw'), log = n.closest('.log'); if (!part || !log) return;
+  // Bring the details into view, but never push their own line out at the top.
+  const box = log.getBoundingClientRect(), at = n.getBoundingClientRect(), low = at.bottom - box.bottom, room = at.top - box.top - 34; if (low > 0 && room > 0) log.scrollTop += Math.min(low, room);
+  td.unfold(part);
+}
+function rawPart(e, facts) {
+  const text = rawText(e), b = el('button', { type: 'button', class: 'more' }, 'Copy');
+  b.onclick = async () => td.toast(await td.copy([e.detail, ...rawLines(e)].filter(Boolean).join('\r\n')) ? 'Details copied' : 'Could not copy. Select the text and copy it yourself');
+  return el('div', 'raw', el('div', '', td.kv(facts.map(f => [f[0], f[1]])), text ? el('pre', '', text) : null, b));
+}
+// What the log itself said about one line, and when the relay got it. Each fact: its name, how the page says it, and how a file says it, with the time in UTC.
+// <raw>
+const rawText = e => e.raw && e.raw.text != null ? String(e.raw.text) : '';
+function rawFacts(e) {
+  const x = e.raw, got = Date.parse(e.gotUtc), from = Date.parse(e.timeUtc), out = []; if (!x && isNaN(got)) return out;
+  const at = t => new Date(t).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }), add = (name, v) => { if (v != null && v !== '') out.push([name, String(v), String(v)]); };
+  if (!isNaN(from)) out.push([e.guess ? 'Written (time estimated)' : 'Written', at(from), e.timeUtc]); const win = Date.parse((x || {}).utc); if (!isNaN(win)) out.push(["Windows' time", at(win), String(x.utc)]);
+  if (!isNaN(got)) {
+    const gap = got - from, how = isNaN(gap) ? '' : gap <= -1000 ? 'earlier than written, so the clock of the computer is ahead' : gap < 50 ? 'at the same moment' : gap > 60000 ? td.took(gap) + ' later, read back afterwards' : (gap < 9950 ? (gap / 1000).toFixed(1) + ' s' : td.took(gap)) + ' later';
+    out.push(['Received', at(got) + (how && ', ' + how), e.gotUtc + (how && ', ' + how)]);
+  }
+  if (x) { add('Log', x.log); add('Event number', x.id); add('Level', x.level); add('Record number', x.record); add('Source', x.provider); }
+  return out;
+}
+// The same as lines of plain text.
+const rawLines = e => [...rawFacts(e).map(f => f[0] + ': ' + f[2]), ...(rawText(e) ? ['Original text:', ...rawText(e).split(/\r\n|\r|\n/).map(l => '    ' + l)] : [])];
+// </raw>
 
 // ---------------------------------------------------------------- files
 const stamp = s => { const d = new Date(s), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); };
@@ -364,9 +442,9 @@ function traceLine(text, part, cls, time, thread) {
 function traceLog(r) {
   const log = byTime(r.log), first = log.length ? log[0].timeUtc : r.startedUtc, last = log.length ? log[log.length - 1].timeUtc : r.startedUtc, out = [], sum = (text, cls, at) => out.push(traceLine(text, 'Summary', cls, at || first, 0));
   sum('Computer: ' + r.device); sum('Serial number: ' + r.serial); sum('Person: ' + (r.user || 'Nobody signed in yet')); sum('Windows: ' + (r.osBuild || 'unknown'));
-  for (const e of log) { const [text, cls, more] = logText(e, r); out.push(traceLine(text + (more ? ' - ' + more : '') + (e.source ? ' (Log: ' + e.source + ')' : ''), about(e), cls, e.timeUtc, e.seq)); }
+  for (const e of log) { const [text, cls, more] = logText(e, r); out.push(traceLine(text + (more ? ' - ' + more : '') + (e.source ? ' (Log: ' + e.source + ')' : '') + (e.guess ? ' (time estimated)' : ''), about(e), cls, e.timeUtc, e.seq), ...rawLines(e).map(l => '    ' + l)); }
   for (const c of r.checks) sum('Checklist: ' + c.name + ' is ' + (c.status === 'ok' ? 'done' : c.status), c.status === 'ok' ? '' : 'warn', last);
-  sum('Status when exported: ' + STATUS[r.status].word + (r.status === 'finished' ? ', ' + stamp(r.endedAt) : ''), '', last);
+  sum('Status when exported: ' + said(r) + (r.status === 'finished' ? ', ' + stamp(r.endedAt) : ''), '', last);
   const lost = (r.lastSeq || 0) - (r.logTotal || log.length); if (lost > 0) sum('The log was very long. Older lines that are no longer kept: ' + lost, 'warn', first);
   return out.join('\r\n') + '\r\n';
 }
@@ -377,12 +455,12 @@ async function exportLog(id) {
   const say = (text, busy) => { const s = { text, busy }; saves.set(id, s); paint(); setTimeout(() => { if (!busy && saves.get(id) === s) { saves.delete(id); draw(); } }, 10000); return s; };
   say('Getting the log', true);
   try {
-    const d = await td.ask('live?all=1&log=' + encodeURIComponent(id)), r = splitSource(sorted(d.runs).find(x => x.runId === id)); if (stopped) return;
+    const d = await td.ask('live/data?all=1&log=' + encodeURIComponent(id)), r = splitSource(sorted(d.runs).find(x => x.runId === id)); if (stopped) return;
     td.save('Touchdown-' + r.device + '-' + stamp(r.startedAt).slice(0, 16).replace(/[ :]/g, '-') + '.log', traceLog(r)); say('Exported');
   } catch { if (!stopped) say('Could not get the log. Try again'); }
 }
 function exportList() {
-  const list = hits.filter(r => inTab(r, tab, find)), rows = [['Computer', 'Serial number', 'Person', 'Site', 'Status', 'Stage', 'Started', 'Duration'], ...list.map(r => [r.device, r.serial, r.user, r.site || '', STATUS[r.status].word, r.stage || '', td.stamp(r.startedAt), long(r)])];
+  const list = hits.filter(r => inTab(r, tab, find)), rows = [['Computer', 'Serial number', 'Person', 'Site', 'Status', 'Stage', 'Started', 'Duration'], ...list.map(r => [r.device, r.serial, r.user, r.site || '', said(r), r.stage || '', td.stamp(r.startedAt), long(r)])];
   td.save('Touchdown-' + td.TABS[tab].toLowerCase().replace(/ /g, '-') + '-' + td.stamp(td.now()).slice(0, 10) + '.csv', td.csv(rows), 'text/csv'); td.toast('List exported: ' + td.plural(list.length, 'computer'));
 }
 // To the open computer, or to this tab and site. What was typed in the search is left out, because it can be a name.
@@ -398,8 +476,9 @@ function patch(old, fresh) {
   old.onclick = fresh.onclick; old.same = fresh.same; fill(old, [...fresh.childNodes]);
 }
 function fill(box, fresh) {
-  const old = [...box.childNodes], named = new Map(old.filter(keyOf).map(n => [keyOf(n), n])), loose = old.filter(n => !keyOf(n));
+  const stay = new Set(fresh.filter(f => f.parentNode === box)), old = [...box.childNodes], others = old.filter(n => !stay.has(n)), named = new Map(others.filter(keyOf).map(n => [keyOf(n), n])), loose = others.filter(n => !keyOf(n));
   const list = fresh.map(f => {
+    if (stay.has(f)) return f;
     const key = keyOf(f), o = key ? named.get(key) : loose.shift(); if (key) named.delete(key);
     if (!o || o.nodeName !== f.nodeName) return f; if (o !== f && !(f.same && f.same === o.same)) patch(o, f); return o;
   }), keep = new Set(list);
@@ -407,7 +486,17 @@ function fill(box, fresh) {
   list.forEach((n, i) => { const at = box.childNodes[i]; if (at !== n) box.insertBefore(n, at || null); });
 }
 
-
+// ---------------------------------------------------------------- opening and closing a row. Nothing else in the list moves: a computer that is new or gone is there or not, and one that stays is not touched.
+const rowOf = id => rows.querySelector(`[data-run="${id}"]:not([inert])`), logOf = () => rows.querySelector('tr.inside:not([inert]) .log');
+const leaving = new Set();            // open rows that are closing. They have no key any more, so nothing takes them for a row that opens
+let held = '';                        // the computer somebody opens or closes right now. It stays under their finger
+const tops = () => new Map([...rows.children].filter(n => !leaving.has(n)).map(n => [n, n.getBoundingClientRect()]));
+function letGo(n) { if (td.fold(n.querySelector('.fold'), () => { leaving.delete(n); n.remove(); })) { delete n.dataset.key; n.inert = true; leaving.add(n); } }
+// Puts what is on its way out back into the new list, each at its place.
+function keepLeaving(box, list) {
+  for (const n of box.children) if (leaving.has(n)) { const p = n.previousElementSibling, at = p ? list.findIndex(f => f === p || (keyOf(f) && keyOf(f) === keyOf(p))) : -1; list.splice(at + 1, 0, n); }
+  return list;
+}
 // The controls. They are made once and stay.
 const LAST = { 1: 'last 24 hours', 7: 'last 7 days', 30: 'last 30 days' };
 const pickDays = td.select('Period', Object.entries(LAST), days, v => { days = +v; paint(); loadOlder(); }, { id: 'days', 'aria-label': null });
@@ -417,7 +506,7 @@ const counts = () => { const got = lastGood > 0, n = t => got ? hits.filter(r =>
 let all = [], hits = [], byNumber = new Map(), siteList = '';
 const tabs = td.tabs(counts(), tab, t => { if (t === tab && !openRun) return; tab = t; openRun = ''; asked = ''; allDone = false; paint(); }, { panel: 'panel' });
 
-const EMPTY = { now: ['go', 'Nothing is in progress right now', 'A computer appears here a few seconds after its setup starts.'], prep: ['laptop', 'No pre-provisioned computers right now', 'A computer appears here when its apps are installed and nobody has signed in yet. Pick last 30 days to look further back.'], help: ['ok', 'Nothing needs attention', 'Computers that are taking too long, gone quiet or not finished show up here.'], done: ['list', 'Nothing finished in this period', 'Pick a longer period at the top.'] };
+const EMPTY = { now: ['go', 'Nothing is in progress right now', 'A computer appears here a few seconds after its setup starts.'], prep: ['laptop', 'No pre-provisioned computers right now', 'A computer appears here when its apps are installed and nobody has signed in yet. Pick last 30 days to look further back.'], help: ['ok', 'Nothing needs attention', 'Computers that run late, have no contact or whose setup failed show up here.'], done: ['list', 'Nothing finished in this period', 'Pick a longer period at the top.'] };
 function nothing() {
   if (!find) return td.empty(EMPTY[tab][0], EMPTY[tab][1], spot ? 'This is for one site. Pick All sites to see the others.' : EMPTY[tab][2]);
   const other = Object.keys(td.TABS).filter(t => t !== tab).map(t => [td.TABS[t], hits.filter(r => inTab(r, t, find)).length]).filter(x => x[1]);
@@ -426,20 +515,27 @@ function nothing() {
 
 // The table for the computers stays. A computer that looks the same as before is not made again, because with hundreds of them that is most of the work.
 const heads = el('thead'), rows = el('tbody'), table = el('table', 'rows', heads, rows), wrap = keyed(el('div', 'wrapx', table), 'list');
-function computers(box, shown, make) {
+// calm: the same tab, period, site and search as before, so a row may open or close softly. hold: a row that has to stay where it is on the screen. What goes above it goes at once.
+function computers(box, shown, make, calm, hold) {
   const have = new Map([...box.children].map(n => [n.dataset.key, n])), day = new Date(td.now()).toDateString();
-  fill(box, shown.flatMap(r => {
+  const list = shown.flatMap(r => {
     if (r.runId === openRun) return make(r);
     const same = [day, phone.matches, COLS().join(), noPolicy, JSON.stringify(r), long(r), hint(r, true), JSON.stringify(lines(r))].join(), n = have.get(r.runId); if (n && n.same === same) return n;
     const made = [make(r)].flat(); made[0].same = same; return made;
-  }));
+  });
+  if (!calm) { leaving.clear(); return fill(box, list); }
+  const names = new Set(list.map(keyOf)); for (const n of [...box.children]) if (n.matches('.inside') && !leaving.has(n) && !names.has(keyOf(n)) && !(hold && n.compareDocumentPosition(hold) & 4)) letGo(n);
+  fill(box, keepLeaving(box, list));
+  for (const n of box.children) if (n.matches('.inside') && keyOf(n) && !have.has(keyOf(n))) td.unfold(n.querySelector('.fold'));
 }
 
 // At most four times a second, however many instant updates come in. What someone does on the page is shown at once.
-let drawnAt = 0, waiting = 0;
+let drawnAt = 0, waiting = 0, drawn = null, logFor = '';          // drawn: what the last drawing was of. logFor: whose log was on the page
 function draw() { if (waiting || stopped) return; const left = 250 - (performance.now() - drawnAt); if (left <= 0) paint(); else waiting = setTimeout(paint, left); }
 function paint() {
   clearTimeout(waiting); waiting = 0; if (stopped) return;
+  // Somebody who scrolled into the list keeps the row they look at, or the one they just opened, where it is.
+  const was = wrap.isConnected ? tops() : new Map(), low = was.size > 0 && table.getBoundingClientRect().top < 60, tall = rows.querySelector('tr.inside:not([inert]) .fold')?.offsetHeight || 0;
   const known = new Set(runs.map(r => r.runId)); all = sorted([...runs, ...older.filter(r => !known.has(r.runId))]); byNumber = new Map(all.map(r => [r.runId, r]));
   // Sites: "-" stands for no site, "" for all of them.
   const where = [...new Set(all.map(r => r.site || '-'))].sort((a, b) => (a === '-') - (b === '-') || a.localeCompare(b)); sites = where.some(s => s !== '-'); if (spot && !where.includes(spot)) where.push(spot);
@@ -448,7 +544,7 @@ function paint() {
   // A link in an alert shows its computer under the tab it is in.
   if (asked && !jumped) { const r = byNumber.get(asked), g = r && groupOf(r); if (g) tab = g === 'old' ? 'done' : g; }
   const real = part.filter(r => r.status !== 'replaced'), mins = real.filter(r => r.status === 'finished').map(took).filter(m => m >= 0).sort((a, b) => a - b), towns = where.filter(s => s !== '-');
-  const text = !lastGood ? problem ? '' : 'Loading' : [td.plural(real.length, 'computer'), ...(spot ? [spot === '-' ? 'No site' : spot] : towns.length > 5 ? [...towns.slice(0, 4), 'and ' + (towns.length - 4) + ' more sites'] : towns)].join(' \u00b7 '); if ($('about').textContent !== text) $('about').textContent = text;
+  const text = !lastGood ? '' : [td.plural(real.length, 'computer'), ...(spot ? [spot === '-' ? 'No site' : spot] : towns.length > 5 ? [...towns.slice(0, 4), 'and ' + (towns.length - 4) + ' more sites'] : towns)].join(' \u00b7 '); if ($('about').textContent !== text) $('about').textContent = text;
   tabs.show(counts(), tab); fill($('counts'), [tabs, td.counter({ name: 'Typical duration', value: mins.length ? td.span(mins[mins.length >> 1]) : null, small: LAST[days], icon: 'late' })]);
   if ($('tabname').textContent !== td.TABS[tab]) $('tabname').textContent = td.TABS[tab];
 
@@ -456,17 +552,22 @@ function paint() {
   const hit = new Set(hits), list = all.filter(r => r.runId === openRun || hit.has(r) && inTab(r, tab, find)), cut = tab === 'done' && !find && !allDone && list.length > FEW;
   const shown = list.filter((r, i) => !cut || i < FEW || r.runId === openRun);
   // Stay at the newest line, unless someone scrolled down to read. Then keep the line they are on in place while new lines come in above.
-  const log = document.querySelector('.log'), y = n => n.getBoundingClientRect().top - log.getBoundingClientRect().top;
-  const seen = log && log.scrollTop > 24 ? [...log.querySelectorAll('li:not(.part)')].map(n => [n, y(n)]).filter(x => x[1] + x[0].offsetHeight > 0).slice(0, 40) : [];
+  const log = logOf(), y = n => n.getBoundingClientRect().top - log.getBoundingClientRect().top;
+  const seen = log && (log.scrollTop > 24 || log.querySelector('.raw')) ? [...log.querySelectorAll('li:not(.part)')].map(n => [n, y(n)]).filter(x => x[1] + x[0].offsetHeight > 0).slice(0, 40) : [];
   // Until the first answer is in, the page says Loading and no tab claims to be empty.
-  const out = !lastGood ? problem ? [] : [keyed(td.loading('rows'), 'wait')] : !shown.length ? [keyed(nothing(), 'none')] : [wrap];
+  const out = !lastGood ? problem ? [] : [keyed(el('p', 'soft', 'Loading'), 'wait')] : !shown.length ? [keyed(nothing(), 'none')] : [wrap];
   if (cut) out.push(keyed(el('div', 'rest', td.button('Show all ' + list.length, () => { allDone = true; paint(); })), 'rest'));
+  const now = { tab, look: [days, spot, lastGood > 0, out.length ? keyOf(out[0]) : ''].join(), rest: [find, allDone, COLS()].join() }, calm = !!drawn && ['tab', 'look', 'rest'].every(k => drawn[k] === now[k]);
+  const stays = new Set(shown.map(r => r.runId)), hold = low ? held && rowOf(held) || [...was].find(([n, r]) => r.bottom > 60 && n.dataset.run && stays.has(n.dataset.run))?.[0] : null;
   fill($('panel'), out);
-  if (out[0] === wrap) { table.setAttribute('aria-label', td.TABS[tab]); computers(rows, shown, row);
+  if (out[0] === wrap) { table.setAttribute('aria-label', td.TABS[tab]); computers(rows, shown, row, calm, hold);
     fill(heads, [el('tr', '', COLS().map(c => el('th', { scope: 'col', class: HEAD[c][1] }, HEAD[c][0])), el('th', { scope: 'col', class: 'c-go' }, el('span', 'sr', 'Details')))]); }
   $('panel').classList.toggle('stale', !!problem && lastGood > 0); notes(); fresh();
   if (log && log.isConnected) { const at = seen.find(x => x[0].isConnected), to = at ? log.scrollTop + y(at[0]) - at[1] : 0; if (to !== log.scrollTop) log.scrollTop = to; }
-  drawnAt = performance.now();
+  // The log of an open computer comes a moment after the row opened. The space for it grows.
+  const has = openRun && (byNumber.get(openRun) || {}).log ? openRun : ''; if (calm && has && has !== logFor && tall) td.unfold(rows.querySelector('tr.inside:not([inert]) .fold'), tall); logFor = has;
+  if (calm && hold && hold.isConnected && was.has(hold)) { const by = hold.getBoundingClientRect().top - was.get(hold).top; if (Math.abs(by) > .5) scrollBy({ top: by, behavior: 'instant' }); }
+  drawn = now; drawnAt = performance.now();
 }
 
 // ---------------------------------------------------------------- notes: a problem with the connection, the health of Touchdown itself, a link that leads nowhere
@@ -498,8 +599,11 @@ function notes() {
   if (days > 7 && olderNo) put(td.note('warn', olderNo, 'Trying again.'), 'older');
   fill($('notes'), out);
 }
+
 function fresh() {
-  const text = !lastGood ? problem ? '' : 'Loading' : 'Updated ' + td.when(lastGood) + ' \u00b7 ' + (problem ? 'not connected' : instant() ? 'instant updates are on' : 'checks every 3 seconds'); if ($('fresh').textContent !== text) $('fresh').textContent = text;
+  // While instant updates are still being connected it says so, and not something that is no longer true a second later.
+  const how = problem ? problem.kind === 'waiting' ? 'getting the list ready' : 'not connected' : instant() ? 'instant updates are on' : pushOn && !tried ? 'connecting\u2026' : 'checks every 3 seconds';
+  const text = !lastGood ? problem ? '' : 'Connecting\u2026' : 'Updated ' + td.when(lastGood) + ' \u00b7 ' + how; if ($('fresh').textContent !== text) $('fresh').textContent = text;
 }
 
 // <merge> Plain functions that decide what wins when loads and instant updates cross. Tests run this part on its own.
@@ -537,9 +641,11 @@ function mergePush(have, m, at) {
 
 // ---------------------------------------------------------------- asking the relay
 const SLOW = 3000, BACKUP = 10000, RESTING = 30000, KEPT = 3000;
-// The server shares one answer for a few seconds and says how old it is. An instant update from that time is newer, and to read what it left out we wait KEPT.
+// The server shares one answer for 2.5 to 30 seconds, longer when it was slow to make, and says how old it is. An instant update from that time is newer. To read what it left out we wait KEPT, and ask again until the answer is new enough.
+const patient = td.patience(), patientOlder = td.patience();
 const told = [];                     // when each instant update came in
-let pushOn = false, linked = false, pushWorks = true, pushNo = 0, linkedAt = 0, caughtUp = false, tries = 0, gapTimer = 0, retryTimer = 0, sleepTimer = 0, sock = null, joining = 0;
+let tried = false;                   // instant updates are connected, or could not be
+let first = early.live, pushOn = early.push, linked = false, pushWorks = true, pushNo = 0, linkedAt = 0, caughtUp = false, tries = 0, gapTimer = 0, retryTimer = 0, sleepTimer = 0, sock = null, joining = 0;
 const owed = new Map();               // changes storage had first. If their instant update never comes, go back to checking every 3 seconds.
 const instant = () => linked && pushWorks;
 
@@ -547,27 +653,27 @@ const instant = () => linked && pushWorks;
 async function loadOlder() {
   if (days <= 7 || stopped || Date.now() - olderAt < 300000) return;
   olderAt = Date.now();
-  try { const d = await td.ask('live/older', { seconds: 30 }); if (stopped) return; older = d.runs; olderNo = ''; } catch { olderAt = Date.now() - 270000; olderNo = 'Could not get the setups from more than 7 days ago'; }      // in 30 seconds
+  try { const d = await td.ask('live/older', { seconds: 30 }); if (stopped) return; older = d.runs; olderNo = ''; patientOlder.ok(); } catch (e) { const wait = patientOlder.look(e, olderAt, true).kind === 'waiting'; olderAt = Date.now() - (wait ? 295000 : 270000); olderNo = wait ? '' : 'Could not get the setups from more than 7 days ago'; }      // again in 30 seconds, or in 5 while the list is made
   draw();
 }
 
 // The sign-in ends after some hours. A page that nobody watches loads itself again, once, and Azure signs the person in again. The mark stops it from doing that over and over.
 // <again>
 const AGAIN = 'touchdown.again';
-function signInAgain() { try { if (sessionStorage.getItem(AGAIN)) return false; sessionStorage.setItem(AGAIN, String(Date.now())); } catch { return false; } location.replace(here()); return true; }
+function signInAgain() { try { if (sessionStorage.getItem(AGAIN)) return false; sessionStorage.setItem(AGAIN, String(Date.now())); } catch { return false; } history.replaceState(null, '', here()); location.reload(); return true; }          // reload always asks the server, also when the browser still has the page
 function signedIn() { try { const t = sessionStorage.getItem(AGAIN); if (t && Date.now() - t > 300000) sessionStorage.removeItem(AGAIN); } catch { } }
 // </again>
 // Somebody who was taken off the list sees nothing more, also nothing that was already on the page.
 function stop(p) {
   unlink(); for (const t of [timer, gapTimer, sleepTimer, waiting]) clearTimeout(t); stopped = true; turn++;
-  runs = []; older = []; all = []; hits = []; byNumber.clear(); saves.clear(); openRun = asked = spot = find = ''; document.querySelectorAll('dialog').forEach(d => d.close());
+  runs = []; older = []; all = []; hits = []; byNumber.clear(); saves.clear(); spread.clear(); openRun = asked = spot = find = ''; document.querySelectorAll('dialog').forEach(d => d.close());
   for (const id of ['counts', 'tools', 'foot', 'period', 'notes', 'panel']) $(id).replaceChildren(); rows.replaceChildren(); $('tools').hidden = $('foot').hidden = true; $('panel').removeAttribute('role'); $('about').textContent = ''; $('notes').append(td.trouble(p)); document.querySelector('header.top .who span')?.replaceChildren(); document.querySelector('header.top a[href="builder"]')?.remove();          // the name and Settings go too
 }
 
 async function load() {
-  if (stopped) return; clearTimeout(timer); const mine = ++turn, began = Date.now(), wasLinked = linked;
+  if (stopped) return; clearTimeout(timer); const mine = ++turn, going = first, began = going ? early.at : Date.now(), wasLinked = linked; first = null;
   try {
-    const d = await td.ask('live' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''));          // gives up after 20 seconds, because a dropped network can leave a request waiting for minutes
+    const d = await td.ask('live/data' + (openRun ? '?log=' + encodeURIComponent(openRun) : ''), { began: going });          // gives up after 20 seconds, because a dropped network can leave a request waiting for minutes
     if (mine !== turn) return;          // a newer request is already on its way
     const read = began - (d.ageMs || 0), since = told.filter(t => t <= read).length;
     if (wasLinked && linked && caughtUp) for (const n of d.runs) {
@@ -576,17 +682,17 @@ async function load() {
     }
     if (linked && read >= linkedAt) caughtUp = true;          // from here on, a change without its instant update is a real miss
     d.runs.forEach(splitSource); runs = mergeLoad(runs, d.runs, since); noPolicy = !!d.noPolicy; td.setClock(d.serverUtc); lastGood = Date.now(); trouble = d.trouble || {};
-    if (problem) $('said').textContent = 'Connected again'; problem = null; fails = 0; signedIn();
+    if (problem) $('said').textContent = problem.kind === 'waiting' ? 'The list is ready' : 'Connected again'; problem = null; fails = 0; patient.ok(); signedIn();
     pushOn = !!d.push;
     if (!pushOn) unlink(); else if (!sock && !joining && !retryTimer && !document.hidden) join();
     loadOlder(); draw();
-    if (asked && !jumped && !gone()) { paint(); jumped = true; const at = document.querySelector(`[data-run="${asked}"]`); if (at) at.scrollIntoView(); }
+    if (asked && !jumped && !gone()) { paint(); jumped = true; const at = rowOf(asked); if (at) at.scrollIntoView(); }
   } catch (e) {
-    if (mine !== turn) return; const p = e instanceof td.Problem ? e : (console.error(e), new td.Problem('page', 0, 'Something on this page went wrong.', 'Refresh the page.'));
+    if (mine !== turn) return; const p = e instanceof td.Problem ? patient.look(e, began, lastGood > 0) : (console.error(e), new td.Problem('page', 0, 'Something on this page went wrong.', 'Refresh the page.'));
     if (p.kind === 'denied') return stop(p);
     if (p.kind === 'signedout') { unlink(); if (signInAgain()) return; }
-    // One lost request is not worth a word. The next one is.
-    fails++; if (fails > 1 || !lastGood || !['offline', 'down'].includes(p.kind) || Date.now() - lastGood > BACKUP + SLOW) { if (!problem) $('said').textContent = ''; problem = p; }
+    // One lost request is not worth a word. The next one is. An answer that never came says so after 20 seconds only, and is still one.
+    fails++; if (fails > 1 || !lastGood || !['offline', 'down', 'waiting'].includes(p.kind) || (Date.now() - lastGood > BACKUP + SLOW && p.wait !== 'time')) { if (!problem) $('said').textContent = ''; problem = p; }
     draw(); timer = setTimeout(load, document.hidden || p.kind === 'signedout' ? RESTING : SLOW); return;
   }
   timer = setTimeout(load, document.hidden ? RESTING : instant() ? BACKUP : SLOW);      // BACKUP catches anything an instant update missed
@@ -595,6 +701,7 @@ async function load() {
 // ---- instant updates. Speaks the SignalR JSON protocol over the browser's own WebSocket, so no outside script is needed.
 function onPush(m) {
   if (stopped || !m || m.version !== 1 || !m.run || !m.run.runId) return;
+  if (!lastGood) return;          // one computer is not the list. Everything is read again right after connecting
   const o = owed.get(m.run.runId); if (o && m.run.newsSeq >= o.seq) owed.delete(m.run.runId);
   if (!pushWorks) { pushWorks = true; linkedAt = Date.now(); caughtUp = false; owed.clear(); clearTimeout(timer); timer = setTimeout(load, KEPT); }
   told.push(Date.now()); splitSource(m); const r = mergePush(runs, m, ++pushNo); runs = r.runs; lastGood = Date.now();
@@ -615,7 +722,7 @@ function unlink() {
 }
 
 function dropped() {
-  const was = linked; unlink();
+  const was = linked; unlink(); tried = true; fresh();
   if (!pushOn || document.hidden) return;
   const wait = Math.min(60000, 1000 * 2 ** tries++) * (0.75 + Math.random() / 2);
   retryTimer = setTimeout(() => { retryTimer = 0; join(); }, wait);
@@ -625,8 +732,8 @@ function dropped() {
 async function join() {
   const me = joining = Date.now() + Math.random();
   try {
-    const post = (url, headers) => fetch(url, { method: 'POST', headers, cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(10000) }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
-    const ticket = await post('negotiate');
+    const read = r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }, post = (url, headers) => fetch(url, { method: 'POST', headers, cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(10000) }).then(read);
+    const going = early.ticket; early.ticket = null; const ticket = await (going ? going.then(read) : post('negotiate'));
     const at = new URL(ticket.url), ask = new URL(at);
     ask.pathname = at.pathname.replace(/\/?$/, '/negotiate'); ask.searchParams.set('negotiateVersion', '1');
     const seat = await post(ask, { Authorization: 'Bearer ' + ticket.accessToken });
@@ -648,7 +755,7 @@ function listen(s) {
     for (const bit of bits) {
       if (sock !== s) return;
       let m; try { m = JSON.parse(bit); } catch (e) { return dropped(); }
-      if (!ready) { if (m.error) return dropped(); ready = linked = pushWorks = true; linkedAt = Date.now(); caughtUp = false; clearTimeout(timer); timer = setTimeout(load, KEPT); }     // read everything once, in case something was missed
+      if (!ready) { if (m.error) return dropped(); ready = linked = pushWorks = true; linkedAt = Date.now(); caughtUp = false; tried = true; fresh(); clearTimeout(timer); timer = setTimeout(load, KEPT); }     // read everything once, in case something was missed
       else if (m.type === 1 && m.target === 'run') { tries = 0; onPush((m.arguments || [])[0]); }
       else if (m.type === 6) tries = 0;
       else if (m.type === 7) return dropped();
@@ -660,12 +767,13 @@ function listen(s) {
 // A tab nobody has looked at for 4 minutes gives its place back and catches up when it is opened again.
 document.addEventListener('visibilitychange', () => {
   clearTimeout(sleepTimer); if (stopped) return;
-  if (document.hidden) sleepTimer = setTimeout(unlink, 240000); else load();
+  if (document.hidden) sleepTimer = setTimeout(() => { unlink(); tried = false; }, 240000); else load();
 });
 
 $('period').append(el('label', { class: 'soft', for: 'days' }, 'Show the'), pickDays); $('counts').append(tabs); $('pickers').append(pickSite, typed);
 $('ends').append(td.button('Export list', exportList, { kind: 'text' }), td.button('Copy link', copyLink, { kind: 'text' }), el('a', { class: 'btn text', href: 'wall' }, 'Wall display'));
-paint(); load(); td.header('live').then(me => { records = me.role !== 'viewer'; if (!stopped) paint(); });
+td.header('live', early.me).then(me => { records = me.role !== 'viewer'; if (!stopped) paint(); });
+paint(); load(); if (early.ticket) join();
 </script>
 </body>
 </html>

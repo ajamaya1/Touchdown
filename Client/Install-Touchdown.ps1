@@ -96,6 +96,38 @@ function Protect-TdLogs {
     if ((Get-TdTrust $Path $Owners) -eq 'ok' -and (Get-TdTrust "$Path\Logs" $Owners) -eq 'ok') { [IO.Directory]::SetAccessControl("$Path\Logs", (New-TdAcl @())) }
 }
 
+function Remove-TdTree {
+    <# Deletes a folder and never goes through a link: of a link only the link itself goes. #>
+    param([string]$Path)
+    foreach ($x in @(Get-ChildItem -LiteralPath $Path -Force)) {
+        if ($x.Attributes -band [IO.FileAttributes]::ReparsePoint) { Move-TdForeign $x.FullName 'link' } elseif ($x.PSIsContainer) { Remove-TdTree $x.FullName } else { Remove-Item -LiteralPath $x.FullName -Force }
+    }
+    [IO.Directory]::Delete($Path)
+}
+function Remove-TdRoot {
+    <# Takes the Touchdown folder away, but only when it is ours. Says what was left, or nothing.
+       People may add files to the folder Drop, so it is closed first, and there only notes of the window are deleted. #>
+    param([string]$Path, [string[]]$Owners = $admins, [switch]$KeepLogs)
+    $is = Get-TdTrust $Path $Owners; if ($is -eq 'none') { return }
+    if ($is -eq 'link') { Move-TdForeign $Path 'link'; return "$Path was a link to another place. Only the link was removed." }
+    if ($is -ne 'ok') { return "$Path was not made by Touchdown, so it was left alone." }
+    Protect-TdRoot $Path $Owners; Protect-TdFolder "$Path\Drop" @() $Path $Owners
+    Get-ChildItem -LiteralPath "$Path\Drop" -File -Force | Where-Object { $_.Name -match '^\d{19}-\d{6}-[0-9a-f]{8}\.json$' } | ForEach-Object { [IO.File]::Delete($_.FullName) }
+    $left = @(try { [IO.Directory]::Delete("$Path\Drop") } catch { 'Drop' })          # only when it is empty
+    foreach ($x in @(Get-ChildItem -LiteralPath $Path -Force | Where-Object { $_.Name -ne 'Drop' -and -not ($KeepLogs -and $_.Name -eq 'Logs') })) {
+        try { if ($x.Attributes -band [IO.FileAttributes]::ReparsePoint) { Move-TdForeign $x.FullName 'link' } elseif ($x.PSIsContainer) { Remove-TdTree $x.FullName } else { Remove-Item -LiteralPath $x.FullName -Force -ErrorAction Stop } } catch { $left += $x.Name }
+    }
+    if (-not $KeepLogs -and -not $left.Count) { [IO.Directory]::Delete($Path) }
+    if ($left.Count) { "Left in ${Path}: $($left -join ', ')." }
+}
+function Get-TdInstallLock {
+    <# The app and the platform script can come at the same moment. The second one waits, 2 minutes at most, and then goes on anyway: nobody can stop an install by holding this. Windows lets go of it when the program ends. #>
+    param([string]$Name = 'Global\Touchdown.Install', [int]$Seconds = 120)
+    try { $m = New-Object Threading.Mutex $false, $Name } catch { return }
+    try { if ($m.WaitOne($Seconds * 1000)) { return $m } } catch [Threading.AbandonedMutexException] { return $m }          # the other one stopped halfway
+    $m.Dispose()
+}
+
 function Test-TdFinished {
     <# Set up and tidied up. While the policy still needs an answer, the program and its runs are here, and then an update goes on as usual. #>
     param($Config, $Was, [string]$Path)
@@ -115,9 +147,10 @@ function Get-TdSignProblem {
 }
 
 try {
+    $lock = if (-not $Cleanup) { Get-TdInstallLock }
     if ($Uninstall) {
         Remove-TdTask; Stop-TdProcess
-        if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+        $left = Remove-TdRoot $root; if ($left) { Write-Output $left }
         if (Test-Path $marker) { Remove-Item $marker -Recurse -Force }
         exit 0
     }
@@ -125,7 +158,7 @@ try {
     if ($Cleanup) {
         # Called by the sender itself, so it must not stop running processes.
         Remove-TdTask; Remove-Item "$marker\Problems" -Recurse -Force -ErrorAction SilentlyContinue
-        Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -ne 'Logs' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        try { [void](Remove-TdRoot $root -KeepLogs) } catch { }
         return
     }
 
@@ -202,10 +235,11 @@ try {
         Principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
         Settings = New-ScheduledTaskSettingsSet @common -MultipleInstances Parallel
     }
+    # The 15 minutes start a day ago. When the clock was ahead and is set right, a start of just now would lie in the future, and a stopped sender would wait for it.
     $sender = @{
         TaskName = $tasks[1]; TaskPath = $taskPath; Force = $true
         Action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy $policy -File `"$root\Send-Touchdown.ps1`""
-        Trigger = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 15)))
+        Trigger = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddDays(-1) -RepetitionInterval (New-TimeSpan -Minutes 15)))
         Principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
         Settings = New-ScheduledTaskSettingsSet @common -MultipleInstances IgnoreNew
     }

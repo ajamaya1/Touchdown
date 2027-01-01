@@ -109,13 +109,13 @@ Describe 'The group tag' {
 Describe 'The group tag in an alert' {
     $kinds = @(& $mod { $script:MessageTypes }); $base = @{ PartitionKey = 'd'; RowKey = 'r'; DeviceName = 'LT-1'; Serial = 'SN-1'; User = 'jordan.lee@contoso.example'; StartedUtc = '2026-12-19T15:00:00Z'; LastSeenUtc = '2026-12-19T15:30:00Z'; ChecksJson = '[]'; LogJson = '[]' }
     function New-Alert { param($Type, $Intune, $Own, [bool]$Details = $true) $r = [pscustomobject]($base + @{ AboutJson = (@{ manufacturer = 'Contoso'; model = 'Book 5'; groupTag = $Own } | ConvertTo-Json) }); if ($null -ne $Intune) { $r | Add-Member GroupTag $Intune }; Get-TdMessage -Run $r -Type $Type -TimeUtc '2026-12-19T16:00:00Z' -Details $Details }
-    function Get-Where { param($Message) @($Message.Lines | Where-Object { $_ -like 'Contoso Book 5*' }) + @($Message.Groups | ForEach-Object { $_.Rows['Group tag'] } | Where-Object { $_ }) -join '|' }
+    function Get-Where { param($Message) @($Message.Lines | Where-Object { $_ -like 'Contoso Book 5*' }) -join '|' }
     It 'is the one from Intune, in every kind' {
         Assert-Equal $kinds.Count 9
-        foreach ($t in $kinds) { Assert-Equal (Get-Where (New-Alert $t 'Austin-STD' 'SELF')) $(if ($t -eq 'started') { 'Austin-STD' } else { 'Contoso Book 5, serial SN-1, group tag Austin-STD' }) $t }
+        foreach ($t in $kinds) { Assert-Equal (Get-Where (New-Alert $t 'Austin-STD' 'SELF')) 'Contoso Book 5, serial SN-1, Austin-STD' $t }
     }
-    It 'is what the computer said when Intune has none or is not known yet' { foreach ($t in $kinds) { foreach ($none in '', $null) { Assert-Equal (Get-Where (New-Alert $t $none 'SELF')) $(if ($t -eq 'started') { 'SELF' } else { 'Contoso Book 5, serial SN-1, group tag SELF' }) $t } } }
-    It 'is left out without empty words when nobody knows it' { foreach ($t in $kinds) { foreach ($none in '', $null) { $m = New-Alert $t $none ''; Assert-Equal (Get-Where $m) $(if ($t -ne 'started') { 'Contoso Book 5, serial SN-1' }) $t; Assert-True (($m | ConvertTo-Json -Depth 8) -notmatch 'group tag') $t } } }
+    It 'is what the computer said when Intune has none or is not known yet' { foreach ($t in $kinds) { foreach ($none in '', $null) { Assert-Equal (Get-Where (New-Alert $t $none 'SELF')) 'Contoso Book 5, serial SN-1, SELF' $t } } }
+    It 'is left out without empty words when nobody knows it' { foreach ($t in $kinds) { foreach ($none in '', $null) { $m = New-Alert $t $none ''; Assert-Equal (Get-Where $m) 'Contoso Book 5, serial SN-1' $t; Assert-True (($m | ConvertTo-Json -Depth 8) -notmatch 'group tag') $t } } }
     It 'is not there for a place without details' { foreach ($t in $kinds) { Assert-True ((New-Alert $t 'Austin-STD' 'SELF' $false | ConvertTo-Json -Depth 8) -cnotmatch '[Gg]roup tag|Austin|SELF') $t } }
     It 'reaches Teams, Slack and email, made safe' {
         foreach ($t in 'started', 'completed') {

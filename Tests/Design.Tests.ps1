@@ -30,13 +30,18 @@ Describe 'The shared styles and script' {
     It 'put text on the page as text' { Assert-True ($js -notmatch '(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|DOMParser|srcdoc|createContextualFragment') }
     It 'have a script without mistakes' -Skip:(-not $node) { $said = & $node --check "$root\LiveView\Shared\td.js" 2>&1; Assert-Equal $LASTEXITCODE 0 "$said" }
     It 'can be read in dark and in light' -Skip:(-not $node) {
-        $list = & $node "$root\Dev\design\contrast.mjs" --json | ConvertFrom-Json; Assert-Equal @($list).Count 118
+        $list = & $node "$root\Dev\design\contrast.mjs" --json | ConvertFrom-Json; Assert-Equal @($list).Count 94
         foreach ($p in $list) { Assert-True ($p.ratio -ge $p.needs) "$($p.look): $($p.what) is $($p.ratio) and needs $($p.needs)" }
         # The numbers in the design, so a change in how they are worked out shows too.
         $of = { param($Look, $What) ($list | Where-Object { $_.look -eq $Look -and $_.what -eq $What }).ratio }
         Assert-Equal (& $of light 'ink on card') 17.81; Assert-Equal (& $of dark 'ink on card') 14.15; Assert-Equal (& $of light 'ok on its pill') 4.55; Assert-Equal (& $of dark 'field border on card') 3.72
     }
     It 'have every function in the README' { Assert-True ($names.Count -gt 50) "$($names.Count)"; foreach ($n in $names) { Assert-True ($guide -cmatch "td\.$n\b") $n } }
+    It 'writes files Excel cannot run anything from, by the same list as the daily email' -Skip:(-not $node) {
+        $said = ("$js`nconst list = $([IO.File]::ReadAllText("$PSScriptRoot\csv-cells.json"));`nconst bad = list.filter(([a, b]) => td.csv([[a]]) !== '\ufeff`"' + b.replaceAll('`"', '`"`"') + '`"\r\n').map(x => x[0]); console.log(list.length + ' ' + JSON.stringify(bad));") | & $node -
+        Assert-Equal "$said" '26 []'
+    }
+    It 'is flat: nothing see-through, no lights, no blur' { Assert-True ($css -notmatch 'backdrop-filter|radial-gradient\(|body::before') }
     It 'give the times, words and problems the way the design says' -Skip:(-not $node) {
         $code = $js + @'
 
@@ -86,19 +91,35 @@ Describe 'Every page uses the shared parts' {
     if (-not (Test-Path "$root\LiveView\Wall\index.html")) { It 'Wall is not here yet' -Pending { } }
 }
 
+Describe 'Waiting for the first list' {
+    It 'is no error for 90 seconds, and an answer that never came only counts when the page is empty or the server said so' -Skip:(-not $node) {
+        $part = [regex]::Match($js, '(?s)// <patience>.*?// </patience>').Value; Assert-True ($part.Length -gt 200)
+        $said = @("class Problem extends Error { constructor(kind) { super(''); this.kind = kind; } }`n$part`n" + @'
+let t = 1e6; Date.now = () => t; const go = (c, s, wait, had, took = 0) => { t = 1e6 + s * 1000; return c.look(Object.assign(new Problem('down'), { wait }), t - took * 1000, had).kind; };
+const a = patience(); console.log([go(a, 0, 'server', true), go(a, 89, 'server', true), go(a, 91, 'server', true)].join()); a.ok(); console.log(go(a, 200, 'server', true));
+const b = patience(); console.log([go(b, 20, 'time', false, 20), go(b, 88, 'time', false, 20), go(b, 91, 'time', false, 20)].join());
+const c = patience(); console.log([go(c, 20, 'time', true, 20), go(c, 30, 'server', true), go(c, 50, 'time', true, 20), go(c, 51, undefined, true)].join());
+'@ | & $node -); Assert-Equal $LASTEXITCODE 0 "$said"
+        Assert-Equal ($said -join ' ') 'waiting,waiting,down waiting waiting,waiting,down down,waiting,waiting,down'
+    }
+    It 'every page with a list waits' { foreach ($p in 'Page', 'Metrics', 'Wall') { $t = [IO.File]::ReadAllText("$root\LiveView\$p\index.html"); Assert-True ($t -match '(calm|patient)\.look\(') $p; Assert-True ($t -match '(calm|patient)\.ok\(\)') $p } }
+}
+
 Describe 'The same words and colors outside the pages' {
     $words = [regex]::Match($relay, '(?m)^\$script:StatusWords\s*=\s*\[ordered\]@\{([^}]*)\}'); $stages = [regex]::Match($relay, '(?m)^\$script:StageNames\s*=\s*([^#\r\n]*)')
+    $titles = [regex]::Match([IO.File]::ReadAllText("$root\Relay\Modules\Touchdown.Relay\Touchdown.Messages.ps1"), '(?m)^\$script:TypeNames\s*=\s*\[ordered\]@\{([^}]*)\}').Groups[1].Value          # a status can take its word from the alerts
+    $list = [regex]::Replace($words.Groups[1].Value, '\$script:TypeNames\.(\w+)', { param($m) "'" + [regex]::Match($titles, "\b$($m.Groups[1].Value)\s*=\s*'([^']+)'").Groups[1].Value + "'" })
     if (-not $words.Success) { It 'the relay has no list of status words yet' -Pending { } }
     else { It 'the status words are the ones of the relay' {
         $mine = @([regex]::Matches([regex]::Match($js, '(?s)const STATUS = \{(.*?)\n  \};').Groups[1].Value, "(\w+): \{ word: '([^']+)'") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" } | Sort-Object)
-        Assert-Equal ($mine -join ', ') (@([regex]::Matches($words.Groups[1].Value, "(\w+)\s*=\s*'([^']+)'") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" } | Sort-Object) -join ', ')
+        Assert-Equal ($mine -join ', ') (@([regex]::Matches($list, "(\w+)\s*=\s*'([^']+)'") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" } | Sort-Object) -join ', ')
     } }
     if (-not $stages.Success) { It 'the relay has no list of stage names yet' -Pending { } }
     else { It 'the stage names are the ones of the relay' {
         $list = { param($t) @([regex]::Matches($t, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }) -join ', ' }
         Assert-Equal (& $list ([regex]::Match($js, 'const STAGES = \[([^\]]*)\]').Groups[1].Value)) (& $list $stages.Groups[1].Value)
     } }
-    # Emails and the policy record stand alone, so they carry the light colors as numbers. Their two greys are for plain white paper, because the ones of the pages are made for glass.
+    # Emails and the policy record stand alone, so they carry the light colors as numbers. Their two greys are for plain white paper.
     $light = @([regex]::Matches($css, 'light-dark\((#[0-9a-f]{6}),') | ForEach-Object { $_.Groups[1].Value }) + '#e0e3e7', '#565e67'
     foreach ($n in 'Records', 'Messages') {
         $t = [IO.File]::ReadAllText("$root\Relay\Modules\Touchdown.Relay\Touchdown.$n.ps1"); $used = @([regex]::Matches($t, '(?i)#[0-9a-f]{6}\b') | ForEach-Object { $_.Value.ToLowerInvariant() } | Select-Object -Unique)
@@ -120,15 +141,15 @@ Describe 'The design tools' {
             $ask = { param($Path) Invoke-WebRequest "$at$Path" -SkipHttpErrorCheck -MaximumRedirection 0 -ErrorAction SilentlyContinue }; $data = { param($Path) (& $ask $Path).Content | ConvertFrom-Json }
             $page = & $ask '/parts'; Assert-Equal $page.StatusCode 200; Assert-True ($page.Content.Contains($css) -and $page.Content.Contains($js) -and $page.Content -notmatch 'td-shared-css\*/'); Assert-True ("$($page.Headers['Content-Security-Policy'])" -match "default-src 'none'")
             Assert-Equal @(Get-PageProblem ([IO.File]::ReadAllText("$root\Dev\design\parts.html")) 'parts').Count 0
-            [void](& $ask '/board?case=normal'); $l = & $data '/live'; Assert-Equal ((@($l.runs.status) | Sort-Object -Unique) -join ' ') 'failed finished late paused progress quiet ready replaced'
+            [void](& $ask '/live?case=normal'); $l = & $data '/live/data'; Assert-Equal ((@($l.runs.status) | Sort-Object -Unique) -join ' ') 'failed finished late paused progress quiet ready replaced'
             foreach ($k in 'status', 'stage', 'stagePercent', 'startedAt', 'endedAt', 'replacedBy') { foreach ($r in $l.runs) { Assert-True ($r.PSObject.Properties.Name -contains $k) $k } }; Assert-True $l.version; Assert-True ($l.trouble.PSObject.Properties.Name -contains 'caExpiresUtc')
-            foreach ($c in @{ n = 'one'; many = 1 }, @{ n = 'many'; many = 40 }, @{ n = 'failed'; many = 1 }, @{ n = 'empty'; many = 0 }) { [void](& $ask "/board?case=$($c.n)"); Assert-Equal @((& $data '/live').runs).Count $c.many $c.n }
-            [void](& $ask '/board?case=failed'); $id = (& $data '/live').runs[0].runId; Assert-True (-not (& $data '/live').runs[0].log); Assert-Equal @((& $data "/live?log=$id").runs[0].log).Count 25
-            [void](& $ask '/board?case=many'); $w = (& $ask '/wall-data').Content; Assert-True ($w -notmatch 'LT-|DT-|contoso|serial|user|imagedAt') 'totals only'; Assert-Equal (($w | ConvertFrom-Json).PSObject.Properties.Name -join ' ') 'inProgress needsAttention finishedToday preProvisioned typicalMinutes typicalFrom stages sites'
-            [void](& $ask '/board?case=error'); foreach ($p in '/live', '/metrics/data', '/wall-data', '/api/builder') { Assert-Equal (& $ask $p).StatusCode 503 $p }; Assert-Equal (& $ask '/api/me').StatusCode 200
-            [void](& $ask '/board?case=out'); Assert-Equal (& $ask '/live').StatusCode 302
-            [void](& $ask '/board?case=viewer'); Assert-Equal (& $data '/api/me').role 'viewer'; Assert-Equal (& $ask '/builder').StatusCode 302; Assert-Equal (& $ask '/metrics').StatusCode 200
-            [void](& $ask '/board?case=first'); $b = & $data '/api/builder'; Assert-True $b.first; Assert-Equal @($b.versions).Count 0; Assert-Equal $b.etag ''; Assert-True $b.checklist.items
+            foreach ($c in @{ n = 'one'; many = 1 }, @{ n = 'many'; many = 40 }, @{ n = 'failed'; many = 1 }, @{ n = 'empty'; many = 0 }) { [void](& $ask "/live?case=$($c.n)"); Assert-Equal @((& $data '/live/data').runs).Count $c.many $c.n }
+            [void](& $ask '/live?case=failed'); $id = (& $data '/live/data').runs[0].runId; Assert-True (-not (& $data '/live/data').runs[0].log); Assert-Equal @((& $data "/live/data?log=$id").runs[0].log).Count 25
+            [void](& $ask '/live?case=many'); $w = (& $ask '/wall-data').Content; Assert-True ($w -notmatch 'LT-|DT-|contoso|serial|user|imagedAt') 'totals only'; Assert-Equal (($w | ConvertFrom-Json).PSObject.Properties.Name -join ' ') 'inProgress needsAttention finishedToday preProvisioned typicalMinutes typicalFrom stages sites'
+            [void](& $ask '/live?case=error'); foreach ($p in '/live/data', '/metrics/data', '/wall-data', '/api/builder') { Assert-Equal (& $ask $p).StatusCode 503 $p }; Assert-Equal (& $ask '/api/me').StatusCode 200
+            [void](& $ask '/live?case=out'); Assert-Equal (& $ask '/live/data').StatusCode 302
+            [void](& $ask '/live?case=viewer'); Assert-Equal (& $data '/api/me').role 'viewer'; Assert-Equal (& $ask '/builder').StatusCode 302; Assert-Equal (& $ask '/metrics').StatusCode 200
+            [void](& $ask '/live?case=first'); $b = & $data '/api/builder'; Assert-True $b.first; Assert-Equal @($b.versions).Count 0; Assert-Equal $b.etag ''; Assert-True $b.checklist.items
         } finally { Stop-Process -Id $run.Id -ErrorAction SilentlyContinue }
     }
 }

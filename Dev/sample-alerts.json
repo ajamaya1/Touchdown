@@ -1,181 +1,172 @@
 {
   "started": {
     "full": {
-      "Title": "Setup started: LT-4F7K2M3",
+      "Title": "Autopilot enrollment started: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "jordan.lee@contoso.example"
+        "jordan.lee@contoso.example",
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "",
       "Groups": [
         {
-          "Title": "Overview",
+          "Title": "",
           "Key": "overview",
           "Rows": {
-            "Device name": "LT-4F7K2M3",
-            "Model": "Contoso Laptop 14",
-            "Serial": "4F7K2M3",
-            "Status": "Setting up"
+            "Started": "Dec 18, 9:18 AM"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
-          "Title": "Computer",
+          "Title": "",
           "Key": "computer",
           "Rows": {
-            "Windows": "11 Enterprise 25H2 (26200.1)",
-            "Group tag": "Standard"
+            "Windows": "11 Enterprise 25H2 (26200.1)"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101"
       },
       "Tone": "accent"
     },
     "plain": {
-      "Title": "Setup started: LT-4F7K2M3",
+      "Title": "Autopilot enrollment started: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
         "jordan.lee@contoso.example"
       ],
-      "Who": "",
       "Groups": [
         {
-          "Title": "Overview",
+          "Title": "",
           "Key": "overview",
           "Rows": {
-            "Device name": "LT-4F7K2M3",
-            "Status": "Setting up"
+            "Started": "Dec 18, 9:18 AM"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201"
       },
       "Tone": "accent"
     }
   },
   "provisioned": {
     "full": {
-      "Title": "Pre-provisioning done: LT-4F7K2M3",
+      "Title": "Pre-provisioning completed: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "Contoso Laptop 14, serial 4F7K2M3, group tag Standard"
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "",
       "Groups": [
         {
           "Title": "",
-          "Key": "overview",
+          "Key": "attention",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM"
+            "Next": "Press Reseal, then hand it over."
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "timing",
           "Rows": {
-            "Duration": "31 min"
+            "Took": "31 min"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "applications",
           "Rows": {
-            "Apps": "✅ 3 of 3 installed"
+            "Apps": "3 of 3 installed"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "scripts",
           "Rows": {
-            "Scripts": "✅ 2 of 2"
+            "Scripts": "2 of 2"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "security",
           "Rows": {
-            "Security": "✅ TPM, Secure Boot and BitLocker on"
+            "Security": "TPM, Secure Boot and BitLocker on"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Next": "Press Reseal, then hand the computer over."
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101"
       },
       "Tone": "good"
     },
     "plain": {
-      "Title": "Pre-provisioning done: LT-4F7K2M3",
+      "Title": "Pre-provisioning completed: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [],
-      "Who": "",
       "Groups": [
         {
           "Title": "",
-          "Key": "overview",
+          "Key": "attention",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM"
+            "Next": "Press Reseal, then hand it over."
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "timing",
           "Rows": {
-            "Duration": "31 min"
+            "Took": "31 min"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "applications",
           "Rows": {
-            "Apps": "✅ 2 of 2 installed"
+            "Apps": "2 of 2 installed"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Next": "Press Reseal, then hand the computer over."
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201"
       },
       "Tone": "good"
     }
@@ -184,65 +175,69 @@
     "full": {
       "Title": "Setup resumed: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "Contoso Laptop 14, serial 4F7K2M3, group tag Standard"
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "",
       "Groups": [
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Pre-provisioned": "Dec 18, 9:49 AM"
-          },
-          "More": 0
-        },
         {
           "Title": "",
           "Key": "timing",
           "Rows": {
             "Switched off for": "2 d 22 h"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "overview",
+          "Rows": {
+            "Person": "Nobody signed in yet"
+          },
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101"
       },
       "Tone": "accent"
     },
     "plain": {
       "Title": "Setup resumed: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [],
-      "Who": "",
       "Groups": [
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Pre-provisioned": "Dec 18, 9:49 AM"
-          },
-          "More": 0
-        },
         {
           "Title": "",
           "Key": "timing",
           "Rows": {
             "Switched off for": "2 d 22 h"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "overview",
+          "Rows": {
+            "Person": "Nobody signed in yet"
+          },
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201"
       },
       "Tone": "accent"
     }
@@ -251,630 +246,579 @@
     "full": {
       "Title": "Ready to work: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "Contoso Laptop 14, serial 4F7K2M3, group tag Standard"
+        "jordan.lee@contoso.example",
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "jordan.lee@contoso.example",
       "Groups": [
         {
           "Title": "",
           "Key": "overview",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM",
-            "Duration": "31 min"
+            "Took": "31 min, started 9:18 AM"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "applications",
           "Rows": {
-            "Apps": "✅ 3 of 3 installed"
+            "Apps": "3 of 3 installed"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "afterSignIn",
           "Rows": {
-            "After sign-in": "✅ 3 of 3 done"
+            "After sign-in": "3 of 3 done"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "scripts",
           "Rows": {
-            "Scripts": "✅ 2 of 2"
+            "Scripts": "2 of 2"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "security",
           "Rows": {
-            "Security": "✅ TPM, Secure Boot and BitLocker on"
+            "Security": "TPM, Secure Boot and BitLocker on"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "policy",
           "Rows": {
-            "Policy": "✅ accepted by jordan.lee@contoso.example"
+            "Policy": "Accepted by jordan.lee, 9:49 AM"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201",
-        "Open the record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
+        "Record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
       },
       "Tone": "good"
     },
     "plain": {
       "Title": "Ready to work: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
-      "Lines": [],
-      "Who": "jordan.lee@contoso.example",
+      "Lines": [
+        "jordan.lee@contoso.example"
+      ],
       "Groups": [
         {
           "Title": "",
           "Key": "overview",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM",
-            "Duration": "31 min"
+            "Took": "31 min, started 9:18 AM"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "applications",
           "Rows": {
-            "Apps": "✅ 2 of 2 installed"
+            "Apps": "2 of 2 installed"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "afterSignIn",
           "Rows": {
-            "After sign-in": "✅ 3 of 3 done"
+            "After sign-in": "3 of 3 done"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "policy",
           "Rows": {
-            "Policy": "✅ accepted by jordan.lee@contoso.example"
+            "Policy": "Accepted by jordan.lee, 9:49 AM"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201",
-        "Open the record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
       },
       "Tone": "good"
     }
   },
-  "overdue": {
+  "problems": {
     "full": {
-      "Title": "Taking too long: LT-4F7K2M3",
+      "Title": "Finished with problems: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "Contoso Laptop 14, serial 4F7K2M3, group tag Standard"
+        "jordan.lee@contoso.example",
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "",
       "Groups": [
         {
           "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Apps": "2 of 3 installed, Contoso VPN failed"
+          },
+          "More": 0,
+          "Wrong": true
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Do this": "Restart the computer. If it fails again, look at the app's install log."
+          },
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
           "Key": "overview",
           "Rows": {
-            "Person": "jordan.lee@contoso.example"
+            "Took": "31 min, started 9:18 AM"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
-          "Key": "overview",
+          "Key": "afterSignIn",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM"
+            "After sign-in": "3 of 3 done"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "timing",
-          "Rows": {
-            "Duration": "2 h 0 min"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Contoso VPN": "❌ the installer ran into a problem (error 1603)"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "What to do": "Restart the computer. If it fails again, look at the app's own install log."
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Apps": "❌ 2 of 3, Contoso VPN failed"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "After sign-in": "❌ 2 of 3, OneDrive not done yet"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "scripts",
           "Rows": {
-            "Scripts": "✅ 2 of 2"
+            "Scripts": "2 of 2"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "security",
           "Rows": {
-            "Security": "✅ TPM, Secure Boot and BitLocker on"
+            "Security": "TPM, Secure Boot and BitLocker on"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
-          "Key": "attention",
+          "Key": "policy",
           "Rows": {
-            "Last activity": "Disk encryption (BitLocker): done, protection is on."
+            "Policy": "Accepted by jordan.lee, 9:49 AM"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "computer",
-          "Rows": {
-            "Windows": "11 Enterprise 25H2 (26200.1)"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Log on the computer": "C:\\ProgramData\\Touchdown\\Logs\\Touchdown.log"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
+        "Record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
       },
       "Tone": "warning"
     },
     "plain": {
-      "Title": "Taking too long: LT-4F7K2M3",
+      "Title": "Finished with problems: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
-      "Lines": [],
-      "Who": "",
+      "Lines": [
+        "jordan.lee@contoso.example"
+      ],
       "Groups": [
         {
           "Title": "",
-          "Key": "overview",
+          "Key": "attention",
           "Rows": {
-            "Person": "jordan.lee@contoso.example"
+            "Apps": "1 of 2 installed, Contoso VPN still open"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": true
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Do this": "Ask IT for the reason."
+          },
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "overview",
           "Rows": {
-            "Started": "Dec 18, 9:18 AM"
+            "Took": "31 min, started 9:18 AM"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "afterSignIn",
+          "Rows": {
+            "After sign-in": "3 of 3 done"
+          },
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "policy",
+          "Rows": {
+            "Policy": "Accepted by jordan.lee, 9:49 AM"
+          },
+          "More": 0,
+          "Wrong": false
+        }
+      ],
+      "Log": [],
+      "Note": "",
+      "Links": {
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
+      },
+      "Tone": "warning"
+    }
+  },
+  "overdue": {
+    "full": {
+      "Title": "Running late: LT-4F7K2M3",
+      "Device": "LT-4F7K2M3",
+      "Notice": "",
+      "Body": "",
+      "Lines": [
+        "jordan.lee@contoso.example",
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
+      ],
+      "Groups": [
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Why": "Contoso VPN did not install (error 1603)"
+          },
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Still open": "OneDrive"
+          },
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Do this": "Restart the computer. If it fails again, look at the app's install log."
+          },
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Apps": "2 of 3 installed"
+          },
+          "More": 0,
+          "Wrong": true
         },
         {
           "Title": "",
           "Key": "timing",
           "Rows": {
-            "Duration": "2 h 0 min"
+            "So far": "2 h 0 min"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "What to do": "Ask IT for the reason."
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Apps": "❌ 1 of 2, Contoso VPN not installed yet"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "After sign-in": "❌ 2 of 3, OneDrive not done yet"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101"
+      },
+      "Tone": "warning"
+    },
+    "plain": {
+      "Title": "Running late: LT-4F7K2M3",
+      "Device": "LT-4F7K2M3",
+      "Notice": "",
+      "Body": "",
+      "Lines": [
+        "jordan.lee@contoso.example"
+      ],
+      "Groups": [
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Still open": "Contoso VPN and OneDrive"
+          },
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Do this": "Ask IT for the reason."
+          },
+          "More": 0,
+          "Wrong": false
+        },
+        {
+          "Title": "",
+          "Key": "attention",
+          "Rows": {
+            "Apps": "1 of 2 installed"
+          },
+          "More": 0,
+          "Wrong": true
+        },
+        {
+          "Title": "",
+          "Key": "timing",
+          "Rows": {
+            "So far": "2 h 0 min"
+          },
+          "More": 0,
+          "Wrong": false
+        }
+      ],
+      "Log": [],
+      "Note": "",
+      "Links": {
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201"
       },
       "Tone": "warning"
     }
   },
   "failed": {
     "full": {
-      "Title": "Setup did not finish: LT-4F7K2M3",
+      "Title": "Setup failed: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "Contoso Laptop 14, serial 4F7K2M3, group tag Standard"
+        "jordan.lee@contoso.example",
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "",
       "Groups": [
         {
           "Title": "",
-          "Key": "overview",
+          "Key": "attention",
           "Rows": {
-            "Person": "jordan.lee@contoso.example"
+            "Why": "Contoso VPN did not install (error 1603)"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Started": "Dec 18, 9:18 AM"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "timing",
-          "Rows": {
-            "Duration": "2 d 0 h"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "Contoso VPN": "❌ the installer ran into a problem (error 1603)"
+            "Still open": "OneDrive"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "What to do": "Restart the computer. If it fails again, look at the app's own install log."
+            "Do this": "Restart the computer. If it fails again, look at the app's install log."
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "Apps": "❌ 2 of 3, Contoso VPN failed"
+            "Apps": "2 of 3 installed"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "After sign-in": "❌ 2 of 3, OneDrive not done yet"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "scripts",
-          "Rows": {
-            "Scripts": "✅ 2 of 2"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "security",
-          "Rows": {
-            "Security": "✅ TPM, Secure Boot and BitLocker on"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Last activity": "Disk encryption (BitLocker): done, protection is on."
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "computer",
-          "Rows": {
-            "Windows": "11 Enterprise 25H2 (26200.1)"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Log on the computer": "C:\\ProgramData\\Touchdown\\Logs\\Touchdown.log"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": true
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101"
       },
       "Tone": "attention"
     },
     "plain": {
-      "Title": "Setup did not finish: LT-4F7K2M3",
+      "Title": "Setup failed: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
-      "Lines": [],
-      "Who": "",
+      "Lines": [
+        "jordan.lee@contoso.example"
+      ],
       "Groups": [
         {
           "Title": "",
-          "Key": "overview",
+          "Key": "attention",
           "Rows": {
-            "Person": "jordan.lee@contoso.example"
+            "Why": "Not finished after 2 d 0 h"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Started": "Dec 18, 9:18 AM"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "timing",
-          "Rows": {
-            "Duration": "2 d 0 h"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "What to do": "Ask IT for the reason."
+            "Still open": "Contoso VPN and OneDrive"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "Apps": "❌ 1 of 2, Contoso VPN not installed yet"
+            "Do this": "Ask IT for the reason."
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "After sign-in": "❌ 2 of 3, OneDrive not done yet"
+            "Apps": "1 of 2 installed"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": true
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201"
       },
       "Tone": "attention"
     }
   },
   "quiet": {
     "full": {
-      "Title": "Gone quiet: LT-4F7K2M3",
+      "Title": "No contact: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "Contoso Laptop 14, serial 4F7K2M3, group tag Standard"
+        "jordan.lee@contoso.example",
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "",
       "Groups": [
         {
           "Title": "",
-          "Key": "overview",
+          "Key": "attention",
           "Rows": {
-            "Person": "jordan.lee@contoso.example"
+            "Last heard": "9:41 AM, 31 min ago"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Started": "Dec 18, 9:18 AM"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "Last heard from": "Dec 18, 9:41 AM, 31 min ago"
+            "Do this": "Check that it is on and has internet. It reports again by itself."
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "What to do": "Check that the computer is on and has internet. It reports again by itself once it is back."
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "applications",
-          "Rows": {
-            "Apps": "⏳ 2 of 3, Contoso VPN not installed yet"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "afterSignIn",
-          "Rows": {
-            "After sign-in": "⏳ 1 of 3, Microsoft Teams and OneDrive not done yet"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "scripts",
-          "Rows": {
-            "Scripts": "✅ 2 of 2"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "security",
-          "Rows": {
-            "Security": "✅ TPM, Secure Boot and BitLocker on"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "Last activity": "Disk encryption (BitLocker): done, protection is on."
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101"
       },
       "Tone": "warning"
     },
     "plain": {
-      "Title": "Gone quiet: LT-4F7K2M3",
+      "Title": "No contact: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
-      "Lines": [],
-      "Who": "",
+      "Lines": [
+        "jordan.lee@contoso.example"
+      ],
       "Groups": [
         {
           "Title": "",
-          "Key": "overview",
+          "Key": "attention",
           "Rows": {
-            "Person": "jordan.lee@contoso.example"
+            "Last heard": "9:41 AM, 31 min ago"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Started": "Dec 18, 9:18 AM"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "Last heard from": "Dec 18, 9:41 AM, 31 min ago"
+            "Do this": "Check that it is on and has internet. It reports again by itself."
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "attention",
-          "Rows": {
-            "What to do": "Check that the computer is on and has internet. It reports again by itself once it is back."
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "applications",
-          "Rows": {
-            "Apps": "⏳ 1 of 2, Contoso VPN not installed yet"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "afterSignIn",
-          "Rows": {
-            "After sign-in": "⏳ 1 of 3, Microsoft Teams and OneDrive not done yet"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201"
       },
       "Tone": "warning"
     }
@@ -883,98 +827,72 @@
     "full": {
       "Title": "Policy accepted: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "Contoso Laptop 14, serial 4F7K2M3, group tag Standard"
+        "jordan.lee@contoso.example",
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "",
       "Groups": [
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Person": "jordan.lee@contoso.example"
-          },
-          "More": 0
-        },
         {
           "Title": "",
           "Key": "policy",
           "Rows": {
             "Policy": "Computer use policy"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "policy",
           "Rows": {
-            "Answered": "Dec 18, 9:49 AM"
+            "Accepted": "Dec 18, 9:49 AM"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "policy",
-          "Rows": {
-            "Record": "TD-202612-00000000000000000001"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201",
-        "Open the record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
       },
       "Tone": "good"
     },
     "plain": {
       "Title": "Policy accepted: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
-      "Lines": [],
-      "Who": "",
+      "Lines": [
+        "jordan.lee@contoso.example"
+      ],
       "Groups": [
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Person": "jordan.lee@contoso.example"
-          },
-          "More": 0
-        },
         {
           "Title": "",
           "Key": "policy",
           "Rows": {
             "Policy": "Computer use policy"
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "policy",
           "Rows": {
-            "Answered": "Dec 18, 9:49 AM"
+            "Accepted": "Dec 18, 9:49 AM"
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "policy",
-          "Rows": {
-            "Record": "TD-202612-00000000000000000001"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
+        "Record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
       },
       "Tone": "good"
     }
@@ -983,122 +901,63 @@
     "full": {
       "Title": "Policy declined: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
       "Lines": [
-        "Contoso Laptop 14, serial 4F7K2M3, group tag Standard"
+        "jordan.lee@contoso.example",
+        "Contoso Laptop 14, serial 4F7K2M3, Standard"
       ],
-      "Who": "",
       "Groups": [
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Person": "jordan.lee@contoso.example"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "policy",
-          "Rows": {
-            "Policy": "Computer use policy"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "policy",
-          "Rows": {
-            "Answered": "Dec 18, 9:49 AM"
-          },
-          "More": 0
-        },
         {
           "Title": "",
           "Key": "policy",
           "Rows": {
             "Reason": "I want to ask my manager first."
           },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "policy",
-          "Rows": {
-            "Record": "TD-202612-00000000000000000001"
-          },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "What to do": "Talk to the person about it. The policy comes back at the next sign-in."
+            "Do this": "Talk to the person. The policy comes back at the next sign-in."
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open in Intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/00000000-0000-4000-8000-000000000101",
-        "Open the live view": "https://touchdown.contoso.example/board?run=00000000-0000-4000-8000-000000000201",
-        "Open the record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
+        "Live": "https://touchdown.contoso.example/live?run=00000000-0000-4000-8000-000000000201",
+        "Record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
       },
       "Tone": "warning"
     },
     "plain": {
       "Title": "Policy declined: LT-4F7K2M3",
       "Device": "LT-4F7K2M3",
+      "Notice": "",
       "Body": "",
-      "Lines": [],
-      "Who": "",
+      "Lines": [
+        "jordan.lee@contoso.example"
+      ],
       "Groups": [
-        {
-          "Title": "",
-          "Key": "overview",
-          "Rows": {
-            "Person": "jordan.lee@contoso.example"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "policy",
-          "Rows": {
-            "Policy": "Computer use policy"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "policy",
-          "Rows": {
-            "Answered": "Dec 18, 9:49 AM"
-          },
-          "More": 0
-        },
-        {
-          "Title": "",
-          "Key": "policy",
-          "Rows": {
-            "Record": "TD-202612-00000000000000000001"
-          },
-          "More": 0
-        },
         {
           "Title": "",
           "Key": "attention",
           "Rows": {
-            "What to do": "Talk to the person about it. The policy comes back at the next sign-in."
+            "Do this": "Talk to the person. The policy comes back at the next sign-in."
           },
-          "More": 0
+          "More": 0,
+          "Wrong": false
         }
       ],
       "Log": [],
       "Note": "",
       "Links": {
-        "Open the record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
+        "Record": "https://touchdown.contoso.example/record/TD-202612-00000000000000000001"
       },
       "Tone": "warning"
     }

@@ -1,7 +1,7 @@
 // Takes pictures of pages with a hidden Microsoft Edge, to look at them side by side. Nothing leaves this PC.
 //   node Dev/design/shoot.mjs <folder> <address> [address ...]     each address wide, laptop and phone, dark and light
 //   node Dev/design/shoot.mjs jobs.json                            a list of { url, out, w, h, scheme, wait, eval, full, mobile, scale }
-// For example, with the pretend server running:  node Dev/design/shoot.mjs out http://127.0.0.1:8797/board?case=many
+// For example, with the pretend server running:  node Dev/design/shoot.mjs out http://127.0.0.1:8797/live?case=many
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';

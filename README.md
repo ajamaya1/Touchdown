@@ -32,65 +32,44 @@ No password or alert link is ever on a computer.
 | **In Intune** | Permission to add a platform script. Computers that go through Autopilot |
 | **On your computer** | PowerShell 7.5 or newer: `winget install Microsoft.PowerShell`. Setup offers to install the one module it needs, `Az.Accounts` |
 | **The Intune certificates** | Setup reads them from your computer when it is in Intune. If it is not, run `Azure\Export-IntuneCa.ps1` on one that is, and copy `intune-ca.pem` into this folder. It holds nothing secret |
-| **Cost** | About $13 a month for the App Service Basic plan, plus a little for storage and logs. Check the [Azure pricing calculator](https://azure.microsoft.com/en-us/pricing/calculator/) for your region |
-| **Time** | About 6 minutes for the build in Azure, plus a few questions. Then set up one test computer |
+| **Cost** | About $13 a month for the App Service Basic plan, plus a little for storage and logs, and about $1.50 if you want an email when Touchdown itself has a problem. Check the [Azure pricing calculator](https://azure.microsoft.com/en-us/pricing/calculator/) for your region |
+| **Time** | About 6 to 15 minutes for the build in Azure, plus a few questions. Then set up one test computer |
 
 Touchdown works in the commercial Microsoft cloud. Azure Government and Azure in China are not supported.
 
-**Start in a test tenant** if you have one. Version 1.2.0 is tested with made-up data. A full run in a real Azure subscription is not done yet. [TASKS.md](TASKS.md) lists what is still to prove.
+**Start in a test tenant** if you have one. Version 1.3.0 is tested with made-up data. A full run in a real Azure subscription is not done yet. [TASKS.md](TASKS.md) lists what is still to prove.
 
 ## Set up Touchdown
 
-Unpack the ZIP and double-click `Setup.cmd`. Or run this in PowerShell 7:
+**New here? Follow the [setup guide](Docs/SETUP-GUIDE.md).** It goes step by step, from what to ask for to the first test, and has a checklist to print.
 
-```powershell
-.\Start-TouchdownSetup.ps1
-```
+In short:
 
-You sign in once, in the browser. Setup checks what is needed, asks a few questions, and shows everything it will make and what it costs. **Nothing is made before you say yes.** Then it:
+1. Unpack the ZIP and double-click `Setup.cmd`. Or run `.\Start-TouchdownSetup.ps1` in PowerShell 7.
+2. Sign in once, in the browser, and answer a few questions. **Nothing is made before you say yes.**
+3. Setup builds the Azure side, adds alerts in Teams if you want them, publishes a starter checklist and makes the script for Intune.
+4. Add the script in Intune yourself, for a small test group. Setup waits for the first computer to report.
 
-1. Builds the Azure side.
-2. Adds alerts in Teams, if you want them.
-3. Publishes a starter checklist, on a first setup only: Company Portal, OneDrive, Microsoft 365 Apps and Microsoft Teams.
-4. Makes the script for Intune.
-5. Waits for your first computer to report.
-
-Good to know while you do this:
-
-- **Choose the region with care.** Azure cannot move it later. Setup suggests one from the time zone of your computer.
-- **You become the first admin.** Nobody else can open the pages until you [add them](#add-people).
-- **Setup stopped, or you closed it?** Start it again. It finds what is in Azure and continues. If removing stopped halfway, it offers to finish that.
-- **Your account gets access to the checklist and the alert links only while Setup runs.** Setup takes it away at the end. If the window is closed in the middle, that access can stay. An update with Setup, a day later or more, takes it away.
+- **Azure cannot move the region later.** Check it before you say yes.
+- **Setup stopped, or you closed it?** Start it again. It continues where it was.
+- **Your account gets access to the checklist and the alert links only while Setup runs.** If the window is closed in the middle, that access can stay. An update with Setup, 4 hours later or more, takes it away.
 
 For choices Setup does not ask about, such as how long records are kept, see [deploying with more options](Docs/ARCHITECTURE.md#deploying-with-more-options).
 
 ## Add the script in Intune
 
-Setup makes `Output\Touchdown-PlatformScript.ps1`. It never puts it in Intune and never assigns anything. You choose the computers.
+Setup makes `Output\Touchdown-PlatformScript.ps1`. It never puts it in Intune and never assigns anything. Add it as a platform script with these settings. The [setup guide](Docs/SETUP-GUIDE.md#4-add-the-script-in-intune) shows each step.
 
-1. In the Intune admin center, open **Devices**, **Scripts and remediations**, **Platform scripts**. Choose **Add**, then **Windows 10 and later**.
-2. Name it `Touchdown` and choose the file.
-3. Set these three:
+| Setting | Choose |
+|---|---|
+| Run this script using the logged on credentials | **No** |
+| Enforce script signature check | **No**. Choose Yes only when you sign it, see [Move to production](#move-to-production) |
+| Run script in 64 bit PowerShell Host | **Yes** |
+| Assignment | A small group of new test **computers** |
 
-   | Setting | Choose |
-   |---|---|
-   | Run this script using the logged on credentials | **No** |
-   | Enforce script signature check | **No**. Choose Yes only when you sign it, see [Move to production](#move-to-production) |
-   | Run script in 64 bit PowerShell Host | **Yes** |
-4. Assign it to a small group of new test computers.
-
-**Let it through your web filter.** If you use Zscaler or another filter that inspects traffic, turn off SSL inspection for the relay address. Setup shows that address. Inspection breaks the certificate check, so reports would never arrive.
-
-**Make sure the checklist fits.** Every required app on the checklist must really be assigned to these computers. Otherwise Touchdown waits for something that never comes.
-
-### Only new computers
-
-Touchdown looks one time, when Intune installs it, whether somebody has used the computer before.
-
-- **Nobody yet, or the first person signed in less than a day ago:** it installs.
-- **Anyone else:** it is skipped. There is no window, and only a small note in the registry stays.
-
-The built-in Administrator does not count as a person. Any other account does. To test on a computer that is already in use, run `Install-Touchdown.ps1 -AnyDevice`.
+- **Turn off SSL inspection for the relay address** in your web filter. The name is in Setup's plan, so ask your network team early. Otherwise no report arrives.
+- **Every required app on the checklist must be assigned** to these computers. Otherwise Touchdown waits for something that never comes.
+- **Only new computers get it:** nobody signed in yet, or the first person did so less than a day ago. Others are skipped. The built-in Administrator does not count as a person.
 
 ### Add people
 
@@ -128,7 +107,8 @@ An online checklist has less power than the one built into the script. It cannot
 
 Open `/wall` on the screen, or choose **Wall display** on another page.
 
-- It needs the same sign-in as the other pages. Your sign-in settings in Microsoft Entra ID decide how long a screen can run before somebody has to sign in again.
+- **On a TV:** this is off by default, because three addresses then open without a Microsoft sign-in. Turn it on with `.\Setup.cmd -Update`. Then choose **Add a TV** and give it a name. Send the address and the 8-digit code to somebody. They open it on the TV and type the code. The TV needs no Microsoft sign-in and shows only totals. The code works once, for 24 hours or 1 hour. You can remove a TV at any time.
+- On your own screen, `/wall` needs the same sign-in as the other pages. Your sign-in settings in Microsoft Entra ID decide how long a screen can run before somebody has to sign in again.
 - `/wall?site=Austin` shows one site. `/wall?theme=light` is the light look.
 - A site is named only when 3 or more computers of the last 7 days have that group tag. The rest is under Other. Do not put the name of a person in a group tag.
 - Press Escape or click the logo to go to Live.
@@ -137,13 +117,15 @@ Open `/wall` on the screen, or choose **Wall display** on another page.
 
 ## Alerts
 
-There are nine: **Setup started**, **Pre-provisioning done**, **Setup resumed**, **Ready to work**, **Taking too long**, **Setup did not finish**, **Gone quiet**, **Policy accepted** and **Policy declined**. Each alert place gets the ones you choose.
+There are nine: **Autopilot enrollment started**, **Pre-provisioning completed**, **Setup resumed**, **Ready to work**, **Running late**, **Setup failed**, **No contact**, **Policy accepted** and **Policy declined**. Each alert place gets the ones you choose.
 
 - **Teams and Slack:** in **Settings**, under **Alerts**. You paste a link that you make in the channel, and send a test. Setup can add the first Teams channel too. Touchdown gets no permissions in Teams or Slack.
 - **Email:** run `.\Azure\Add-TouchdownAlerts.ps1` and answer the questions. You need to be an Exchange Administrator. Touchdown can only send from the one mailbox you choose.
 - **The daily summary:** one email at 7 AM with every setup of the day before, and the same rows as a file for Excel. Run the same script, choose email, then the daily summary. It has names and computer details in it, so think about who gets it.
-- **Pre-provisioning done** means that Autopilot set up a computer before anyone signed in. Press Reseal, then hand it over. **Setup resumed** follows when that computer is switched on again. A place you already have gets them after you turn them on in **Settings**, under **Alerts**.
-- **Gone quiet** means that a computer stopped reporting during setup. A new place gets it when you choose every alert or problems. For a place from before 1.2.0, turn it on in **Settings**, under **Alerts**.
+- **Pre-provisioning completed** means that Autopilot set up a computer before anyone signed in. Press Reseal, then hand it over. **Setup resumed** follows when that computer is switched on again. A place you already have gets them after you turn them on in **Settings**, under **Alerts**.
+- **No contact** means that a computer stopped reporting during setup. A new place gets it when you choose every alert or problems. For a place from before 1.2.0, turn it on in **Settings**, under **Alerts**.
+- **Ready to work** comes only when nothing is wrong. Otherwise that alert says **Finished with problems**, with what is wrong and what to do. Places that get only problems get it too, and hear when it is solved.
+- **Policy accepted** is left out at a place that gets **Ready to work** within 10 minutes, because that has the answer in it.
 
 More in [alerts](Docs/ARCHITECTURE.md#62-alerts) and [the daily summary](Docs/ARCHITECTURE.md#the-daily-summary).
 
@@ -178,10 +160,10 @@ Start Setup again. It finds Touchdown and shows a menu.
 
 **On a schedule:** `.\Start-TouchdownSetup.ps1 -Check -Yes -TenantId <company>` asks nothing. The exit code is 1 when something fails. `-Update -Yes` also asks nothing. It stops before changing anything when it would need an answer.
 
-**Go back to an earlier version.** Each deployment keeps what it uploaded in `Output\Deployed\<version>`. This puts one back:
+**Go back to an earlier version.** Each deployment keeps what it uploaded in `Output\Deployed`, in a folder with the version, the date and the time. The last three stay, and always the newest one of another version. This puts one back:
 
 ```powershell
-.\Azure\Deploy-TouchdownRelay.ps1 -TenantId <tenant> -SubscriptionId <id> -Package .\Output\Deployed\1.2.0
+.\Azure\Deploy-TouchdownRelay.ps1 -TenantId <tenant> -SubscriptionId <id> -Package .\Output\Deployed\<folder>
 ```
 
 Only the code in Azure goes back. Settings, records, alerts and computers do not change. There is no saved copy of versions before 1.2.0.
@@ -193,8 +175,8 @@ Only the code in Azure goes back. Settings, records, alerts and computers do not
 Production gets its own Azure side, pages, alerts and history. Nothing is shared with test.
 
 1. **Test first.** Work through the list of `.\Lab\Test-TouchdownReadiness.ps1 -List`. More in [ready for production](Docs/ARCHITECTURE.md#ready-for-production).
-2. **Run Setup and sign in to the production company.** Add the alerts and the people there.
-3. **Sign the script.** You need a code signing certificate that your computers already trust as a Trusted Publisher. Setup makes a script that is not signed, so build this one yourself:
+2. **Run Setup from a second new folder, and sign in to the production company.** Do not copy `intune-ca.pem` or `Output` from the test folder. Add the alerts and the people there.
+3. **Sign the script.** This is recommended for production, not required. Computers can then refuse a changed script. Without it, use the script Setup makes and go to step 5. To sign, you need a code signing certificate that your computers already trust as a Trusted Publisher. Setup makes a script that is not signed, so build this one yourself:
    ```powershell
    Copy-Item .\touchdown.json .\touchdown.production.json
    ```
@@ -206,16 +188,16 @@ Production gets its own Azure side, pages, alerts and history. Nothing is shared
    ```powershell
    .\Azure\Set-TouchdownChecklist.ps1 -StorageName <production records account> -Path .\touchdown.production.json -BuiltInPath .\Output\Production\Touchdown-PlatformScript.ps1
    ```
-5. **Add the script in Intune,** the same way as in test. You can now set **Enforce script signature check** to Yes.
+5. **Add the script in Intune,** the same way as in test. Set **Enforce script signature check** to Yes only if you signed it.
 6. **Assign it in steps:** IT staff first, then a small group, then everyone. Give each step a week.
-7. **Add the remediation.** Put the two scripts in `Remediation` in Intune as one remediation (run as SYSTEM, in 64-bit PowerShell). It finds a setup that is stuck and starts its checklist over.
+7. **Add the remediation.** Put the two scripts in `Remediation` in Intune as one remediation (run as SYSTEM, in 64-bit PowerShell). The [setup guide](Docs/SETUP-GUIDE.md#add-the-remediation) has the clicks and the licenses it needs. It finds a setup that is stuck and starts its checklist over.
 
 **For the next release,** start from the checklist that is in use, because somebody may have changed it in Settings. It is the file `touchdown.json` in the container `touchdown-config` of the records account. To download it in the Azure portal you need the role Storage Blob Data Reader there.
 
 ## Good to know
 
 - **A green check is not a security control.** The checks run as the person, so somebody determined could fake one on their own computer. The certificate proves which computer it is. The person and the results are what the computer says. Use Intune compliance to decide which computers are safe.
-- **The approximate location is on by default.** It comes from the internet address, so it is a guess. A VPN shows another place. For somebody at home it shows the area they live in. Tell your staff about it, or turn it off: run `Azure\Deploy-TouchdownRelay.ps1` with `-ImagedAt:$false`.
+- **The approximate location is on by default.** It comes from the internet address, so it is a guess. A VPN shows another place. For somebody at home it shows the area they live in. Tell your staff about it, or turn it off: the command is in the [setup guide](Docs/SETUP-GUIDE.md#from-one-group-to-everybody).
 - **When it is done, Touchdown removes itself.** Only the logs and a small registry note stay. With a policy it stays until the policy is accepted.
 - **Where the logs are:** `C:\ProgramData\Touchdown\Logs`. Open `Touchdown.log` in CMTrace as an administrator.
 - **Your own logo, color and words** are in Settings. On Windows 11 the wallpaper shows through the window softly. You can turn that off under Look.
@@ -252,6 +234,7 @@ The full list is in [troubleshooting](Docs/ARCHITECTURE.md#10-troubleshooting).
 
 | Document | For |
 |---|---|
+| [Docs/SETUP-GUIDE.md](Docs/SETUP-GUIDE.md) | Setting it up step by step, the first test, going live, and a checklist to print |
 | [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) | How every part works, all Azure resources, all scripts, troubleshooting |
 | [Docs/SECURITY-ARCHITECTURE.md](Docs/SECURITY-ARCHITECTURE.md) | An IT security review: permissions, data, threats and open gaps |
 | [Docs/Instant-Updates.md](Docs/Instant-Updates.md) | Optional: news on Live the moment it happens, instead of every 3 seconds |
