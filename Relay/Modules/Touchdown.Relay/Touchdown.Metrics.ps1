@@ -464,8 +464,9 @@ function Get-TdMetricsData {
 }
 
 function Initialize-TdMetrics {
-    <# Makes the numbers ahead of time, when somebody has opened another page. False: not now, because the list of Live is still being filled and comes first. #>
-    if (Test-TdMetricsReady $script:MetricsAheadSeconds) { return $true }
+    <# Makes the numbers ahead of time, when somebody has opened another page or a display needs them. Seconds: not when the last ones are newer than this. False: not now, because the list of Live is still being filled and comes first. #>
+    param([double]$Seconds = $script:MetricsAheadSeconds)
+    if (Test-TdMetricsReady $Seconds) { return $true }
     foreach ($r in 'admin', 'viewer') { $s = Get-TdLiveStore $r; if ($s.Data ? $s.Data['Todo'].Count : $s.Gate.CurrentCount -eq 0) { return $false } }
     [void](Get-TdMetricsData 7 -New); $true
 }
@@ -539,7 +540,11 @@ function ConvertTo-TdWallFact {
         } elseif ($help) { 'needsAttention' } elseif ($prep) { 'preProvisioned' } else { 'inProgress' }
         $who = @([string](Get-TdProp $r 'User'); if ([string](Get-TdProp $r 'AboutJson') -match '"email":\s*"([^"]+)"') { $Matches[1] })
         $plain = if ($f.Answer -and -not $f.Done) { $x = $r | Select-Object *; foreach ($n in 'Decision', 'AcceptedUtc', 'DeclinedUtc', 'DeclineCount') { $x | Add-Member $n '' -Force }; $x = ConvertTo-TdWallFact $x $Now $HasPolicy; if (-not $x) { return }; $x }
+        # For the widgets that count. Names of apps and items, never of a person. See Get-TdSignTotal in Touchdown.Signage.ps1.
+        $doing = [string](Get-TdProp $r 'NowJson'); $apps = @(if ($status -ne 'finished' -and $doing.Contains('"installing"')) { foreach ($d in ($doing | ConvertFrom-Json -DateKind String).doing) { if ($d.what -eq 'installing') { Limit-TdText $d.name 80 } } })
         [pscustomobject]@{
+            Apps = $apps; Scripts = $(if ($doing -match '"scripts":\{"done":(\d{1,4}),"total":(\d{1,4})\}') { , @([int]$Matches[1], [int]$Matches[2]) }); Windows = $(if ([string](Get-TdProp $r 'AboutJson') -match '"windows":\s*"([^"\\]{1,60})"') { $Matches[1] })
+            Items = @(if ($status -eq 'finished') { foreach ($c in $checks) { if ($c.name) { [pscustomobject]@{ Name = Limit-TdText $c.name 80; Ok = $c.status -eq 'ok' } } } })
             Is = $is; Wait = $f.Wait; Minutes = $m; Ended = $ended; Stage = $stage.Name; Tag = ([string](Get-TdProp $r 'GroupTag')).Trim()
             Status = $status; Declined = $help -and $status -eq 'progress'; Pre = if ($status -eq 'failed') { $f.State -ne 'failed' } else { $prep }; Problems = $status -eq 'finished' -and $f.Rough; Percent = $stage.Percent
             # How long it takes: the same rule as endOf on the live page. The clock stands still in the box, and stops at the end or at the last report.

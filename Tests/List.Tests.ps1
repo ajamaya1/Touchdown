@@ -166,7 +166,7 @@ Describe 'The list behind Live' {
             }
             $t = $both[0] | ConvertFrom-Json; foreach ($n in 'inProgress', 'needsAttention', 'finishedToday', 'typicalMinutes') { if ($t.$n) { $seen[$n] = 1 } }
         }
-        Assert-Equal $seen.Count 4 'all kinds were there'; foreach ($x in $list.admin.Known.Values) { Assert-Equal ($x.Wall.PSObject.Properties.Name -join ',') 'Is,Wait,Minutes,Ended,Stage,Tag,Status,Declined,Pre,Problems,Percent,Began,Until,Off,Since,Name,Serial,Plain' 'no person in it' }
+        Assert-Equal $seen.Count 4 'all kinds were there'; foreach ($x in $list.admin.Known.Values) { Assert-Equal ($x.Wall.PSObject.Properties.Name -join ',') 'Apps,Scripts,Windows,Items,Is,Wait,Minutes,Ended,Stage,Tag,Status,Declined,Pre,Problems,Percent,Began,Until,Off,Since,Name,Serial,Plain' 'no person in it' }
     }
     It 'says nothing on the wall while the list is still coming in, then everything' {
         Reset-Table; foreach ($i in 1..8) { Set-Row (New-Row "r$i" ($i / 2)) ([DateTime]::UtcNow.AddDays(-$i / 2)) }; $clean = { & $mod { foreach ($n in 'Wall', 'Live.admin', 'Live.viewer') { (Get-TdStore $n).Data = $null } } }; $w = & $mod { $script:WaitSeconds; $script:LiveSeconds }; & $clean

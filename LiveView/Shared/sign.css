@@ -1,0 +1,44 @@
+/* What a display of digital signage shows. The board and the previews of the admin page use it. All sizes are in rem: on the board one rem follows the screen, in a preview it is the one of the page. */
+.sign{--t-xs:1rem;--t-sm:1.1rem;--t-md:1.15rem;--t-lg:1.35rem;--t-xl:1.5rem;--icon:1.25rem;--bar:.35rem;display:flex;flex-direction:column;gap:1rem;min-height:0}.sign>*{flex:none}.sign p{margin:0}
+/* The four counters: a dot, a name and a number */
+.big{display:grid;grid-template-columns:repeat(4,1fr);gap:.95rem}.big>div{padding:.8rem 1.2rem .9rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card);white-space:nowrap}
+.big .is{font-size:1.17rem;color:var(--soft)}.big b{display:block;font-weight:400;font-size:2.7rem;line-height:1.15;font-variant-numeric:tabular-nums}
+.sign .is{align-items:center;gap:.6rem}.sign .is .dot{top:.05em;width:.65rem;height:.65rem}.sign .is.ring .dot{border-width:.14rem}
+/* A line for each computer: its name, how it is, a bar with its percentage while it goes on, and how long it took */
+.room{flex:1 1 0!important;min-height:0}.list{display:grid;gap:0 3.1rem;padding:.4rem 1.2rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card)}.list.two{grid-template-columns:1fr 1fr}.list ul{list-style:none;margin:0;padding:0}
+.pcl{height:3.55rem;display:grid;grid-template-columns:10.2rem minmax(0,1fr) 5.2rem 3.2rem 6.4rem;align-items:center;border-top:1px solid var(--line);font-size:1.22rem;line-height:1.25;white-space:nowrap}.pcl:first-child{border-top:0}
+.pcl>*{overflow:hidden;text-overflow:ellipsis}.pcl .nm{font-weight:600;padding-right:.6rem}.pcl .nm small{display:block;font-weight:400;font-size:.95rem;color:var(--soft);overflow:hidden;text-overflow:ellipsis}.pcl .pct,.pcl .t{text-align:right;font-variant-numeric:tabular-nums}.pcl .t{grid-column:5;color:var(--soft)}
+.one .pcl{height:4.35rem;grid-template-columns:18rem minmax(0,1fr) 16.5rem 4rem 8.7rem;font-size:1.39rem}.one .pcl .nm small{font-size:1.05rem}
+/* Up to 8 computers: the lines share the whole room, and grow. Up to 4, the bar has a line of its own under the name. */
+.list.grow{height:100%;--bar:.45rem}.grow ul{display:flex;flex-direction:column;min-height:0}.grow .pcl{flex:1 1 0;min-height:0;height:auto;max-height:12rem;font-size:1.5rem}
+.list.few{--bar:.6rem}.few .pcl{grid-template:"n s t" auto "b b p" auto/minmax(0,1fr) auto 7.4rem;align-content:center;gap:.8rem 2rem;font-size:1.7rem}.few .nm{grid-area:n;font-size:2.1rem;line-height:1.2}.few .is{grid-area:s}.few .pcl .t{grid-area:t}.few .bar{grid-area:b}.few .pcl .pct{grid-area:p}
+.list.solo{--bar:1rem}.solo .pcl{max-height:none;grid-template-columns:minmax(0,1fr) auto 9rem;gap:2.2rem 2.6rem;padding:0 1.6rem;font-size:2.4rem}.solo .nm{font-size:4rem}.solo .pcl .nm small{font-size:1.8rem}.solo .pct{font-size:3.4rem}.solo .is .dot{width:1rem;height:1rem}
+/* Computer names can have 15 characters */
+.two.long .pcl,.slim.long .pcl{grid-template-columns:14.2rem minmax(0,1fr) 3.4rem 2.9rem 5.9rem;font-size:1.17rem}
+/* A TV that stands has less room beside each other */
+.tall .pcl{height:3.55rem;grid-template-columns:13.5rem minmax(0,1fr) 7rem 3.3rem 6.5rem;font-size:1.22rem}
+.w-full{font-size:1.4rem;color:var(--soft)}.sign>.w-full,.holds>.w-full{flex:1}.w-full b{font-size:2.2rem;font-weight:400;line-height:1.25;color:var(--ink)}.w-full svg.i{width:4.5rem;height:4.5rem;stroke-width:1}
+/* Counters only: they get the whole screen */
+.only .big{flex:1;grid-template-columns:1fr 1fr}.only .big>div{display:flex;flex-direction:column;justify-content:center;padding:1rem 3rem}.only .big .is{font-size:2.2rem;gap:1rem}.only .big .is .dot{width:1.1rem;height:1.1rem}.only .big .is.ring .dot{border-width:.22rem}.only .big b{font-size:8rem}
+/* Two or four areas, each with one widget */
+.areas{flex:1 1 0!important;min-height:0;display:grid;gap:1rem;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}
+.area{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;padding:1.2rem 1.7rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card)}.area.rest-of{flex:1 1 0}.area.holds{padding:0;border:0;background:none;border-radius:0}.holds .big{flex:1;grid-template-columns:1fr 1fr}.holds .big>div{display:flex;flex-direction:column;justify-content:center}.holds .big b{font-size:4rem}
+.area h2{display:flex;align-items:center;gap:.8rem;margin:0 0 .5rem;font-size:1.6rem;line-height:1.3;font-weight:400;color:var(--soft);white-space:nowrap}.area h2 .dot{width:.8rem;height:.8rem}.area h2 span{overflow:hidden;text-overflow:ellipsis}.area h2 small{margin-left:auto;font-size:1.15rem;color:var(--faint)}
+.area .none{font-size:1.5rem;color:var(--soft)}.area>ul{list-style:none;margin:0;padding:0}.area>ul li{display:flex;align-items:center;gap:1.2rem;height:3.3rem;border-top:1px solid var(--line);font-size:1.5rem;line-height:1.2;white-space:nowrap}.area>ul .nm{overflow:hidden;text-overflow:ellipsis}
+.a-pcs .n{font-weight:400;font-size:5.4rem;line-height:1.2;font-variant-numeric:tabular-nums}.a-pcs .nm{flex:1;font-weight:600}.a-pcs .nm small{display:block;font-weight:400;font-size:1.05rem;color:var(--soft);overflow:hidden;text-overflow:ellipsis}.a-pcs>ul .bar{width:9rem;--bar:.45rem}.a-pcs .pct{width:3.4rem;text-align:right;font-variant-numeric:tabular-nums}.a-pcs .is{color:var(--soft)}
+/* A low area has its number beside the heading */
+.a-pcs.low{position:relative}.a-pcs.low:not(.alone) h2{padding-right:5.5rem}.a-pcs.low:not(.alone) .n{position:absolute;right:1.7rem;top:.7rem;font-size:2.7rem}
+.a-bars>ul li{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 7rem;height:3.4rem;border:0;font-size:1.4rem;--bar:.6rem}.a-bars .nm{white-space:normal;line-height:1.14;padding-bottom:.12em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.a-bars b{font-weight:400;text-align:right;font-variant-numeric:tabular-nums}
+.w-cols{flex:1;min-height:0;display:flex;gap:1.6rem}.w-cols div{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;font-size:1.3rem;color:var(--soft)}.w-cols u{flex:0 1 0}.w-cols i{flex:0 1 0;width:100%;max-width:7rem;min-height:.25rem;border-radius:.4rem .4rem 0 0;background:var(--accent)}.w-cols .zero i{background:var(--track)}.w-cols b{font-weight:400;font-size:1.7rem;line-height:1.3;color:var(--ink);font-variant-numeric:tabular-nums}.w-cols span{margin-top:.5rem}
+.nums{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;align-items:center;gap:1.6rem}.nums div{min-width:0}.nums span,.nums small{display:block;font-size:1.3rem;line-height:1.3;color:var(--soft)}.nums b{display:block;font-weight:400;font-size:3rem;line-height:1.25;white-space:nowrap;font-variant-numeric:tabular-nums}.nums div:only-child b{font-size:5.4rem}.nums.high{grid-auto-flow:row;grid-auto-columns:auto}.nums.high b{font-size:4.4rem}.nums b.nothing{font-size:1.5rem!important;color:var(--soft);white-space:normal}
+.a-text{justify-content:center}.a-text h2{margin-bottom:.8rem}.a-text .text{font-size:2.1rem;line-height:1.35;overflow-wrap:anywhere}.two .a-text .text,.rest-of.a-text .text{font-size:3rem}
+/* A message under any layout */
+.sign .words{padding:.8rem 1.7rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card);font-size:1.9rem;line-height:1.3;overflow-wrap:anywhere}
+/* A band above the rest: one line of it */
+.area.strip{padding:.9rem 1.7rem}.strip.a-text .text{font-size:1.7rem}.strip.a-text h2,.strip.a-numbers h2{font-size:1.17rem;margin:0}.strip .nums b{font-size:2.7rem}
+.rest{font-size:1.5rem;color:var(--soft)}.rest b{font-weight:400;color:var(--ink);font-variant-numeric:tabular-nums}
+@media (orientation:portrait){.wall .big{grid-template-columns:1fr 1fr}.wall .areas.two{grid-template-columns:minmax(0,1fr)}.wall .w-cols{gap:.8rem}}
+/* A phone or a small window: smaller, it can scroll */
+@media (max-width:760px){.wall .sign,.wall .room,.wall .areas,.wall .area.rest-of{flex:none!important}.wall .areas{grid-template-columns:minmax(0,1fr);grid-auto-rows:auto}.wall .area{padding:.8rem 1rem}.wall .a-pcs.low:not(.alone) .n{right:1rem;top:.3rem;font-size:2.4rem}.wall .a-days .w-cols{height:14rem;flex:none}.wall .big{grid-template-columns:1fr 1fr}.wall .big>div{padding:.6rem 1rem}.wall .big b{font-size:2.2rem}.wall .list{padding:.2rem 1rem}
+.wall .pcl{height:auto;min-height:3.9rem;padding:.5rem 0;grid-template-columns:minmax(0,1fr) 2.9rem 6.6rem;gap:.2rem .6rem;font-size:1.17rem}.wall .pcl .is{grid-column:2/-1;justify-self:end}.wall .pcl .bar{grid-column:1}.wall .pcl .t{grid-column:3}}
+@media (forced-colors:active){.big>div,.list,.area,.sign .words{border:1px solid CanvasText}.w-cols i{background:Highlight;forced-color-adjust:none}}

@@ -170,4 +170,6 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 
 The tab opens `/wall-tvs` for an admin and the board `/wall` for a viewer.
 
+`sign.js` and `sign.css` draw what a display shows. A page that needs them has the marks `/*td-sign-css*/` and `/*td-sign-js*/` after the shared ones, each once. `sign.read(answer, tv)` takes an answer of `/wall-data` or `/tv-data` and gives back only the allowed fields, or `null`. `sign.draw(box, data, which, at)` draws one screen into a box that is on the page already, and gives the number of pages its lists have. `sign.noPeople(data)` takes all names of people out. `sign.WIDGETS` and `sign.LAYOUTS` are what it knows. Anything else becomes the four counters. All sizes are in rem.
+
 `<html class="wall">` makes every part larger and lets sizes follow the width of the screen. No `td.header` there. Its own classes: `w-top` with `mark` and `w-clock`, `w-stages` (rows of name, `td.bar`, `b`), `w-sites` with `w-site` (an `h3` and a `dl`), `w-pages` (dots, `on` for this one), `w-full` (one message in the middle).

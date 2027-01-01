@@ -29,7 +29,7 @@ function Get-TdOpenHealth {
        Each address is asked in the way it takes, because our app answers 404 to another way, and that looked closed. On a real address 400 and 404 are answers of our app too, so it is open. Only a path that does not exist may say that. #>
     param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][bool]$On)
     $get = '/', '/board', '/wall', '/wall-data', '/wall-tvs', '/live', '/live/data', '/live/older', '/metrics', '/metrics/data', '/record/x', '/builder', '/settings', '/api/me', '/api/builder', '/api/builder/version', '/api/builder/access', '/api/builder/alerts', '/api/wall-tvs'
-    $post = '/negotiate', '/api/builder/publish', '/api/builder/access', '/api/builder/apps', '/api/builder/alerts', '/api/builder/alerts/test', '/api/builder/alerts/remove', '/api/builder/report', '/api/wall-tvs/add', '/api/wall-tvs/extend', '/api/wall-tvs/people', '/api/wall-tvs/remove'
+    $post = '/negotiate', '/api/builder/publish', '/api/builder/access', '/api/builder/apps', '/api/builder/alerts', '/api/builder/alerts/test', '/api/builder/alerts/remove', '/api/builder/report', '/api/wall-tvs/add', '/api/wall-tvs/extend', '/api/wall-tvs/people', '/api/wall-tvs/change', '/api/wall-tvs/remove', '/api/wall-library'
     $trick = '/tv/../live', '/tv/%2e%2e/live', '/tv/..%2flive', '/tv;/../live', '/tv/live', '/TV/../live', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '//live'
     $code = (Get-TdRawAnswer $Server '/tv').Code; if ($code -eq 403) { throw 'The web app refuses this network (HTTP 403).' }
     $look = { param($p, $a, $fine) if ($a.Code -eq 0 -or $a.Code -ge 500) { throw "No good answer for $p ($($a.Code))." }; if ($a.Own -or $a.Code -notin $fine) { "$p (HTTP $($a.Code))" } }

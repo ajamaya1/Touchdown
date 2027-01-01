@@ -9,7 +9,7 @@ $keepEnv = @{}; foreach ($k in 'WEBSITE_AUTH_ENABLED', 'WEBSITE_HOSTNAME', 'TOUC
 $env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12.azurewebsites.net'; $env:TOUCHDOWN_RECORDS = 'recs'; $env:TOUCHDOWN_STORAGE = 'work'; $env:TOUCHDOWN_SIGNALR = ''; $env:AzureWebJobsStorage__accountName = 'liveacc'
 
 & $mod {
-    $script:Blobs = @{}; $script:Tag = 0; $script:Down = $false; $script:Race = ''; $script:Asked = 0; $script:Rows = @()
+    $script:Blobs = @{}; $script:Tag = 0; $script:Down = $false; $script:Race = ''; $script:Asked = 0; $script:LibRace = ''; $script:Rows = @()
     function script:Get-TdStorageHeader { @{} }
     function script:Get-TdLiveRow { foreach ($r in $script:Rows) { foreach ($n in $script:SmallColumns -split ',') { if (-not $r.PSObject.Properties[$n]) { $r | Add-Member $n $null } }; $r } }
     function script:Get-TdWaitingRow { }
@@ -22,12 +22,13 @@ $env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12
         param($Uri, $Method = 'Get', $Headers, $Body, $ContentType, $TimeoutSec, [switch]$SkipHttpErrorCheck)
         $script:Asked++; if ($script:Down) { throw 'no answer from storage' }
         if ($Uri -match '^https://work\.queue\.core\.windows\.net/(touchdown-(?:test|notify))/messages$' -and $Method -eq 'Post') { $script:Queue += "$($Matches[1]) $([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($Body -replace '<[^>]+>'))))"; return }
-        if ($Uri -notin 'https://liveacc.blob.core.windows.net/touchdown-tv/tvs.json', 'https://liveacc.blob.core.windows.net/touchdown-tv/guesses.json', 'https://recs.blob.core.windows.net/touchdown-access/access.json') { throw "Nothing may be asked from $Uri" }
+        if ($Uri -notin 'https://liveacc.blob.core.windows.net/touchdown-tv/tvs.json', 'https://liveacc.blob.core.windows.net/touchdown-tv/guesses.json', 'https://liveacc.blob.core.windows.net/touchdown-tv/library.json', 'https://recs.blob.core.windows.net/touchdown-access/access.json') { throw "Nothing may be asked from $Uri" }
         $say = { param($code, $bytes = @(), $h = @{}) [pscustomobject]@{ StatusCode = $code; RawContentStream = [IO.MemoryStream]::new([byte[]]$bytes); Headers = $h } }
         if ($Method -eq 'Put') {
             if ($Uri -notlike '*touchdown-tv*') { throw 'Only its own container.' }
             if (-not $Headers['If-Match'] -and $Headers['If-None-Match'] -ne '*') { throw 'A file must never be written without a condition.' }
             if ($script:Race -and $Uri -like '*/tvs.json') { Set-Fake $Uri ([Text.Encoding]::UTF8.GetBytes($script:Race)); $script:Race = '' }          # another server was first
+            if ($script:LibRace -and $Uri -like '*/library.json') { Set-Fake $Uri ([Text.Encoding]::UTF8.GetBytes($script:LibRace)); $script:LibRace = '' }
             $b = $script:Blobs[$Uri]; if (($Headers['If-None-Match'] -and $b) -or ($Headers['If-Match'] -and $b.ETag -cne $Headers['If-Match'])) { return & $say 412 }
             Set-Fake $Uri $Body; return & $say 201 @() @{ ETag = @($script:Blobs[$Uri].ETag) }
         }
@@ -35,15 +36,15 @@ $env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12
     }
 }
 
-$sam = '11111111-1111-1111-1111-111111111111'; $kim = '22222222-2222-2222-2222-222222222222'; $tvs = 'https://liveacc.blob.core.windows.net/touchdown-tv/tvs.json'; $guesses = 'https://liveacc.blob.core.windows.net/touchdown-tv/guesses.json'
+$sam = '11111111-1111-1111-1111-111111111111'; $kim = '22222222-2222-2222-2222-222222222222'; $tvs = 'https://liveacc.blob.core.windows.net/touchdown-tv/tvs.json'; $guesses = 'https://liveacc.blob.core.windows.net/touchdown-tv/guesses.json'; $library = 'https://liveacc.blob.core.windows.net/touchdown-tv/library.json'
 $page = @{ 'x-touchdown' = '1'; 'content-type' = 'application/json'; origin = 'https://touchdown-live-ab12.azurewebsites.net' }
 function Get-File { param($Uri) & $mod { param($u) if ($script:Blobs[$u]) { [Text.Encoding]::UTF8.GetString($script:Blobs[$u].Bytes) } } $Uri }
 function Set-File { param($Uri, $Text) & $mod { param($u, $t) Set-Fake $u ([Text.Encoding]::UTF8.GetBytes($t)) } $Uri $Text }
 # Another server: nothing in memory, the same storage.
-function Clear-Memory { & $mod { foreach ($n in 'Tvs', 'TvTries', 'Wall', 'Live.admin', 'Live.viewer') { (Get-TdStore $n).Data = $null }; $script:AccessCache = $null } }
+function Clear-Memory { & $mod { foreach ($n in 'Tvs', 'Library', 'Metrics', 'SignMetrics', 'TvTries', 'Wall', 'Live.admin', 'Live.viewer') { (Get-TdStore $n).Data = $null }; $script:AccessCache = $null } }
 function New-Row { param($Tag, $n) $t = { param($m) [DateTime]::UtcNow.AddMinutes(-$m).ToString('yyyy-MM-ddTHH:mm:ssZ') }; [pscustomobject]@{ PartitionKey = "PRIVATE-dev$Tag$n"; RowKey = "PRIVATE-run$Tag$n"; DeviceName = 'PRIVATE-PC-0001'; Serial = "PRIVATE-$Tag$n"; User = 'PRIVATE@contoso.example'; State = 'setup'; StartedUtc = (& $t 60); SetupUtc = (& $t 60); FirstSeenUtc = (& $t 60); LastSeenUtc = (& $t 1); FinishedUtc = ''; AcceptedUtc = ''; Decision = ''; ChecksJson = '[{"id":"PRIVATE","name":"PRIVATE","required":true,"setup":true,"status":"waiting"}]'; GroupTag = $Tag; ImagedAt = 'PRIVATE, Texas' } }
 function Reset-All {
-    & $mod { $script:Blobs = @{}; $script:Down = $false; $script:Race = ''; $script:Asked = 0; $script:Queue = @() }; Clear-Memory; $env:TOUCHDOWN_TV = 'on'; $env:WEBSITE_AUTH_ENABLED = 'True'
+    & $mod { $script:Blobs = @{}; $script:Down = $false; $script:Race = ''; $script:Asked = 0; $script:LibRace = ''; $script:Queue = @() }; Clear-Memory; $env:TOUCHDOWN_TV = 'on'; $env:WEBSITE_AUTH_ENABLED = 'True'
     Set-File 'https://recs.blob.core.windows.net/touchdown-access/access.json' (@{ people = @(@{ name = 'sam@contoso.example'; id = $sam; kind = 'user'; role = 'admin' }, @{ name = 'kim@contoso.example'; id = $kim; kind = 'user'; role = 'viewer' }) } | ConvertTo-Json -Depth 5)
     & $mod { param($r) $script:Rows = $r } @((1..4 | ForEach-Object { New-Row 'Austin' $_ }) + (1..3 | ForEach-Object { New-Row 'Lyon' $_ }) + (New-Row 'PRIVATE-Pat' 1) + (1..3 | ForEach-Object { New-Row 'PRIVATE@contoso.example' $_ }) + (1..3 | ForEach-Object { New-Row 'PRIVATE, Texas' $_ }))
 }
@@ -52,9 +53,9 @@ if (-not ('HttpResponseContext' -as [type])) { Add-Type 'public class HttpRespon
 function global:Push-OutputBinding { param($Name, $Value) $global:TdAnswer = $Value }
 $script:AllLog = ''
 function Invoke-Function {
-    param($Name, $Headers = @{}, $Body)
+    param($Name, $Headers = @{}, $Body, $Query = @{})
     $global:TdAnswer = $null; $h = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase); foreach ($k in $Headers.Keys) { $h[$k] = $Headers[$k] }
-    $script:Log = (& "$root\LiveView\$Name\run.ps1" -Request ([pscustomobject]@{ Headers = $h; Query = @{}; Params = @{}; RawBody = $Body }) *>&1 | ForEach-Object { "$_" }) -join "`n"; $script:AllLog += "`n$($script:Log)"
+    $script:Log = (& "$root\LiveView\$Name\run.ps1" -Request ([pscustomobject]@{ Headers = $h; Query = $Query; Params = @{}; RawBody = $Body }) *>&1 | ForEach-Object { "$_" }) -join "`n"; $script:AllLog += "`n$($script:Log)"
     if ($global:TdAnswer.ContentType -like 'application/json*') { $global:TdAnswer | Add-Member -NotePropertyName Json -NotePropertyValue ($global:TdAnswer.Body | ConvertFrom-Json -DateKind String) -Force }
     $global:TdAnswer
 }
@@ -84,7 +85,7 @@ Describe 'A code for a TV' {
         [void](Send-Code $code); [void](Send-Code $code); Assert-True ($script:AllLog -notmatch $code) 'not in the log'
     }
     It 'is not for viewers, strangers or another website' {
-        Reset-All; foreach ($f in 'WallTvAdd', 'WallTvRemove', 'WallTvExtend', 'WallTvPeople') {
+        Reset-All; foreach ($f in 'WallTvAdd', 'WallTvRemove', 'WallTvExtend', 'WallTvPeople', 'WallTvChange', 'WallLibrary') {
             Assert-Equal (Send-Admin $f @{ name = 'x'; id = 'x' } (New-SignIn $kim)).StatusCode 403 $f; Assert-Equal (Send-Admin $f @{ name = 'x' } @{}).StatusCode 401 $f; Assert-Equal (Invoke-Function $f (New-SignIn) '{"name":"x"}').StatusCode 403 "$f, not our page"
         }
         Assert-Equal (Invoke-Function WallTvList (New-SignIn $kim)).StatusCode 403; Assert-Equal (Invoke-Function WallTvList).StatusCode 401; $a = Invoke-Function WallTvs (New-SignIn $kim); Assert-Equal "$($a.StatusCode) $($a.Headers.Location)" '302 /live'; Assert-Equal (Invoke-Function WallTvs (New-SignIn)).StatusCode 200
@@ -395,6 +396,235 @@ Describe 'The open addresses' {
         foreach ($d in Get-ChildItem "$root\LiveView\*\function.json") { $n = "Function.$($d.Directory.Name).User"; $hit = $lv.PSObject.Properties.Name | Where-Object { $n.StartsWith($_) } | Sort-Object Length -Descending | Select-Object -First 1; $is = if ($hit) { $lv.$hit } else { $lv.default }; Assert-Equal $is $(if ($d.Directory.Name -in 'Tv', 'TvData') { 'Warning' } else { 'Information' }) $n }
     }
 }
+# Another server wrote the library, or an admin by hand.
+function Set-Library { param([object[]]$Screens = @(), [object[]]$Playlists = @(), [object[]]$Groups = @()) Set-File $library (@{ screens = $Screens; playlists = $Playlists; groups = $Groups } | ConvertTo-Json -Depth 10); Clear-Memory }
+function Send-Library { param([hashtable]$Sent) Send-Admin2 WallLibrary $Sent }
+function Send-Admin2 { param($Name, $Sent) $h = New-SignIn; foreach ($k in $page.Keys) { $h[$k] = $page[$k] }; Invoke-Function $Name $h ($Sent | ConvertTo-Json -Depth 8) }
+function Get-Tv1 { param($n = 0) (Invoke-Function WallTvList (New-SignIn)).Json.tvs[$n] }
+function Set-Look { param([hashtable]$More, $n = 0) $t = Get-Tv1 $n; $a = Send-Admin2 WallTvChange (@{ id = $t.id; rev = $t.rev } + $More); Assert-Equal $a.StatusCode 200 $a.Body; Clear-Memory }
+Describe 'Screens of their own' {
+    $two = { param($a = 'ready', $b = 'attention') @{ layout = 'two'; areas = @(@{ kind = $a }, @{ kind = $b }) } }
+    function New-Screen { param($Name = 'Door', $Screen = (& $two), [switch]$Draft) $a = Send-Library @{ kind = 'screen'; do = 'save'; name = $Name; screen = $Screen }; Assert-Equal $a.StatusCode 200 $a.Body; if (-not $Draft) { $b = Send-Library @{ kind = 'screen'; do = 'publish'; id = $a.Json.id; rev = 1 }; Assert-Equal $b.StatusCode 200 $b.Body }; $a.Json.id }
+    function Get-Screen { param($Id) (Invoke-Function WallTvList (New-SignIn)).Json.library.screens | Where-Object id -eq $Id }
+    It 'are saved as a draft, and a TV only gets what was published' {
+        Reset-All; $c = Add-Tv; $id = New-Screen -Draft; $t = Get-Tv1; Assert-Equal (Send-Admin2 WallTvChange @{ id = $t.id; rev = $t.rev; view = "s:$id" }).StatusCode 400 'not published'; Assert-Equal (Send-Library @{ kind = 'screen'; do = 'publish'; id = $id; rev = 1 }).StatusCode 200; Set-Look @{ view = "s:$id" }; Assert-Equal "$((Get-Data $c).Json.screens[0].areas.kind)" 'ready attention'
+        Assert-Equal (Send-Library @{ kind = 'screen'; do = 'save'; id = $id; rev = 2; screen = (& $two 'days' 'week') }).StatusCode 200; Clear-Memory; Assert-Equal "$((Get-Data $c).Json.screens[0].areas.kind)" 'ready attention' 'only a draft'
+        $p = (Invoke-Function WallTvList (New-SignIn) '' @{ preview = '1' }).Json; Assert-Equal "$($p.parts[$p.views."d:$id"].screens[0].areas.kind) $($p.parts[$p.views."s:$id"].screens[0].areas.kind)" 'days week ready attention'
+        $a = Send-Library @{ kind = 'screen'; do = 'publish'; id = $id; rev = 3 }; Assert-Equal $a.StatusCode 200; Assert-True ($script:AllLog -match "signage done, screen .Door. $id published to 1 displays"); Clear-Memory; Assert-Equal "$((Get-Data $c).Json.screens[0].areas.kind)" 'days week'
+        Assert-Equal (Send-Library @{ kind = 'screen'; do = 'save'; id = $id; rev = 4; screen = (& $two 'days' 'week') }).StatusCode 200; Assert-True ($null -eq (Get-Screen $id).draft) 'nothing is different'
+    }
+    It 'take only known fields' {
+        Reset-All; $id = New-Screen 'A' @{ layout = 'four'; evil = 1; strip = ' Door  4 '; areas = @(@{ kind = 'failed'; site = 'Austin'; period = 30; rows = 3; text = 'no'; people = $true; label = 'names' }, @{ kind = 'message'; text = 'Hi'; site = 'Austin' }, @{ kind = 'sites'; site = 'Austin' }, @{ kind = 'counters' }) }
+        Assert-Equal ((Get-Screen $id).live | ConvertTo-Json -Depth 5 -Compress) '{"layout":"four","areas":[{"kind":"failed","site":"Austin","period":30,"rows":3},{"kind":"message","text":"Hi"},{"kind":"sites"},{"kind":"counters"}],"strip":"Door 4"}'
+        $f = Get-File $library; foreach ($bad in $null, 'x', @{}, @{ layout = 'five'; areas = @() }, @{ layout = 'two'; areas = @(@{ kind = 'ready' }) }, (& $two 'nothing'), (& $two 'typical'), (& $two 7), @{ layout = 'one'; areas = @(@{ kind = 'steps' }) }, @{ layout = 'list'; areas = @(@{ kind = 'list' }, @{ kind = 'list' }) }, @{ layout = 'two'; areas = @(@{ kind = 'ready'; site = 'pat@contoso.example' }, @{ kind = 'ready' }) }, @{ layout = 'two'; areas = @(@{ kind = 'failed'; period = 8 }, @{ kind = 'ready' }) }, @{ layout = 'two'; areas = @(@{ kind = 'failed'; rows = '3' }, @{ kind = 'ready' }) }, ((& $two) + @{ strip = 'x' * 201 }), ((& $two) + @{ strip = 5 })) { $a = Send-Library @{ kind = 'screen'; do = 'save'; name = 'B'; screen = $bad }; Assert-Equal $a.StatusCode 400 "$($bad | ConvertTo-Json -Depth 5 -Compress)" }; Assert-Equal (Get-File $library) $f
+        $m = New-Screen 'C' @{ layout = 'two'; areas = @(@{ kind = 'message' }, @{ kind = 'ready' }) } -Draft; $a = Send-Library @{ kind = 'screen'; do = 'publish'; id = $m; rev = 1 }; Assert-Equal "$($a.StatusCode) $($a.Json.message)" '400 Write the message first.'
+    }
+    It 'stay a draft in a copy, and keep what was published' { Reset-All; $id = New-Screen; Assert-Equal (Send-Library @{ kind = 'screen'; do = 'save'; id = $id; rev = 2; screen = (& $two 'days' 'week') }).StatusCode 200; $a = Send-Library @{ kind = 'screen'; do = 'clone'; id = $id; name = 'Copy' }; $s = Get-Screen $a.Json.id; Assert-Equal "$($s.live.areas.kind) | $($s.draft.areas.kind)" 'ready attention | days week' }
+    It 'can be copied and renamed, and deleted only when something else takes their place' {
+        Reset-All; $c = Add-Tv; $id = New-Screen; $a = Send-Library @{ kind = 'screen'; do = 'clone'; id = $id; name = 'Door 2' }; Assert-Equal $a.StatusCode 200; Assert-Equal "$((Get-Screen $a.Json.id).live.areas.kind)" 'ready attention'; Assert-Equal (Send-Library @{ kind = 'screen'; do = 'rename'; id = $id; rev = 2; name = 'Gate' }).StatusCode 200
+        $p = (Send-Library @{ kind = 'playlist'; do = 'save'; name = 'P'; items = @(@{ view = "s:$id"; seconds = 20 }, @{ view = 't:list'; seconds = 20 }) }).Json.id; Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'publish'; id = $p; rev = 1 }).StatusCode 200; Set-Look @{ view = "s:$id" }
+        $a = Send-Library @{ kind = 'screen'; do = 'delete'; id = $id; rev = 3 }; Assert-Equal "$($a.StatusCode) $($a.Json.inUse.displays) $($a.Json.inUse.playlists)" '409 Front desk P'; Assert-Equal (Send-Library @{ kind = 'screen'; do = 'delete'; id = $id; rev = 3; instead = "p:$p" }).StatusCode 400 'no playlist in a playlist'
+        Assert-Equal (Send-Library @{ kind = 'screen'; do = 'delete'; id = $id; rev = 3; instead = 't:site' }).StatusCode 200; Clear-Memory; $l = (Invoke-Function WallTvList (New-SignIn)).Json; Assert-Equal "$($l.tvs[0].view) $($l.library.playlists[0].live.items.view) $(@($l.library.screens).Count)" 't:site t:site t:list 1'
+    }
+    It 'are 30 at most' { Reset-All; Set-Library @(1..30 | ForEach-Object { @{ id = "i$_"; name = "n$_"; rev = 1; live = (& $two) } }); Assert-Equal (Send-Library @{ kind = 'screen'; do = 'save'; name = 'more'; screen = (& $two) }).StatusCode 400 }
+    It 'have every widget on the page that this version knows' {
+        $js = Get-Content "$root\LiveView\Shared\sign.js" -Raw; $names = [regex]::Match($js, '(?s)const WIDGETS = \{(.*?)\n\};').Groups[1].Value; $known = @(& $mod { $script:SignWidgets.Keys }); foreach ($k in $known) { Assert-True ($names -match "\b$k\: \{") $k }; Assert-Equal $known.Count 25
+        foreach ($l in & $mod { $script:SignFits.Keys }) { Assert-Equal @(& $mod { param($x) $script:SignFits[$x] } $l).Count (& $mod { param($x) $script:SignLayouts[$x] } $l) $l }
+    }
+}
+Describe 'What a display shows' {
+    # Three in progress, two pre-provisioned, one failed. Nobody signed in to the pre-provisioned ones.
+    $mixed = { Set-Rows (@((1..3 | ForEach-Object { New-Setup "P$_" @{ User = "person$_@contoso.example" } }) + (1..2 | ForEach-Object { New-Setup "R$_" @{ ChecksJson = '[{"id":"a","name":"A","required":true,"setup":true,"status":"ok"}]' } }) + (New-Setup 'F1' @{ State = 'failed'; User = 'bad1@contoso.example' }) + (New-Setup 'L1' @{ GroupTag = 'Lyon' }))) }
+    It 'is the same answer as before for the list and for the counters, whichever way it was chosen' {
+        foreach ($x in @('names', 't:list', 'names'), @('serials', 't:list', 'serials'), @('counts', 't:numbers', 'serials'), @('counts', 't:list', '')) {
+            Reset-All; & $mixed; $old = (Get-Data (Add-Tv 'Old' '' $true $x[0])).Body; $c = Add-Tv 'New' '' $true 'counts'; Set-Look @{ view = $x[1]; label = $x[2] } 1; Assert-Equal (Get-Data $c).Body $old "$x"
+        }
+    }
+    It 'sends each widget only what it shows' {
+        Reset-All; & $mixed; $c = Add-Tv; Set-Look @{ view = 't:site'; label = 'serials' }; $a = (Get-Data $c).Json; Assert-Equal "$($a.screens.Count) $($a.screens[0].layout) $($a.screens[0].areas.kind) $($a.sets.Count)" '1 two ready attention 2'
+        $r = $a.sets[0]; $n = $a.sets[1]; Assert-Equal "$($r.count) $(@($r.computers.name | Sort-Object) -join ',')" '2 SNR1,SNR2'; Assert-Equal "$($n.count) $($n.computers.name)" '1 SNF1'; Assert-True ((Get-Data $c).Body -notmatch 'SNP|PC-|person|bad1') 'nothing of the others, no computer name and no person'
+        Assert-Equal "$($a.inProgress) $($a.PSObject.Properties['computers'])" '4 ' 'and the counters for a page that does not know this'
+        Set-Look @{ label = '' }; $b = (Get-Data $c).Body; Assert-True ($b -notmatch 'SN|PC-|computers') $b; Assert-True ($b -match '"kind":"ready","site":"","count":2')
+    }
+    It 'has pictures for an admin: what each display gets, each answer once, and never a person' {
+        Reset-All; & $mixed; $c = Add-Tv 'A'; $d = Add-Tv 'B'; $e = Add-Tv 'C' '' $true 'counts'; Set-Look @{ view = 't:site' }; foreach ($t in @(Get-Tv1; Get-Tv1 1)) { Assert-Equal (Send-Admin2 WallTvPeople @{ id = $t.id; on = $true }).StatusCode 200 }; $code = New-Code 'Waits'
+        $ask = { param($h) Invoke-Function WallTvList $h '' @{ preview = '1' } }; $a = & $ask (New-SignIn); Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal (($a.Json.PSObject.Properties.Name) -join ' ') 'tvs views parts'; Assert-Equal (($a.Json.views.PSObject.Properties.Name) -join ' ') 't:list t:numbers t:site t:week'
+        Assert-True ($a.Body -notmatch "person|bad1|contoso|$code") 'no person, no code'; $id = { param($n) $a.Json.parts[$a.Json.tvs.((Get-Tv1 $n).id)] }; Assert-Equal @($a.Json.tvs.PSObject.Properties).Count 4; Assert-Equal @($a.Json.parts | ForEach-Object { $_ | ConvertTo-Json -Depth 9 -Compress } | Sort-Object -Unique).Count @($a.Json.parts).Count 'each once'
+        Assert-Equal "$((& $id 0).screens[0].layout)" 'two'; Assert-Equal @((& $id 1).computers).Count 7; Assert-Equal ((& $id 2) | ConvertTo-Json -Depth 9 -Compress) ((Get-Data $e).Json | ConvertTo-Json -Depth 9 -Compress) 'the same as on that TV'; Assert-True (($a.Json.parts[$a.Json.views.'t:list'].computers.name -join ' ') -notmatch 'PC-') 'a template shows serial numbers'
+        Assert-Equal (& $ask (New-SignIn $kim)).StatusCode 403; Assert-Equal (& $ask @{}).StatusCode 401
+    }
+    It 'shows the week as numbers only, and no share or time of fewer than 3 computers' {
+        $day = { param($d) [DateTime]::UtcNow.AddDays(-$d).ToString('yyyy-MM-ddTHH:mm:ssZ') }; $fin = { param($i, $d, $tag, $rough) New-Setup $i @{ State = 'completed'; GroupTag = $tag; User = "who$i@contoso.example"; StartedUtc = [DateTime]::UtcNow.AddDays(-$d).AddMinutes(-40).ToString('yyyy-MM-ddTHH:mm:ssZ'); SetupUtc = ''; FirstSeenUtc = [DateTime]::UtcNow.AddDays(-$d).AddMinutes(-40).ToString('yyyy-MM-ddTHH:mm:ssZ'); CompletedUtc = (& $day $d); EndedUtc = (& $day $d); BeganUtc = [DateTime]::UtcNow.AddDays(-$d).AddMinutes(-40).ToString('yyyy-MM-ddTHH:mm:ssZ'); LastSeenUtc = (& $day $d) } }
+        Reset-All; Set-Rows @((& $fin 'A1' 0 'Austin'), (& $fin 'A2' 0 'Austin'), (& $fin 'A3' 2 'Austin'), (& $fin 'L1' 1 'Lyon'), (New-Setup 'P1')); $c = Add-Tv; Set-Look @{ view = 't:week'; label = 'names' }; [void](Send-Admin2 WallTvPeople @{ id = (Get-Tv1).id; on = $true }); $b = Get-Data $c; $a = $b.Json
+        Assert-True ($b.Body -notmatch 'computers|SN[ALP]|PC-|who') $b.Body; Assert-Equal "$($a.screens[0].layout) $($a.sets.kind)" 'two week days'; $n = $a.sets[0].numbers; Assert-Equal "$($n.finished) $($n.fine) $($n.all) $($n.from)" '4 4 4 4'; Assert-Equal @($a.sets[1].days).Count 7; Assert-Equal "$(($a.sets[1].days.n | Measure-Object -Sum).Sum)" '4'
+        Set-Look @{ site = 'Lyon' }; $n = (Get-Data $c).Json.sets[0].numbers; Assert-Equal "$($n.finished) $($n.fine) $($n.all) $($n.minutes) $($n.from)" '1 0 0 0 0' 'one computer: no time and no share'
+    }
+    # What Metrics keeps: four setups in Austin, one in Lyon, and a place of somebody at home.
+    function Set-Metrics { param($Age = 0) $one = { param($site, $min, $answer, $issues, $f = 0) @{ day = 0; done = 1; problems = 0; site = $site; maker = 0; model = 0; min = $min; down = 100; up = 10; stages = @(5, 20, $null, 1, 1, $null); answer = $answer; issues = @($issues); apps = @(, @(0, 9.5, $f)) } }
+        $m = @{ policy = $true; stages = @('Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy'); sites = @('Austin', 'Lyon', 'Lyon, France'); makers = @('Contoso'); models = @('Book 5'); apps = @('Big App'); issues = @('Policy declined', 'Big App did not install', 'Policy was not answered'); setups = @((& $one 0 30 'a' @() 1), (& $one 0 40 'd' @(0)), (& $one 0 50 'a' @(1)), (& $one 0 60 'n' @(2)), (& $one 1 99 'd' @(0)), (& $one 2 10 'a' @()), (& $one 2 10 'a' @()), (& $one 2 10 'a' @())) } | ConvertTo-Json -Depth 8 -Compress
+        & $mod { param($t, $a) (Get-TdStore 'Metrics').Data = @{ FromUtc = [DateTime]::UtcNow.AddSeconds(-$a); Text = @{ 1 = $t; 7 = $t; 30 = $t }; Known = @{} }; $w = Get-TdStore 'Wall'; $w.Data = $null } $m $Age }
+    function Set-Screen { param($Kind, [hashtable]$More = @{}) Set-Library @(@{ id = 'a1'; name = 'Mine'; rev = 1; live = @{ layout = 'four'; areas = @((@{ kind = $Kind } + $More), @{ kind = 'ready' }, @{ kind = 'counters' }, @{ kind = 'counters' }) } }) }
+    function Get-Set1 { param($Cookie) & $mod { (Get-TdStore 'Wall').Data = $null }; $a = Get-Data $Cookie; Assert-Equal $a.StatusCode 200 $a.Body; $a.Json.sets[0] }
+    It 'makes the numbers of Metrics into widgets: only totals, nothing of fewer than 3, no place and no answer to the policy among the problems' {
+        Reset-All; $c = Add-Tv; Set-Screen 'times'; Set-Look @{ view = 's:a1'; names = $true }; $s = Get-Set1 $c; Assert-Equal "$($s.kind) $($s.wait) $($s.PSObject.Properties['rows'])" 'times True ' 'nothing there yet'
+        $row = { param($k, $m = @{}) Set-Screen $k $m; Set-Metrics; $s = Get-Set1 $c; "$k=" + ((@($s.rows) | Where-Object { $_ } | ForEach-Object { "$($_.name):$($_.n)" }) -join '|') }
+        Assert-Equal (& $row 'times') 'times=Apps:20|Device setup:5|Desktop:1|Checklist:1'.Replace('Apps:20|Device setup:5', 'Device setup:5|Apps:20'); Assert-Equal (& $row 'failed') 'failed=Big App:1'; Assert-Equal (& $row 'slow') 'slow=Big App:9.5'; Assert-Equal (& $row 'problems') 'problems=Big App did not install:1'; Assert-Equal (& $row 'models') 'models=Contoso Book 5:35'; Assert-Equal (& $row 'speed') 'speed=Austin:100'
+        Assert-Equal (& $row 'models' @{ site = 'Lyon' }) 'models=' 'one computer'; Assert-Equal (& $row 'failed' @{ site = 'Nowhere' }) 'failed='
+        Set-Screen 'typical' @{ period = 30; site = 'Austin' }; Set-Metrics; $s = Get-Set1 $c; Assert-Equal "$($s.numbers.minutes) $($s.numbers.from) $($s.period)" '45 4 30'; Assert-True ((Get-Data $c).Body -notmatch 'France')
+    }
+    It 'shows answers to the policy only where an admin allowed it for that display, and not for fewer than 3' {
+        Reset-All; $c = Add-Tv; Set-Screen 'policy'; Set-Look @{ view = 's:a1' }; Set-Metrics; $s = Get-Set1 $c; Assert-Equal $s.kind 'counters'; Assert-True ((Get-Data $c).Body -notmatch 'accepted|policy')
+        $t = Get-Tv1; foreach ($bad in 1, 'true') { Assert-Equal (Send-Admin2 WallTvChange @{ id = $t.id; rev = $t.rev; policy = $bad }).StatusCode 400 }
+        Set-Look @{ policy = $true }; Assert-True ($script:AllLog -match 'AUDIT \S+ \S+ tv-change done, .*policy answers on'); Set-Metrics; $s = Get-Set1 $c; Assert-Equal "$($s.numbers.accepted) $($s.numbers.declined) $($s.numbers.open)" '5 2 1'
+        Set-Screen 'policy' @{ site = 'Lyon' }; Set-Metrics; $s = Get-Set1 $c; Assert-Equal "$($s.few) $($s.PSObject.Properties['numbers'])" 'True ' 'one answer'
+        # Off counts on another server at once, and without the list it is off.
+        Set-Screen 'policy'; Set-Metrics; [void](Get-Set1 $c); & $mod { $script:Down = $true; (Get-TdStore 'Tvs').Data.ReadyUtc = [DateTime]::UtcNow.AddSeconds(-5) }; $b = Get-Data $c; & $mod { $script:Down = $false }; Assert-True ($b.Body -notmatch 'accepted') $b.Body
+    }
+    It 'counts from the list in memory, without a name of anybody' {
+        $now = '{"doing":[{"name":"Big App","what":"installing"},{"name":"Small App","what":"waiting"}],"scripts":{"done":2,"total":3}}'.Replace('"scripts"', '"more":0,"wrong":[],"scripts"'); $about = '{"email":"who@contoso.example","windows":"Windows 11 Pro 25H2","build":"26200.1"}'
+        Reset-All; Set-Rows @((1..3 | ForEach-Object { New-Setup "P$_" @{ NowJson = $now; AboutJson = $about; User = "who$_@contoso.example" } }) + (1..2 | ForEach-Object { New-Setup "R$_" @{ GroupTag = 'Lyon'; ChecksJson = '[{"id":"a","name":"A","required":true,"setup":true,"status":"ok"}]' } })); $c = Add-Tv; Set-Look @{ names = $true; view = 't:list' }
+        $one = { param($k, $m = @{}) Set-Screen $k $m; Set-Look @{ view = 's:a1' }; $s = Get-Set1 $c; $b = (Get-Data $c).Body; Assert-True ($b -notmatch 'who|contoso') $b; $s }
+        Assert-Equal "$((& $one 'installing').rows | ForEach-Object { "$($_.name):$($_.n)" })" 'Big App:3'; $s = & $one 'scripts'; Assert-Equal "$($s.numbers.done) $($s.numbers.all)" '6 9'; Assert-Equal "$((& $one 'windows').rows | ForEach-Object { "$($_.name):$($_.n)" })" 'Windows 11 Pro 25H2:3'; Assert-Equal "$((& $one 'sites').rows.name)" 'Austin' 'Lyon has two'
+        Assert-Equal "$((& $one 'steps').rows | ForEach-Object { $_.n } | Measure-Object -Sum | ForEach-Object Sum)" '3'; Assert-Equal (& $one 'prepared').numbers.waiting 2; Assert-Equal (& $one 'pattern').text ''; Assert-Equal @((& $one 'progress').computers).Count 3
+        # Names of sites are not allowed there: no widget that names them.
+        Set-Look @{ names = $false }; Assert-Equal (& $one 'sites').kind 'counters'; Assert-Equal (& $one 'speed').kind 'counters'
+    }
+    It 'says the same trouble in one sentence' {
+        Assert-Equal (& $mod { Get-TdSignPattern @{ what = 'failed'; at = 'Apps'; count = 4; hours = 2; site = 'Austin'; atSite = 3 } }) '4 computers failed at the step Apps in the last 2 hours, 3 of them in Austin.'; Assert-Equal (& $mod { Get-TdSignPattern @{ what = 'quiet'; at = ''; count = 3; hours = 2; site = ''; atSite = 0 } }) '3 computers stopped reporting in the last 2 hours.'; Assert-Equal (& $mod { Get-TdSignPattern @{ what = 'failed'; at = 'pre'; count = 3; hours = 2; site = 'Lyon'; atSite = 3 } }) '3 computers failed during pre-provisioning in the last 2 hours, all in Lyon.'
+    }
+    It 'names no site in that sentence on a display that may not name sites' {
+        Reset-All; & $mixed; $c = Add-Tv; Set-Screen 'pattern' @{ site = 'Austin' }; Set-Look @{ view = 's:a1'; names = $true }
+        & $mod { $script:RealPattern = ${function:Get-TdWallPattern}; function script:Get-TdWallPattern { param($Line, $Now) $at = @($Line | Where-Object { $_.Site }).Count -gt 0; [ordered]@{ what = 'failed'; at = 'Apps'; count = 3; hours = 2; site = $(if ($at) { 'Austin' } else { '' }); atSite = $(if ($at) { 3 } else { 0 }) } } }
+        try { Assert-Equal (Get-Set1 $c).text '3 computers failed at the step Apps in the last 2 hours, all in Austin.'; Set-Look @{ names = $false }; Assert-Equal (Get-Set1 $c).text '3 computers failed at the step Apps in the last 2 hours.'; Assert-True ((Get-Data $c).Body -notmatch 'Austin') }
+        finally { & $mod { Set-Item function:script:Get-TdWallPattern $script:RealPattern } }
+    }
+    It 'never says how long people took to answer the policy, and sends no name with a sign of an account or of HTML' {
+        Reset-All; $c = Add-Tv; Set-Look @{ names = $true }; $three = { param($t) $t.Replace('"stages":[5,20,null,1,1,null]', '"stages":[5,20,null,1,1,7]').Replace('Big App', 'pat@contoso.example tool') }
+        foreach ($k in 'times', 'slow', 'failed') {
+            Set-Screen $k; Set-Look @{ view = 's:a1' }; Set-Metrics; & $mod { param($f) $d = (Get-TdStore 'Metrics').Data; foreach ($x in 1, 7, 30) { $d.Text[$x] = & $f $d.Text[$x] } } $three
+            $s = Get-Set1 $c; Assert-True ((Get-Data $c).Body -notmatch 'contoso|Policy') $k; Assert-Equal @($s.rows | Where-Object { $_ }).Count $(if ($k -eq 'times') { 4 } else { 0 }) $k
+        }
+    }
+    It 'has new numbers of Metrics made for a display at most every half hour, and only when it shows some' {
+        Reset-All; $c = Add-Tv; Set-Screen 'failed'; Set-Look @{ view = 's:a1' }; $h = @{ cookie = $c }; $more = { [void](Get-Set1 $c); "$((Get-Data $c).Json.PSObject.Properties['more'].Value)" }
+        foreach ($x in @(60, ''), @(1700, ''), @(1900, 'True')) { Set-Metrics $x[0]; Assert-Equal (& $more) $x[1] "$($x[0])" }
+        & $mod { $script:Made = 0; $script:RealInit = ${function:Initialize-TdMetrics}; function script:Initialize-TdMetrics { param([double]$Seconds) $script:Made++; $script:MadeFor = $Seconds; $true } }
+        try { Assert-Equal (Invoke-Function TvData $h '' @{ ready = '1' }).Body '{"ready":true}'; Assert-Equal (& $mod { "$Made $MadeFor" }) '1 1800'; Assert-Equal (Invoke-Function TvData @{} '' @{ ready = '1' }).StatusCode 401; Set-Look @{ view = 't:week' }; Assert-Equal (Invoke-Function TvData $h '' @{ ready = '1' }).Body '{"ready":false}'; Assert-Equal (& $mod { $script:Made }) 1 }
+        finally { & $mod { Set-Item function:script:Initialize-TdMetrics $script:RealInit } }
+    }
+    It 'shows a message as plain text, in an area and at the bottom, and never more than 200 characters' {
+        Reset-All; $c = Add-Tv; $long = 'x' * 500; Set-Library @(@{ id = 'a1'; name = 'M'; rev = 1; live = @{ layout = 'two'; areas = @(@{ kind = 'message'; text = "Hello `n <b>you</b>" }, @{ kind = 'message'; text = $long }); strip = 'Door 4' } }); Set-Look @{ view = 's:a1' }; $a = (Get-Data $c).Json
+        Assert-Equal $a.sets[0].text 'Hello <b>you</b>'; Assert-True ($a.sets[1].text.Length -le 200); Assert-Equal $a.sets[$a.screens[0].strip].text 'Door 4'; Assert-Equal "$($a.screens[0].areas.kind)" 'message message'
+    }
+    It 'goes on without a damaged library: the page lists and changes displays, and those that need it have the counters' {
+        foreach ($bad in '{"screens": [', '"x"', '') {
+            Reset-All; & $mixed; $c = Add-Tv 'A' '' $true 'names'; $d = Add-Tv 'B' '' $true 'names'; $g = (Send-Library @{ kind = 'group'; do = 'save'; name = 'G'; view = 't:list' }).Json.id; Set-Look @{ group = $g } 1; Set-File $library $bad; Clear-Memory
+            $l = Invoke-Function WallTvList (New-SignIn); Assert-Equal $l.StatusCode 200 $l.Body; Assert-Equal "$($l.Json.tvs.name) $($l.Json.library.damaged) $(@($l.Json.library.templates).Count -ge 3)" 'A B True True' $bad
+            $a = Get-Data $d; Assert-Equal $a.StatusCode 200 $a.Body; Assert-True ($a.Body -notmatch 'computers|PC-'); Assert-True ((Get-Data $c).Body -match 'computers') 'one that does not need it'
+            Assert-Equal (Send-Library @{ kind = 'group'; do = 'save'; name = 'H'; view = 't:list' }).StatusCode 409; Assert-Equal (Get-File $library) $bad 'nothing is saved over it'; Set-Look @{ group = '' } 1; Assert-True ((Get-Data $d).Body -match 'computers') 'out of the group'; Set-Look @{ site = '' }; Assert-Equal (Send-Admin2 WallTvRemove @{ id = $l.Json.tvs[1].id }).StatusCode 200
+        }
+        Assert-True ((Get-Content "$root\LiveView\WallTvs\index.html" -Raw).Contains('The library cannot be read'))
+    }
+    It 'takes a bad version number for 0' {
+        Reset-All; [void](Add-Tv); foreach ($bad in 'abc', -4, 99999999999, 1.5, @{}) { Set-Library @() @(@{ id = 'p1'; name = 'P'; rev = $bad; live = @{ items = @(@{ view = 't:list'; seconds = 20 }) } }) @(@{ id = 'g1'; name = 'G'; rev = $bad; view = 't:list' }); $l = Invoke-Function WallTvList (New-SignIn); Assert-Equal "$($l.StatusCode) $($l.Json.library.playlists[0].rev) $($l.Json.library.groups[0].rev)" '200 0 0' "$bad" }
+        Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'rename'; id = 'p1'; rev = 0; name = 'Q' }).StatusCode 200; Assert-Equal (Invoke-Function WallTvList (New-SignIn)).Json.library.playlists[0].rev 1
+    }
+    It 'shows the counters when its group is gone, and not what it had before' {
+        Reset-All; & $mixed; $c = Add-Tv; Set-Library @() @() @(@{ id = 'g1'; name = 'G'; rev = 1; view = 't:numbers' }); Set-Look @{ view = 't:list'; label = 'names'; group = 'g1' }; Assert-True ((Get-Data $c).Body -notmatch 'computers'); Set-Library; $b = Get-Data $c; Assert-Equal $b.StatusCode 200; Assert-True ($b.Body -notmatch 'computers|PC-') $b.Body
+        Set-Look @{ group = '' }; Assert-True ((Get-Data $c).Body -match 'computers') 'until an admin takes it out of the group'
+    }
+    It 'takes the site of a widget only when a computer has it' {
+        Reset-All; & $mixed; $c = Add-Tv; $put = { param($s) Set-Library @(@{ id = 'a1'; name = 'x'; rev = 1; live = @{ layout = 'two'; areas = @(@{ kind = 'attention'; site = $s }, @{ kind = 'counters'; site = $s }) } }) }; & $put 'Made-up words'; Set-Look @{ view = 's:a1' }; $a = Get-Data $c; Assert-True ($a.Body -notmatch 'Made-up|\\u0000') $a.Body; Assert-Equal "$($a.Json.sets[0].count) $($a.Json.sets[1].inProgress) $($a.Json.sets[0].site)" '0 0 ' 'and not all sites instead'
+        & $put 'lyon'; Assert-Equal (Get-Data $c).Json.sets[1].site 'Lyon'
+    }
+    It 'never takes one site for another, whatever signs are in a tag' {
+        Reset-All; Set-Rows @((1..3 | ForEach-Object { New-Setup "A$_" @{ GroupTag = 'a' } }) + (1..4 | ForEach-Object { New-Setup "B$_" @{ GroupTag = 'a|counters' } })); $c = Add-Tv
+        $ask = { param($s) Set-Library @(@{ id = 'a1'; name = 'x'; rev = 1; live = @{ layout = 'two'; areas = @(@{ kind = 'counters'; site = $s[0] }, @{ kind = 'counters'; site = $s[1] }) } }); Set-Look @{ view = 's:a1' }; $a = Get-Data $c; Assert-Equal $a.StatusCode 200 $a.Body; "$($a.Json.sets.site) $($a.Json.sets.inProgress)" }
+        Assert-Equal (& $ask @('a', 'a|counters')) 'a a|counters 3 4'; Assert-Equal (& $ask @('a|counters', 'a')) 'a|counters a 4 3'
+    }
+    It 'gives names of people only on a display where an admin turned them on, in every widget' {
+        Reset-All; & $mixed; $c = Add-Tv; Set-Look @{ view = 't:site' }; Assert-True ((Get-Data $c).Body -notmatch 'bad1'); Assert-Equal (Send-Admin2 WallTvPeople @{ id = (Get-Tv1).id; on = $true }).StatusCode 200; $b = (Get-Data $c).Body; Assert-True ($b -match '"person":"bad1"' -and $b -notmatch 'person1|contoso') $b
+        Set-Look @{ label = '' }; Assert-Equal (Get-Tv1).people $false 'no computers, so the permission goes too'; Set-Look @{ label = 'serials' }; Assert-True ((Get-Data $c).Body -notmatch 'person') 'and does not come back by itself'
+    }
+    It 'becomes the counters alone for everything that is not known or gone' {
+        $i = '0' * 32; $one = { param($live) @{ id = $i; name = 'x'; rev = 1; live = $live } }
+        foreach ($x in @('t:week9', @()), @("s:$i", @()), @('p:x', @()), @('everything', @()), @('', @()), @("s:$i", @((& $one $null))), @("s:$i", @((& $one 'x'))), @("s:$i", @((& $one @{ layout = 'nine'; areas = @(@{ kind = 'list' }) }))), @("s:$i", @((& $one @{ layout = 'one'; areas = @(@{ kind = 'people' }) }))), @("s:$i", @((& $one @{ layout = 'four'; areas = @(@{ kind = 'list' }) }))), @("s:$i", @((& $one @{ layout = 'two'; areas = 'list' })))) {
+            Reset-All; & $mixed; $c = Add-Tv; Set-Library $x[1]; Edit-Tvs { param($j) $j.tvs[0].view = $x[0]; $j.tvs[0].label = 'names' }; $a = Get-Data $c; Assert-Equal $a.StatusCode 200 "$($x[0])"; Assert-True ($a.Body -notmatch 'computers|SN|PC-|screens') "$($x[0]) $($a.Body)"; Assert-Equal $a.Json.inProgress 4
+        }
+        # One widget that is not known does not take the others away, and shows no more than counters itself.
+        Reset-All; & $mixed; $c = Add-Tv; Set-Library @((& $one @{ layout = 'two'; areas = @(@{ kind = 'ready' }, @{ kind = 'secret'; text = 'PRIVATE' }); strip = @{ kind = 'message'; text = 'PRIVATE' } })); Edit-Tvs { param($j) $j.tvs[0].view = "s:$i" }; $a = Get-Data $c; Assert-Equal "$($a.Json.screens[0].areas.kind)" 'ready counters'; Assert-True ($a.Body -notmatch 'PRIVATE|secret') $a.Body
+        foreach ($l in 'people', 'NAMES', $true, 1) { Edit-Tvs { param($j) $j.tvs[0].label = $l }; Assert-True ((Get-Data $c).Body -notmatch 'computers') "$l" }
+    }
+    It 'narrows to a site and never widens' {
+        $i = '0' * 32; $s = @(@{ id = $i; name = 'x'; rev = 1; live = @{ layout = 'two'; areas = @(@{ kind = 'list'; site = 'Lyon' }, @{ kind = 'attention' }) } })
+        Reset-All; & $mixed; $c = Add-Tv 'All' '' $true 'serials'; Set-Library $s; Edit-Tvs { param($j) $j.tvs[0].view = "s:$i"; $j.tvs[0].label = 'serials' }; $a = (Get-Data $c).Json; Assert-Equal "$($a.sets[0].site) $($a.sets[0].computers.name)" 'Lyon SNL1'
+        Edit-Tvs { param($j) $j.tvs[0].names = $false }; $b = (Get-Data $c).Body; Assert-True ($b -notmatch 'Lyon' -and $b -match 'SNL1') 'a display without names of sites names none'
+        Edit-Tvs { param($j) $j.tvs[0].site = 'Austin' }; $b = (Get-Data $c).Body; Assert-True ($b -notmatch 'Lyon|SNL1' -and $b -match 'SNP1') 'the site of the display wins'
+    }
+    It 'takes turns, and a playlist inside a playlist is not followed' {
+        $i = '0' * 32; $j2 = '1' * 32; Reset-All; & $mixed; $c = Add-Tv 'All' '' $true 'serials'
+        Set-Library @() @(@{ id = $i; name = 'x'; rev = 1; draft = @{ items = @(@{ view = 't:list'; seconds = 99 }) }; live = @{ items = @(@{ view = 't:numbers'; seconds = 20 }, @{ view = 't:site'; seconds = 99999 }, @{ view = "p:$j2"; seconds = 'x' }, 'x') } }, @{ id = $j2; name = 'y'; rev = 1; live = @{ items = @(@{ view = 't:list'; seconds = 30 }) } }); Edit-Tvs { param($j) $j.tvs[0].view = "p:$i"; $j.tvs[0].label = 'serials' }
+        $a = (Get-Data $c).Json; Assert-Equal (($a.screens | ForEach-Object { "$($_.seconds) $($_.layout) $($_.areas.kind)" }) -join ', ') '20 one counters, 600 two ready attention, 10 one counters'; Assert-Equal $a.sets.Count 3 'the same widget is sent once'; Assert-True ((Get-Data $c).Body -notmatch 'SNP') 'nothing of a draft'
+    }
+    It 'says the look of light or dark, and nothing else there' { Reset-All; $c = Add-Tv; Set-Look @{ theme = 'dark' }; $a = Get-Data $c; Assert-Equal $a.Json.theme 'dark'; Edit-Tvs { param($j) $j.tvs[0].theme = 'PRIVATE"' }; Assert-True ((Get-Data $c).Body -notmatch 'theme') }
+    It 'goes back to an older version with the strictest thing, and keeps the library' {
+        Reset-All; $c = Add-Tv; $show = { ((Get-File $tvs) | ConvertFrom-Json).tvs[0].show }; Set-Look @{ view = 't:list'; label = 'serials' }; Assert-Equal (& $show) 'serials'
+        $g = (Send-Library @{ kind = 'group'; do = 'save'; name = 'G'; view = 't:list' }).Json.id; foreach ($x in @{ view = 't:site' }, @{ view = 't:list'; label = '' }, @{ label = 'names'; group = $g }) { Set-Look $x; Assert-Equal (& $show) 'counts' "$($x.Keys)" }
+        Assert-True (-not ((Get-File $tvs) | ConvertFrom-Json).PSObject.Properties['groups']) 'in a file of its own, because the older one writes only what it knows'
+    }
+    It 'says it cannot be read when storage does not answer for the library, and does not need it for a template' {
+        Reset-All; $c = Add-Tv; $down = { param($v) Clear-Memory; [void](Get-Data $c); & $mod { param($on) (Get-TdStore 'Library').Data = $null; $script:Down = $on } $true; $n = (Get-Data $c).StatusCode; & $mod { $script:Down = $false }; $n }; Assert-Equal (& $down) 200; Edit-Tvs { param($j) $j.tvs[0].view = 'p:1' }; Assert-Equal (& $down) 503
+    }
+}
+Describe 'Changing a display' {
+    It 'changes what was sent and nothing else, with one line in the log' {
+        Reset-All; $c = Add-Tv; $t = Get-Tv1; $a = Send-Admin2 WallTvChange @{ id = $t.id; rev = 0; name = 'Hall'; site = 'lyon' }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-True ($script:Log -match "AUDIT \S+ $sam tv-change done, TV `"Hall`" $($t.id) changed: name, site") $script:Log
+        Clear-Memory; $n = Get-Tv1; Assert-Equal "$($n.name) $($n.site) $($n.rev) $($n.view) $($n.label) $($n.show) $($n.names)" 'Hall Lyon 1 t:list names names True'; Assert-Equal (Get-Data $c).Json.site 'Lyon'
+        Set-Look @{ view = 't:site'; label = '' }; Assert-True ($script:AllLog -match 'changed: view, label, computers: none, shows t:site')
+    }
+    It 'refuses when somebody else was first' { Reset-All; [void](Add-Tv); Set-Look @{ name = 'A' }; $t = Get-Tv1; foreach ($r in 0, 2, '1', $null, $true) { $a = Send-Admin2 WallTvChange @{ id = $t.id; rev = $r; name = 'B' }; Assert-Equal $a.StatusCode 409 "$r" }; Assert-Equal (Get-Tv1).name 'A'; Assert-True ($script:AllLog -match 'tv-change refused, somebody else was first') }
+    It 'takes only what it knows' {
+        Reset-All; [void](Add-Tv); [void](Add-Tv 'Two'); $t = Get-Tv1; $was = Get-File $tvs
+        foreach ($bad in @{}, @{ name = '' }, @{ name = 'two' }, @{ site = 'Nowhere' }, @{ site = 'pat@contoso.example' }, @{ view = 't:x' }, @{ view = 'p:1' }, @{ view = 1 }, @{ label = 'people' }, @{ label = $true }, @{ theme = 'red' }, @{ group = '1' }, @{ names = 'yes' }, @{ people = $true }) { Assert-Equal (Send-Admin2 WallTvChange (@{ id = $t.id; rev = 0 } + $bad)).StatusCode 400 ($bad | ConvertTo-Json -Compress) }
+        Assert-Equal (Get-File $tvs) $was; Assert-Equal (Send-Admin2 WallTvChange @{ id = 'x'; rev = 0; name = 'B' }).StatusCode 404
+    }
+    It 'keeps the totals of an old TV until somebody chooses' { Reset-All; $c = Add-Tv; Set-Old; Set-Look @{ name = 'Hall' }; Assert-Equal (Get-Tv1).show 'totals'; Assert-True ((Get-Data $c).Body -notmatch 'computers'); Set-Look @{ view = 't:list' }; Assert-True ((Get-Data $c).Body -notmatch 'computers') 'a screen alone brings no computers'; Set-Look @{ label = 'serials' }; Assert-True ((Get-Data $c).Body -match 'computers') }
+    It 'goes with a code to the TV' { Reset-All; $a = Send-Admin2 WallTvAdd @{ name = 'A'; view = 't:site'; label = 'serials'; theme = 'dark' }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-True ($script:Log -match 'shows t:site, computers: serials, access') $script:Log; $c = Get-Cookie (Send-Code $a.Json.code); $t = Get-Tv1; Assert-Equal "$($t.view) $($t.label) $($t.theme) $($t.show) $($t.people)" 't:site serials dark counts False'; Assert-Equal (Get-Data $c).Json.screens[0].layout 'two'; Assert-Equal (Send-Admin2 WallTvAdd @{ name = 'B'; view = 'p:1' }).StatusCode 400 }
+}
+Describe 'Playlists and groups' {
+    function New-Playlist { param($Name = 'Day', $Items = @(@{ view = 't:numbers'; seconds = 20 }, @{ view = 't:site'; seconds = 30 }), [switch]$Draft) $a = Send-Library @{ kind = 'playlist'; do = 'save'; name = $Name; items = $Items }; Assert-Equal $a.StatusCode 200 $a.Body; if (-not $Draft) { $b = Send-Library @{ kind = 'playlist'; do = 'publish'; id = $a.Json.id; rev = 1 }; Assert-Equal $b.StatusCode 200 $b.Body }; $a.Json.id }
+    function Get-Pl { param($Id) (Invoke-Function WallTvList (New-SignIn)).Json.library.playlists | Where-Object id -eq $Id }
+    It 'reaches a TV only when it is published' {
+        Reset-All; $id = New-Playlist -Draft; Assert-Equal (Send-Admin2 WallTvAdd @{ name = 'A'; view = "p:$id" }).StatusCode 400 'not before it is published'; Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'publish'; id = $id; rev = 1 }).StatusCode 200
+        $c = Add-Tv; Set-Look @{ view = "p:$id" }; Assert-Equal (Get-Data $c).Json.screens.Count 2; $a = Send-Library @{ kind = 'playlist'; do = 'save'; id = $id; rev = 2; items = @(@{ view = 't:list'; seconds = 15 }) }; Assert-Equal $a.StatusCode 200 $a.Body; Clear-Memory; Assert-Equal (Get-Data $c).Json.screens.Count 2 'still the one before'
+        $a = Send-Library @{ kind = 'playlist'; do = 'publish'; id = $id; rev = 3 }; Assert-True ($script:Log -match "AUDIT \S+ $sam signage done, playlist `"Day`" $id published to 1 displays") $script:Log; Assert-True ((Get-Data $c).Body -match 'computers'); Assert-Equal (Get-Pl $id).draft $null
+    }
+    It 'stays a draft in a copy, and what was published stays published' {
+        Reset-All; $id = New-Playlist; $new = @(@{ view = 't:list'; seconds = 40 }); Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'save'; id = $id; rev = 2; items = $new }).StatusCode 200; $a = Send-Library @{ kind = 'playlist'; do = 'clone'; id = $id; name = 'Copy' }; Assert-Equal $a.StatusCode 200 $a.Body
+        $p = $a.Json.library.playlists | Where-Object id -eq $a.Json.id; Assert-Equal "$($p.live.items.view) | $($p.draft.items.view)" 't:numbers t:site | t:list'; $d = New-Playlist 'Never' -Draft; $a = Send-Library @{ kind = 'playlist'; do = 'clone'; id = $d; name = 'Copy 2' }; $p = $a.Json.library.playlists | Where-Object id -eq $a.Json.id; Assert-True ($null -eq $p.live -and $p.draft) 'never published'
+    }
+    It 'can take a draft back, and knows when nothing is different' { Reset-All; $id = New-Playlist; foreach ($x in 40, 30) { Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'save'; id = $id; rev = (Get-Pl $id).rev; items = @(@{ view = 't:numbers'; seconds = 20 }, @{ view = 't:site'; seconds = $x }) }).StatusCode 200; Assert-Equal ([bool](Get-Pl $id).draft) ($x -eq 40) "$x" }; $n = New-Playlist 'New' -Draft; Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'discard'; id = $n; rev = 1 }).StatusCode 400 }
+    It 'refuses when somebody else was first, also at the same moment' {
+        Reset-All; $id = New-Playlist; $a = Send-Library @{ kind = 'playlist'; do = 'rename'; id = $id; rev = 1; name = 'X' }; Assert-Equal $a.StatusCode 409; Assert-True ($a.Body -match 'Somebody else changed'); $other = (Get-File $library).Replace('"rev":2', '"rev":3'); & $mod { param($t) $script:LibRace = $t } $other; Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'rename'; id = $id; rev = 2; name = 'X' }).StatusCode 409; Assert-Equal (Get-Pl $id).name 'Day'
+    }
+    It 'has limits, and takes no playlist in a playlist' {
+        Reset-All; $id = New-Playlist; $i = @{ view = 't:list'; seconds = 20 }; foreach ($bad in @(, (@($i) * 11)), @(, @(@{ view = "p:$id"; seconds = 20 })), @(, @(@{ view = 't:list'; seconds = 5 })), @(, @(@{ view = 't:list'; seconds = 601 })), @(, @(@{ view = 't:list'; seconds = '20' })), @(, @('x')), 'x', $null) { Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'save'; name = 'B'; items = $(if ($bad -is [array]) { , $bad[0] } else { $bad }) }).StatusCode 400 "$bad" }
+        foreach ($bad in @{ kind = 'screen' }, @{ kind = 'group'; do = 'publish' }, @{ do = 'x' }, @{ do = 'SAVE' }) { Assert-Equal (Send-Library (@{ kind = 'playlist'; do = 'save'; name = 'B'; items = @($i) } + @{} | ForEach-Object { $h = $_; foreach ($k in $bad.Keys) { $h[$k] = $bad[$k] }; $h })).StatusCode 400 ($bad | ConvertTo-Json -Compress) }
+        Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'save'; name = 'day'; items = @($i) }).StatusCode 400 'the name is taken'; 2..20 | ForEach-Object { [void](New-Playlist "P$_" -Draft) }; $a = Send-Library @{ kind = 'playlist'; do = 'save'; name = 'P21'; items = @($i) }; Assert-Equal $a.StatusCode 400; Assert-True ($a.Body -match '20 at most')
+        Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'rename'; id = $id; rev = 2; name = "Two`r`nAUDIT `"x`"" }).StatusCode 200; Assert-Equal @($script:Log -split "`n").Count 1 $script:Log
+    }
+    It 'makes a copy that is ready to use' { Reset-All; $id = New-Playlist; $a = Send-Library @{ kind = 'playlist'; do = 'clone'; id = $id; name = 'Day 2' }; Assert-Equal $a.StatusCode 200 $a.Body; $p = Get-Pl $a.Json.id; Assert-Equal "$($p.name) $($p.live.items.Count) $([bool]$p.draft)" 'Day 2 2 False'; Assert-True ($a.Json.id -ne $id) }
+    It 'never leaves a TV without something: what is in use can only be replaced' {
+        Reset-All; $id = New-Playlist; $c = Add-Tv; Set-Look @{ view = "p:$id"; label = 'serials' }; $g = (Send-Library @{ kind = 'group'; do = 'save'; name = 'Austin'; view = "p:$id" }).Json.id; $code = (Send-Admin2 WallTvAdd @{ name = 'Waits'; view = "p:$id" }).Json.code
+        $a = Send-Library @{ kind = 'playlist'; do = 'delete'; id = $id; rev = 2 }; Assert-Equal $a.StatusCode 409; Assert-Equal "$($a.Json.inUse.displays) $($a.Json.inUse.groups)" 'Front desk Waits Austin'; Assert-Equal (Get-Data $c).Json.screens.Count 2; foreach ($bad in "p:$id", 'p:x', 'x', 1) { Assert-Equal (Send-Library @{ kind = 'playlist'; do = 'delete'; id = $id; rev = 2; instead = $bad }).StatusCode 400 "$bad" }
+        $a = Send-Library @{ kind = 'playlist'; do = 'delete'; id = $id; rev = 2; instead = 't:list' }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-True ($script:Log -match 'deleted, t:list instead, 2 displays changed') $script:Log; Assert-Equal "$((Get-Tv1).view) $((Get-Tv1).label) $($a.Json.library.groups[0].view) $($a.Json.library.playlists.Count)" 't:list serials t:list 0'; Clear-Memory; Assert-True ((Get-Data $c).Body -match 'computers'); Assert-Equal (Send-Code $code).StatusCode 200
+    }
+    It 'gives a whole group the same, and changes nothing of what each one may show' {
+        Reset-All; $a1 = Add-Tv 'One' '' $true 'serials'; $a2 = Add-Tv 'Two' 'Lyon' $true 'counts'; $g = (Send-Library @{ kind = 'group'; do = 'save'; name = 'All'; view = 't:numbers' }).Json.id; Set-Look @{ group = $g } 0; Set-Look @{ group = $g } 1; Assert-True ((Get-Data $a1).Body -notmatch 'computers')
+        Assert-Equal (Send-Library @{ kind = 'group'; do = 'save'; id = $g; rev = 1; name = 'All'; view = 't:list' }).StatusCode 200; Clear-Memory; Assert-True ((Get-Data $a1).Body -match 'computers'); $b = Get-Data $a2; Assert-True ($b.Body -notmatch 'computers'); Assert-Equal $b.Json.site 'Lyon'
+        Assert-Equal (Send-Library @{ kind = 'group'; do = 'delete'; id = $g; rev = 2 }).StatusCode 200; Clear-Memory; Assert-Equal "$((Get-Tv1).view) [$((Get-Tv1).group)]" 't:list []' 'they keep what the group showed'
+    }
+}
 Describe 'The plan for Azure' {
     $plan = Get-Content "$root\Azure\azuredeploy.json" -Raw | ConvertFrom-Json -Depth 60; $auth = ($plan.resources | Where-Object { "$($_.properties.globalValidation)" }).properties
     It 'opens exactly three addresses, and everything else asks for a sign-in' {
@@ -404,7 +634,7 @@ Describe 'The plan for Azure' {
         Assert-Equal (($routes.Values | Where-Object { $_ -in $plan.variables.openPaths } | Sort-Object) -join ' ') '/tv /tv-code /tv-data'; Assert-True ($routes.Count -ge 25) "$($routes.Count)"
         # Microsoft does not say if a path is compared whole, by its beginning, or with a star. So nothing else may even begin with one of them, and none has a star.
         foreach ($n in $routes.Keys) { if ($n -notin 'Tv', 'TvCode', 'TvData') { Assert-True ($routes[$n] -notmatch '(?i)/tv') "$n would be open too" } }; foreach ($p in $plan.variables.openPaths) { Assert-True ($p -cmatch '\A/[a-z-]+\z') $p }
-        foreach ($x in @('Tv', 'get'), @('TvCode', 'post'), @('TvData', 'get'), @('WallTvs', 'get'), @('WallTvList', 'get'), @('WallTvAdd', 'post'), @('WallTvRemove', 'post'), @('WallTvExtend', 'post'), @('WallTvPeople', 'post')) { Assert-Equal "$((Get-Content "$root\LiveView\$($x[0])\function.json" -Raw | ConvertFrom-Json).bindings[0].methods)" $x[1] $x[0] }
+        foreach ($x in @('Tv', 'get'), @('TvCode', 'post'), @('TvData', 'get'), @('WallTvs', 'get'), @('WallTvList', 'get'), @('WallTvAdd', 'post'), @('WallTvRemove', 'post'), @('WallTvExtend', 'post'), @('WallTvPeople', 'post'), @('WallTvChange', 'post'), @('WallLibrary', 'post')) { Assert-Equal "$((Get-Content "$root\LiveView\$($x[0])\function.json" -Raw | ConvertFrom-Json).bindings[0].methods)" $x[1] $x[0] }
     }
     It 'keeps the list in the account of the web app itself and gives no new right' {
         $box = @($plan.resources | Where-Object name -like '*touchdown-tv*'); Assert-Equal $box.Count 1; Assert-True ($box[0].name -match "variables\('liveStorage'\)"); Assert-Equal $box[0].properties.publicAccess 'None'
@@ -426,7 +656,7 @@ Describe 'The health check of the open pages' {
     }
     It 'changes nothing when an address is open, not even with the sign-in of an admin' {
         Reset-All; $c = Add-Tv; $was = Get-File $tvs; $n = (& $mod { $script:Tag }); $made = New-SignIn '99999999-9999-4999-8999-999999999999'
-        foreach ($f in 'Negotiate', 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertTest', 'BuilderAlertRemove', 'BuilderReport', 'WallTvAdd', 'WallTvExtend', 'WallTvPeople', 'WallTvRemove') {
+        foreach ($f in 'Negotiate', 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertTest', 'BuilderAlertRemove', 'BuilderReport', 'WallTvAdd', 'WallTvExtend', 'WallTvPeople', 'WallTvRemove', 'WallTvChange', 'WallLibrary') {
             Assert-Equal (Invoke-Function $f $made '').StatusCode 403 $f; if ($f -ne 'Negotiate') { Assert-Equal (Invoke-Function $f (New-SignIn) '').StatusCode 403 "$f, an admin, not our page"; $h = New-SignIn; foreach ($k in $page.Keys) { $h[$k] = $page[$k] }; Assert-Equal (Invoke-Function $f $h '').StatusCode 400 "$f, an admin on our page, nothing sent" }
         }
         Assert-Equal (& $mod { $script:Tag }) $n 'nothing was written'; Assert-Equal (Get-File $tvs) $was; Assert-Equal (& $mod { $script:Queue.Count }) 0
@@ -434,7 +664,7 @@ Describe 'The health check of the open pages' {
     }
     It 'is fine when only /tv opens, and alarms when another page is reached without the sign-in' {
         $script:Say = @{ '/tv' = 200; '/tv-data' = -401 }; $f = Get-TdOpenHealth 'x' $true; Assert-Equal $f.Mark 'OK' $f.Text
-        foreach ($p in '/board', '/live', '/wall', '/wall-data', '/wall-tvs', '/builder', '/settings', '/api/builder/access', '/api/wall-tvs', '/api/wall-tvs/extend', '/api/wall-tvs/people', '/tv/../live', '/tv/%2e%2e/live', '/live/data', '/live/older', '/metrics', '/record/x', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '/TV/../live') { foreach ($n in 200, 403, -401) { $script:Say = @{ '/tv' = 200; '/tv-data' = 401; $p = $n }; $f = Get-TdOpenHealth 'x' $true; Assert-Equal $f.Mark 'FAIL' "$p $n"; Assert-True $f.Text.Contains("$p (HTTP $([Math]::Abs($n)))") $f.Text } }
+        foreach ($p in '/board', '/live', '/wall', '/wall-data', '/wall-tvs', '/builder', '/settings', '/api/builder/access', '/api/wall-tvs', '/api/wall-tvs/extend', '/api/wall-tvs/people', '/api/wall-tvs/change', '/api/wall-library', '/tv/../live', '/tv/%2e%2e/live', '/live/data', '/live/older', '/metrics', '/record/x', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '/TV/../live') { foreach ($n in 200, 403, -401) { $script:Say = @{ '/tv' = 200; '/tv-data' = 401; $p = $n }; $f = Get-TdOpenHealth 'x' $true; Assert-Equal $f.Mark 'FAIL' "$p $n"; Assert-True $f.Text.Contains("$p (HTTP $([Math]::Abs($n)))") $f.Text } }
         $script:Say = @{ '/tv' = 200; '/tv-data' = 200 }; Assert-Equal (Get-TdOpenHealth 'x' $true).Mark 'FAIL'; $script:Say = @{}; Assert-Equal (Get-TdOpenHealth 'x' $true).Mark 'WARN'
         Assert-Equal (Get-TdOpenHealth 'x' $false).Mark 'OK'; $script:Say = @{ '/tv' = 200 }; Assert-Equal (Get-TdOpenHealth 'x' $false).Mark 'FAIL'; $script:Say = @{ '/tv' = 403 }; Assert-Throws { Get-TdOpenHealth 'x' $true } '*refuses this network*'
     }
@@ -446,7 +676,7 @@ Describe 'The pages for it' {
     It 'takes a message away when the next answer is good, also one that the page asked for by itself' -Skip:(-not (Get-Command node -ErrorAction SilentlyContinue)) {
         $load = [regex]::Match($html, '(?s)async function load\(quiet\) \{.*?\n\}').Value; Assert-True ($load.Length -gt 300)
         $said = @("$load`n" + @'
-const box = { replaceChildren(...k) { box.now = k.join(); } }, $ = () => box, site = { value: '', replaceChildren() { } }, el = () => '', document = { querySelector: () => null }, show = () => { }; let next, data, drawn; const say = [];
+const box = { replaceChildren(...k) { box.now = k.join(); } }, $ = () => box, site = { value: '', replaceChildren() { } }, el = () => '', document = { querySelector: () => null }, show = () => { }, busy = false, held = -1; let next, data, drawn; const say = [];
 const td = { ask: async () => { if (next instanceof Error) throw next; return next; }, note: (k, t) => t, when: t => t, trouble: p => p.kind };
 (async () => {
   const good = { sites: [], off: false, fullUntilUtc: '' }, lost = Object.assign(new Error(), { kind: 'offline' });
@@ -455,7 +685,11 @@ const td = { ask: async () => { if (next instanceof Error) throw next; return ne
 })();
 '@ | & node -); Assert-Equal $LASTEXITCODE 0 "$said"; Assert-Equal "$said" 'offline|-|Too many codes were tried|-|-|-'
     }
-    It 'says what turning it on opens, and cannot turn it on' { foreach ($w in '/tv, /tv-code and /tv-data', 'Setup.cmd -Update', 'No TV shows anything, and no code works') { Assert-True $html.Contains($w) $w }; $asks = [regex]::Matches($html, "td\.ask\('([^']+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique; Assert-Equal ($asks -join ' ') 'api/wall-tvs api/wall-tvs/ api/wall-tvs/add'; Assert-Equal (([regex]::Matches($html, "send\('(\w+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object) -join ' ') 'extend people remove' }
+    It 'says what turning it on opens, and cannot turn it on' { foreach ($w in '/tv, /tv-code and /tv-data', 'Setup.cmd -Update', 'No TV shows anything, and no code works') { Assert-True $html.Contains($w) $w }; $asks = [regex]::Matches($html, "td\.ask\('([^']+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique; Assert-Equal ($asks -join ' ') 'api/wall-tvs api/wall-tvs?preview=1 api/wall-tvs/add metrics/data?ready=1'; Assert-Equal (([regex]::Matches($html, "send\('(\w+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) -join ' ') 'change extend people remove'; Assert-Equal ([regex]::Matches($html, "'api/wall-library'").Count) 1 }
+    It 'say what Publish reaches, never delete what a display needs, and keep the library apart from what a display may say' {
+        foreach ($w in 'Not published yet', 'The displays still show the version before.', 'It can only be deleted when something else takes its place, so no display goes empty.', 'Their site, the names of computers and the names of people stay as they are.') { Assert-True $html.Contains($w) $w }
+        foreach ($m in [regex]::Matches($html, "change\(\{[^}]*\}")) { Assert-True ($m.Value -notmatch 'label|people|site|names') $m.Value }
+    }
     It 'shows the code once and forgets it when that part is left' { Assert-True ($html -match "'hashchange', \(\) => \{ made = null;"); Assert-True ($html -notmatch "location\.(hash|href)[^;]*code") }
     It 'has no way from a TV to Live' { Assert-True ($wall -match "el\(TV \? 'span' : 'a'"); Assert-True ($wall -match "!TV && e\.key === 'Escape'"); Assert-Equal ([regex]::Matches($wall, "'live'").Count) 2 }
 }

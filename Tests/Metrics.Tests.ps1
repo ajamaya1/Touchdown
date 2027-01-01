@@ -308,7 +308,7 @@ Describe 'Where a setup stands, decided once' {
     }
     It 'has the row, the counter, the tab, the bar and the sentence from one and the same status, on Live and on digital signage' -Skip:(-not $node) {
         $row = { param($i) $c = $cases[$i]; $r = $rows[$i].PSObject.Copy(); $r.LastSeenUtc = Ago $c[1]; $r.RowKey = "r$i"; $r.PartitionKey = "d$i"; $r.Serial = "S$i"; $r.DeviceName = "PC-$i"; if (-not $c[1].Equals(3000)) { $r.StartedUtc = Ago ($c[1] + 60) }; $r }
-        $page = [IO.File]::ReadAllText("$root\LiveView\Page\index.html"); $wallPage = [IO.File]::ReadAllText("$root\LiveView\Wall\index.html"); $cut = { param($Text, $Find) $m = [regex]::Match($Text, $Find); Assert-True $m.Success $Find; $m.Value }
+        $page = [IO.File]::ReadAllText("$root\LiveView\Page\index.html"); $wallPage = [IO.File]::ReadAllText("$root\LiveView\Shared\sign.js"); $cut = { param($Text, $Find) $m = [regex]::Match($Text, $Find); Assert-True $m.Success $Find; $m.Value }
         $code = @([IO.File]::ReadAllText("$root\LiveView\Shared\td.js"); 'const live = (() => { let noPolicy = false; const STATUS = td.STATUS;'; (& $cut $page '(?s)const needed = r.*?const way = r[^\r\n]*'); (& $cut $page '(?s)// <older>.*?// </older>'); (& $cut $page '(?s)// <tabs>.*?// </tabs>'); (& $cut $page 'const rough = r[^\r\n]*'); (& $cut $page 'const word = r[^\r\n]*'); 'return { sorted, groupOf, word }; })();'; 'const wall = (() => {'; (& $cut $wallPage '(?s)// <wall>.*?// </wall>'); 'return { read }; })();') -join "`n"
         $code += "`n" + @'
 const { l, w } = JSON.parse(require('fs').readFileSync(process.env.TD_DATA, 'utf8')), runs = live.sorted(l.runs), tab = { inProgress: 'now', preProvisioned: 'prep', needsAttention: 'help' }, board = wall.read(w, false), out = [];

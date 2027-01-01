@@ -11,6 +11,7 @@ $relay = @(Get-ChildItem "$root\Relay\Modules\Touchdown.Relay" -Include *.ps1, *
 function Get-PageProblem {
     param([string]$Text, [string]$Name)
     foreach ($k in 'css', 'js') { $n = [regex]::Matches($Text, "/\*td-shared-$k\*/").Count; if ($n -ne 1) { "td-shared-$k is there $n times" } }
+    if ($Text.Contains('/*td-sign-')) { foreach ($k in 'css', 'js') { $n = [regex]::Matches($Text, "/\*td-sign-$k\*/").Count; if ($n -ne 1) { "td-sign-$k is there $n times" } } }
     if ($Text -match '(?i)<link|<script[^>]+src|@import|https?://') { "loads something: $($Matches[0])" }
     if ($Text -match '(?i)\.(innerHTML|outerHTML)\b|insertAdjacentHTML|document\.write|\beval\(') { "puts HTML on the page: $($Matches[0])" }
     $own = [regex]::Matches($Text, '(?s)<own-colors>.*?</own-colors>'); if ($own.Count -and $Name -ne 'Builder') { 'only the Configurator may have colors of its own' }
@@ -29,6 +30,12 @@ Describe 'The shared styles and script' {
     }
     It 'put text on the page as text' { Assert-True ($js -notmatch '(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|DOMParser|srcdoc|createContextualFragment') }
     It 'have a script without mistakes' -Skip:(-not $node) { $said = & $node --check "$root\LiveView\Shared\td.js" 2>&1; Assert-Equal $LASTEXITCODE 0 "$said" }
+    It 'and the ones of digital signage follow the same rules' -Skip:(-not $node) {
+        $sign = @{}; foreach ($k in 'css', 'js') { $sign[$k] = [IO.File]::ReadAllText("$root\LiveView\Shared\sign.$k") }
+        Assert-Equal (@(Get-PageProblem "<style>/*td-shared-css*/$($sign.css)</style><script>/*td-shared-js*/$($sign.js)</script>" 'Sign') -join '; ') ''; foreach ($t in $sign.Values) { Assert-True ($t -notmatch '(?i)</(style|script)|/\*td-(shared|sign)-') }
+        $said = & $node --check "$root\LiveView\Shared\sign.js" 2>&1; Assert-Equal $LASTEXITCODE 0 "$said"
+        Assert-Equal @(Get-PageProblem '<style>/*td-shared-css*/ /*td-sign-css*/</style><script>/*td-shared-js*/</script>' 'Page').Count 1 'half of it'
+    }
     It 'can be read in dark and in light' -Skip:(-not $node) {
         $list = & $node "$root\Dev\design\contrast.mjs" --json | ConvertFrom-Json; Assert-Equal @($list).Count 122
         foreach ($p in $list) { Assert-True ($p.ratio -ge $p.needs) "$($p.look): $($p.what) is $($p.ratio) and needs $($p.needs)" }

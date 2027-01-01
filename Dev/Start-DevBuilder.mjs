@@ -94,7 +94,7 @@ const alertsTag = () => alerts ? tag(alerts) : '';
 const told = new Set(), file = path => readFileSync(new URL(path, root), 'utf8');
 function pageText(path) {
   const text = file(path), marks = ['css', 'js'].map(k => text.split(`/*td-shared-${k}*/`).length - 1);
-  if (marks[0] === 1 && marks[1] === 1) return text.replace(/\/\*td-shared-(css|js)\*\//g, (_, k) => file('LiveView/Shared/td.' + k));
+  if (marks[0] === 1 && marks[1] === 1) return text.replace(/\/\*td-(shared|sign)-(css|js)\*\//g, (_, of, k) => file(`LiveView/Shared/${of === 'sign' ? 'sign' : 'td'}.${k}`));
   if (marks[0] || marks[1]) throw new Error(`${path} needs each mark exactly once. It has td-shared-css ${marks[0]} times and td-shared-js ${marks[1]} times.`);
   if (!told.has(path)) { told.add(path); console.log(path + ' does not use the shared parts yet. It is sent as it is.'); }
   return text;

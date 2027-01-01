@@ -311,7 +311,7 @@ Describe 'The pages' {
     $site = "$TestDrive\LiveView"; $marks = '<style>/*td-shared-css*/ p{}</style><script>/*td-shared-js*/ go()</script>'
     function New-Site {
         param([hashtable]$Change = @{}); Remove-Item $site -Recurse -Force -ErrorAction SilentlyContinue
-        $files = @{ 'Shared\td.css' = ':root{--x:1} /* not the /*td-shared-js*/ one */'; 'Shared\td.js' = "const td = '`$1 `$& /*td-shared-css*/';"; 'Page\index.html' = "live $marks"; 'Builder\index.html' = "builder $marks"; 'Wall\index.html' = "wall $marks" }
+        $files = @{ 'Shared\td.css' = ':root{--x:1} /* not the /*td-shared-js*/ one */'; 'Shared\td.js' = "const td = '`$1 `$& /*td-shared-css*/';"; 'Shared\sign.css' = '.sign{} /*td-shared-css*/'; 'Shared\sign.js' = 'const sign = 1;'; 'Page\index.html' = "live $marks"; 'Builder\index.html' = "builder $marks"; 'Wall\index.html' = "wall $marks" }
         foreach ($k in $Change.Keys) { $files[$k] = $Change[$k] }
         foreach ($k in $files.Keys) { [void](New-Item -ItemType Directory (Split-Path "$site\$k") -Force); if ($null -ne $files[$k]) { [IO.File]::WriteAllText("$site\$k", $files[$k]) } }
         foreach ($n in 'Page', 'Builder', 'Wall') { Copy-Item "$root\LiveView\$n\run.ps1" "$site\$n" }; & $mod { $script:PageCache = @{} }
@@ -344,7 +344,7 @@ Describe 'The pages' {
         try { $env:TOUCHDOWN_SIGNALR = 'https://x.service.signalr.net'; $on = Invoke-Function Page -From $site } finally { $env:TOUCHDOWN_SIGNALR = '' }; Assert-True ($on.Body.StartsWith('push = true;')) $on.Body; Assert-True ($on.Headers['Content-Security-Policy'] -match 'wss://x\.service'); Assert-True ($on.Headers['ETag'] -cne $off.Headers['ETag'])
     }
     It 'never sends half a page, and says why in the log' {
-        foreach ($x in @(@{ 'Shared\td.css' = $null }, 'td\.css'), @(@{ 'Shared\td.js' = $null }, 'td\.js'), @(@{ 'Page\index.html' = 'x /*td-shared-css*/' }, 'td\.js is in the page 0 times'), @(@{ 'Page\index.html' = "$marks /*td-shared-css*/" }, 'td\.css is in the page 2 times'), @(@{ 'Page\index.html' = $null }, 'index\.html'), @(@{ 'Shared\td.js' = '"</script>"' }, 'would end its own part')) {
+        foreach ($x in @(@{ 'Shared\td.css' = $null }, 'td\.css'), @(@{ 'Shared\td.js' = $null }, 'td\.js'), @(@{ 'Page\index.html' = 'x /*td-shared-css*/' }, 'td\.js is in the page 0 times'), @(@{ 'Page\index.html' = "$marks /*td-shared-css*/" }, 'td\.css is in the page 2 times'), @(@{ 'Page\index.html' = $null }, 'index\.html'), @(@{ 'Shared\td.js' = '"</script>"' }, 'would end its own part'), @(@{ 'Shared\sign.js' = $null }, 'sign\.js'), @(@{ 'Page\index.html' = "$marks /*td-sign-css*/" }, 'sign\.js is in the page 0 times'), @(@{ 'Page\index.html' = "$marks /*td-sign-css*/ /*td-sign-js*/"; 'Shared\sign.css' = '</style>' }, 'sign\.css would end its own part')) {
             Reset-Azure; New-Site $x[0]; $a = Invoke-Function Page -From $site; Assert-Equal $a.StatusCode 500 $x[1]; Assert-True ($a.Body -match 'could not be shown' -and $a.Body -notmatch 'td\.|LiveView|<') $a.Body; Assert-True ($script:Log -match "The page Page could not be put together: .*$($x[1])") $script:Log
         }
         New-Site @{ 'Shared\td.css' = $null }; Assert-Equal (Invoke-Function Page (New-SignIn $lee 'lee@contoso.com') -From $site).StatusCode 403 'who may see it comes first'
@@ -357,7 +357,7 @@ Describe 'The pages' {
     It 'has the addresses from the plan' {
         $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; BuilderReport = 'post api/builder/report'; BuilderApps = 'post api/builder/apps'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; Settings = 'get settings'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
         foreach ($n in $want.Keys) { $b = (Get-Content "$root\LiveView\$n\function.json" -Raw | ConvertFrom-Json).bindings[0]; Assert-Equal "$($b.methods) $($b.route)" $want[$n] }
-        Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvExtend', 'WallTvPeople', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
+        Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvExtend', 'WallTvPeople', 'WallTvChange', 'WallLibrary', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
     }
 }
 Describe 'The short addresses' {

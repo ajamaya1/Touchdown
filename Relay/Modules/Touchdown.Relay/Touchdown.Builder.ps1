@@ -604,21 +604,23 @@ function Invoke-TdAccessChange {
 
 # ---------------------------------------------------------------- the pages
 function Get-TdPageText {
-    <# A page with the shared styles and script from LiveView/Shared pasted into its two marks. Each process puts a page together once, and again when a file changed.
+    <# A page with the shared styles and script from LiveView/Shared pasted into its two marks. A page that draws digital signage also has the marks of sign.css and sign.js. Each process puts a page together once, and again when a file changed.
        Throws when anything is missing, so nobody ever gets half a page. #>
     param([Parameter(Mandatory)][string]$Path)
     if ($null -eq $script:PageCache) { $s = Get-TdStore 'Pages'; if (-not $s.Data) { $s.Data = [hashtable]::Synchronized(@{}) }; $script:PageCache = $s.Data }
     $shared = Join-Path (Split-Path (Split-Path $Path)) 'Shared'
-    $files = [ordered]@{ page = $Path; css = (Join-Path $shared 'td.css'); js = (Join-Path $shared 'td.js') }
+    $files = [ordered]@{ page = $Path; css = (Join-Path $shared 'td.css'); js = (Join-Path $shared 'td.js'); signcss = (Join-Path $shared 'sign.css'); signjs = (Join-Path $shared 'sign.js') }
     $stamp = @(foreach ($f in $files.Values) { (Get-Item -LiteralPath $f -Force -ErrorAction Stop).LastWriteTimeUtc.Ticks }) -join ' '
     $kept = $script:PageCache[$Path]; if ($kept -and $kept.Stamp -ceq $stamp) { return $kept.Text }
     $text = @{}; foreach ($k in $files.Keys) { $text[$k] = [IO.File]::ReadAllText($files[$k]) }
-    foreach ($k in 'css', 'js') {
-        $n = [regex]::Matches($text.page, "/\*td-shared-$k\*/").Count; if ($n -ne 1) { throw "The mark for td.$k is in the page $n times. It must be there once." }
-        if ($text[$k] -match '(?i)</(style|script)') { throw "td.$k would end its own part of the page." }
+    $draws = $text.page.Contains('/*td-sign-')
+    foreach ($k in 'css', 'js', 'signcss', 'signjs') {
+        $part, $file = if ($k -like 'sign*') { "sign-$($k.Substring(4))", "sign.$($k.Substring(4))" } else { "shared-$k", "td.$k" }; if ($k -like 'sign*' -and -not $draws) { continue }
+        $n = [regex]::Matches($text.page, "/\*td-$part\*/").Count; if ($n -ne 1) { throw "The mark for $file is in the page $n times. It must be there once." }
+        if ($text[$k] -match '(?i)</(style|script)') { throw "$file would end its own part of the page." }
     }
-    # Both in one go, so words inside one of them are never taken for the other mark.
-    $made = [regex]::Replace($text.page, '/\*td-shared-(css|js)\*/', { param($m) $text[$m.Groups[1].Value] })
+    # All in one go, so words inside one of them are never taken for the other mark.
+    $made = [regex]::Replace($text.page, '/\*td-(shared|sign)-(css|js)\*/', { param($m) $text[$(if ($m.Groups[1].Value -eq 'sign') { 'sign' }) + $m.Groups[2].Value] })
     $script:PageCache[$Path] = [hashtable]::Synchronized(@{ Stamp = $stamp; Text = $made; Pack = $null })
     $made
 }

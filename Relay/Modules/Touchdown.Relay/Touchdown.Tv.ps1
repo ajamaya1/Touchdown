@@ -5,11 +5,12 @@
   An admin makes a code of 8 digits, somebody types it at /tv, and that TV gets a cookie of its own.
   These are the only pages of Touchdown that open without a sign-in, so:
     - /tv, /tv-code and /tv-data never look at who Azure says is asking. Anybody can write those headers there.
-    - /tv is an empty page, /tv-code says yes or no, and /tv-data gives what the admin chose for that TV: see Get-TdTvPart. The user name of a person only when an admin turned that on for that TV. Never an email address, a policy answer, a line of a log or a place.
+    - /tv is an empty page, /tv-code says yes or no, and /tv-data gives what the admin chose for that TV: see Get-TdTvPart and Touchdown.Signage.ps1. The user name of a person only when an admin turned that on for that TV. Never an email address, a policy answer, a line of a log or a place.
     - No address that needs a sign-in may begin with /tv. Microsoft does not write down how excludedPaths compares addresses.
 
   Everything is kept in the web app's own storage account, container touchdown-tv, so no new right is needed.
     tvs.json       the codes that wait and the TVs. Of a code only an HMAC with a key of its own, of a cookie only the SHA-256
+    library.json   screens, playlists and groups: see Touchdown.Signage.ps1
     guesses.json   how many codes were tried this hour, in all and for each address, for all servers together, and the day of the last alert about it
 #>
 $script:TvContainer   = 'touchdown-tv'
@@ -64,7 +65,7 @@ function Test-TdTvSoon {
 
 # ---------------------------------------------------------------- storage
 function Invoke-TdTvBlob {
-    param([Parameter(Mandatory)][ValidateSet('tvs.json', 'guesses.json')][string]$Name, [hashtable]$Header = @{}, [byte[]]$Body)
+    param([Parameter(Mandatory)][ValidateSet('tvs.json', 'library.json', 'guesses.json')][string]$Name, [hashtable]$Header = @{}, [byte[]]$Body)
     $a = @{ Uri = "https://$(Get-TdSetting AzureWebJobsStorage__accountName).blob.core.windows.net/$script:TvContainer/$Name"; Headers = (Get-TdStorageHeader) + $Header; SkipHttpErrorCheck = $true; TimeoutSec = 10 }
     if ($PSBoundParameters.ContainsKey('Body')) { $a.Method = 'Put'; $a.Body = $Body; $a.ContentType = 'application/json; charset=utf-8'; $a.Headers['x-ms-blob-type'] = 'BlockBlob' }
     $r = Invoke-WebRequest @a
@@ -72,20 +73,20 @@ function Invoke-TdTvBlob {
 }
 
 function Read-TdTvBlob {
-    <# Json and ETag. Both empty when there is no file yet. A damaged file is an error, never an empty list. #>
-    param([Parameter(Mandatory)][string]$Name)
+    <# Json and ETag. Both empty when there is no file yet. A damaged file is an error, never an empty list. With Damaged, the answer says so instead. #>
+    param([Parameter(Mandatory)][string]$Name, [switch]$Damaged)
     $r = Invoke-TdTvBlob $Name
     if ($r.Code -eq 404) { return @{ Json = @{}; ETag = '' } }
     if ($r.Code -ne 200) { throw "Reading $script:TvContainer failed (HTTP $($r.Code))." }
-    $json = $null; try { $json = [Text.Encoding]::UTF8.GetString($r.Bytes) | ConvertFrom-Json -AsHashtable -Depth 6 -DateKind String } catch { }
-    if ($json -isnot [Collections.IDictionary]) { throw "$Name in $script:TvContainer is damaged." }
+    $json = $null; try { $json = [Text.Encoding]::UTF8.GetString($r.Bytes) | ConvertFrom-Json -AsHashtable -Depth 10 -DateKind String } catch { }
+    if ($json -isnot [Collections.IDictionary]) { if ($Damaged) { return @{ Json = @{}; ETag = $r.ETag; Damaged = $true } }; throw "$Name in $script:TvContainer is damaged." }
     @{ Json = $json; ETag = $r.ETag }
 }
 
 function Save-TdTvBlob {
     <# True when it was saved, false when somebody else was first. #>
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Json, [string]$ETag)
-    $r = Invoke-TdTvBlob $Name $(if ($ETag) { @{ 'If-Match' = $ETag } } else { @{ 'If-None-Match' = '*' } }) ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $Json -Depth 6 -Compress)))
+    $r = Invoke-TdTvBlob $Name $(if ($ETag) { @{ 'If-Match' = $ETag } } else { @{ 'If-None-Match' = '*' } }) ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $Json -Depth 10 -Compress)))
     if ($r.Code -in 409, 412) { return $false }
     if ($r.Code -ne 201) { throw "Saving to $script:TvContainer failed (HTTP $($r.Code))." }
     $true
@@ -235,6 +236,7 @@ function Invoke-TdTvCode {
             $c = Find-TdTvCode $tvList $typed; if (-not $c) { return $null }
             $now = Get-TdTvUtc; $new = [ordered]@{ id = $c['id']; name = $c['name']; site = $c['site']; names = [bool]$c['names']; people = $false; by = $c['by']; addedUtc = $now; seenUtc = $now; token = (Get-TdSha256 $token) }
             if ($c['show']) { $new.show = $c['show']; $new.days = [int]$c['days']; $new.endsUtc = Get-TdTvUtc ([DateTime]::UtcNow.AddDays([int]$c['days'])) }          # a code from before the update makes a TV like the ones from before
+            foreach ($k in 'view', 'label', 'group', 'theme') { if ($c.Contains($k)) { $new[$k] = $c[$k] } }
             $tvList.Codes = @($tvList.Codes | Where-Object { $_['id'] -cne $c['id'] }); $tvList.Tvs = @($tvList.Tvs) + $new          # used once: the code is gone in the same save
             $new
         }
@@ -269,12 +271,13 @@ function Get-TdTvText {
 
 function Get-TdTvPart {
     <# What /tv-data answers for this TV. Only what stands on its entry decides, never anything the TV sends. One that cannot be read gets the least.
-       people: the user names, only when an admin turned them on (Invoke-TdTvPeople). Anything but a real true is off, so also every TV from before that choice. Off, they are not in the answer at all. #>
-    param([Parameter(Mandatory)]$Tv)
-    $site = [string]$Tv['site']; $named = $Tv['names'] -eq $true; $show = [string]$Tv['show']
-    $part = if (-not $show) { @{ Text = (Get-TdTvText $site $named) } } else { Get-TdWallPart -Site $site -Names $named -Show $(if ($show -cin $script:TvShows) { $show } else { 'counts' }) -People:($Tv['people'] -is [bool] -and $Tv['people']) }
-    $soon = Test-TdTvSoon $Tv; if (-not $soon -and $part['Gzip']) { return $part }
-    $text = $part.Text; if ($soon) { $text = "{`"accessEndsUtc`":`"$(Get-TdTvEnd $Tv)`"," + $text.Substring(1) }; @{ Text = $text; Gzip = (ConvertTo-TdGzip $text) }
+       people: the user names, only when an admin turned them on (Invoke-TdTvPeople). Anything but a real true is off, so also every TV from before that choice. Off, they are not in the answer at all.
+       more: it shows numbers of Metrics, and they are older than half an hour. Then the page asks once with ready=1, and waits for nothing.
+       theme: light or dark, when an admin chose that. Library: screens, playlists and groups, when this TV needs them. #>
+    param([Parameter(Mandatory)]$Tv, $Library)
+    $part = if (-not [string]$Tv['show']) { @{ Text = (Get-TdTvText ([string]$Tv['site']) ($Tv['names'] -eq $true)) } } else { Get-TdSignPart $Tv $Library }
+    $soon = Test-TdTvSoon $Tv; $theme = if ($Tv['theme'] -is [string] -and $Tv['theme'] -cin $script:SignThemes) { $Tv['theme'] }; $more = $part['Numbers'] -and -not (Test-TdMetricsReady $script:SignFreshSeconds); if (-not $soon -and -not $theme -and -not $more -and $part['Gzip']) { return $part }
+    $text = $part.Text; if ($theme) { $text = "{`"theme`":`"$theme`"," + $text.Substring(1) }; if ($more) { $text = '{"more":true,' + $text.Substring(1) }; if ($soon) { $text = "{`"accessEndsUtc`":`"$(Get-TdTvEnd $Tv)`"," + $text.Substring(1) }; @{ Text = $text; Gzip = (ConvertTo-TdGzip $text); Numbers = $part['Numbers'] }
 }
 
 function Invoke-TdTvData {
@@ -290,10 +293,10 @@ function Invoke-TdTvData {
         $tv = Find-TdTv (Get-TdShared 'Tvs' $script:TvCacheSeconds $read).Tvs $token
         # Another server may have added it a moment ago. At most once in 2 seconds, so made-up cookies cost storage nothing.
         if (-not $tv) { $l = Get-TdShared 'Tvs' 2 $read; if ($l.Missing) { return & $lost }; $tv = Find-TdTv $l.Tvs $token }          # no file is trouble, not a "no"
-        # Names of people: the list from memory is not good enough, so turning them off on another server counts at once. When the list cannot be read, the TV goes on without names.
-        if ($tv -and $tv['people']) {
+        # Names of people and answers to the policy: the list from memory is not good enough, so turning them off on another server counts at once. When the list cannot be read, the TV goes on without them.
+        if ($tv -and ($tv['people'] -or $tv['policy'])) {
             $l = try { Get-TdShared 'Tvs' 2 $read } catch { $null }
-            if ($l -and -not $l.Missing) { $tv = Find-TdTv $l.Tvs $token } else { $less = @{}; foreach ($k in $tv.Keys) { $less[$k] = $tv[$k] }; $less.people = $false; $tv = $less }
+            if ($l -and -not $l.Missing) { $tv = Find-TdTv $l.Tvs $token } else { $less = @{}; foreach ($k in $tv.Keys) { $less[$k] = $tv[$k] }; $less.people = $less.policy = $false; $tv = $less }
         }
         if (-not $tv -or (Test-TdTvOver $tv)) { return & $no }
         if (Test-TdTvLate $tv['seenUtc'] ($script:TvSeenMinutes / 60)) {
@@ -301,7 +304,10 @@ function Invoke-TdTvData {
             try { $gone = -not (Edit-TdTvState { param($tvList) if ($tvList.Missing) { throw 'The list is gone.' }; $t = Find-TdTv $tvList.Tvs $token; if ($t) { $t['seenUtc'] = Get-TdTvUtc; $true } }); $again = -not $gone } catch { Write-Warning "When a TV was last seen could not be saved ($($_.Exception.GetType().Name))." }
             if ($gone) { return & $no }
         }
-        $a = Set-TdWallBody (New-TdTvAnswer 200 '') (Get-TdTvPart $tv) $Request.Headers; if ($again) { $a.Headers['Set-Cookie'] = Get-TdTvCookie $token }; $a          # the 90 days start again in the browser too
+        $lib = if ($tv['group'] -or [string]$tv['view'] -cmatch '\A[sp]:') { Get-TdShared 'Library' $script:TvCacheSeconds { Read-TdLibrary } }
+        # Only a display that shows numbers of Metrics can have them made, and never more often than every half hour, however often it asks.
+        if ($Request.Query -and [string]$Request.Query['ready'] -ceq '1') { return New-TdTvAnswer 200 @{ ready = [bool]((Get-TdTvPart $tv $lib)['Numbers'] -and (Initialize-TdMetrics $script:SignFreshSeconds)) } }
+        $a = Set-TdWallBody (New-TdTvAnswer 200 '') (Get-TdTvPart $tv $lib) $Request.Headers; if ($again) { $a.Headers['Set-Cookie'] = Get-TdTvCookie $token }; $a          # the 90 days start again in the browser too
     } catch {
         Write-TdLost $_ 'Digital signage for a TV' "$($_.Exception.GetType().Name), line $($_.InvocationInfo.ScriptLineNumber)."
         New-TdTvAnswer 503 $(if ($_.Exception -is [TimeoutException]) { @{ message = 'Could not read digital signage.'; waiting = $true } } else { @{ message = 'Could not read digital signage.' } })          # waiting: the totals are still being made. See New-TdLostAnswer
@@ -313,10 +319,11 @@ function Get-TdTvView {
     <# The list for the page. Never a code, a key or a cookie. #>
     param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Access)
     $who = { param($id) $p = $Access.people | Where-Object { $_.id -and $_.id -ceq $id } | Select-Object -First 1; if ($p) { $p.name } else { 'Somebody who is no longer on the list' } }
+    $look = { param($x, $o) $o.view = [string]$(if ($x['view'] -is [string]) { $x['view'] } elseif ($x['show']) { Get-TdSignRef $x }); $o.label = Get-TdSignLabel $x; $o.group = [string]$x['group']; $o.theme = [string]$x['theme']; $o }          # view: what it shows itself. In a group, that of the group counts
     $show = { param($x) if ($x['show']) { [string]$x['show'] } else { 'totals' } }; $days = { param($x) if ($x['days']) { [int]$x['days'] } else { $script:TvMaxDays } }          # totals: from before an admin could choose
     [ordered]@{
-        tvs   = @($State.Tvs | ForEach-Object { [ordered]@{ id = $_['id']; name = $_['name']; site = $_['site']; names = [bool]$_['names']; people = ($_['people'] -is [bool] -and $_['people']); show = (& $show $_); days = (& $days $_); addedBy = (& $who $_['by']); addedUtc = $_['addedUtc']; seenUtc = $_['seenUtc']; endsUtc = (Get-TdTvEnd $_); soon = (Test-TdTvSoon $_); alive = (Get-TdTvAlive $_) } })
-        codes = @($State.Codes | ForEach-Object { [ordered]@{ id = $_['id']; name = $_['name']; site = $_['site']; names = [bool]$_['names']; show = (& $show $_); days = (& $days $_); addedBy = (& $who $_['by']); madeUtc = $_['madeUtc']; untilUtc = $_['untilUtc'] } })
+        tvs   = @($State.Tvs | ForEach-Object { & $look $_ ([ordered]@{ id = $_['id']; rev = (Get-TdSignRev $_); name = $_['name']; site = $_['site']; names = [bool]$_['names']; people = ($_['people'] -is [bool] -and $_['people']); policy = ($_['policy'] -is [bool] -and $_['policy']); show = (& $show $_); days = (& $days $_); addedBy = (& $who $_['by']); addedUtc = $_['addedUtc']; seenUtc = $_['seenUtc']; endsUtc = (Get-TdTvEnd $_); soon = (Test-TdTvSoon $_); alive = (Get-TdTvAlive $_) }) })
+        codes = @($State.Codes | ForEach-Object { & $look $_ ([ordered]@{ id = $_['id']; name = $_['name']; site = $_['site']; names = [bool]$_['names']; show = (& $show $_); days = (& $days $_); addedBy = (& $who $_['by']); madeUtc = $_['madeUtc']; untilUtc = $_['untilUtc'] }) })
     }
 }
 
@@ -324,9 +331,16 @@ function Invoke-TdTvList {
     param([Parameter(Mandatory)]$Request)
     $me = Get-TdAdmin $Request
     if ($me.Code -ne 200) { return New-TdAnswer $me.Code @{ message = $me.Message } }
+    # ?preview=1: what the displays show, for the small pictures. Apart from the list, so the page never waits for it.
+    if ($Request.Query -and [string]$Request.Query['preview'] -ceq '1') {
+        try { $text = Get-TdSignPreview (Read-TdTvState) (Read-TdLibrary); return Set-TdWallBody (New-TdAnswer 200 '') @{ Text = $text; Gzip = (ConvertTo-TdGzip $text) } $Request.Headers }
+        catch { Write-TdLost $_ 'The pictures of the displays'; return New-TdLostAnswer $_ 'Could not read digital signage.' }
+    }
     # Also while it is switched off, so an admin can see and remove TVs before anybody switches it on again.
     try {
         $out = Get-TdTvView (Read-TdTvState) $me.Access; $b = (Read-TdTvBlob 'guesses.json').Json; $now = [DateTime]::UtcNow
+        # Without the library an admin can still see, change and revoke every display.
+        $lib = try { Read-TdLibrary } catch { Write-Warning "The library could not be read ($($_.Exception.GetType().Name))." -WarningAction Continue; @{ Damaged = $true; Screens = @(); Playlists = @(); Groups = @() } }; $out.library = Get-TdSignView $lib
         $out.off = -not (Test-TdTvOn); $out.sites = @(try { Get-TdWallSite | Where-Object { $_ -ne 'Other' } } catch { })          # to choose from. No other site is taken
         $out.fullUntilUtc = if ([string]$b['hour'] -ceq $now.ToString('yyyyMMddHH', [Globalization.CultureInfo]::InvariantCulture) -and [int]$b['tries'] -ge $script:TvTriesAll) { Get-TdTvUtc $now.Date.AddHours($now.Hour + 1) } else { '' }
         New-TdAnswer 200 $out
@@ -339,6 +353,28 @@ function Invoke-TdTvList {
 $script:TvAccessWrong = "A TV can keep access for $($script:TvAccessDays[0..3] -join ', ') or $($script:TvAccessDays[-1]) days."
 function Test-TdTvAccess { param($Days) ($Days -is [int] -or $Days -is [long]) -and $Days -in $script:TvAccessDays }
 
+function Get-TdTvSite {
+    <# The site as the server knows it, or why it cannot be taken. Only a site that is there, so a TV never shows a text somebody typed. One computer is enough: the page says that such a TV always shows its site. #>
+    param($Sent)
+    $site = if ($Sent -is [string]) { Limit-TdText $Sent 200 } else { '' }
+    if ($site.Length -gt 40 -or $site -match '[@,]' -or $site -eq 'Other') { return @{ Code = 400; Why = 'That is not a group tag digital signage can show.' } }
+    if (-not $site) { return @{ Site = '' } }
+    $known = try { @(Get-TdWallSite) } catch { return @{ Code = 503; Why = 'The list of sites is not ready yet. Try again in a minute.' } }
+    $hit = $known | Where-Object { $_ -eq $site } | Select-Object -First 1; if ($hit) { @{ Site = $hit } } else { @{ Code = 400; Why = 'No computer of the last 7 days has this group tag. Choose one from the list, or leave it empty for all sites.' } }
+}
+
+function Get-TdTvLook {
+    <# What a page sent about what a display shows: view, label, group and theme. Only checked words come out, or Why. Now: what it has today, for what was not sent. #>
+    param([Parameter(Mandatory)]$Sent, $Now)
+    $lib = $null; $o = @{ View = $(if ($Now) { [string]$Now['view'] } else { 't:list' }); Label = $(if ($Now) { Get-TdSignLabel $Now } else { 'serials' }); Group = $(if ($Now) { [string]$Now['group'] } else { '' }); Theme = $(if ($Now) { [string]$Now['theme'] } else { '' }) }
+    if ($Now -and -not $o.View) { $o.View = Get-TdSignRef $Now }
+    if ($null -ne $Sent['view']) { $lib ??= Read-TdLibrary; if (-not (Test-TdSignRef $Sent['view'] $lib)) { return @{ Why = 'Choose what the display shows.' } }; $o.View = $Sent['view'] }
+    if ($null -ne $Sent['group']) { $g = $Sent['group']; if ($g -isnot [string] -or ($g -and -not (Find-TdSign ($lib ??= Read-TdLibrary).Groups $g))) { return @{ Why = 'This group is not there anymore.' } }; $o.Group = $g }
+    if ($null -ne $Sent['label']) { if ($Sent['label'] -isnot [string] -or ($Sent['label'] -and $Sent['label'] -cnotin $script:SignLabels)) { return @{ Why = 'Choose computer names, serial numbers or no computers.' } }; $o.Label = $Sent['label'] }
+    if ($null -ne $Sent['theme']) { if ($Sent['theme'] -isnot [string] -or ($Sent['theme'] -and $Sent['theme'] -cnotin $script:SignThemes)) { return @{ Why = 'Choose light, dark or the setting of the TV.' } }; $o.Theme = $Sent['theme'] }
+    $o
+}
+
 function Invoke-TdTvAdd {
     <# Makes a code. This answer is the only place it is ever in. #>
     param([Parameter(Mandatory)]$Request)
@@ -346,17 +382,13 @@ function Invoke-TdTvAdd {
         param($me, $sent)
         if (-not (Test-TdTvOn)) { return New-TdAnswer 404 @{ message = $script:TvOff } }
         $bad = { param($t) New-TdAnswer 400 @{ message = $t } }
-        $name = if ($sent['name'] -is [string]) { (Limit-TdText $sent['name'] 200).Replace('"', "'") } else { '' }; $site = if ($sent['site'] -is [string]) { Limit-TdText $sent['site'] 200 } else { '' }
+        $name = if ($sent['name'] -is [string]) { (Limit-TdText $sent['name'] 200).Replace('"', "'") } else { '' }; 
         if (-not $name -or $name.Length -gt 40) { return & $bad 'Give the TV a name of 1 to 40 characters.' }
-        if ($site.Length -gt 40 -or $site -match '[@,]' -or $site -eq 'Other') { return & $bad 'That is not a group tag digital signage can show.' }
-        if ($site) {
-            # Only a site that is there, so a TV never shows a text somebody typed. One computer is enough: the page says that such a TV always shows its site.
-            $known = try { @(Get-TdWallSite) } catch { return New-TdAnswer 503 @{ message = 'The list of sites is not ready yet. Try again in a minute.' } }
-            $site = $known | Where-Object { $_ -eq $site } | Select-Object -First 1; if (-not $site) { return & $bad 'No computer of the last 7 days has this group tag. Choose one from the list, or leave it empty for all sites.' }
-        }
+        $site = Get-TdTvSite $sent['site']; if ($site['Why']) { return New-TdAnswer $site.Code @{ message = $site.Why } }; $site = $site.Site
         $hours = if ($null -eq $sent['hours']) { $script:TvCodeHours[-1] } else { $sent['hours'] }; if (($hours -isnot [int] -and $hours -isnot [long]) -or $hours -notin $script:TvCodeHours) { return & $bad "A code works for $($script:TvCodeHours -join ' or ') hours." }
         $days = if ($null -eq $sent['days']) { $script:TvAccessUsual } else { $sent['days'] }; if (-not (Test-TdTvAccess $days)) { return & $bad $script:TvAccessWrong }
         $show = if ($null -eq $sent['show']) { 'counts' } else { $sent['show'] }; if ($show -isnot [string] -or $show -cnotin $script:TvShows) { return & $bad 'Choose computer names, serial numbers or counters only.' }          # a page from before the choice said "totals only"
+        $look = if ($null -ne $sent['view']) { Get-TdTvLook $sent }; if ($look -and $look['Why']) { return & $bad $look.Why }          # a page from before there were screens only sends show
         $typed = ''; $key = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32); $tvId = [guid]::NewGuid().ToString('N'); $until = Get-TdTvUtc ([DateTime]::UtcNow.AddHours($hours)); $tvWhy = ''
         do { $typed = [Security.Cryptography.RandomNumberGenerator]::GetInt32(0, 100000000).ToString('D8', [Globalization.CultureInfo]::InvariantCulture) } while (Find-TdTvCode (Read-TdTvState) $typed)          # two that wait are never the same
         $made = Edit-TdTvState {
@@ -364,11 +396,13 @@ function Invoke-TdTvAdd {
             if ($tvList.Codes.Count -ge $script:TvMaxCodes) { return @{ Why = "$script:TvMaxCodes codes wait already. Cancel one first, or wait until one is used." } }
             if ($tvList.Codes.Count + $tvList.Tvs.Count -ge $script:TvMax) { return @{ Why = "$script:TvMax TVs at most. Remove one first." } }
             if (@(@($tvList.Codes) + @($tvList.Tvs) | Where-Object { $_['name'] -eq $name }).Count) { return @{ Why = 'There is a TV or a code with this name already. Remove it first if that TV never started, or choose another name.' } }
-            $tvList.Codes = @($tvList.Codes) + [ordered]@{ id = $tvId; name = $name; site = $site; names = ($sent['names'] -is [bool] -and $sent['names']); show = $show; days = [int]$days; by = $me.Id; madeUtc = (Get-TdTvUtc); untilUtc = $until; key = [Convert]::ToHexString($key); mac = [Convert]::ToHexString((Get-TdTvMac $key $typed)) }
+            $new = [ordered]@{ id = $tvId; name = $name; site = $site; names = ($sent['names'] -is [bool] -and $sent['names']); show = $show; days = [int]$days; by = $me.Id; madeUtc = (Get-TdTvUtc); untilUtc = $until; key = [Convert]::ToHexString($key); mac = [Convert]::ToHexString((Get-TdTvMac $key $typed)) }
+            if ($look) { Set-TdSignView $new $look.View $look.Label $look.Group; $new.theme = $look.Theme }
+            $tvList.Codes = @($tvList.Codes) + $new
             @{ View = (Get-TdTvView $tvList $me.Access) }
         }
         if ($made['Why']) { return & $bad $made['Why'] }
-        $a = New-TdAnswer 200 ([ordered]@{ code = $typed; name = $name; untilUtc = $until; days = [int]$days; tvs = $made.View.tvs; codes = $made.View.codes }); $a.Audit = "code made for TV `"$name`" $tvId, shows $show, access for $days days"; $a
+        $a = New-TdAnswer 200 ([ordered]@{ code = $typed; name = $name; untilUtc = $until; days = [int]$days; tvs = $made.View.tvs; codes = $made.View.codes }); $a.Audit = "code made for TV `"$name`" $tvId, shows $(if ($look) { "$($look.View), computers: $(if ($look.Label) { $look.Label } else { 'none' })" } else { $show }), access for $days days"; $a
     }
 }
 
@@ -390,6 +424,33 @@ function Invoke-TdTvExtend {
     }
 }
 
+function Invoke-TdTvChange {
+    <# Another name, site or look for a display that is on. The TV needs no new code. Names of people are not here: they have their own question. rev: what the page had. #>
+    param([Parameter(Mandatory)]$Request)
+    Invoke-TdChange $Request 'tv-change' {
+        param($me, $sent)
+        $bad = { param($t) New-TdAnswer 400 @{ message = $t } }; $tvId = [string]$sent['id']; $keys = @('name', 'site', 'names', 'policy', 'view', 'label', 'group', 'theme' | Where-Object { $null -ne $sent[$_] }); if (-not $keys.Count) { return & $bad 'There is nothing to change.' }
+        $name = Get-TdSignName $sent['name']; if ('name' -in $keys -and (-not $name -or $name.Length -gt 40)) { return & $bad 'Give the TV a name of 1 to 40 characters.' }
+        if (@('names', 'policy' | Where-Object { $_ -in $keys -and $sent[$_] -isnot [bool] }).Count) { return & $bad 'Choose on or off.' }
+        $site = Get-TdTvSite $sent['site']; if ($site['Why']) { return New-TdAnswer $site.Code @{ message = $site.Why } }
+        $did = Edit-TdTvState {
+            param($tvList)
+            $t = Find-TdSign $tvList.Tvs $tvId; if (-not $t) { return $null }
+            if (($sent['rev'] -isnot [int] -and $sent['rev'] -isnot [long]) -or $sent['rev'] -ne (Get-TdSignRev $t)) { return @{ Code = 409; Why = "Somebody else changed `"$($t['name'])`" in between. Look at it again." } }
+            if ('name' -in $keys) { if (@(@($tvList.Codes) + @($tvList.Tvs) | Where-Object { $_ -and $_['name'] -eq $name -and $_['id'] -cne $tvId }).Count) { return @{ Code = 400; Why = 'There is a TV or a code with this name already.' } }; $t['name'] = $name }
+            if ('site' -in $keys) { $t['site'] = $site.Site }; if ('names' -in $keys) { $t['names'] = $sent['names'] }; if ('policy' -in $keys) { $t['policy'] = $sent['policy'] }
+            $look = Get-TdTvLook $sent $t; if ($look['Why']) { return @{ Code = 400; Why = $look.Why } }; $t['theme'] = $look.Theme
+            # A TV that has its totals from before an admin could choose keeps them until somebody chooses.
+            if (@($keys | Where-Object { $_ -in 'view', 'label', 'group' }).Count) { Set-TdSignView $t $look.View $look.Label $look.Group; if (-not $look.Label) { $t['people'] = $false } }
+            $t['rev'] = (Get-TdSignRev $t) + 1
+            @{ Said = "TV `"$($t['name'])`" $tvId changed: $($keys -join ', ')$(if ('label' -in $keys) { ", computers: $(if ($look.Label) { $look.Label } else { 'none' })" })$(if ('view' -in $keys) { ", shows $($look.View)" })$(if ('policy' -in $keys) { ", policy answers $(if ($t['policy']) { 'on' } else { 'off' })" })"; View = (Get-TdTvView $tvList $me.Access) }
+        }
+        if (-not $did) { return New-TdAnswer 404 @{ message = 'This TV is not on the list anymore.' } }
+        if ($did['Why']) { return New-TdAnswer $did.Code @{ message = $did.Why } }
+        $a = New-TdAnswer 200 $did.View; $a.Audit = $did.Said; $a
+    }
+}
+
 function Invoke-TdTvPeople {
     <# Turns the names of people on one TV on or off. Off for every TV until an admin does this. Also while the page for TVs is off. #>
     param([Parameter(Mandatory)]$Request)
@@ -400,7 +461,7 @@ function Invoke-TdTvPeople {
         $did = Edit-TdTvState {
             param($tvList)
             $t = $tvList.Tvs | Where-Object { $_['id'] -ceq $tvId } | Select-Object -First 1; if (-not $t) { return $null }
-            if ($on -and [string]$t['show'] -cnotin 'names', 'serials') { return @{ Why = 'This TV has no line for each computer, so there is no place for a name. Remove it and add it again with computer names or serial numbers.' } }
+            if ($on -and -not (Get-TdSignLabel $t)) { return @{ Why = 'This TV has no line for each computer, so there is no place for a name. Let it show computer names or serial numbers first.' } }
             $t['people'] = $on
             @{ Said = "TV `"$($t['name'])`" $tvId $(if ($on) { 'shows names of people' } else { 'shows no names of people' })"; View = (Get-TdTvView $tvList $me.Access) }
         }

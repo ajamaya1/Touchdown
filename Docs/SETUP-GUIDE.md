@@ -491,16 +491,25 @@ The TV shows how many setups are going on, need attention or are finished, and a
 
 1. Open **Digital signage**. An admin sees all displays there. Choose **Add a display**.
 2. Give it a name. Choose one site, or all sites. A TV for one site always shows that site and its computers, also when there is only one.
-3. Choose **What it shows**: a list with serial numbers, a list with computer names, or counters only. Take computer names only if they never say who uses the computer, like `PC-0001`. Take counters only if visitors can see the screen.
-4. Choose how long it gets **access**: 24 hours, 7, 30 or 90 days, or 1 year. And how long **the code works**: 24 hours or 1 hour.
-5. Choose **Make a code**. Copy the link and the code now, because the code is shown only once. A copied link alone opens nothing.
-6. Open the link in the browser of the TV and type the code. Make it the start page.
+3. Choose **What it shows**: **List** has the counters and a line for each computer, **Big numbers** only the counters, and **Site at a glance** what can be handed out and what needs attention. **The week** has only numbers of the last 7 days. Your own screens and playlists are there too.
+4. Choose how **Computers** are called. Take computer names only if they never say who uses the computer, like `PC-0001`. Take no computers, or **The week**, if visitors can see the screen.
+5. Choose how long it gets **access**: 24 hours, 7, 30 or 90 days, or 1 year. And how long **the code works**: 24 hours or 1 hour.
+6. Choose **Make a code**. Copy the link and the code now, because the code is shown only once. A copied link alone opens nothing.
+7. Open the link in the browser of the TV and type the code. Make it the start page.
 
-**Look after it:** the page says which displays are online, late or offline (not seen for 15 minutes). Click a display to **Extend** its access, which can also make the time shorter, or to **Revoke** it. It then stops within a minute. **Open full screen** shows the board on your own computer. A TV needs a new code when its access has ended, or when it was off for 90 days. It says so on the screen when the end is near.
+**Look after it:** the page has a small picture of what each display shows now, without names of people, and says which displays are online, late or offline (not seen for 15 minutes). Click a display to **Extend** its access, which can also make the time shorter, or to **Revoke** it. It then stops within a minute. **Open full screen** shows the board on your own computer. A TV needs a new code when its access has ended, or when it was off for 90 days. It says so on the screen when the end is near.
 
-**Names of people** are off for every TV. To show who gets which computer, click the display, turn on **Names of people**, and confirm. Everybody who can see this screen can read who gets which computer, so keep it off where visitors come. Turn it off again in the same place. The names are gone within about 20 seconds, or after 3 minutes when the TV has no connection. The TV needs no new code. A TV with counters only has no place for names. For one site it still shows the name of the site and a 1, also when that is a single computer.
+**Change a display:** click it. You can change its name, its site, what it shows, how computers are called and the colors. The TV has it within a minute and needs no new code.
 
-A TV from before this choice keeps showing totals only. Revoke its access and add it again to see computers there.
+**Let screens take turns:** open **Library** and choose **New playlist**. Add the screens, put them in order and choose how long each one stays. Nothing changes on a TV until you choose **Publish**. After that it can take up to a minute, and until then a TV can still show what it had. Then choose the playlist as what a display shows.
+
+**Make your own screen:** open **Library** and choose **New screen**, or **Make a copy** below a template. Choose a layout and what each part of it shows. You can add a message at the bottom. The picture beside it follows each change, and no TV has it until you choose **Publish**. Policy answers also need to be turned on for each display, on its page.
+
+**Many displays at once:** choose **New group**, what its displays show, and the displays. After that you change all of them in one place. Their site and the names they may show stay as they are on each display.
+
+**Names of people** are off for every TV. To show who gets which computer, click the display, turn on **Names of people**, and confirm. Everybody who can see this screen can read who gets which computer, so keep it off where visitors come. Turn it off again in the same place. The names are gone within about 20 seconds, or after 3 minutes when the TV has no connection. The TV needs no new code. A TV without computers has no place for names. For one site it still shows the name of the site and a 1, also when that is a single computer.
+
+A TV from before this choice keeps showing totals only, until you choose something else on its page.
 
 ## 7. Going live
 

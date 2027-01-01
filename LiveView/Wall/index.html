@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Digital signage - Touchdown</title>
 <style>/*td-shared-css*/
+/*td-sign-css*/
 /* Sizes follow the width and the height, so one page fits any TV. Bigger than the shared size: it is read from across a room. */
 :root.wall{overflow:hidden;font-size:clamp(11px,min(1.2vw,2.13vh),64px);--t-xs:1rem;--t-sm:1.1rem;--t-md:1.15rem;--t-lg:1.35rem;--t-xl:1.5rem;--icon:1.25rem;--bar:.35rem}
 .wall body{height:100vh;min-height:0;overflow:hidden}.wall body.idle{cursor:none}
@@ -14,88 +15,40 @@
 .w-right{display:flex;align-items:center;gap:1rem;white-space:nowrap}.w-clock{color:var(--ink);font-size:var(--t-xl)}
 /* The buttons are for who stands at the screen: they show when the mouse moves or a key is pressed, and go again. The Tab key still finds them. */
 .w-right .btn{font-size:1.05rem;min-height:2.2rem;font-weight:400}.w-do{display:flex;gap:.7rem}.idle .w-do:not(:focus-within){opacity:0;pointer-events:none}
-.show{flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;gap:1rem}.show>*{flex:none}
-/* The four counters: a dot, a name and a number */
-.big{display:grid;grid-template-columns:repeat(4,1fr);gap:.95rem}.big>div{padding:.8rem 1.2rem .9rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card);white-space:nowrap}
-.big .is{font-size:1.17rem;color:var(--soft)}.big b{display:block;font-weight:400;font-size:2.7rem;line-height:1.15;font-variant-numeric:tabular-nums}
-.wall .is{align-items:center;gap:.6rem}.wall .is .dot{top:.05em;width:.65rem;height:.65rem}.wall .is.ring .dot{border-width:.14rem}
-/* A line for each computer: its name, how it is, a bar with its percentage while it goes on, and how long it took */
-.room{flex:1 1 0!important;min-height:0}.list{display:grid;gap:0 3.1rem;padding:.4rem 1.2rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card)}.list.two{grid-template-columns:1fr 1fr}.list ul{list-style:none;margin:0;padding:0}
-.pcl{height:3.55rem;display:grid;grid-template-columns:10.2rem minmax(0,1fr) 5.2rem 3.2rem 6.4rem;align-items:center;border-top:1px solid var(--line);font-size:1.22rem;line-height:1.25;white-space:nowrap}.pcl:first-child{border-top:0}
-.pcl>*{overflow:hidden;text-overflow:ellipsis}.pcl .nm{font-weight:600;padding-right:.6rem}.pcl .nm small{display:block;font-weight:400;font-size:.95rem;color:var(--soft);overflow:hidden;text-overflow:ellipsis}.pcl .pct,.pcl .t{text-align:right;font-variant-numeric:tabular-nums}.pcl .t{grid-column:5;color:var(--soft)}
-.one .pcl{height:4.35rem;grid-template-columns:18rem minmax(0,1fr) 16.5rem 4rem 8.7rem;font-size:1.39rem}.one .pcl .nm small{font-size:1.05rem}
-/* Up to 8 computers: the lines share the whole room, and grow. Up to 4, the bar has a line of its own under the name. */
-.list.grow{height:100%;--bar:.45rem}.grow ul{display:flex;flex-direction:column;min-height:0}.grow .pcl{flex:1 1 0;min-height:0;height:auto;max-height:12rem;font-size:1.5rem}
-.list.few{--bar:.6rem}.few .pcl{grid-template:"n s t" auto "b b p" auto/minmax(0,1fr) auto 7.4rem;align-content:center;gap:.8rem 2rem;font-size:1.7rem}.few .nm{grid-area:n;font-size:2.1rem;line-height:1.2}.few .is{grid-area:s}.few .pcl .t{grid-area:t}.few .bar{grid-area:b}.few .pcl .pct{grid-area:p}
-.list.solo{--bar:1rem}.solo .pcl{max-height:none;grid-template-columns:minmax(0,1fr) auto 9rem;gap:2.2rem 2.6rem;padding:0 1.6rem;font-size:2.4rem}.solo .nm{font-size:4rem}.solo .pcl .nm small{font-size:1.8rem}.solo .pct{font-size:3.4rem}.solo .is .dot{width:1rem;height:1rem}
-/* Computer names can have 15 characters */
-.two.long .pcl{grid-template-columns:14.2rem minmax(0,1fr) 3.4rem 2.9rem 5.9rem;font-size:1.17rem}
-/* A TV that stands has less room beside each other */
-.tall .pcl{height:3.55rem;grid-template-columns:13.5rem minmax(0,1fr) 7rem 3.3rem 6.5rem;font-size:1.22rem}
+.show{flex:1 1 0!important;min-height:0}
 /* What people have to know: the page, and that nothing new came in. Empty when all is well. */
 .w-foot{display:flex;justify-content:space-between;gap:2rem;min-height:1.5rem;color:var(--soft);font-size:1.05rem;line-height:1.5rem}.w-foot [role=status]{color:var(--ink);font-size:1.22rem;margin-left:auto}
-.w-full{font-size:1.4rem;color:var(--soft)}.show>.w-full{flex:1}.w-full b{font-size:2.2rem;font-weight:400;line-height:1.25;color:var(--ink)}.w-full svg.i{width:4.5rem;height:4.5rem;stroke-width:1}.w-full .btn{font-size:1.2rem;min-height:3rem;padding:0 1.5rem;margin-top:var(--s4)}
-/* Counters only: they get the whole screen */
-.only .big{flex:1;grid-template-columns:1fr 1fr}.only .big>div{display:flex;flex-direction:column;justify-content:center;padding:1rem 3rem}.only .big .is{font-size:2.2rem;gap:1rem}.only .big .is .dot{width:1.1rem;height:1.1rem}.only .big .is.ring .dot{border-width:.22rem}.only .big b{font-size:8rem}
+.w-full .btn{font-size:1.2rem;min-height:3rem;padding:0 1.5rem;margin-top:var(--s4)}
 /* The code of a TV. Big enough for a remote control and for a chair at the other side of the room. */
 .w-code{display:grid;justify-items:center;gap:1rem;margin-top:var(--s4)}.w-code .field{width:min(15ch,86vw);min-height:0;height:1.7em;padding:0 .3em;font-size:5rem;text-align:center;letter-spacing:.04em;font-variant-numeric:tabular-nums}.w-code .btn{margin:0}.w-code p{margin:0;min-height:1.5em;max-width:44rem;color:var(--c,var(--soft))}
-@media (orientation:portrait){:root.wall{font-size:clamp(11px,min(2.1vw,1.2vh),64px)}.big{grid-template-columns:1fr 1fr}}
+@media (orientation:portrait){:root.wall{font-size:clamp(11px,min(2.1vw,1.2vh),64px)}}
 /* A phone or a small window: smaller, it can scroll, and the buttons are always there */
-@media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;min-height:0;overflow:visible}.wall body.idle{cursor:auto}.wall .page{padding:.8rem 1rem}.show,.room{flex:none!important}.w-top,.w-right{flex-wrap:wrap}.w-right{display:contents}.w-do{order:3;width:100%}.idle .w-do:not(:focus-within){opacity:1;pointer-events:auto}.big{grid-template-columns:1fr 1fr}.big>div{padding:.6rem 1rem}.big b{font-size:2.2rem}.list{padding:.2rem 1rem}
-.wall .pcl{height:auto;min-height:3.9rem;padding:.5rem 0;grid-template-columns:minmax(0,1fr) 2.9rem 6.6rem;gap:.2rem .6rem;font-size:1.17rem}.pcl .is{grid-column:2/-1;justify-self:end}.pcl .bar{grid-column:1}.pcl .t{grid-column:3}.w-foot{flex-wrap:wrap;gap:0 1rem}.w-code .field{font-size:2.6rem}}
-@media (forced-colors:active){.big>div,.list{border:1px solid CanvasText}}
+@media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;min-height:0;overflow:visible}.wall body.idle{cursor:auto}.wall .page{padding:.8rem 1rem}.show{flex:none!important}.w-top,.w-right{flex-wrap:wrap}.w-right{display:contents}.w-do{order:3;width:100%}.idle .w-do:not(:focus-within){opacity:1;pointer-events:auto}
+.w-foot{flex-wrap:wrap;gap:0 1rem}.w-code .field{font-size:2.6rem}}
 </style>
 </head>
 <body class="idle">
 <main class="page" id="page"></main>
 <script>/*td-shared-js*/
+/*td-sign-js*/
 // Digital signage: a live board for a help desk. Nobody touches it, so it sorts and turns its own pages.
-// Whatever the server answers, only the fields that read() names are looked at. No text of an answer or of an error is shown, except a computer, the site of a screen for one site, and a person: on /wall when somebody asked for it, on a TV when the server sends one.
+// What it shows is drawn by sign.js, which the previews of the admin page use too. Whatever the server answers, only the fields that read() in there names are looked at. No text of an answer or of an error is shown, except a computer, the site of a screen for one site, and a person: on /wall when somebody asked for it, on a TV when the server sends one.
 // At /tv it is a TV without a Microsoft sign-in: it asks for a code once, then gets its answer from /tv-data. The server decides what that TV may show, and only sends names of people when an admin turned them on for that TV.
-const { el } = td, page = document.getElementById('page'), asked = new URLSearchParams(location.search), TV = /\/tv\/?$/.test(location.pathname), SITE = TV ? '' : (asked.get('site') || '').trim();
-if (['light', 'dark'].includes(asked.get('theme'))) document.documentElement.dataset.theme = asked.get('theme');          // without it, the setting of the screen counts
+const { el } = td, { full } = sign, page = document.getElementById('page'), asked = new URLSearchParams(location.search), TV = /\/tv\/?$/.test(location.pathname), SITE = TV ? '' : (asked.get('site') || '').trim();
+const LOOK = ['light', 'dark'].includes(asked.get('theme')) ? asked.get('theme') : ''; if (LOOK) document.documentElement.dataset.theme = LOOK;          // without it, the setting of the screen counts
 
 // <wall> Plain functions. Tests run this part on its own.
-const FIRST = ['failed', 'late', 'quiet', 'declined'], ORDER = [...FIRST, 'problems', 'progress', 'paused', 'ready', 'finished'], MOST = 8, GROW = 8;
-// Finished with problems still needs somebody, so it stands with those, like on Live.
-const place = c => ORDER.indexOf(c.status === 'finished' && c.problems ? 'problems' : c.status), needs = c => place(c) <= FIRST.length, over = c => place(c) === ORDER.length - 1;
-const whole = v => typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(999999, Math.round(v)) : 0;
-const plain = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim() : '';
-// The name of a site is a group tag. An @ is a person and a comma is an approximate place: those are not shown.
-const siteName = v => { const t = plain(v); return t.length > 40 || /[@,]/.test(t) ? '' : t; }, pcName = v => { const t = plain(v); return t.length > 40 || /[@,<>]/.test(t) ? '' : t; };
-const utc = v => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : 0; };
-// The answer of the server in, only the allowed fields out. null when it is not an answer of that kind.
-// A TV from before an admin could choose gets totals only. Then there are only the counters.
-function read(d, tv) {
-  if (!d || typeof d !== 'object' || typeof d.inProgress !== 'number' || typeof d.finishedToday !== 'number') return null;
-  const n = {}; for (const k of ['inProgress', 'preProvisioned', 'needsAttention', 'finishedToday']) n[k] = whole(d[k]);
-  const list = Array.isArray(d.computers) ? d.computers.filter(c => c && Object.hasOwn(td.STATUS, c.status || '') && ORDER.includes(c.status)).map(c => ({ name: pcName(c.name) || 'No name yet', person: plain(c.person).slice(0, 60), status: c.status, problems: c.problems === true, percent: Math.min(100, whole(c.percent)), minutes: whole(c.minutes), since: utc(c.sinceUtc) })) : null;
-  return { ...n, site: siteName(d.site), ends: tv ? utc(d.accessEndsUtc) : 0, list: list && sorted(list) };
-}
-// What needs somebody first, then in progress with the longest first, then the ones that wait for their person, then finished with the newest first.
-const sorted = list => list.sort((a, b) => place(a) - place(b) || (a.status === 'progress' ? b.minutes - a.minutes : b.since - a.since) || (a.name < b.name ? -1 : 1));
-// What the lines are for: everything that is not finished, and what finished today, as many as the counter says. The server decides which day it is, not the clock of a TV.
-const inList = d => { let done = d.finishedToday; return d.list.filter(c => !over(c) || done-- > 0); };
-// What is on page at. What needs somebody stays on every page, up to half of the room. The rest takes turns. Only finished ones are ever left out.
-function turn(list, fits, at) {
-  if (list.length <= fits) return { rows: list, pages: 1, at: 0, left: 0 };
-  const stay = list.slice(0, Math.min(Math.floor(fits / 2), list.filter(needs).length)), rest = list.slice(stay.length), room = fits - stay.length, must = rest.filter(c => !over(c)).length;
-  const pages = Math.min(Math.ceil(rest.length / room), Math.max(MOST, Math.ceil(must / room))), here = at % pages;
-  return { rows: [...stay, ...rest.slice(here * room, here * room + room)], pages, at: here, left: Math.max(0, rest.length - pages * room) };
-}
 // The next time the page loads itself again: 4 in the morning.
 const nextNight = t => { const d = new Date(t); d.setHours(4, 0, 0, 0); if (+d <= t) d.setDate(d.getDate() + 1); return +d; };
 // What somebody typed for a code: only digits, in two groups of four.
 const digits = t => String(t).replace(/[^0-9]/g, '').slice(0, 8), spaced = t => digits(t).replace(/^(.{4})(.+)/, '$1 $2');
-// Never 100% while it still goes on.
-const far = c => Math.min(99, c.percent);
 // A slow walk around the middle, in points of a Full HD screen. Small, so the page does not look off the middle. It ends where it began.
 const WALK = [[0, 0], [1, 1], [2, 2], [3, 0], [2, -2], [0, -3], [-2, -2], [-3, 0], [-2, 2], [0, 3], [1, 2], [2, 1], [1, -1], [-1, -1], [-2, 0], [-1, 1]];
 const stepOf = minute => WALK[minute % WALK.length];
 // </wall>
 
-let data = null, got = 0, problem = null, misses = 0, at = 0, pages = 1, timer = 0, people = false, asks = 0; const night = nextNight(Date.now());
-const strip = el('div', 'w-top'), body = el('div', 'show'), timeBox = el('div', 'w-clock'), where = el('span'), news = el('span', { role: 'status' }), foot = el('div', 'w-foot', where, news);
+let data = null, got = 0, problem = null, misses = 0, which = 0, pages = 1, timer = 0, people = false, asks = 0, turnAt = 0, pageAt = 0; const seen = []; const night = nextNight(Date.now());
+const strip = el('div', 'w-top'), body = el('div', 'show sign'), timeBox = el('div', 'w-clock'), where = el('span'), news = el('span', { role: 'status' }), foot = el('div', 'w-foot', where, news);
 const siteBox = el('small'); siteBox.hidden = true;
 const add = el('a', { class: 'btn', href: 'wall-tvs', hidden: true }, 'Manage displays');
 // Persons are off every time the page opens. The server sends them only when they are asked for, and only behind the Microsoft sign-in.
@@ -103,31 +56,16 @@ const who = el('button', { class: 'btn', type: 'button', 'aria-pressed': 'false'
 function persons(on) {
   people = on; who.setAttribute('aria-pressed', on); who.textContent = on ? 'Hide names of people' : 'Show names of people';
   // Hidden at once, and gone from memory. The next answer can take long, or never come.
-  if (!on && data && data.list) { for (const c of data.list) c.person = ''; draw(); }
+  if (!on && sign.noPeople(data)) draw();
   load();
 }
 // Without an answer nobody knows whether names may still be shown here. After 3 minutes they go, also when a request hangs. The next good answer brings them back.
 function forget() {
-  if (!data || !data.list || Date.now() - got < 180000 || !data.list.some(c => c.person)) return;
-  for (const c of data.list) c.person = ''; draw();
+  if (data && Date.now() - got >= 180000 && sign.noPeople(data)) draw();
 }
 strip.append(el(TV ? 'span' : 'a', TV ? 'mark' : { class: 'mark', href: 'live', title: 'Back to Live' }, 'Touchdown', siteBox), el('div', 'w-right', TV ? null : el('div', 'w-do', who, add), timeBox)); page.append(strip, body, foot);
 if (!TV) td.ask('api/me').then(me => { add.hidden = me.role !== 'admin'; }, () => { });          // only to keep the page tidy. The server checks it again
 
-// The same dots and words as on Live. Why it needs attention is on Live.
-const counters = d => el('div', 'big', [['In progress', 'progress', d.inProgress], ['Pre-provisioned', 'ready', d.preProvisioned], ['Needs attention', 'late', d.needsAttention], ['Finished today', 'finished', d.finishedToday]].map(([name, status, n]) => el('div', '', el('span', ['is', status === 'ready' && 'ring', 's-' + td.STATUS[status].kind].filter(Boolean).join(' '), td.dot(), name), el('b', '', n.toLocaleString('en-US')))));
-const line = c => el('li', 'pcl', el('span', 'nm', c.name, c.person ? el('small', '', c.person) : null), td.state(c), ...(td.fiveOf(c) === 'In progress' ? [td.bar(far(c), 100, { kind: 'go' }), el('span', 'pct', far(c) + '%')] : []), c.status === 'ready' ? null : el('span', 't', td.span(c.minutes * 60000)));
-function listOf(all) {
-  const panel = el('section', { 'aria-label': 'Computers' }), room = el('div', 'room', panel);
-  // How many fit is measured on the page, because it depends on the screen. One wide list when all of them fit, else two beside each other. Up to 8 share the whole room.
-  return { room, fill() {
-    const small = innerWidth <= 760, tall = innerHeight >= innerWidth, unit = parseFloat(getComputedStyle(document.documentElement).fontSize), fit = high => Math.max(1, Math.floor((room.clientHeight / unit - .9) / high)), grow = !small && all.length <= GROW && fit(3.3) >= all.length, one = small || grow ? all.length : fit(tall ? 3.55 : 4.35), two = !small && !tall && all.length > one;
-    const each = two ? fit(3.55) : one, t = turn(all, two ? 2 * each : one, at), half = two && t.pages === 1 ? Math.ceil(t.rows.length / 2) : each; pages = t.pages; at = t.at;
-    panel.className = ['list', two ? 'two' : tall ? 'tall' : 'one', grow && 'grow', grow && all.length <= 4 && 'few', grow && all.length === 1 && 'solo', all.some(c => c.name.length > 10) && 'long'].filter(Boolean).join(' ');
-    panel.replaceChildren(...[t.rows.slice(0, half), t.rows.slice(half)].filter(l => l.length).map(l => el('ul', '', l.map(line)))); where.textContent = pages > 1 ? `Page ${at + 1} of ${pages}` : '';
-  } };
-}
-const full = (icon, kind, title, text, ...more) => el('div', 'w-full' + (kind ? ' s-' + kind : ''), icon ? td.icon(icon) : null, el('b', '', title), text, more);
 // The code of a TV. It stays the same element, so nothing that was typed gets lost when the page draws itself again.
 const codeBox = el('input', { class: 'field', id: 'code', inputmode: 'numeric', autocomplete: 'off', maxlength: '9', placeholder: '1234 5678', 'aria-label': 'The 8 digits', 'aria-describedby': 'said', oninput: () => { codeBox.value = spaced(codeBox.value); tell(''); } });
 const codeSaid = el('p', { id: 'said', role: 'status' }), codeGo = el('button', { class: 'btn main', type: 'submit' }, 'Show digital signage');
@@ -146,9 +84,9 @@ const again = text => el('button', { class: 'btn', type: 'button', onclick: () =
 const calm = td.patience(), GETTING = ['Getting the list ready.', 'This can take a minute after an update.'];
 const ends = t => { const left = t - Date.now(), h = Math.round(left / 36e5); return `Access for this TV ends ${left < 36e5 ? 'in less than an hour' : h < 48 ? 'in ' + td.plural(h, 'hour') : 'in ' + Math.round(h / 24) + ' days'}`; };
 function draw() {
-  const since = got ? ' since ' + td.when(got) : '', old = got && Date.now() - got > 3600000, kind = problem && problem.kind; pages = 1; page.classList.remove('only');
+  const since = got ? ' since ' + td.when(got) : '', old = got && Date.now() - got > 3600000, kind = problem && problem.kind; pages = 1;
   where.textContent = news.textContent = ''; siteBox.hidden = true;
-  const show = (...kids) => body.replaceChildren(...kids.filter(Boolean));
+  const show = (...kids) => { body.classList.remove('only'); body.replaceChildren(...kids); };
   // The words are always the page's own. A message from the server is never shown here.
   if (TV && kind === 'signedout') return askCode();
   if (TV && kind === 'missing') return show(full('pause', 'warn', 'TVs are switched off', 'Ask a Touchdown admin.'));
@@ -160,23 +98,26 @@ function draw() {
   if (data.site) { siteBox.textContent = data.site; siteBox.hidden = false; }
   // Nobody has to guess whether what is on the screen is still true. When all is well there is nothing.
   news.textContent = [problem && misses > 1 && `No new data${since}`, data.ends && ends(data.ends)].filter(Boolean).join('. ');
-  const top = counters(data), lines = data.list && inList(data);
-  if (!lines) { page.classList.add('only'); show(top); }
-  else if (!lines.length) show(top, full('', '', 'No computers right now', 'A computer shows up here a few seconds after its setup starts.'));
-  else { const list = listOf(lines); show(top, list.room); list.fill(); }
+  // An admin can choose light or dark for a TV. Without a choice, the setting of the TV counts.
+  if (TV) { const look = data.theme || LOOK; if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme; }
+  if (which >= data.screens.length) { which = 0; turnAt = 0; }
+  const now = sign.draw(body, data, which, seen[which] || 0, true); pages = now.pages; where.textContent = now.where;
 }
 
 const tick = () => { const t = Date.now(), [x, y] = stepOf(Math.floor(t / 60000)), now = td.clock(t); if (timeBox.textContent !== now) timeBox.textContent = now; const px = Math.max(1, Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize) / 23)); page.style.transform = `translate(${x * px}px,${y * px}px)`; };
+// Some widgets show numbers of Metrics. When those are old, the server says so, and this TV asks it to make new ones. Nothing here waits for that.
+let madeAt = 0;
+function ahead() { if (!TV || !data.more || Date.now() - madeAt < 120000) return; madeAt = Date.now(); td.ask('tv-data?ready=1', { seconds: 60 }).catch(() => { }); }
 async function load() {
   // Only the newest question counts: an older answer that comes late can still have the names of people in it.
   const mine = ++asks; clearTimeout(timer); let next = 15; const began = Date.now();
   try {
     const ask = new URLSearchParams(); if (SITE) ask.set('site', SITE); if (people) ask.set('people', '1');
-    const d = read(await td.ask(TV ? 'tv-data' : 'wall-data' + (ask.size ? '?' + ask : ''), { seconds: 14 }), TV); if (mine !== asks) return; if (!d) throw new td.Problem('down', 200, '', '');
+    const d = sign.read(await td.ask(TV ? 'tv-data' : 'wall-data' + (ask.size ? '?' + ask : ''), { seconds: 14 }), TV); if (mine !== asks) return; if (!d) throw new td.Problem('down', 200, '', '');
     data = d; got = Date.now(); problem = null; misses = 0;
     // Only right after a good answer, so a night without a connection does not leave an error page of the browser on the wall.
     if (got >= night) { location.reload(); return; }
-    calm.ok();
+    calm.ok(); ahead();
   } catch (p) {
     if (mine !== asks) return;
     problem = p instanceof td.Problem ? calm.look(p, began, !!data) : new td.Problem('down', 0, '', ''); misses++;
@@ -185,9 +126,13 @@ async function load() {
   }
   draw(); timer = setTimeout(load, next * 1000);
 }
-// A page stays for 20 seconds and is then simply another one. Nothing slides, runs or blinks.
-setInterval(() => { if (pages > 1 && !problem) { at = (at + 1) % pages; draw(); } }, 20000);
-setInterval(() => { tick(); forget(); }, 1000); addEventListener('resize', draw);
+// Screens take turns, each for its own time. A list with more pages goes on every 20 seconds, and also each time its screen comes back. What comes is simply there: nothing slides, runs or blinks.
+function turns(t = Date.now()) {
+  if (!data || problem) return; const all = data.screens; if (!turnAt) { turnAt = t + all[which].seconds * 1000; pageAt = t + 20000; }
+  if (all.length > 1 && t >= turnAt) { seen[which] = (seen[which] || 0) + 1; which = (which + 1) % all.length; turnAt = t + all[which].seconds * 1000; pageAt = t + 20000; draw(); }
+  else if (pages > 1 && t >= pageAt) { seen[which] = (seen[which] || 0) + 1; pageAt = t + 20000; draw(); }
+}
+setInterval(() => { tick(); forget(); turns(); }, 1000); addEventListener('resize', draw);
 let hide, mouse = ''; const moved = () => { document.body.classList.remove('idle'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.add('idle'), 5000); };
 // A browser also says that the mouse moved when the page moved under it, and then it is still at the same place.
 addEventListener('pointermove', e => { const now = e.screenX + ' ' + e.screenY; if (mouse && mouse !== now) moved(); mouse = now; }); addEventListener('pointerdown', moved);
