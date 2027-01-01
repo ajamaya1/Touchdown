@@ -860,6 +860,14 @@ Describe 'Pre-provisioning' {
         $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $win 2 done '2026-12-19T15:30:00Z'), (& $say 3 $boot '2026-12-19T18:00:00Z'), (& $win 4 resealed '2026-12-19T15:40:00Z')) '' $id) '1 started,2 provisioned,4 continued'; Assert-Equal (Get-Row $id).AwayMinutes 140
         $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @($first, (& $win 2 done '2026-12-19T15:30:00Z'), (Ev 3 started '' '2026-12-19T15:50:00Z')) '' $id) '1 started,2 provisioned,3 continued' 'no Reseal at all'; Assert-Equal (Get-Row $id).AwayMinutes 20 'then the old estimate'
     }
+    It 'reads the reason of a red screen the same with and without an error code' {
+        foreach ($code in '', ' (error 0x80070020)') {
+            $why = "preparing the computer failed at enrolling in Intune$code, after 1 min 27 s"; $line = "Windows says pre-provisioning FAILED (red screen): $why. (Log: Event Viewer Microsoft-Windows-Shell-Core/Operational, event 62407)"; $id = [guid]::NewGuid().ToString()
+            Reset-Fake; Assert-Equal (& $send @(@($first, (& $win 2 started '2026-12-19T14:55:00Z')), (& $win 3 failed '2026-12-19T14:56:27Z' $line)) '' $id) '1 started,2 failed'; $i = $script:LastAlert
+            $m = Get-TdMessage -Run $i.Run -Type failed -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail; Assert-Equal "$($m.Title)|$(Get-Line $m 'Why')" "Pre-provisioning failed: LDRY-1|Preparing the computer stopped at enrolling in Intune$code, after 1 min"; Assert-Equal (& $mod { param($t) ConvertTo-TdPreText $t } "device setup failed$code, after 1 min 27 s") "Device setup stopped$code, after 1 min" 'no step known'; Assert-Equal (Get-Line $m 'Do this') 'Look at the red screen on the computer. Then start pre-provisioning again.'
+            $l = & $live $id; Assert-Equal "$($l.status) $($l.stage) $($l.preFailed)" "failed Device setup $why"
+        }
+    }
     It 'says that pre-provisioning failed, with the reason of Windows, and takes it back when a new try works' {
         Reset-Fake; $id = [guid]::NewGuid().ToString(); Assert-Equal (& $send @(@($first, (& $win 2 started '2026-12-19T14:55:00Z')), (& $say 3 $apps), (& $say 4 $screens), (& $win 5 failed '2026-12-19T15:55:00Z' $red)) '' $id) '1 started,4 failed'; $i = $script:LastAlert
         $m = Get-TdMessage -Run $i.Run -Type failed -TimeUtc $i.TimeUtc -Info $i.Info -Detail $i.Detail; Assert-Equal $m.Title 'Pre-provisioning failed: LDRY-1'; Assert-Equal $m.Tone 'attention'; Assert-Equal (Get-Line $m 'Why') 'Category DeviceSetupCategory failed (error 0x87D1041C)'; Assert-True (-not (Get-Line $m 'Try'))
@@ -1901,7 +1909,7 @@ Describe 'Early install script' {
         $rnd = [Random]::new(7); $new = { param($n) $b = [byte[]]::new($n); $rnd.NextBytes($b); , $b }; $chain = & $new 9000; $n = 0
         $block = { $b = [byte[]]((& $new (300 + $n)) + $chain + (& $new 2200)); "`r`n# SIG # Begin signature block`r`n" + ([Convert]::ToBase64String($b) -replace '.{1,64}', "# `$0`r`n") + "# SIG # End signature block`r`n" }
         $src = "$work\signed"; Copy-Item "$root\Client" $src -Recurse; Compress-TdClient $src; [void](New-Item -ItemType Directory "$src\Checks" -Force); [IO.File]::WriteAllText("$src\Checks\Mine.ps1", "'caf$([char]0xE9)'", [Text.UTF8Encoding]::new($true)); $all = 0
-        foreach ($f in Get-ChildItem $src -Filter *.ps1 -Recurse) { $n++; $s = & $block; $all += $s.Length; [IO.File]::AppendAllText($f.FullName, $s) }
+        foreach ($f in Get-TdToSign $src) { $n++; $s = & $block; $all += $s.Length; [IO.File]::AppendAllText($f.FullName, $s) }
         Assert-True ($all / $n -gt 15000) 'as big as a real one'
         [IO.File]::WriteAllText("$src\Checks\Odd.ps1", "'x'`n# SIG # Begin signature block`n# QUJD`n# SIG # End signature block`n")          # not written the way Windows does, so it stays as it is
         $want = @(Get-ChildItem $src -Recurse -File); $sum = ($want | Get-FileHash).Hash -join ','

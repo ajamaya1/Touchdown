@@ -13,6 +13,21 @@ Describe 'Starter checklist' {
     }
 }
 Describe 'Package' {
+    It 'puts the log reader into the sender, and an installer from before this still sees a whole Touchdown' {
+        $p = New-TdPackage -Text $starter -Root $root -OutputFolder "$TestDrive\one" -ScriptOnly; $in = "$TestDrive\one\in"; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p.Script.FullName -ExtractTo $in | Out-Null; Assert-Equal $LASTEXITCODE 0
+        Assert-Equal ([IO.File]::ReadAllText("$in\Touchdown.SetupLog.ps1")) "# In Touchdown.Sender.ps1`r`n"; Assert-True ([IO.File]::ReadAllText("$in\Send-Touchdown.ps1") -notmatch 'SetupLog\.ps1'); Assert-Equal @(Get-TdToSign $in | Where-Object Name -eq 'Touchdown.SetupLog.ps1').Count 0 'the note is not signed'; Assert-Equal @(Get-TdToSign $in).Count (@(Get-ChildItem $in -Filter *.ps1 -Recurse).Count - 1)
+        # Windows PowerShell gets the same functions and the same values out of the package as out of the project. Only loaded, nothing is started.
+        $ask = { param($Dir, $Names) $o = "foreach (`$n in '$($Names -join "','")') { . `"$Dir\`$n`" }; (Get-ChildItem function: | Where-Object { `$_.Name -match '-Td' } | Sort-Object Name | ForEach-Object Name) -join ','; (Get-Variable -Scope Script | Where-Object { `$_.Value -is [string] -or `$_.Value -is [int] -or `$_.Value -is [Collections.IDictionary] } | Where-Object Name -match '^(Shell|Error|Trouble|Ime|Look|Max|Own)' | ForEach-Object { `"`$(`$_.Name)=`$(`$_.Value | ConvertTo-Json -Depth 4 -Compress)`" }) -join ';'"; $f = "$TestDrive\ask.ps1"; [IO.File]::WriteAllText($f, $o); powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f }
+        $set = 'Touchdown.Checks.ps1', 'Touchdown.Config.ps1', 'Touchdown.Sender.ps1'; $now = @(& $ask $in $set); $was = @(& $ask "$root\Client" ($set + 'Touchdown.SetupLog.ps1')); Assert-True ($was[0] -match 'Update-TdSetupLog' -and $was[1] -match 'ShellNames=') "$was"; Assert-Equal ($now -join '|') ($was -join '|')
+        # The list of files in an installer from before is the same. Without the note it would put its older version back.
+        $files = [regex]::Matches([regex]::Match([IO.File]::ReadAllText("$root\Client\Install-Touchdown.ps1"), '(?m)^\$files\s*=(.+)$').Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }; Assert-True ('Touchdown.SetupLog.ps1' -in $files)
+        $step = { param($Here, $New) $f = "$TestDrive\step.ps1"; [IO.File]::WriteAllText($f, ". '$root\Client\Touchdown.Checks.ps1'; . '$root\Client\Touchdown.Config.ps1'; Get-TdInstallStep ([pscustomobject]@{ Status = 'Installed'; Version = '$Here' }) '$New' `$true '$root\Client' '$in' @('$($files -join "','")')"); powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f }
+        Assert-Equal (& $step '1.2.0' '1.1.0') 'newer'; Assert-Equal (& $step '1.2.0' '1.3.0') 'install' 'an update'; Remove-Item "$in\Touchdown.SetupLog.ps1"; Assert-Equal (& $step '1.2.0' '1.1.0') 'install' 'why the note is there'
+        # Signed scripts stay two files, and a sender that loads them another way is never half put together.
+        $two = "$TestDrive\two"; [void](New-Item -ItemType Directory $two); foreach ($f in 'Send-Touchdown.ps1', 'Touchdown.Sender.ps1', 'Touchdown.SetupLog.ps1') { Copy-Item "$root\Client\$f" $two }; $log = "$two\Touchdown.SetupLog.ps1"; $send = "$two\Send-Touchdown.ps1"; $good = [IO.File]::ReadAllText($send)
+        [IO.File]::WriteAllText($send, $good.Replace('Touchdown.SetupLog.ps1"', 'Other.ps1"')); $threw = try { Join-TdClient $two; '' } catch { "$_" }; Assert-True ($threw -match 'has to load') $threw; Assert-True ((Get-Item $log).Length -gt 1000)
+        [IO.File]::WriteAllText($send, $good); [IO.File]::AppendAllText($log, "`r`n# SIG # Begin signature block`r`n"); $h = (Get-FileHash $log).Hash; Join-TdClient $two; Assert-Equal (Get-FileHash $log).Hash $h; Assert-Equal ([IO.File]::ReadAllText($send)) $good
+    }
     It 'makes a script Intune takes, with exactly that checklist inside' {
         $p = New-TdPackage -Text $starter -Root $root -OutputFolder "$TestDrive\out" -ScriptOnly; Assert-Equal $p.Version '1.2.0'; Assert-Equal $p.Script.TooBig $false; Assert-Equal (Get-TdBuiltInText $p.Script.FullName) $starter; Assert-True (-not $p.Package); Assert-True (-not (Test-Path "$TestDrive\out\Touchdown.intunewin"))
     }
@@ -20,8 +35,10 @@ Describe 'Package' {
         $r = "$TestDrive\slim"; [void](New-Item -ItemType Directory $r); Copy-Item "$root\Client" $r -Recurse; [void](New-Item -ItemType Directory "$r\Client\Checks" -Force); $mine = "# my own note`r`n`r`n'ok'"; [IO.File]::WriteAllText("$r\Client\Checks\Mine.ps1", $mine)
         $p = New-TdPackage -Text $starter -Root $r -OutputFolder "$r\out" -ScriptOnly; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p.Script.FullName -ExtractTo "$r\in" | Out-Null; Assert-Equal $LASTEXITCODE 0
         Assert-Equal ([IO.File]::ReadAllText("$r\in\Checks\Mine.ps1")) $mine; $kinds = { param($Text) $k = $e = $null; [void][Management.Automation.Language.Parser]::ParseInput($Text, [ref]$k, [ref]$e); Assert-Equal $e.Count 0; $k }
-        foreach ($f in Get-ChildItem "$root\Client" -Filter *.ps1) {
-            $was = & $kinds ([IO.File]::ReadAllText($f.FullName)); $now = & $kinds ([IO.File]::ReadAllText("$r\in\$($f.Name)")); $code = { param($k) ($k | Where-Object Kind -notin 'Comment', 'NewLine' | ForEach-Object Text) -join ' ' }
+        $src = { param($Name) [IO.File]::ReadAllText("$root\Client\$Name") }; $note = 'Touchdown.SetupLog.ps1'          # that one is in Touchdown.Sender.ps1
+        foreach ($f in Get-ChildItem "$root\Client" -Filter *.ps1 | Where-Object Name -ne $note) {
+            $text = & $src $f.Name; if ($f.Name -eq 'Touchdown.Sender.ps1') { $text += "`r`n" + (& $src $note) } elseif ($f.Name -eq 'Send-Touchdown.ps1') { $text = $text.Replace(". `"`$PSScriptRoot\$note`"", '') }
+            $was = & $kinds $text; $now = & $kinds ([IO.File]::ReadAllText("$r\in\$($f.Name)")); $code = { param($k) ($k | Where-Object Kind -notin 'Comment', 'NewLine' | ForEach-Object Text) -join ' ' }
             Assert-Equal (& $code $now) (& $code $was) $f.Name; Assert-True (@($now | Where-Object { $_.Kind -eq 'Comment' -and $_.Text -notmatch '^#requires' }).Count -le 1) "$($f.Name) still has comments"
         }
         $signed = "$TestDrive\signed"; [void](New-Item -ItemType Directory $signed); $text = "# a note`r`n1`r`n# SIG # Begin signature block`r`n# QUJD`r`n# SIG # End signature block`r`n"; [IO.File]::WriteAllText("$signed\a.ps1", $text); Compress-TdClient $signed; Assert-Equal ([IO.File]::ReadAllText("$signed\a.ps1")) $text 'a signed script stays as it is'

@@ -264,11 +264,30 @@ function Remove-TdSchemaNote {
     if (-not $Names) { foreach ($n in 'title', 'description') { [void]$Node.Remove($n) } }
     foreach ($p in @($Node.GetEnumerator())) { Remove-TdSchemaNote $p.Value -Names:(-not $Names -and $p.Key -cin 'properties', 'definitions') }
 }
+function Join-TdClient {
+    <# Puts Touchdown.SetupLog.ps1 behind Touchdown.Sender.ps1 in a folder, because every script of its own costs about 3 KB more in the signed platform script. Only the sender uses the two, one right after the other, so nothing changes for it.
+       A note with the old name stays. An installer from before this looks for that file, and without it would take a newer Touchdown for a broken one and put its old version back. Nothing runs the note, so it is not signed.
+       Scripts that are signed already, or that do not fit this, stay as they are. #>
+    param([Parameter(Mandatory)][string]$Folder)
+    $log = "$Folder\Touchdown.SetupLog.ps1"; $to = "$Folder\Touchdown.Sender.ps1"; $send = "$Folder\Send-Touchdown.ps1"; foreach ($f in $log, $to, $send) { if (-not (Test-Path -LiteralPath $f)) { return } }
+    $text = @{}; foreach ($f in $log, $to, $send) { $text[$f] = [IO.File]::ReadAllText($f); if ($text[$f] -match '# SIG # Begin signature block') { return } }
+    $line = { param($Name) [regex]('(?m)^\. "\$PSScriptRoot\\' + [regex]::Escape($Name) + '"\r?\n') }; $both = [regex]((& $line 'Touchdown.Sender.ps1').ToString() + (& $line 'Touchdown.SetupLog.ps1').ToString().Substring(4))
+    if ($both.Matches($text[$send]).Count -ne 1) { throw 'Send-Touchdown.ps1 has to load Touchdown.Sender.ps1 and then Touchdown.SetupLog.ps1, or the package cannot put them together.' }
+    [IO.File]::WriteAllText($send, (& $line 'Touchdown.SetupLog.ps1').Replace($text[$send], ''))
+    [IO.File]::WriteAllText($to, $text[$to].TrimEnd() + "`r`n" + $text[$log]); [IO.File]::WriteAllText($log, $script:JoinedNote)
+}
+function Get-TdToSign {
+    <# The scripts in a folder that get a signature: all but the note of Join-TdClient. #>
+    param([Parameter(Mandatory)][string]$Folder)
+    Get-ChildItem -LiteralPath $Folder -Filter *.ps1 -Recurse -File | Where-Object { $_.Length -ne $script:JoinedNote.Length -or [IO.File]::ReadAllText($_.FullName) -cne $script:JoinedNote }
+}
+$script:JoinedNote = "# In Touchdown.Sender.ps1`r`n"
 function Compress-TdClient {
     <# Takes the comments out of Touchdown's own scripts in a folder, so the platform script stays under what Intune takes, also when it is signed. A company's own scripts in Checks, and scripts that are signed already, stay as they are. #>
     param([Parameter(Mandatory)][string]$Folder)
+    Join-TdClient $Folder
     foreach ($f in Get-ChildItem -LiteralPath $Folder -Filter *.ps1 -File) {
-        $text = [IO.File]::ReadAllText($f.FullName); if ($text -match '# SIG # Begin signature block' -or $text -match '[^\x00-\x7F]') { continue }
+        $text = [IO.File]::ReadAllText($f.FullName); if ($text -ceq $script:JoinedNote -or $text -match '# SIG # Begin signature block' -or $text -match '[^\x00-\x7F]') { continue }
         [IO.File]::WriteAllText($f.FullName, "# Part of Touchdown. The comments are in the Client folder of the project.`r`n" + (Remove-TdComment $text))
     }
     # The look of the window and the rules of the checklist, without comments, the spaces that are only there for us, and the explanations in the rules.
@@ -290,7 +309,7 @@ function New-TdPackage {
         if ($CertificateThumbprint) {
             $cert = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -CodeSigningCert | Where-Object Thumbprint -eq $CertificateThumbprint | Select-Object -First 1
             if (-not $cert) { throw 'That code signing certificate is not on this computer.' }
-            foreach ($f in Get-ChildItem $stage -Filter *.ps1 -Recurse) { Set-TdSignature $f.FullName $cert $TimestampServer }
+            foreach ($f in Get-TdToSign $stage) { Set-TdSignature $f.FullName $cert $TimestampServer }
         }
         if (-not $ScriptOnly) { $pkg = New-WingmanIntuneWin -SourceFolder $stage -SetupFile 'Install-Touchdown.ps1' -OutputFolder $OutputFolder -PackageName 'Touchdown' }
         $script = New-TdPlatformScript -SourceFolder $stage -OutFile "$OutputFolder\Touchdown-PlatformScript.ps1" -Version $version -Certificate $cert -TimestampServer $TimestampServer

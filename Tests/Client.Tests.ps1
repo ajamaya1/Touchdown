@@ -1635,6 +1635,27 @@ Describe 'Log lines that go out soon' {
             (& $one "${esp}_Category_Failed" '{"message":"BootstrapStatus: Category DeviceSetupCategory failed.","errorCode":0}' 306), (& $one "${esp}_WhiteGlove_Failed" '{"message":"x","errorCode":0}' 307))
         $f = & $shellAsk @{}; Assert-Equal (& $redLines $f) "${say}: preparing the computer failed at enrolling in Intune (error 0x80180014)."; Assert-Equal @($f.Keys -like 'win:pre:started*').Count 1 'the next part is not a new try'
     }
+    It 'gives the code of the step that failed in this try, and never one of another try or another part' {
+        Mock Read-TdShellEvent $shellMock; $say = 'Windows says pre-provisioning FAILED (red screen): preparing the computer failed at enrolling in Intune'
+        $one = { param([int]$Id, [double]$Sec, $Name, $Text, $More = '"errorCode":0') [pscustomobject]@{ RecordId = $Id; TimeUtc = $shellT.AddSeconds($Sec); Name = $Name; Value = "{`"message`":`"BootstrapStatus: $Text`",$More}" } }
+        $try = { param([int]$Id, [double]$Sec, $Code, [int]$Ms, $Part = 'DevicePreparation')
+            & $one $Id $Sec 'CommercialOOBE_WhiteGlove_TechnicianFlow_Started' 'x'; & $one ($Id + 1) $Sec "${esp}_Category_Started" 'Starting category DevicePreparationCategory...'
+            if ($Code) { & $one ($Id + 2) ($Sec + 80) 'CommercialOOBE_ESPDevicePreparation_DeviceEnrollment_Failed' 'performDeviceEnrollmentAsync failed.' "`"errorCode`":$Code" }
+            if ($Part -eq 'DeviceSetup') { & $one ($Id + 3) ($Sec + 81) "${esp}_Category_Success" 'Category DevicePreparationCategory succeeded.' }
+            & $one ($Id + 4) ($Sec + 82) 'CommercialOOBE_BootstrapStatusCategory_SubcategoryProcessing_Failed' "Subcategory ID = $Part.$(if ($Part -eq 'DeviceSetup') { 'Apps' } else { 'MdmEnrollment' })Subcategory; state = failed."
+            & $one ($Id + 5) ($Sec + 82) "${esp}_Category_Failed" "Category ${Part}Category failed."; & $one ($Id + 6) ($Sec + 87) "${esp}_WhiteGlove_Failed" 'Exiting page due to White Glove failure.'
+            [pscustomobject]@{ RecordId = $Id + 7; TimeUtc = $shellT.AddSeconds($Sec + 88); Name = 'AutopilotWhiteGlove: QR code result'; Value = "{`"Result`":`"Failure`",`"ElapsedTimeMilliseconds`":$Ms}" } }
+        $first = @(& $try 200 0 '-2147024864' 87400); $again = @(& $try 300 400 '' 2100)
+        # One look at a time, with a restart of Touchdown in between, and both tries in one look.
+        $script:shell = $first; $seen = @{}; Assert-Equal (& $redLines (& $shellAsk $seen)) "$say (error 0x80070020), after 1 min 27 s."; $script:shell += $again; Assert-Equal (& $redLines (& $shellAsk $seen)) "$say, after 0 min 2 s." 'Retry without a code of its own'
+        Assert-Equal (& $redLines (& $shellAsk @{})) "$say (error 0x80070020), after 1 min 27 s.|$say, after 0 min 2 s."
+        foreach ($cut in 1..3) { $seen = @{}; $script:shell = @($first[0..$cut]); $a = & $redLines (& $shellAsk $seen); $script:shell = $first; Assert-Equal "$a$(& $redLines (& $shellAsk $seen))" "$say (error 0x80070020), after 1 min 27 s." "read up to $cut first" }
+        # Retry without Windows' own start: only the part begins again.
+        $script:shell = $first + @($again | Select-Object -Skip 1); Assert-Equal (& $redLines (& $shellAsk @{})) "$say (error 0x80070020), after 1 min 27 s.|$say, after 0 min 2 s."
+        $script:shell = @(& $try 200 0 '-2147024864' 87400 DeviceSetup); Assert-Equal (& $redLines (& $shellAsk @{})) 'Windows says pre-provisioning FAILED (red screen): device setup failed at the apps, after 1 min 27 s.' 'enrolling went on, so it was not that'
+        $script:shell = @(& $try 200 0 '' 87400); $script:shell = @($script:shell[0..4]) + (& $one 205 83 'CommercialOOBE_ESPDeviceSetup_AppInstallation_Failed' 'x' '"errorCode":-2147024891') + @($script:shell[5..6] | ForEach-Object { $_.RecordId++; $_ }); Assert-Equal (& $redLines (& $shellAsk @{})) "$say, after 1 min 27 s." 'the code of a later part'
+        $script:shell = @(& $try 200 0 0 87400); Assert-Equal (& $redLines (& $shellAsk @{})) "$say, after 1 min 27 s." 'no code is no code'
+    }
     It 'says once when the log of Windows cannot be read, and keeps its marks for itself' {
         $t = [DateTime]::UtcNow.ToString('o'); $win = '11111111-1111-4111-8111-111111111111'
         Mock Read-TdShellEvent { throw 'no' }; $f = Get-TdShellFact @{}; Assert-Equal ($f.Keys -join ',') 'win:pre:unread'; Assert-True ($f['win:pre:unread'] -match 'could NOT be read')

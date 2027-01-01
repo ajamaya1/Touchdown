@@ -85,7 +85,7 @@ function ConvertTo-TdPreText {
     <# The same reason the way an alert says it: "device setup failed at the apps, after 7 min 56 s" is "Device setup stopped at the apps, after 8 min". Words of Windows itself stay as they are. #>
     param([string]$Why)
     $t = [regex]::Replace($Why, '\bafter (\d+) min (\d+) s\b', { param($m) $s = 60 * [int]$m.Groups[1].Value + [int]$m.Groups[2].Value; if ($s -lt 60) { 'right away' } else { "after $([Math]::Round($s / 60, [MidpointRounding]::AwayFromZero)) min" } })
-    $t = $t -creplace '^([a-z][a-z ]*?) failed(?= at |,|\z)', '$1 stopped'
+    $t = $t -creplace '^([a-z][a-z ]*?) failed(?= at | \(error |,|\z)', '$1 stopped'
     if ($t -cmatch '^[a-z]') { $t.Substring(0, 1).ToUpperInvariant() + $t.Substring(1) } else { $t }
 }
 
