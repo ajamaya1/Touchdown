@@ -595,13 +595,13 @@ function Copy-TdClientRule {
 # Nothing here happens before a script calls Start-TdRight, and then only when Azure really says no.
 $script:RightNote = 'Touchdown: only while a script runs. You can remove this.'
 $script:RightFor = $null
-$script:RightHours = 4          # no script runs this long, so an older one is left over
+$script:RightHours = 4          # an older one is left over. Only Setup can be open for longer, while it waits for an answer, and then Add-TdRight gives it again
 $script:LeftLooked = @{}
 
 function Start-TdRight {
     <# From now on, a "no" from storage or Key Vault can be solved by a right for this person. Suffix: the end of the names. Group: left out, it is looked up when needed. Always call Stop-TdRight in "finally". #>
     param([Parameter(Mandatory)][string]$Suffix, [string]$Group, [string]$UserId)
-    $script:RightFor = @{ Suffix = $Suffix; Group = $Group; UserId = $UserId; Made = [Collections.Generic.List[string]]::new(); Tried = @{} }
+    $script:RightFor = @{ Suffix = $Suffix; Group = $Group; UserId = $UserId; Made = [Collections.Generic.List[string]]::new(); Tried = @{}; Given = @{}; Shared = @{} }
     # What a script left that was stopped hard. Once for each run, and never a reason to stop.
     if ($script:LeftLooked.ContainsKey($Suffix)) { return }; $script:LeftLooked[$Suffix] = $true
     try { if (Get-TdRightGroup) { Remove-TdLeftRight $script:RightFor.Group $Suffix -AtStart } } catch { }
@@ -624,7 +624,10 @@ function Add-TdRight {
        access, config: read and write the files there, not delete. records: read. link: save an alert link, not read one. vault: read one, for a test from here and for the list from before alerts.json.
        queue: read, add and delete messages in the one queue called Queue. queue-look: only look at them. #>
     param([Parameter(Mandatory)][ValidateSet('access', 'config', 'records', 'link', 'vault', 'queue', 'queue-look')][string]$Kind, [string]$Queue)
-    $c = $script:RightFor; if (-not $c) { return $false }; $key = "$Kind $Queue".Trim(); if ($c.Tried.ContainsKey($key)) { return $c.Tried[$key] }
+    $c = $script:RightFor; if (-not $c) { return $false }; $key = "$Kind $Queue".Trim()
+    # Given hours ago, and Azure says no again? Setup can wait that long for an answer, and then another script takes the right for a leftover. So it is given again.
+    if ($c.Tried[$key] -and $c.Given[$key] -and $c.Given[$key] -lt [DateTime]::UtcNow.AddHours(1 - $script:RightHours)) { $c.Tried.Remove($key); $c.Given.Remove($key) }
+    if ($c.Tried.ContainsKey($key)) { return $c.Tried[$key] }
     $c.Tried[$key] = $false
     try {
         if (-not (Get-TdRightGroup)) { return $false }
@@ -651,14 +654,24 @@ function Add-TdRight {
         }
         if ($r.Code -ge 400) { [void]$c.Made.Remove($at) }
         if ($r.Code -eq 409) {
-            # The person has it already, but it does not work yet. Left over from a script that was stopped? Then it goes away at the end as well.
-            foreach ($x in Get-TdArmList "$where/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()") { if ($x.properties.scope -eq $where -and $x.properties.principalId -eq $c.UserId -and $x.properties.description -eq $script:RightNote) { $c.Made.Add([string]$x.id) } }
-            if ($at -notin $c.Made -and -not $c.Made.Where({ $_ -like "$where/*" }).Count) { $c.Tried[$key] = $true; return $true }          # it is the person's own, so it stays
+            # The person has this role here already, but it does not work yet. Whose is it?
+            $x = Get-TdArmList "$where/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()" | Where-Object { $_.properties.scope -eq $where -and $_.properties.principalId -eq $c.UserId -and $_.properties.description -eq $script:RightNote -and ("$($_.properties.roleDefinitionId)" -split '/')[-1] -eq $role } | Select-Object -First 1
+            if (-not $x) { $c.Tried[$key] = $true; return $true }          # the person's own, so it stays
+            if ([string]$x.id -notin $c.Made) {
+                $made = Get-TdRightTime $x
+                if (-not $made) { Write-Host "  Your account has access to $(($where -split '/')[-1]) from a Touchdown script, but Azure does not say since when. It stays. Remove it in the Azure portal, under Access control (IAM), when no script runs."; $c.Tried[$key] = $true; return $true }
+                if ($made -ge [DateTime]::UtcNow.AddHours(-$script:RightHours)) {
+                    # Another script of this person can still be using it, so that one takes it away. When it does, Wait-TdRight asks here again, and then this script gets its own.
+                    if (-not $c.Shared[$key]) { Write-Host '  Another Touchdown script gave your account access to this a short time ago. This script uses it too, and leaves it there.' }
+                    $c.Shared[$key] = $true; $c.Tried.Remove($key); return $true
+                }
+                $c.Made.Add([string]$x.id); $c.Given[$key] = $made; $c.Shared.Remove($key); $c.Tried[$key] = $true; return $true          # left over from a script that was stopped, so it goes away at the end as well. With its old date: when yet another script takes it away first, the next no gives a new one
+            }
         }
         elseif ($r.Code -eq 404) { $c.Tried.Remove($key); return $false }          # not made yet, so a later try can work
         elseif ($r.Code -ge 400) { return $false }
         if (-not $c.Said) { $c.Said = $true; Write-Host '  Azure is giving your account access to this. That can take a few minutes. It is taken away again at the end.' }
-        $c.Tried[$key] = $true; $true
+        $c.Shared.Remove($key); $c.Given[$key] = [DateTime]::UtcNow; $c.Tried[$key] = $true; $true
     } catch { $false }
 }
 
@@ -667,8 +680,9 @@ function Wait-TdRight {
     param([Parameter(Mandatory)][string]$Kind, [Parameter(Mandatory)][scriptblock]$Ask, [int]$Tries = 40, [int]$Seconds = 15, [string]$Queue)
     $r = & $Ask
     if ($r.Code -ne 403 -or $r.Net -or -not (Add-TdRight $Kind $Queue)) { return $r }
-    for ($n = 1; $r.Code -eq 403 -and $n -lt $Tries; $n++) { Start-Sleep $Seconds; $r = & $Ask }
-    if ($r.Code -eq 403) { $script:RightFor.Tried["$Kind $Queue".Trim()] = $false }          # waiting once is enough
+    $key = "$Kind $Queue".Trim()
+    for ($n = 1; $r.Code -eq 403 -and $n -lt $Tries; $n++) { if ($script:RightFor.Shared[$key]) { [void](Add-TdRight $Kind $Queue) }; Start-Sleep $Seconds; $r = & $Ask }
+    if ($r.Code -eq 403) { $script:RightFor.Tried[$key] = $false }          # waiting once is enough
     $r
 }
 
@@ -683,8 +697,10 @@ function Stop-TdRight {
     }
 }
 
+function Get-TdRightTime { param([Parameter(Mandatory)]$Right) if ($Right.properties.createdOn) { ([DateTime]$Right.properties.createdOn).ToUniversalTime() } }          # nothing when Azure does not say it
+
 function Get-TdLeftRight {
-    <# Every right a script gave that is still there. "finally" takes them away, but a window that is closed or a computer that stops never gets there. Id, Place, Who and Made (UTC). #>
+    <# Every right a script gave that is still there. "finally" takes them away, but a window that is closed or a computer that stops never gets there. Id, Place, Who and Made (UTC, or nothing when Azure does not say it). #>
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
     $rec = "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix/blobServices/default/containers"
     $store = "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix"
@@ -692,16 +708,17 @@ function Get-TdLeftRight {
     $places = @($store, "$Group/providers/Microsoft.KeyVault/vaults/touchdown-$Suffix", "$rec/touchdown-access", "$rec/touchdown-config", "$rec/policy-records") + @('touchdown-notify', 'touchdown-history' | ForEach-Object { "$store/queueServices/default/queues/$_"; "$store/queueServices/default/queues/$_-poison" })
     foreach ($x in Get-TdArmList "$Group/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01") {          # without a filter, Azure also gives what is below the group
         if ($x.properties.scope -notin $places -or $x.properties.description -ne $script:RightNote) { continue }
-        [pscustomobject]@{ Id = [string]$x.id; Place = ("$($x.properties.scope)" -split '/')[-1]; Who = [string]$x.properties.principalId; Made = $(if ($x.properties.createdOn) { ([DateTime]$x.properties.createdOn).ToUniversalTime() } else { [DateTime]::MinValue }) }
+        [pscustomobject]@{ Id = [string]$x.id; Place = ("$($x.properties.scope)" -split '/')[-1]; Who = [string]$x.properties.principalId; Made = (Get-TdRightTime $x) }
     }
 }
 
 function Remove-TdLeftRight {
-    <# Takes away what a stopped script left. Only what is too old to belong to a script that runs now. Never throws, because it runs in "finally".
+    <# Takes away what a stopped script left. Only what is too old to belong to a script that runs now. Without a date nobody knows that, so then it stays and the person hears it. Never throws, because it runs in "finally".
        AtStart: says when there is a newer one, and is silent when this person may not look. #>
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [DateTime]$NowUtc = [DateTime]::UtcNow, [switch]$AtStart)
     try {
-        $all = @(try { Get-TdLeftRight $Group $Suffix } catch { if (-not $AtStart) { throw } }); $old = @($all | Where-Object { $_.Made -lt $NowUtc.AddHours(-$script:RightHours) }); $new = @($all | Where-Object { $_ -notin $old })
+        $all = @(try { Get-TdLeftRight $Group $Suffix } catch { if (-not $AtStart) { throw } }); $odd = @($all | Where-Object { -not $_.Made }); $old = @($all | Where-Object { $_.Made -and $_.Made -lt $NowUtc.AddHours(-$script:RightHours) }); $new = @($all | Where-Object { $_.Made -and $_ -notin $old })
+        if ($odd.Count) { Write-Host "  A Touchdown script left access to $(@($odd.Place | Select-Object -Unique) -join ', '), but Azure does not say since when. It stays. Remove it in the Azure portal, under Access control (IAM), when no script runs." }
         if ($AtStart -and $new.Count) { Write-Host "  Another Touchdown script has access now ($(@($new.Place | Select-Object -Unique) -join ', ')). Was it stopped halfway? Then the next script that starts after $((@($new.Made | Sort-Object)[-1]).AddHours($script:RightHours).ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture)) UTC takes that access away." }
         if (-not $old.Count) { return }
         foreach ($x in $old) { [void](Invoke-Arm DELETE "$($x.Id)?api-version=2022-04-01" -Allow 404) }

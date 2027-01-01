@@ -4,12 +4,14 @@
 
   1. Update-TdStats      keeps a few times and app results on the run while its events come in (the column StatsJson)
   2. ConvertTo-TdMetric  turns one run into one line without a person, a computer, a serial number or an ID
-  3. Get-TdMetricsText   all lines of a period, ready to send. The page adds them up, so it can pick a site without asking again
+  3. Get-TdMetricsData   all lines of a period, ready to send. The page adds them up, so it can pick a site without asking again
 
   Times are on the relay's clock. A new computer's clock can be hours off, and Windows corrects it halfway. Every report says
   what the computer thought the time was when it was sent, so the difference is taken off again.
 #>
 $script:SharedSeconds = 60                    # how long the older runs and the numbers are shared once they are ready
+$script:MetricsAheadSeconds = 600             # another page has the numbers made ahead of time when the last ones are older than this
+$script:MetricsLastHours = 72                 # a visit gets the last numbers at once, with their age, up to this old. That covers a weekend
 $script:QuietMinutes  = 10                    # the same as QUIET_MIN on the live page. Somebody who closed the window for later gets a day
 $script:MaxStatApps   = 40                    # apps kept on one run
 $script:MaxStageMinutes = 720                 # longer than half a day is waiting, for example a computer that was set up in advance, or a clock that jumped
@@ -191,9 +193,18 @@ function Find-TdReplaced {
     <# The runs of a computer that was set up again later, each with the number of the newest one that took its place. The same rule as findReplaced on the live page: by the Intune device or the serial number, never by the name. #>
     param([object[]]$Row)
     $none = $script:NoSerial; $out = @{}; $when = @{}; $byId = @{}; $bySerial = @{}
+    # Most computers were set up once. A device ID and a serial number that are there once replace nothing, so the slower part is only for the others.
+    $times = @{}; $own = [object[]]::new($Row.Count); $i = 0
     foreach ($r in $Row) {
-        $sn = ([string](Get-TdProp $r 'Serial')).Trim().ToLowerInvariant(); if ($sn -match $none) { $sn = '' }; $seen = ConvertTo-TdUtc (Get-TdProp $r 'FirstSeenUtc'); if (-not $seen) { $seen = ConvertTo-TdUtc (Get-TdProp $r 'StartedUtc') }
-        $x = @{ Run = [string]$r.RowKey; At = [string]$seen; Id = [string](Get-TdProp $r 'PartitionKey'); User = [string](Get-TdProp $r 'User'); Setup = [bool](Get-TdProp $r 'SetupUtc') }
+        if ($null -eq $r) { $own[$i++] = @('', ''); continue }
+        $table = $r -is [Collections.IDictionary]; $sn = ([string]$(if ($table) { $r['Serial'] } else { $r.PSObject.Properties['Serial']?.Value })).Trim().ToLowerInvariant(); if ($sn -match $none) { $sn = '' }; $id = [string]$(if ($table) { $r['PartitionKey'] } else { $r.PSObject.Properties['PartitionKey']?.Value })
+        $own[$i++] = @($id, $sn); if ($id) { $times["i$id"]++ }; if ($sn) { $times["s$sn"]++ }
+    }
+    $i = 0
+    foreach ($r in $Row) {
+        $id, $sn = $own[$i++]; if (-not ($id -and $times["i$id"] -gt 1) -and -not ($sn -and $times["s$sn"] -gt 1)) { continue }
+        $seen = ConvertTo-TdUtc (Get-TdProp $r 'FirstSeenUtc'); if (-not $seen) { $seen = ConvertTo-TdUtc (Get-TdProp $r 'StartedUtc') }
+        $x = @{ Run = [string]$r.RowKey; At = [string]$seen; Id = $id; User = [string](Get-TdProp $r 'User'); Setup = [bool](Get-TdProp $r 'SetupUtc') }
         if ($x.Id) { if (-not $byId[$x.Id]) { $byId[$x.Id] = [Collections.Generic.List[object]]::new() }; $byId[$x.Id].Add($x) }
         if ($sn) { if (-not $bySerial[$sn]) { $bySerial[$sn] = [Collections.Generic.List[object]]::new() }; $bySerial[$sn].Add($x) }
     }
@@ -225,10 +236,17 @@ function Test-TdPersonKnown {
     [bool]((Get-TdProp $Run 'User') -or (Get-TdProp $Run 'Provisioned') -eq 'person' -or ([int](Get-TdProp $Run 'ContinuedSeq') -and (Get-TdProp $Run 'Account') -in 'running', 'done'))
 }
 
+function Test-TdHushRight {
+    <# May this setup say that it stops reporting on purpose? Only while nobody is known for it, and when the relay, by its own clock, first heard of it so many hours before the last time. 24 at least, whatever the checklist says. #>
+    param([Parameter(Mandatory)]$Run, [int]$Hours = 24)
+    $first = [string](ConvertTo-TdUtc (Get-TdProp $Run 'FirstSeenUtc')); $last = [string](ConvertTo-TdUtc (Get-TdProp $Run 'LastSeenUtc'))
+    $first -and $last -and -not (Test-TdPersonKnown $Run) -and ([DateTimeOffset]$last - [DateTimeOffset]$first).TotalHours -ge [Math]::Max(24, $Hours)
+}
+
 function Get-TdRunFact {
     <# Check: the items from ChecksJson. Quiet: not heard from for a while. Boxed: all its apps are there and nobody has signed in yet: it is pre-provisioned and perhaps still in its box. That is no trouble.
        When it was switched on again, that only holds for an hour without news. A laptop that stands at the sign-in page still sends every few minutes, so it stays Boxed. With a known person it is a setup in progress, and gets that hour too.
-       A computer that said it stops sending on purpose (QuietOnPurpose) is not Quiet. Wait: after how many minutes without news it is.
+       A computer that said it stops sending on purpose (QuietOnPurpose) is not Quiet but Hush, when that can be believed: see Test-TdHushRight. Lacks: and it still misses an app it needs, so somebody has to look. Wait: after how many minutes without news it is.
        Must and MustOk: the apps that decide if device setup is done, which are the required ones, or all of them when none is required. Asked for every setup every few seconds, so it goes over the list once. #>
     param([Parameter(Mandatory)]$Run, [object[]]$Check, [Parameter(Mandatory)][DateTimeOffset]$Now, [double]$QuietMinutes = $script:QuietMinutes)
     $p = $Run.PSObject.Properties; $state = [string]$p['State']?.Value; $seen = [string](ConvertTo-TdUtc $p['LastSeenUtc']?.Value)
@@ -243,10 +261,10 @@ function Get-TdRunFact {
     # When Windows itself says how pre-provisioning went, that counts, and not what the checklist makes of it. Once the computer is back on with its person, the checklist counts again.
     $pre = Read-TdPre $(if ($state -eq 'setup' -and $p['PreJson']?.Value) { $Run }); $boxed = $state -eq 'setup' -and $(if ($pre.by -and -not $pre.back) { [bool]$pre.done } else { $ready })
     $known = $boxed -and (Test-TdPersonKnown $Run); $held = $known -or ($boxed -and ($pre.back -or [int]$p['ContinuedSeq']?.Value -or ($pre.done -and -not $pre.reseal -and $pre.boot -gt $pre.done))); $wait = if ($state -eq 'paused') { 1440 } elseif ($held) { $script:TouchedMinutes } else { $QuietMinutes }
-    $quiet = [bool]$seen -and ($Now - [DateTimeOffset]$seen).TotalMinutes -gt $wait -and -not ($state -eq 'setup' -and $p['QuietOnPurpose']?.Value); if ($known -or ($held -and $quiet)) { $boxed = $false }
+    $quiet = [bool]$seen -and ($Now - [DateTimeOffset]$seen).TotalMinutes -gt $wait; $hush = $state -eq 'setup' -and $p['QuietOnPurpose']?.Value -and (Test-TdHushRight $Run); if ($hush) { $quiet = $false }; if ($known -or ($held -and $quiet)) { $boxed = $false }
     [pscustomobject]@{
         State = $state; Seen = $seen; Answer = $answer; All = $all; AllOk = $allOk; Late = $late; Must = $must; MustOk = $mustOk; Ready = $ready; Boxed = $boxed; PreFailed = [bool]$pre.failed; PreWhy = [string]$pre.why
-        Quiet = $quiet; Wait = $wait; Done = $state -eq 'completed' -and [bool](Test-TdRunDone $Run); Rough = $state -eq 'completed' -and $p['Finish']?.Value -eq 'problems'          # finished with problems, until everything is right
+        Quiet = $quiet; Hush = [bool]$hush; Lacks = $hush -and $must -gt 0 -and -not $ready; Wait = $wait; Done = $state -eq 'completed' -and [bool](Test-TdRunDone $Run); Rough = $state -eq 'completed' -and $p['Finish']?.Value -eq 'problems'          # finished with problems, until everything is right
     }
 }
 
@@ -260,7 +278,7 @@ function Get-TdRunStatus {
     if ($Fact.State -eq 'overdue' -and -not $Fact.Quiet) { return 'late' }
     if ($Fact.State -eq 'completed' -and $Fact.Answer -eq 'declined') { return 'progress' }
     if ($Fact.Boxed) { return 'ready' }
-    if ($Fact.Quiet) { return 'quiet' }
+    if ($Fact.Quiet -or $Fact.Lacks) { return 'quiet' }          # Lacks: the page says that it stopped on purpose
     if ($Fact.Late -and $Fact.State -ne 'completed') { return 'late' }
     if ($Fact.State -eq 'paused') { 'paused' } else { 'progress' }
 }
@@ -333,6 +351,7 @@ function ConvertTo-TdMetric {
     if ($state -eq 'failed') { $issues.Add('Setup failed') } elseif ($state -eq 'overdue' -or $stats.bad.Count) { $issues.Add('Running late') }
     elseif ($fact.PreFailed) { $issues.Add('Pre-provisioning failed') }
     if ($state -in 'setup', 'active', 'paused', 'overdue' -and $quiet -and -not $boxed -and -not $fact.PreFailed) { $issues.Add('No contact') }
+    elseif ($fact.Lacks -and -not $boxed -and -not $fact.PreFailed) { $issues.Add('Stopped reporting before its apps were there') }
     if ($answer -eq 'declined') { $issues.Add('Policy declined') } elseif ($done -and $HasPolicy -and -not $answer -and $quiet -and -not $fact.Done) { $issues.Add('Policy was not answered') }
     if ($done -and (& $get 'Account') -eq 'running') { $issues.Add('Account setup did not finish') }
     if (-not $done -and ($boxed -or -not $issues.Count)) { return }          # still going, or waiting for its person
@@ -365,20 +384,33 @@ function ConvertTo-TdMetric {
 function Get-TdMetricRow {
     <# Only the small columns. The filter goes by the relay's own clock. #>
     param([Parameter(Mandatory)][int]$Days)
-    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt,Provisioned,ContinuedSeq,QuietOnPurpose,AwayMinutes,PreJson'
+    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt,Provisioned,ContinuedSeq,QuietOnPurpose,AwayMinutes,PreJson,Timestamp'
+}
+
+function Get-TdMetricFact {
+    <# The same as ConvertTo-TdMetric, which is the slow part, but a row that did not change is only worked out once. Known: what was worked out before, by RowKey.
+       For a while after its last report time alone can still change the facts ("No contact"), so until then a row is worked out every time. #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][hashtable]$Known, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy)
+    $id = [string]$Run.RowKey; $mark = "$(Get-TdRowMark $Run)|$HasPolicy"; $one = $Known[$id]
+    if (-not $one -or $one.Mark -cne $mark -or -not ($one.Settled -or $one.At -eq $Now)) {
+        $seen = [string](ConvertTo-TdUtc (Get-TdProp $Run 'LastSeenUtc')); $wait = if ([string](Get-TdProp $Run 'State') -eq 'paused') { 1440 } else { [Math]::Max($script:QuietMinutes, $script:TouchedMinutes) }          # the longest wait of Get-TdRunFact
+        $one = @{ Fact = (ConvertTo-TdMetric -Run $Run -Now $Now -HasPolicy $HasPolicy); Mark = $mark; At = $Now; Settled = $seen -and ($Now - [DateTimeOffset]$seen).TotalMinutes -gt $wait }; $Known[$id] = $one
+    }
+    $one.Fact
 }
 
 function New-TdMetrics {
     <# Pure: rows in, the answer out. Names of sites, makers, models, apps and issues are said once, and each line has their numbers.
-       Before: the rows go back twice as far, and the answer also has the totals of the period just before, for all sites and for each site by its number (-1 has none). Left out when there was nothing then. #>
-    param([object[]]$Row, [Parameter(Mandatory)][int]$Days, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true, [switch]$Before)
+       Before: the rows go back twice as far, and the answer also has the totals of the period just before, for all sites and for each site by its number (-1 has none). Left out when there was nothing then.
+       Known: the facts of rows that were read before, see Get-TdMetricFact. #>
+    param([object[]]$Row, [Parameter(Mandatory)][int]$Days, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true, [switch]$Before, [hashtable]$Known = @{})
     $rows = @($Row | Where-Object { $_ }); $gone = Find-TdReplaced $rows; $zone = Get-TdReportZone; $since = $Now.AddDays(-$Days); $today = [TimeZoneInfo]::ConvertTime($Now, $zone).Date
     $lists = @{}; foreach ($n in 'sites', 'makers', 'models', 'apps', 'issues') { $lists[$n] = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase) }
     $no = { param($List, $Text) if (-not $Text) { return -1 }; $d = $lists[$List]; if (-not $d.ContainsKey($Text)) { $d[$Text] = $d.Count }; $d[$Text] }
     $old = 0; $earlier = [Collections.Generic.List[object]]::new(); $lines = @(foreach ($r in $rows) {
         try {
             if ($gone.Contains([string]$r.RowKey)) { if (-not $Before -or (ConvertTo-TdUtc $r.LastSeenUtc) -ge $since.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')) { $old++ }; continue }
-            $m = ConvertTo-TdMetric -Run $r -Now $Now -HasPolicy $HasPolicy; if (-not $m) { continue }
+            $m = Get-TdMetricFact $r $Known $Now $HasPolicy; if (-not $m) { continue }
             if ($m.When -lt $since) { if ($Before -and $m.When -ge $since.AddDays(-$Days)) { $earlier.Add($m) }; continue }
             [ordered]@{
                 day = [int]($today - [TimeZoneInfo]::ConvertTime($m.When, $zone).Date).TotalDays; done = [int]$m.Done; problems = [int]$m.Problems; site = (& $no 'sites' $m.Site); maker = (& $no 'makers' $m.Maker); model = (& $no 'models' $m.Model)
@@ -398,12 +430,50 @@ function New-TdMetrics {
     $out
 }
 
+function New-TdMetricsSet {
+    <# The answers for 1, 7 and 30 days, made together: the table is read once, so another period costs nobody a wait. Only: one period, for somebody who waits. Known: see Get-TdMetricFact. Rows that are gone are forgotten. #>
+    param([hashtable]$Known = @{}, [int]$Only)
+    $now = [DateTimeOffset]::UtcNow; $policy = Test-TdHasPolicy; $kept = @{}; $text = @{}
+    $rows = @(foreach ($r in Get-TdMetricRow $(if ($Only) { [Math]::Min(30, 2 * $Only) } else { 30 })) { if ($r) { $id = [string]$r.RowKey; if ($Known[$id]) { $kept[$id] = $Known[$id] }; @{ Row = $r; Seen = [string](ConvertTo-TdUtc $r.LastSeenUtc) } } })
+    foreach ($days in $(if ($Only) { $Only } else { 1, 7, 30 })) {
+        # The period before can only be compared when those rows are still there.
+        $twice = 2 * $days; $before = $twice -le 30 -and $twice -le (Get-TdRunDays); $from = $now.UtcDateTime.AddDays(-$(if ($before) { $twice } else { $days })).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $text[$days] = ConvertTo-Json (New-TdMetrics -Row @(foreach ($x in $rows) { if ($x.Seen -ge $from) { $x.Row } }) -Days $days -Now $now -HasPolicy $policy -Before:$before -Known $kept) -Depth 8 -Compress
+    }
+    @{ Text = $text; Known = $kept }
+}
+
+function Test-TdMetricsReady {
+    <# True when nobody has to make the numbers now: they are new enough, or somebody is making them. #>
+    param([Parameter(Mandatory)][double]$Seconds)
+    $store = Get-TdStore 'Metrics'; $now = [DateTime]::UtcNow
+    ($store.Data -and ($now - $store.Data.FromUtc).TotalSeconds -le $Seconds) -or ($store.Gate.CurrentCount -eq 0 -and $store['MakingUtc'] -and ($now - $store.MakingUtc).TotalSeconds -le $script:StuckSeconds)
+}
+
+function Get-TdMetricsData {
+    <# The numbers of all three periods. Everyone who may see the page gets the same, so they share them: all PowerShell workers of this process, see Get-TdStore.
+       Without New the last ones are given at once, whatever their age up to MetricsLastHours. The page says how old they are, and asks again with New. Only that second question makes new ones, and the first visit after a start. So nothing is made while nobody looks.
+       That first visit waits, so it gets its own period alone, which is less work. The page then has the rest made with ready=1. #>
+    param([Parameter(Mandatory)][int]$Days, [switch]$New)
+    $all = Get-TdStore 'Metrics'; $one = Get-TdStore 'Metrics.First'; $last = $all.Data
+    if ($last -and ([DateTime]::UtcNow - $last.FromUtc).TotalHours -le $script:MetricsLastHours -and (-not $New -or (Test-TdMetricsReady $script:SharedSeconds))) { return $last }
+    if (-not $last -and -not $New -and $all.Gate.CurrentCount) {
+        $first = Get-TdSharedList 'Metrics.First' $script:SharedSeconds { New-TdMetricsSet -Only $Days }; if ($first.Text.ContainsKey($Days)) { return $first }          # somebody else was first, with another period
+    }
+    Get-TdSharedList 'Metrics' $script:SharedSeconds { $l = $all.Data ?? $one.Data; $set = New-TdMetricsSet -Known $(if ($l) { $l.Known } else { @{} }); $one.Data = $null; $set }
+}
+
+function Initialize-TdMetrics {
+    <# Makes the numbers ahead of time, when somebody has opened another page. False: not now, because the list of Live is still being filled and comes first. #>
+    if (Test-TdMetricsReady $script:MetricsAheadSeconds) { return $true }
+    foreach ($r in 'admin', 'viewer') { $s = Get-TdLiveStore $r; if ($s.Data ? $s.Data['Todo'].Count : $s.Gate.CurrentCount -eq 0) { return $false } }
+    [void](Get-TdMetricsData 7 -New); $true
+}
+
 function Get-TdMetricsText {
-    <# What /metrics/data answers. Everyone who may see the page gets the same, so they share it. #>
-    param([Parameter(Mandatory)][ValidateSet(1, 7, 30)][int]$Days)
-    # The period before can only be compared when those rows are still there.
-    $twice = 2 * $Days; $before = $twice -le 30 -and $twice -le (Get-TdRunDays)
-    (Get-TdShared "Metrics.$Days" $script:SharedSeconds { @{ Text = (ConvertTo-Json (New-TdMetrics -Row @(Get-TdMetricRow $(if ($before) { $twice } else { $Days })) -Days $Days -Now ([DateTimeOffset]::UtcNow) -HasPolicy (Test-TdHasPolicy) -Before:$before) -Depth 8 -Compress) } }).Text
+    <# What /metrics/data answers. ageMs: how long ago the table was read for it, by the clock of the server alone, so the page can say the time. part: the other periods are not made yet. #>
+    param([Parameter(Mandatory)][ValidateSet(1, 7, 30)][int]$Days, [switch]$New)
+    $d = Get-TdMetricsData $Days -New:$New; '{"ageMs":' + [long][Math]::Max([double]0, ([DateTime]::UtcNow - $d.FromUtc).TotalMilliseconds) + $(if ($d.Text.Count -lt 3) { ',"part":true' }) + ',' + $d.Text[$Days].Substring(1)
 }
 
 function Get-TdMiddle {

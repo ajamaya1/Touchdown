@@ -484,7 +484,7 @@ function Read-TdPictureText {
 function New-TdWindow {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$State, [string]$Folder = $PSScriptRoot, [string]$Theme, [Windows.Size]$Screen)
     # Theme and Screen are for trying things out. Left out, the window follows Windows.
-    [xml]$xaml = Get-Content -LiteralPath "$PSScriptRoot\Touchdown.xaml" -Raw
+    [xml]$xaml = [IO.File]::ReadAllText("$PSScriptRoot\Touchdown.xaml")      # always as UTF-8, also in Windows PowerShell
     $w = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $xaml))
     $look = Get-TdLook (Get-TdProp $Config.brand 'theme') $Theme; $as = $look.Split('|')[0]; $words = Get-TdProp $Config 'words'
     Set-TdTheme -Window $w -Theme $as -Accent $Config.brand.accent

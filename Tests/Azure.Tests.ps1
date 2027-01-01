@@ -665,6 +665,25 @@ Describe 'Access for the person, only while a script runs' {
         # Somebody who may not look at rights gets no message and no error. Without a group it is looked up.
         $script:Codes['GET */roleAssignments'] = 403; $script:LeftLooked.Clear(); Assert-Equal "$(Start-TdRight -Suffix $sfx -Group $rg *>&1)" ''; Stop-TdRight; $script:Codes.Clear(); $script:Az['/subscriptions'] = @{ value = @() }; $script:LeftLooked.Clear(); Assert-Equal "$(Start-TdRight -Suffix $sfx *>&1)" ''; Stop-TdRight
     }
+    It 'leaves a right that another script of the same person may still use, and gets its own when that one is gone' {
+        $put = { param($Hours, $Role = 'id-config') $x = New-Right $me $access $Role; $x.properties.description = $script:RightNote; if ($null -ne $Hours) { $x.properties.createdOn = [DateTime]::UtcNow.AddHours(-$Hours).ToString('o') }; $script:Rights.Add($x); $x.id }; $there = { param($Id) [bool]@($script:Rights | Where-Object id -eq $Id).Count }
+        $begin = { Set-Azure; Reset-SignIn; $script:Guard = $true; $script:LeftLooked[$sfx] = $true }
+        . $begin; $id = & $put 1; Start-TdRight -Suffix $sfx -Group $rg; $t = "$(Add-TdRight access 6>&1)"; Assert-True ($t -match 'uses it too, and leaves it there') $t; Stop-TdRight; Assert-Equal (& $there $id) $true 'the other script still runs'
+        . $begin; $id = & $put 5; Start-TdRight -Suffix $sfx -Group $rg; [void](Add-TdRight access 6>$null); Stop-TdRight; Assert-Equal (& $there $id) $false 'left over'
+        . $begin; $id = & $put 5 'id-other'; Start-TdRight -Suffix $sfx -Group $rg; [void](Add-TdRight access 6>$null); Stop-TdRight; Assert-Equal (& $there $id) $true 'another role is not the same right'
+        . $begin; $id = & $put; Start-TdRight -Suffix $sfx -Group $rg; $t = "$(Add-TdRight access 6>&1)"; Stop-TdRight; Assert-Equal (& $there $id) $true; Assert-True ($t -match 'does not say since when') $t
+        $t = "$(Remove-TdLeftRight $rg $sfx 6>&1)"; Assert-Equal (& $there $id) $true; Assert-True ($t -match 'does not say since when' -and $t -notmatch 'is taken away') $t
+        # The other script ends while this one waits: it gets one of its own, and takes that away at the end.
+        . $begin; $id = & $put 1; Start-TdRight -Suffix $sfx -Group $rg; $script:Turn = 0
+        $r = Wait-TdRight access -Seconds 0 { $script:Turn++; if ($script:Turn -eq 3) { foreach ($x in @($script:Rights | Where-Object id -eq $id)) { [void]$script:Rights.Remove($x) } }; [pscustomobject]@{ Code = $(if ($script:Turn -gt 3 -and (Test-May $access 'id-config')) { 200 } else { 403 }) } } 6>$null
+        Assert-Equal $r.Code 200; Assert-Equal @($script:Rights | Where-Object { $_.properties.description -eq $script:RightNote }).Count 1; Stop-TdRight; Assert-Equal @($script:Rights | Where-Object { $_.properties.description -eq $script:RightNote }).Count 0
+    }
+    It 'gives the right again when a script waited for hours and another one took it for a leftover' {
+        Set-Azure; Reset-SignIn; $script:Guard = $true; $script:LeftLooked[$sfx] = $true; $mine = { @($script:Rights | Where-Object { $_.properties.description -eq $script:RightNote }) }
+        Start-TdRight -Suffix $sfx -Group $rg; Assert-Equal (& $ask 6>$null).StatusCode 200; Assert-Equal @(& $mine).Count 1
+        $script:RightFor.Given['access'] = [DateTime]::UtcNow.AddHours(-5); @(& $mine)[0].properties.createdOn = [DateTime]::UtcNow.AddHours(-5).ToString('o'); Remove-TdLeftRight $rg $sfx 6>$null; Assert-Equal @(& $mine).Count 0
+        Assert-Equal (& $ask 6>$null).StatusCode 200; Assert-Equal @(& $mine).Count 1; Stop-TdRight; Assert-Equal @(& $mine).Count 0
+    }
     It 'warns when a right could not be taken away' { Set-Azure; Reset-SignIn; $script:Guard = $true; Start-TdRight -Suffix $sfx -Group $rg; [void](& $ask 6>$null); $script:Codes['DELETE */roleAssignments/*'] = 500; $w = "$(Stop-TdRight 3>&1)"; Assert-True ($w -match 'still has access to touchdown-access.*Remove it') $w }
     It 'takes away what an old script left, but not what a running one uses' {
         Set-Azure; foreach ($d in -3, 0) { $x = New-Right $me $access 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'; $x.properties.description = $script:RightNote; $x.properties.createdOn = [DateTime]::UtcNow.AddDays($d).ToString('o'); $script:Rights.Add($x) }

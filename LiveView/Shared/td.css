@@ -33,12 +33,11 @@ svg.i{width:var(--icon);height:var(--icon);flex:none;fill:none;stroke:currentCol
 /* The one header, the same on every page */
 .skip{position:absolute;left:8px;top:-60px;z-index:9;padding:8px 14px;border-radius:var(--r-ctl);background:var(--card);border:1px solid var(--edge)}.skip:focus{top:8px}
 .top{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
-.top>div{display:flex;align-items:center;gap:var(--s5);max-width:var(--wide);margin:0 auto;padding:0 var(--s5);min-height:52px}
+.top>div{display:flex;align-items:center;gap:var(--s5);max-width:calc(var(--wide) + 2*var(--s5));margin:0 auto;padding:0 var(--s5);min-height:52px}
 .mark{display:flex;align-items:center;gap:var(--s2);font-weight:600;font-size:var(--t-lg);color:var(--ink);text-decoration:none}
-.mark svg.i{width:1.375rem;height:1.375rem;color:var(--accent)}
 .top nav{display:flex;gap:var(--s1);align-self:stretch}
 .top nav a{display:flex;align-items:center;padding:0 var(--s3);color:var(--soft);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
-.top nav a:hover{color:var(--ink)}.top nav a[aria-current]{color:var(--ink);font-weight:600;border-color:var(--accent)}.top nav a:focus-visible{outline-offset:-3px}
+.top nav a.hold{visibility:hidden}.top nav a:hover{color:var(--ink)}.top nav a[aria-current]{color:var(--ink);font-weight:600;border-color:var(--accent)}.top nav a:focus-visible{outline-offset:-3px}
 .who{margin-left:auto;display:flex;align-items:center;gap:var(--s4);color:var(--soft);font-size:var(--t-sm);white-space:nowrap}.who span{overflow:hidden;text-overflow:ellipsis}.who a{color:var(--soft)}.who a:hover{color:var(--ink)}
 .page{width:calc(100% - 2*var(--s5));max-width:var(--wide);margin:var(--s5) auto var(--s6)}
 /* The surfaces of a page. One never stands inside another: in a panel, a list or an empty part is plain. */
@@ -164,7 +163,7 @@ details{margin-top:var(--s3);font-size:var(--t-sm)}summary{cursor:pointer;color:
 :root.wall{font-size:clamp(16px,.95vw,40px);--s1:.25rem;--s2:.5rem;--s3:.75rem;--s4:1rem;--s5:1.5rem;--s6:2rem;--s7:3rem;--r-ctl:.5rem;--r-card:.9rem;--t-xs:.9rem;--t-sm:1rem;--t-md:1.1rem;--t-lg:1.35rem;--t-xl:1.7rem;--t-2xl:3.6rem;--icon:1.2rem;--bar:.6rem;--wide:none}
 .wall body{min-height:100vh;display:flex;flex-direction:column}.wall .page{flex:1;display:flex;flex-direction:column;gap:var(--s5);width:calc(100% - 2*var(--s4));margin:var(--s4) auto}
 .wall .counts{margin:0}.wall .count{padding:var(--s4) var(--s5)}.wall .panel{margin:0}.wall .note{margin:0;font-size:var(--t-lg)}.wall .pc-name{font-size:var(--t-lg)}.wall .cards{grid-template-columns:repeat(auto-fill,minmax(min(22rem,100%),1fr))}
-.w-top{display:flex;align-items:center;justify-content:space-between;gap:var(--s5);min-height:4rem}.w-top .mark{font-size:var(--t-xl)}.w-top .mark svg.i{width:2.2rem;height:2.2rem}
+.w-top{display:flex;align-items:center;justify-content:space-between;gap:var(--s5);min-height:4rem}.w-top .mark{font-size:var(--t-xl)}
 .w-clock{text-align:right;color:var(--soft);font-size:var(--t-sm)}.w-clock b{display:block;color:var(--ink);font-size:2.2rem;line-height:1.1;font-variant-numeric:tabular-nums}
 .w-sites{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(18rem,100%),1fr));gap:var(--s4)}.w-site{padding:var(--s4) var(--s5);border:1px solid var(--line);border-radius:var(--r-card);background:var(--card)}.w-site h3{font-size:var(--t-lg);line-height:1.4;margin-bottom:var(--s3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .w-site dl{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:0 var(--s3);margin:0}.w-site div{display:flex;flex-direction:column}.w-site dt{display:flex;align-items:center;gap:.35rem;color:var(--soft);font-size:var(--t-xs)}.w-site dt[class]{color:var(--c)}.w-site dd{order:-1;margin:0;font-size:2.2rem;line-height:1.15;font-weight:600;font-variant-numeric:tabular-nums}

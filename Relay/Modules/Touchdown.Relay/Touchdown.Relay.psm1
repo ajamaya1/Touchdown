@@ -448,7 +448,7 @@ function Get-TdLogSeq {
 
 function Update-TdRun {
     <# Pure: previous status + report = new status, plus which events are new. #>
-    param($Previous, [Parameter(Mandatory)]$Report, [Parameter(Mandatory)]$Device, [Parameter(Mandatory)][string]$DeviceId, [Parameter(Mandatory)][string]$NowUtc)
+    param($Previous, [Parameter(Mandatory)]$Report, [Parameter(Mandatory)]$Device, [Parameter(Mandatory)][string]$DeviceId, [Parameter(Mandatory)][string]$NowUtc, [int]$GiveUpHours = 48)
     $lastSeq = 0; $state = 'active'; $finished = ''; $accepted = ''; $checks = [ordered]@{}; $log = @(); $setupLog = @(); $desk = $false          # these two only get the new lines
     $began = [string](ConvertTo-TdUtc (Get-TdProp $Previous 'BeganUtc')); $endedAt = [string](ConvertTo-TdUtc (Get-TdProp $Previous 'EndedUtc'))      # the start and the end on the relay's clock, for the live page. Empty for a run from before they were kept
     $setupUtc = [string](Get-TdProp $Previous 'SetupUtc'); $signedIn = [string](Get-TdProp $Previous 'SignedInUtc'); $declined = [string](Get-TdProp $Previous 'DeclinedUtc'); $decision = [string](Get-TdProp $Previous 'Decision')
@@ -578,6 +578,8 @@ function Update-TdRun {
         $cells = ConvertTo-TdLogColumn $p.Name (@(Read-TdLogText $Previous $p.Name) + $p.New); foreach ($k in $cells.Keys) { $run[$k] = $cells[$k] }
     }
     $run = [pscustomobject]$run; Update-TdFinish -Run $run -Previous $Previous -New $new
+    # A computer that says it stops on purpose gets no "No contact". So its word alone is not enough: nobody may be known, and the relay itself must have seen it for that long. The hour is for a first report that came a little late.
+    if ($run.QuietOnPurpose -and -not (Test-TdHushRight $run $(if ($new.Count) { $GiveUpHours - 1 } else { 24 }))) { $run.QuietOnPurpose = $false; if ($new.Count) { Write-Warning "Setup $($run.RowKey) said that it stops reporting on purpose. That is not believed, because somebody is known for it or it is too new." -WarningAction Continue } }
     [pscustomobject]@{ New = $new; Run = $run }
 }
 # ---------------------------------------------------------------- storage
@@ -1051,7 +1053,7 @@ function Invoke-TdIngest {
         if ($report.Events.Count) { return & $answer 503 'Try again later.' ([int]$before.LastSeq) }
         return & $answer 200 'OK' ([int]$before.LastSeq)
     }
-    $u = Update-TdRun -Previous $before -Report $report -Device $who.Device -DeviceId $who.DeviceId -NowUtc $now
+    $u = Update-TdRun -Previous $before -Report $report -Device $who.Device -DeviceId $who.DeviceId -NowUtc $now -GiveUpHours $(if (@($report.Events | Where-Object { $_.ItemId -ceq 'quiet-on-purpose' }).Count) { Get-TdGiveUpHours } else { 48 })
     $answers = @($u.New | Where-Object Type -in 'accepted', 'declined')
     # Usually the same as the new events. More when an earlier try saved the status but could not queue everything.
     $due  = @($report.Events | Where-Object { $_.Seq -gt $u.Run.HistorySeq })
@@ -1399,7 +1401,7 @@ function ConvertTo-TdLiveRun {
         $site = Get-TdSite $r; if ($site) { $out.site = $site }; $place = [string](Get-TdProp $r 'ImagedAt'); if ($place) { $out.imagedAt = $place }
         $f = Get-TdRunFact -Run $r -Check $out.checks -Now $Now; $s = Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy; $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc')
         $out.replacedBy = [string]$Replaced[[string]$r.RowKey]; $out.status = Get-TdRunStatus -Fact $f -Replaced ([bool]$out.replacedBy); if ($out.status -eq 'finished' -and (Get-TdProp $r 'Finish') -eq 'problems') { $out.problems = $true }          # the page then says "Finished with problems"
-        $out.needsAttention = Test-TdNeedsAttention $f $out.status; $out.preProvisioned = $out.status -eq 'ready'
+        $out.needsAttention = Test-TdNeedsAttention $f $out.status; $out.preProvisioned = $out.status -eq 'ready'; if ($f.Hush) { $out.onPurpose = $true }          # it said that it stops reporting, because nobody signs in
         $out.stage = $s.Name; $out.stagePercent = $s.Percent; $out.startedAt = $t.Began; $out.endedAt = $t.Ended
         $off = Get-TdOffMinutes $r; if ($off) { $out.awayMinutes = $off }; if ($out.preProvisioned) { $out.preparedAt = [string](ConvertTo-TdUtc (Get-TdProp $r 'ProvisionedUtc')) }      # the page leaves the time in the box out of the duration
         # What the page says about pre-provisioning: whether Windows said that it is done or Touchdown worked it out, when Reseal was pressed, and why it failed.

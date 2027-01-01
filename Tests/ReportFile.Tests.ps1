@@ -72,6 +72,10 @@ Describe 'What is in the report' {
         Assert-Equal $got 'B: Pre-provisioned, |F: Failed, Zscaler: the installer ran into a problem (1603)|L: Needs attention, Running late; Zscaler: took too long|P: Needs attention, Zscaler: the installer ran into a problem (1603)|PC-1: Finished, |Q: Needs attention, No contact, last heard from Dec 23, 9:46 AM|X: Failed, Pre-provisioning failed: An app did not install'
         $s = $r.Sum; Assert-Equal "$($s.All) $($s.Over) $($s.Good) $($s.Rate) $($s.Bad) $($s.Top) $($s.TopCount)" '7 4 1 25 5 Zscaler 2' 'late is not a failure'; Assert-Equal (Get-In LogReads) 0; $t = (Get-TdReportWords $r).Top; Assert-True ($t[1] -match 'Success rate 25%. 1 of 4 that ended') $t[1]; Assert-Equal $t[0] '7 computers: 1 finished, 3 need attention, 2 failed, 1 pre-provisioned'
     }
+    It 'says that a computer stopped reporting on purpose, and not that it lost contact' {
+        Reset-Fake; $h = @{ Decision = ''; AcceptedUtc = ''; RecordId = ''; FinishedUtc = ''; DoneSeq = 0; Finish = ''; DeviceName = 'H'; State = 'setup'; User = ''; Provisioned = ''; EndedUtc = ''; AboutJson = '{}'; QuietOnPurpose = $true; FirstSeenUtc = '2026-12-21T09:00:00Z' }
+        Set-In @{ Runs = @(New-Run $h -Check @{ id = 'z'; name = 'Zscaler'; required = $true; status = 'waiting' }) }; $l = (Get-Report).Lines[0]; Assert-Equal $l.Status 'Needs attention'; Assert-True ($l.Reason -match '^Stopped reporting on purpose, last heard from Dec 23') $l.Reason
+    }
     It 'reads a log only when nothing else says why, and goes on when it cannot' {
         Reset-Fake; $x = New-Run @{ Finish = 'problems' }; $y = New-Run @{ Finish = 'problems' }; $full = New-Run @{ Finish = 'problems'; SecurityJson = '{"BitLocker":"off"}'; LogJson = '[{"seq":1,"timeUtc":"2026-12-23T15:10:00Z","type":"info","itemId":"","status":"","detail":"Script ''Map printers'' finished: Failed.","phase":"setup"}]' }
         Set-In @{ Runs = @($x, $y); Full = @{ $x.RowKey = $full } }; $r = Get-Report; Assert-Equal (Get-In LogReads) 2; Assert-Equal ($r.Lines | Where-Object RunId -eq $x.RowKey).Reason 'Script Map printers: failed; BitLocker: off'

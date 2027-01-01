@@ -79,6 +79,12 @@ function Test-TdHasPolicy {
     -not $c -or [bool](Get-TdProp $c.Json 'accept')
 }
 
+function Get-TdGiveUpHours {
+    <# After how many hours a computer that nobody signs in to may stop reporting: giveUpHours of the checklist that is online. 48, as in the starter, when there is none or it cannot be read. #>
+    try { $n = Get-TdProp (Get-TdProp (Get-TdChecklist 5).Json 'timing') 'giveUpHours'; if ($n -in 1..336) { return [int]$n } } catch { Write-Warning "Could not see after how many hours a computer may stop reporting: $($_.Exception.Message)" }
+    48
+}
+
 function Test-TdMustAccept {
     <# True when the checklist says that the policy has to be answered. When that cannot be read: false, because nobody knows it. #>
     try { $c = Get-TdChecklist 5 } catch { Write-Warning "Could not see whether the policy has to be answered: $($_.Exception.Message)"; return $false }

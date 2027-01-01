@@ -34,7 +34,7 @@ const early = (() => {
 const { el } = td, $ = id => document.getElementById(id), DOT = ' \u00b7 ';
 const PERIODS = [[1, 'last 24 hours'], [7, 'last 7 days'], [30, 'last 30 days']], WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const period = n => (PERIODS.find(p => p[0] === n) || PERIODS[1])[1];
-let data = null, got = 0, turn = 0, by = 'maker', open = false;
+let data = null, got = 0, turn = 0, tries = 0, was = '', by = 'maker', open = false;
 
 // <sums> Plain functions. Tests run this part on its own.
 const known = list => list.filter(v => v != null), avg = list => list.length ? list.reduce((a, b) => a + b, 0) / list.length : null;
@@ -144,33 +144,46 @@ function draw() {
     panels(s));
 }
 
-const days = td.select('Period', PERIODS, PERIODS.some(p => String(p[0]) === String(td.keep('days'))) ? td.keep('days') : 7, v => { td.keep('days', v); load(); });
+const days = td.select('Period', PERIODS, PERIODS.some(p => String(p[0]) === String(td.keep('days'))) ? td.keep('days') : 7, v => { td.keep('days', v); load('pick'); });
 const site = td.select('Site', [['', 'All sites']], '', draw); site.hidden = true;
 $('pickers').append(site, el('span', 'soft', 'Show the'), days);
-const again = td.button('Refresh', () => load(), { kind: 'text' }); $('acts').append(again, el('a', { class: 'btn text', href: 'wall' }, 'Digital signage'));
+const again = td.button('Refresh', () => load('new'), { kind: 'text' }); $('acts').append(again, el('a', { class: 'btn text', href: 'wall' }, 'Digital signage'));
 
 let first = early.data;          // on its way already, and good for one time
 const calm = td.patience(); let timer = 0;
-// more: it asks again by itself, because the numbers are still being made.
-async function load(more) {
-  clearTimeout(timer); if (more !== true) calm.ok(); const at = Date.now();
-  const mine = ++turn, want = days.value, began = String(early.days) === String(want) ? first : null; first = null; $('fresh').textContent = 'Loading'; $('all').classList.toggle('stale', !!data); $('all').setAttribute('aria-busy', 'true');
+// The answers that are here already, by period. So the page changes at once when somebody goes back to one. Only in memory.
+const have = new Map();
+function put(days, x) {
+  data = x.d; got = x.at; const sites = data.sites.length > 0; site.hidden = !sites;
+  site.fill([['', 'All sites'], ...[...data.sites].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(s => ['=' + s, s]), ...(sites && data.setups.some(x => x.site < 0) ? [['-', 'No site']] : [])]);
+  const now = x.text + site.value; if (now !== was) { was = now; draw(); }          // the same numbers again: nothing moves, and what somebody opened stays open
+  $('trouble').replaceChildren(); $('all').classList.remove('stale');
+}
+// how: 'more' it asks again by itself, because the numbers are still being made. 'new' the server makes newer ones, and this page keeps what it has until they are here. 'pick' another period.
+async function load(how) {
+  const more = how === 'more', newer = how === 'new'; clearTimeout(timer); if (!more) calm.ok(); if (!newer) tries = 0; const at = Date.now();
+  const mine = ++turn, want = days.value, began = String(early.days) === String(want) ? first : null; first = null; const kept = have.get(String(want)); $('all').setAttribute('aria-busy', 'true');
+  if (kept && !newer) { put(want, kept); $('fresh').textContent = 'Updated ' + td.when(got); }
+  // Most answers are here before anybody sees a wait. What is on the page stays either way.
+  if (!data) $('fresh').textContent = 'Loading'; const dim = setTimeout(() => { if (mine !== turn || !data || String(data.days) === String(want)) return; $('fresh').textContent = 'Loading'; $('all').classList.add('stale'); }, 400);
   if (!data) $('all').replaceChildren(boxes(), td.loading('cards', 4));
   const long = setTimeout(() => { if (mine === turn && !data) $('trouble').replaceChildren(td.trouble(td.getting())); }, 10000);          // one request can take most of a minute after an update
   try {
-    const d = await td.ask('metrics/data?days=' + want, { seconds: more === true ? 30 : 60, began }); if (mine !== turn) return;          // somebody picked another period meanwhile
-    data = d; got = Date.now(); calm.ok(); const sites = d.sites.length > 0; site.hidden = !sites;
-    site.fill([['', 'All sites'], ...[...d.sites].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(s => ['=' + s, s]), ...(sites && d.setups.some(x => x.site < 0) ? [['-', 'No site']] : [])]);
-    draw(); $('trouble').replaceChildren(); $('all').classList.remove('stale'); $('fresh').textContent = 'Updated ' + td.clock(got);
+    const d = await td.ask('metrics/data?days=' + want + (newer ? '&new=1' : ''), { seconds: more ? 30 : 60, began }); if (mine !== turn) return;          // somebody picked another period meanwhile
+    // The time is the one of the numbers, and not of this answer. ageMs is counted by the server, so a wrong clock here does not matter for how old they are.
+    const age = Number(d.ageMs) || 0; if (d.part) td.ask('metrics/data?ready=1', { seconds: 60 }).catch(() => { });          // the first visit after a start: now the other periods, before somebody picks one
+    delete d.ageMs; delete d.part; calm.ok(); const x = { d, at: Date.now() - age, text: JSON.stringify(d) }; have.set(String(want), x); put(want, x);
+    const old = age > 60000 && tries < 5; $('fresh').textContent = 'Updated ' + td.when(got) + (old ? '. Getting newer numbers.' : '');
+    if (old) timer = setTimeout(load, tries++ ? 3000 : 0, 'new');
   } catch (e) {
-    if (mine !== turn) return; const p = e instanceof td.Problem ? calm.look(e, at, !!data) : e, wait = p.kind === 'waiting'; if (wait) timer = setTimeout(load, 3000, true);
-    if (p.kind === 'denied') { data = null; site.hidden = true; }
-    const note = td.trouble(p, load); $('trouble').replaceChildren(note);
+    if (mine !== turn) return; const p = e instanceof td.Problem ? calm.look(e, at, !!data) : e, wait = p.kind === 'waiting'; if (wait) timer = setTimeout(load, 3000, 'more');
+    if (p.kind === 'denied') { data = null; have.clear(); was = ''; site.hidden = true; }
+    const note = td.trouble(p, () => load(newer ? 'new' : '')); $('trouble').replaceChildren(note);
     // The last numbers stay, dimmed. When they are for another period than the one that was picked, that has to be said.
-    if (data) note.lastChild.append(el('p', 'small soft', 'Below are the numbers for the ' + period(data.days) + ', from ' + td.clock(got) + '.'));
+    if (data) note.lastChild.append(el('p', 'small soft', 'Below are the numbers for the ' + period(data.days) + ', from ' + td.when(got) + '.'));
     else if (!wait) { $('sub').textContent = ''; $('all').replaceChildren(); }
-    $('fresh').textContent = data ? 'Last update ' + td.clock(got) : 'No numbers yet';
-  } finally { clearTimeout(long); if (mine === turn) $('all').removeAttribute('aria-busy'); }
+    $('fresh').textContent = data ? 'Last update ' + td.when(got) : 'No numbers yet';
+  } finally { clearTimeout(long); clearTimeout(dim); if (mine === turn) $('all').removeAttribute('aria-busy'); }
 }
 td.header('metrics', early.me); load();
 </script>

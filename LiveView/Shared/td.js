@@ -264,6 +264,7 @@ const td = (() => {
     let r, data = null;
     try { r = await (began || fetch(url, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(seconds * 1000), ...(post ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-touchdown': '1' }, body: JSON.stringify(body ?? {}) } : {}) })); }
     catch (e) { const p = new Problem('offline', 0, 'No connection.', 'Check the network of this computer.'); if (e && e.name === 'TimeoutError') p.wait = 'time'; throw p; }
+    if (r.status === 401 || r.status === 403 || r.type === 'opaqueredirect') role('');
     if (r.status === 401 || r.type === 'opaqueredirect') throw new Problem('signedout', 401, 'Your sign-in has ended.', 'Refresh the page.');
     let whole = true; try { data = await r.json(); } catch { whole = false; }
     if (r.ok && (whole || r.status === 204)) return data;
@@ -302,15 +303,24 @@ const td = (() => {
   // ---------------------------------------------------------------- the header
   const PAGES = [['live', 'Live', 'live'], ['metrics', 'Metrics', 'metrics'], ['settings', 'Configurator', 'builder'], ['wall', 'Digital signage', 'wall']];
   let me = { name: '', role: '' };
-  // Puts the header at the top of the page. Gives back who is signed in: { name, role }. The Configurator is for admins, and the server decides that again. Without an answer the role is empty and the Configurator stays hidden. began: a request for api/me that is on its way already.
+  // The last known role of this tab, never a name. Only for the links of the next page: the server decides.
+  function role(now) {
+    try {
+      if (now !== undefined) { if (now) sessionStorage.setItem('td.role', now); else sessionStorage.removeItem('td.role'); return now; }
+      const r = sessionStorage.getItem('td.role'); return r === 'admin' || r === 'viewer' ? r : '';
+    } catch { return ''; }
+  }
+  // Has the server make the numbers of Metrics ahead of time. false: not yet, the list of Live comes first.
+  function ahead(times, after) { setTimeout(async () => { if (document.hidden) return ahead(times, 30000); try { const a = await ask('metrics/data?ready=1', { seconds: 60 }); if (a.ready === false && times > 1) ahead(times - 1, 30000); } catch { } }, after).unref?.(); }
+  // Puts the header at the top of the page. Gives back who is signed in: { name, role }. The Configurator is for admins, and the server decides that again. Digital signage opens the page with all displays for an admin, and the board itself for a viewer. Until the role is known the link only keeps its room. Without an answer the role is empty. began: a request for api/me that is on its way already.
   async function header(current, began) {
-    const title = (PAGES.find(p => p[0] === current) || [])[1], links = PAGES.map(([id, name, href]) => el('a', { href, 'aria-current': id === current ? 'page' : null, hidden: id === 'settings' && current !== 'settings' }, name)), who = el('span'), main = document.querySelector('main');
+    const title = (PAGES.find(p => p[0] === current) || [])[1], links = PAGES.map(([id, name, href]) => el('a', { href, 'aria-current': id === current ? 'page' : null }, name)), set = (r, wait) => { const no = r !== 'admin' && current !== 'settings'; links[2].hidden = no && !wait; links[2].classList.toggle('hold', no && !!wait); links[3].setAttribute('href', r === 'admin' ? 'wall-tvs' : 'wall'); }, who = el('span'), main = document.querySelector('main');
     if (title) document.title = title + ' - Touchdown'; if (main) { main.id ||= 'main'; main.tabIndex = -1; main.style.outline = 'none'; }
-    document.querySelector('header.top')?.remove(); document.querySelector('a.skip')?.remove();
-    document.body.prepend(main ? el('a', { class: 'skip', href: '#' + main.id }, 'Skip to the content') : '', el('header', 'top', el('div', '', el('a', { class: 'mark', href: 'live' }, icon('mark'), 'Touchdown'), el('nav', { 'aria-label': 'Pages' }, links), el('div', 'who', who, el('a', { href: '/.auth/logout' }, 'Sign out')))));
-    try { const a = await ask('api/me', { began }); me = { name: String(a.name || ''), role: a.role === 'admin' || a.role === 'viewer' ? a.role : '' }; }
+    set(role(), !role()); document.querySelector('header.top')?.remove(); document.querySelector('a.skip')?.remove();
+    document.body.prepend(main ? el('a', { class: 'skip', href: '#' + main.id }, 'Skip to the content') : '', el('header', 'top', el('div', '', el('a', { class: 'mark', href: 'live' }, 'Touchdown'), el('nav', { 'aria-label': 'Pages' }, links), el('div', 'who', who, el('a', { href: '/.auth/logout', onclick: () => { role(''); } }, 'Sign out')))));
+    try { const a = await ask('api/me', { began }); me = { name: String(a.name || ''), role: a.role === 'admin' || a.role === 'viewer' ? a.role : '' }; role(me.role); }
     catch (e) { if (e.kind === 'denied' || e.kind === 'signedout') me = { name: '', role: '' }; } // no longer allowed: do not keep an earlier name
-    who.textContent = who.title = me.name; links[2].hidden = me.role !== 'admin' && current !== 'settings'; return me;
+    who.textContent = who.title = me.name; set(me.role || role()); if (me.role && current !== 'metrics') ahead(5, 4000); return me;
   }
 
   // ---------------------------------------------------------------- small helpers

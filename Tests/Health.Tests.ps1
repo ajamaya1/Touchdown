@@ -59,6 +59,7 @@ Describe 'Health' {
     It 'reports access that a stopped script left, and not that of one that runs' {
         $left = { param($Hours) $at = "/subscriptions/$fakeSub2/resourceGroups/rg-touchdown/providers/Microsoft.KeyVault/vaults/touchdown-$script:Sfx"; @{ id = "$at/providers/Microsoft.Authorization/roleAssignments/x"; properties = @{ scope = $at; principalId = 'id-sam'; description = $script:RightNote; createdOn = [DateTime]::UtcNow.AddHours(-$Hours).ToString('o') } } }
         Reset-Fake -Installed; $script:LeftRights = @(& $left 30); Assert-Finding 'left 1 right behind' 'WARN' 'Update or Repair'; Assert-True ((Get-TdHealthText $script:All 'x') -match 'sam@contoso'); Assert-Equal @((Get-TdHealthText $script:All 'x' -NoNames) -match 'sam@').Count 0; $script:LeftRights = @(& $left 1); Assert-Finding 'No script left access' 'OK'
+        $script:LeftRights = @(& $left 1); $script:LeftRights[0].properties.Remove('createdOn'); Assert-Finding 'left 1 right behind' 'WARN' 'does not say since when'
     }
     It 'says which stronger protection of the records is off' { Reset-Fake -Installed; $script:RecordLocks = @('touchdown-records'); $f = Get-Finding 'records cannot be changed'; Assert-Equal $f.Mark 'OK'; Assert-True ($f.Text -match 'not locked' -and $f.Text -notmatch 'delete lock') $f.Text }
     It 'compares the setting with the version the running relay says it is' {

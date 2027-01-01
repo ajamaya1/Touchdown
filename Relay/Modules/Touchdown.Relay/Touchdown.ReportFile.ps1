@@ -65,7 +65,7 @@ function Get-TdReportCause {
         foreach ($k in 'TPM', 'Secure Boot', 'BitLocker') { $v = Get-TdProp (Get-TdProp $info 'security') $k; if (Test-TdSafetyOff $v) { & $add $k $v } }
     }
     if ($WithPolicy -and $rough -and -not $out.Count -and $Fact.Answer -ne 'accepted') { & $add 'Policy' 'was not accepted' }
-    if ($State -eq 'quiet') { $known = @($out); $out.Clear(); & $add '' "No contact, last heard from $(Get-TdLocalTime $Fact.Seen 'MMM d, h:mm tt')" $false; foreach ($k in $known) { $out.Add($k) } }
+    if ($State -eq 'quiet') { $known = @($out); $out.Clear(); & $add '' "$(if ($Fact.Hush) { 'Stopped reporting on purpose' } else { 'No contact' }), last heard from $(Get-TdLocalTime $Fact.Seen 'MMM d, h:mm tt')" $false; foreach ($k in $known) { $out.Add($k) } }
     $out
 }
 

@@ -19,15 +19,19 @@
 .big{display:grid;grid-template-columns:repeat(4,1fr);gap:.95rem}.big>div{padding:.8rem 1.2rem .9rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card);white-space:nowrap}
 .big .is{font-size:1.17rem;color:var(--soft)}.big b{display:block;font-weight:400;font-size:2.7rem;line-height:1.15;font-variant-numeric:tabular-nums}
 .wall .is{align-items:center;gap:.6rem}.wall .is .dot{top:.05em;width:.65rem;height:.65rem}.wall .is.ring .dot{border-width:.14rem}
-/* A line for each computer: its name, how it is, a bar while it goes on, and how long it took */
+/* A line for each computer: its name, how it is, a bar with its percentage while it goes on, and how long it took */
 .room{flex:1 1 0!important;min-height:0}.list{display:grid;gap:0 3.1rem;padding:.4rem 1.2rem;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card)}.list.two{grid-template-columns:1fr 1fr}.list ul{list-style:none;margin:0;padding:0}
-.pcl{height:3.55rem;display:grid;grid-template-columns:10.2rem minmax(0,1fr) 5.6rem 6.5rem;align-items:center;border-top:1px solid var(--line);font-size:1.22rem;line-height:1.25;white-space:nowrap}.pcl:first-child{border-top:0}
-.pcl>*{overflow:hidden;text-overflow:ellipsis}.pcl .nm{font-weight:600;padding-right:.6rem}.pcl .nm small{display:block;font-weight:400;font-size:.95rem;color:var(--soft);overflow:hidden;text-overflow:ellipsis}.pcl .t{grid-column:4;text-align:right;color:var(--soft);font-variant-numeric:tabular-nums}
-.one .pcl{height:4.35rem;grid-template-columns:18rem minmax(0,1fr) 16.5rem 8.7rem;font-size:1.39rem}.one .pcl .nm small{font-size:1.05rem}
+.pcl{height:3.55rem;display:grid;grid-template-columns:10.2rem minmax(0,1fr) 5.2rem 3.2rem 6.4rem;align-items:center;border-top:1px solid var(--line);font-size:1.22rem;line-height:1.25;white-space:nowrap}.pcl:first-child{border-top:0}
+.pcl>*{overflow:hidden;text-overflow:ellipsis}.pcl .nm{font-weight:600;padding-right:.6rem}.pcl .nm small{display:block;font-weight:400;font-size:.95rem;color:var(--soft);overflow:hidden;text-overflow:ellipsis}.pcl .pct,.pcl .t{text-align:right;font-variant-numeric:tabular-nums}.pcl .t{grid-column:5;color:var(--soft)}
+.one .pcl{height:4.35rem;grid-template-columns:18rem minmax(0,1fr) 16.5rem 4rem 8.7rem;font-size:1.39rem}.one .pcl .nm small{font-size:1.05rem}
+/* Up to 8 computers: the lines share the whole room, and grow. Up to 4, the bar has a line of its own under the name. */
+.list.grow{height:100%;--bar:.45rem}.grow ul{display:flex;flex-direction:column;min-height:0}.grow .pcl{flex:1 1 0;min-height:0;height:auto;max-height:12rem;font-size:1.5rem}
+.list.few{--bar:.6rem}.few .pcl{grid-template:"n s t" auto "b b p" auto/minmax(0,1fr) auto 7.4rem;align-content:center;gap:.8rem 2rem;font-size:1.7rem}.few .nm{grid-area:n;font-size:2.1rem;line-height:1.2}.few .is{grid-area:s}.few .pcl .t{grid-area:t}.few .bar{grid-area:b}.few .pcl .pct{grid-area:p}
+.list.solo{--bar:1rem}.solo .pcl{max-height:none;grid-template-columns:minmax(0,1fr) auto 9rem;gap:2.2rem 2.6rem;padding:0 1.6rem;font-size:2.4rem}.solo .nm{font-size:4rem}.solo .pcl .nm small{font-size:1.8rem}.solo .pct{font-size:3.4rem}.solo .is .dot{width:1rem;height:1rem}
 /* Computer names can have 15 characters */
-.two.long .pcl{grid-template-columns:14.2rem minmax(0,1fr) 4.4rem 6.1rem;font-size:1.17rem}
+.two.long .pcl{grid-template-columns:14.2rem minmax(0,1fr) 3.4rem 2.9rem 5.9rem;font-size:1.17rem}
 /* A TV that stands has less room beside each other */
-.tall .pcl{height:3.55rem;grid-template-columns:13.5rem minmax(0,1fr) 7rem 6.5rem;font-size:1.22rem}
+.tall .pcl{height:3.55rem;grid-template-columns:13.5rem minmax(0,1fr) 7rem 3.3rem 6.5rem;font-size:1.22rem}
 /* What people have to know: the page, and that nothing new came in. Empty when all is well. */
 .w-foot{display:flex;justify-content:space-between;gap:2rem;min-height:1.5rem;color:var(--soft);font-size:1.05rem;line-height:1.5rem}.w-foot [role=status]{color:var(--ink);font-size:1.22rem;margin-left:auto}
 .w-full{font-size:1.4rem;color:var(--soft)}.show>.w-full{flex:1}.w-full b{font-size:2.2rem;font-weight:400;line-height:1.25;color:var(--ink)}.w-full svg.i{width:4.5rem;height:4.5rem;stroke-width:1}.w-full .btn{font-size:1.2rem;min-height:3rem;padding:0 1.5rem;margin-top:var(--s4)}
@@ -38,7 +42,7 @@
 @media (orientation:portrait){:root.wall{font-size:clamp(11px,min(2.1vw,1.2vh),64px)}.big{grid-template-columns:1fr 1fr}}
 /* A phone or a small window: smaller, it can scroll, and the buttons are always there */
 @media (max-width:760px){:root.wall{overflow:hidden auto;font-size:13px}.wall body{height:auto;min-height:0;overflow:visible}.wall body.idle{cursor:auto}.wall .page{padding:.8rem 1rem}.show,.room{flex:none!important}.w-top,.w-right{flex-wrap:wrap}.w-right{display:contents}.w-do{order:3;width:100%}.idle .w-do:not(:focus-within){opacity:1;pointer-events:auto}.big{grid-template-columns:1fr 1fr}.big>div{padding:.6rem 1rem}.big b{font-size:2.2rem}.list{padding:.2rem 1rem}
-.wall .pcl{height:auto;min-height:3.9rem;padding:.5rem 0;grid-template-columns:minmax(0,1fr) auto;gap:.2rem .8rem;font-size:1.17rem}.pcl .is{justify-self:end}.pcl .bar{grid-column:1}.pcl .t{grid-column:2}.w-foot{flex-wrap:wrap;gap:0 1rem}.w-code .field{font-size:2.6rem}}
+.wall .pcl{height:auto;min-height:3.9rem;padding:.5rem 0;grid-template-columns:minmax(0,1fr) 2.9rem 6.6rem;gap:.2rem .6rem;font-size:1.17rem}.pcl .is{grid-column:2/-1;justify-self:end}.pcl .bar{grid-column:1}.pcl .t{grid-column:3}.w-foot{flex-wrap:wrap;gap:0 1rem}.w-code .field{font-size:2.6rem}}
 @media (forced-colors:active){.big>div,.list{border:1px solid CanvasText}}
 </style>
 </head>
@@ -52,7 +56,7 @@ const { el } = td, page = document.getElementById('page'), asked = new URLSearch
 if (['light', 'dark'].includes(asked.get('theme'))) document.documentElement.dataset.theme = asked.get('theme');          // without it, the setting of the screen counts
 
 // <wall> Plain functions. Tests run this part on its own.
-const FIRST = ['failed', 'late', 'quiet', 'declined'], ORDER = [...FIRST, 'problems', 'progress', 'paused', 'ready', 'finished'], MOST = 8;
+const FIRST = ['failed', 'late', 'quiet', 'declined'], ORDER = [...FIRST, 'problems', 'progress', 'paused', 'ready', 'finished'], MOST = 8, GROW = 8;
 // Finished with problems still needs somebody, so it stands with those, like on Live.
 const place = c => ORDER.indexOf(c.status === 'finished' && c.problems ? 'problems' : c.status), needs = c => place(c) <= FIRST.length, over = c => place(c) === ORDER.length - 1;
 const whole = v => typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(999999, Math.round(v)) : 0;
@@ -83,15 +87,17 @@ function turn(list, fits, at) {
 const nextNight = t => { const d = new Date(t); d.setHours(4, 0, 0, 0); if (+d <= t) d.setDate(d.getDate() + 1); return +d; };
 // What somebody typed for a code: only digits, in two groups of four.
 const digits = t => String(t).replace(/[^0-9]/g, '').slice(0, 8), spaced = t => digits(t).replace(/^(.{4})(.+)/, '$1 $2');
-// A slow walk around the middle, in tenths of a rem. It ends where it began.
-const WALK = [[0, 0], [2, 1], [4, 3], [5, 0], [3, -3], [0, -5], [-3, -4], [-5, -1], [-4, 3], [-2, 5], [1, 4], [3, 2], [1, -2], [-1, -3], [-3, 0], [-1, 2]];
+// Never 100% while it still goes on.
+const far = c => Math.min(99, c.percent);
+// A slow walk around the middle, in points of a Full HD screen. Small, so the page does not look off the middle. It ends where it began.
+const WALK = [[0, 0], [1, 1], [2, 2], [3, 0], [2, -2], [0, -3], [-2, -2], [-3, 0], [-2, 2], [0, 3], [1, 2], [2, 1], [1, -1], [-1, -1], [-2, 0], [-1, 1]];
 const stepOf = minute => WALK[minute % WALK.length];
 // </wall>
 
 let data = null, got = 0, problem = null, misses = 0, at = 0, pages = 1, timer = 0, people = false, asks = 0; const night = nextNight(Date.now());
 const strip = el('div', 'w-top'), body = el('div', 'show'), timeBox = el('div', 'w-clock'), where = el('span'), news = el('span', { role: 'status' }), foot = el('div', 'w-foot', where, news);
 const siteBox = el('small'); siteBox.hidden = true;
-const add = el('a', { class: 'btn', href: 'wall-tvs', hidden: true }, 'Add a TV');
+const add = el('a', { class: 'btn', href: 'wall-tvs', hidden: true }, 'Manage displays');
 // Persons are off every time the page opens. The server sends them only when they are asked for, and only behind the Microsoft sign-in.
 const who = el('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', onclick: () => persons(!people) }, 'Show names of people');
 function persons(on) {
@@ -100,19 +106,24 @@ function persons(on) {
   if (!on && data && data.list) { for (const c of data.list) c.person = ''; draw(); }
   load();
 }
+// Without an answer nobody knows whether names may still be shown here. After 3 minutes they go, also when a request hangs. The next good answer brings them back.
+function forget() {
+  if (!data || !data.list || Date.now() - got < 180000 || !data.list.some(c => c.person)) return;
+  for (const c of data.list) c.person = ''; draw();
+}
 strip.append(el(TV ? 'span' : 'a', TV ? 'mark' : { class: 'mark', href: 'live', title: 'Back to Live' }, 'Touchdown', siteBox), el('div', 'w-right', TV ? null : el('div', 'w-do', who, add), timeBox)); page.append(strip, body, foot);
 if (!TV) td.ask('api/me').then(me => { add.hidden = me.role !== 'admin'; }, () => { });          // only to keep the page tidy. The server checks it again
 
 // The same dots and words as on Live. Why it needs attention is on Live.
 const counters = d => el('div', 'big', [['In progress', 'progress', d.inProgress], ['Pre-provisioned', 'ready', d.preProvisioned], ['Needs attention', 'late', d.needsAttention], ['Finished today', 'finished', d.finishedToday]].map(([name, status, n]) => el('div', '', el('span', ['is', status === 'ready' && 'ring', 's-' + td.STATUS[status].kind].filter(Boolean).join(' '), td.dot(), name), el('b', '', n.toLocaleString('en-US')))));
-const line = c => el('li', 'pcl', el('span', 'nm', c.name, c.person ? el('small', '', c.person) : null), td.state(c), td.fiveOf(c) === 'In progress' ? td.bar(c.percent, 100, { kind: 'go' }) : null, c.status === 'ready' ? null : el('span', 't', td.span(c.minutes * 60000)));
+const line = c => el('li', 'pcl', el('span', 'nm', c.name, c.person ? el('small', '', c.person) : null), td.state(c), ...(td.fiveOf(c) === 'In progress' ? [td.bar(far(c), 100, { kind: 'go' }), el('span', 'pct', far(c) + '%')] : []), c.status === 'ready' ? null : el('span', 't', td.span(c.minutes * 60000)));
 function listOf(all) {
   const panel = el('section', { 'aria-label': 'Computers' }), room = el('div', 'room', panel);
-  // How many fit is measured on the page, because it depends on the screen. One wide list when all of them fit, else two beside each other.
+  // How many fit is measured on the page, because it depends on the screen. One wide list when all of them fit, else two beside each other. Up to 8 share the whole room.
   return { room, fill() {
-    const small = innerWidth <= 760, tall = innerHeight >= innerWidth, unit = parseFloat(getComputedStyle(document.documentElement).fontSize), fit = high => Math.max(1, Math.floor((room.clientHeight / unit - .9) / high)), one = small ? all.length : fit(tall ? 3.55 : 4.35), two = !small && !tall && all.length > one;
+    const small = innerWidth <= 760, tall = innerHeight >= innerWidth, unit = parseFloat(getComputedStyle(document.documentElement).fontSize), fit = high => Math.max(1, Math.floor((room.clientHeight / unit - .9) / high)), grow = !small && all.length <= GROW && fit(3.3) >= all.length, one = small || grow ? all.length : fit(tall ? 3.55 : 4.35), two = !small && !tall && all.length > one;
     const each = two ? fit(3.55) : one, t = turn(all, two ? 2 * each : one, at), half = two && t.pages === 1 ? Math.ceil(t.rows.length / 2) : each; pages = t.pages; at = t.at;
-    panel.className = ['list', two ? 'two' : tall ? 'tall' : 'one', all.some(c => c.name.length > 10) && 'long'].filter(Boolean).join(' ');
+    panel.className = ['list', two ? 'two' : tall ? 'tall' : 'one', grow && 'grow', grow && all.length <= 4 && 'few', grow && all.length === 1 && 'solo', all.some(c => c.name.length > 10) && 'long'].filter(Boolean).join(' ');
     panel.replaceChildren(...[t.rows.slice(0, half), t.rows.slice(half)].filter(l => l.length).map(l => el('ul', '', l.map(line)))); where.textContent = pages > 1 ? `Page ${at + 1} of ${pages}` : '';
   } };
 }
@@ -129,7 +140,7 @@ async function enter(e) {
   catch (p) { tell(WORDS[p.kind] || 'This does not work right now. Try again in a minute.'); codeBox.focus(); codeBox.select(); } finally { codeGo.disabled = false; }
 }
 const codeForm = el('form', { class: 'w-code', onsubmit: enter }, codeBox, codeGo, codeSaid);
-const askCode = () => { if (codeForm.isConnected) return; body.replaceChildren(full('', '', 'Type the code for this TV', td.keep('tv') ? 'The access of this TV has ended, or it was removed. Ask a Touchdown admin for a new code.' : 'A Touchdown admin makes it on the Digital signage page, with Add a TV.', codeForm)); codeBox.focus(); };
+const askCode = () => { if (codeForm.isConnected) return; body.replaceChildren(full('', '', 'Type the code for this TV', td.keep('tv') ? 'The access of this TV has ended, or it was removed. Ask a Touchdown admin for a new code.' : 'A Touchdown admin makes it on the Digital signage page, with Add a display.', codeForm)); codeBox.focus(); };
 const again = text => el('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, text);
 
 const calm = td.patience(), GETTING = ['Getting the list ready.', 'This can take a minute after an update.'];
@@ -155,7 +166,7 @@ function draw() {
   else { const list = listOf(lines); show(top, list.room); list.fill(); }
 }
 
-const tick = () => { const t = Date.now(), [x, y] = stepOf(Math.floor(t / 60000)), now = td.clock(t); if (timeBox.textContent !== now) timeBox.textContent = now; page.style.transform = `translate(${x / 10}rem,${y / 10}rem)`; };
+const tick = () => { const t = Date.now(), [x, y] = stepOf(Math.floor(t / 60000)), now = td.clock(t); if (timeBox.textContent !== now) timeBox.textContent = now; const px = Math.max(1, Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize) / 23)); page.style.transform = `translate(${x * px}px,${y * px}px)`; };
 async function load() {
   // Only the newest question counts: an older answer that comes late can still have the names of people in it.
   const mine = ++asks; clearTimeout(timer); let next = 15; const began = Date.now();
@@ -176,7 +187,7 @@ async function load() {
 }
 // A page stays for 20 seconds and is then simply another one. Nothing slides, runs or blinks.
 setInterval(() => { if (pages > 1 && !problem) { at = (at + 1) % pages; draw(); } }, 20000);
-setInterval(tick, 1000); addEventListener('resize', draw);
+setInterval(() => { tick(); forget(); }, 1000); addEventListener('resize', draw);
 let hide, mouse = ''; const moved = () => { document.body.classList.remove('idle'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.add('idle'), 5000); };
 // A browser also says that the mouse moved when the page moved under it, and then it is still at the same place.
 addEventListener('pointermove', e => { const now = e.screenX + ' ' + e.screenY; if (mouse && mouse !== now) moved(); mouse = now; }); addEventListener('pointerdown', moved);

@@ -293,7 +293,9 @@ function Compress-TdClient {
     }
     # The look of the window and the rules of the checklist, without comments, the spaces that are only there for us, and the explanations in the rules.
     $f = Join-Path $Folder 'Touchdown.xaml'
-    if (Test-Path -LiteralPath $f) { $text = [IO.File]::ReadAllText($f); $bare = { param($T) $x = [xml]$T; foreach ($c in @($x.SelectNodes('//comment()'))) { [void]$c.ParentNode.RemoveChild($c) }; $x.OuterXml }; $new = (& $bare $text) -replace '>\s+<', '><'; if ((& $bare $new) -ceq (& $bare $text)) { [IO.File]::WriteAllText($f, $new) } }
+    if (Test-Path -LiteralPath $f) { $text = [IO.File]::ReadAllText($f); $bare = { param($T) $x = [xml]$T; foreach ($c in @($x.SelectNodes('//comment()'))) { [void]$c.ParentNode.RemoveChild($c) }; $x.OuterXml }; $new = (& $bare $text) -replace '>\s+<', '><'
+        # An icon is one character. Write it as its number, because Windows PowerShell reads a file without a mark at the start as another alphabet and shows three boxes.
+        $new = [regex]::Replace($new, '[^\x00-\x7F]', { param($m) '&#x{0:X4};' -f [int][char]$m.Value }); if ((& $bare $new) -ceq (& $bare $text)) { [IO.File]::WriteAllText($f, $new) } }
     $f = Join-Path $Folder 'touchdown.schema.json'
     if (Test-Path -LiteralPath $f) { $rules = [Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($f)); Remove-TdSchemaNote $rules; [IO.File]::WriteAllText($f, $rules.ToJsonString()) }
 }

@@ -52,7 +52,7 @@ function parts() {
 }
 function wall() {
   document.documentElement.classList.add('wall'); const show = location.search.includes('off'); td.header = null;
-  page.append(el('div', 'w-top', el('a', { class: 'mark', href: 'live' }, td.icon('mark'), 'Touchdown'), el('div', 'w-clock', el('b', '', td.clock(Date.now())), 'Updated ' + td.clock(Date.now()))), show ? td.note('warn', 'No connection since 10:52 AM', 'Trying again.') : '',
+  page.append(el('div', 'w-top', el('a', { class: 'mark', href: 'live' }, 'Touchdown'), el('div', 'w-clock', el('b', '', td.clock(Date.now())), 'Updated ' + td.clock(Date.now()))), show ? td.note('warn', 'No connection since 10:52 AM', 'Trying again.') : '',
     el('div', cxs('counts even', show), ...counts.map(c => td.counter({ ...c, small: c.id === 'done' ? 'today' : 'right now' })), td.counter({ name: 'Typical duration', icon: 'late', value: '47 min', small: 'last 7 days' })),
     td.panel('Where they are now', '', el('div', 'w-stages', [['Device setup', 9], ['Apps', 14], ['Desktop', 1], ['Checklist', 6], ['Policy', 3]].map(([n, v]) => el('div', '', el('span', '', n), td.bar(v, 14), el('b', '', String(v)))))),
     el('div', 'w-sites', ['Austin', 'Lyon', 'Chicago', 'Other'].map((s, i) => el('div', 'w-site', el('h3', '', s), el('dl', '', [['In progress', 9 - i, 'go'], ['Needs attention', i, 'warn'], ['Finished', 4 * i, 'ok']].map(([t, n, k]) => el('div', '', el('dt', 's-' + k, td.icon(k), t), el('dd', '', String(n)))))))), el('div', 'w-pages', 'Page 1 of 2', el('i', 'on'), el('i')));

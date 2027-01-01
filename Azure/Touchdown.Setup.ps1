@@ -603,16 +603,29 @@ function Wait-TdFirstComputer {
 }
 
 # ---------------------------------------------------------------- where links in the checklist may go
-$script:SharedSites = 'sharepoint.com', 'service-now.com', 'azurewebsites.net', 'zendesk.com', 'atlassian.net', 'freshservice.com', 'github.io'          # anybody can have a page below these
+# Not complete, and it cannot be: these are the well-known ones. Below the first ones anybody can have a name of their own, so only the company's own name there is fine.
+$script:SharedSites = 'sharepoint.com', 'service-now.com', 'zendesk.com', 'atlassian.net', 'freshservice.com', 'freshdesk.com', 'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'vercel.app', 'netlify.app', 'web.app', 'firebaseapp.com', 'appspot.com', 'run.app', 'herokuapp.com', 'onrender.com', 'fly.dev', 'azurewebsites.net', 'azurestaticapps.net',
+    'blob.core.windows.net', 'web.core.windows.net', 'file.core.windows.net', 'azureedge.net', 'azurefd.net', 'trafficmanager.net', 'cloudapp.net', 'cloudapp.azure.com', 'azurecontainerapps.io', 'amazonaws.com', 'cloudfront.net', 'awsapps.com', 'blogspot.com', 'wordpress.com', 'wixsite.com', 'weebly.com', 'myshopify.com', 'notion.site', 'ngrok.io', 'ngrok.app', 'ngrok-free.app', 'trycloudflare.com', 'devtunnels.ms', 'uk.com', 'us.com', 'eu.com', 'de.com', 'co.com'
+# On these, anybody can make a page, a form or a file at the same name. A site is always the whole name, so no part of it can be allowed alone.
+$script:OpenSites = 'docs.google.com', 'forms.google.com', 'drive.google.com', 'sites.google.com', 'script.google.com', 'storage.googleapis.com', 'forms.gle', 'forms.office.com', 'forms.microsoft.com', 'forms.cloud.microsoft', 'sway.office.com', 'sway.cloud.microsoft', 'onedrive.live.com', '1drv.ms', 'www.dropbox.com', 'dl.dropboxusercontent.com', 'github.com', 'gist.github.com', 'raw.githubusercontent.com', 'www.surveymonkey.com', 'www.jotform.com', 'form.jotform.com', 'www.notion.so', 'medium.com', 'pastebin.com', 'linktr.ee', 'bit.ly', 'tinyurl.com', 't.co'
+# Endings where a country gives out names, like co.uk, and a part of a shared name that is the same for many companies, like z6.web.core.windows.net.
+$script:PublicEnding = '\A((co|com|net|org|gov|edu|ac|gob|gouv|govt|mil)\.[a-z]{2}|(or|ne|go|ad|gr|lg|ed)\.jp|(or|go|ne|re|pe)\.kr|(me|ltd|plc|nhs|sch|police)\.uk|(asn|id)\.au|(or|gv)\.at|(or|in|go)\.th|(or|go|web|sch|my)\.id|(firm|gen|ind|nic|res)\.in|(school|geek|gen|kiwi|maori|iwi|health|cri)\.nz|(info|biz|waw)\.pl|(asso|nom)\.fr|(web|gen|bel|k12|av|dr)\.tr|idv\.(tw|hk)|(nom|web|law|school)\.za|(k12\.)?[a-z]{2}\.us|(nsw|vic|qld|sa|wa|tas|act|nt)\.(edu|gov)\.au)\z'
+$script:SharedPart   = '\A(z[0-9]+\.(web|blob)\.(core\.windows|storage\.azure)\.net|(((north|south|east|west|central)[a-z0-9]*|[a-z]+(north|south|east|west|central)[0-9]?)-[0-9]{2}|scm)\.azurewebsites\.net|([a-z0-9]+\.)?[0-9]+\.azurestaticapps\.net|[a-z0-9]+\.cloudapp\.azure\.com|[a-z0-9]+\.azurecontainerapps\.io|(s3|execute-api)([.-][a-z0-9-]+)*\.amazonaws\.com|[a-z0-9]+\.devtunnels\.ms|([a-z]|[a-z]+-[a-z]+[0-9]+)\.run\.app)\z'
 
 function ConvertTo-TdSite {
     <# Sites the way people type them: "contoso.com, https://help.contoso.com/new". Sites: the clean ones. Problem: what is wrong, in words. #>
     param([string]$Text)
     $good = @(); $why = ''
     foreach ($w in $Text -split '[,;\s]+' | Where-Object { $_ }) {
-        $h = (($w -replace '\A(https?://)?(\*\.)?') -split '[/?#:]')[0].TrimEnd('.').ToLowerInvariant()
-        if ($h.Length -gt 253 -or $h -notmatch '\A[a-z0-9-]+(\.[a-z0-9-]+)+\z' -or $h -match '\A[0-9.]+\z') { $why = "'$w' is not a site. Write it like contoso.com." }
-        elseif ($h -in $script:SharedSites) { $why = "Anybody can have a page at $h. Write only your own part, like contoso.$h." }
+        $h = (($w -replace '\A(https?://)?(\*\.)?') -split '[/?#:]')[0].TrimEnd('.')
+        # Looked at before it is made lower case: a few letters of other alphabets look like a plain one, and some even become one.
+        if ($h -cmatch '[^\x00-\x7F]') { $why = "'$w' has a letter that is not a plain one. Write the name with a to z only. For a name with special letters, that is the form that begins with xn--."; continue }
+        $h = $h.ToLowerInvariant(); $below = { param($List) $List | Where-Object { $_ -ceq $h -or $_.EndsWith(".$h", [StringComparison]::Ordinal) } | Select-Object -First 1 }
+        if ($h.Length -gt 253 -or $h -cnotmatch '\A[a-z0-9-]+(\.[a-z0-9-]+)+\z' -or $h -cmatch '\A[0-9.]+\z') { $why = "'$w' is not a site. Write it like contoso.com." }
+        elseif ($o = & $below $script:OpenSites) { $why = "Anybody can make a page, a form or a file at $o$(if ($o -cne $h) { ", and that is part of $h" }). Allowing it would open all of it, not only your own form or file. Leave it out, and link to a page of your own that has the link." }
+        elseif ($h -cmatch $script:SharedPart) { $why = "Many companies share $h. Write the whole name of your own, with what stands before it." }
+        elseif ($h -cmatch $script:PublicEnding) { $why = "Anybody can get a name that ends in $h. Write only your own, like contoso.$h." }
+        elseif ($o = & $below $script:SharedSites) { $why = "Anybody can have a page at $h. Write only your own part, like contoso.$o." }
         elseif ($h -notin $good) { $good += $h }
     }
     if ($good.Count -gt 30) { $why = 'There is room for 30 sites.' }
@@ -620,13 +633,14 @@ function ConvertTo-TdSite {
 }
 
 function Get-TdSiteGuess {
-    <# The company's own domain, and the sites that the checklist links to now. #>
+    <# The company's own domain, and the sites that the checklist links to now. Sites: what to suggest. Left: the names that are never suggested, because anybody can have a page there. #>
     param([Parameter(Mandatory)]$S, [Parameter(Mandatory)][string]$Text)
-    $c = $Text | ConvertFrom-Json; $out = @(if ("$($S.CompanyText)" -match '\(([^()\s]+\.[^()\s]+)\)\z' -and $Matches[1] -notlike '*.onmicrosoft.com') { $Matches[1].ToLowerInvariant() })
+    $c = $Text | ConvertFrom-Json; $left = @(); $out = @(if ("$($S.CompanyText)" -match '\(([^()\s]+\.[^()\s]+)\)\z' -and $Matches[1] -notlike '*.onmicrosoft.com') { (ConvertTo-TdSite $Matches[1]).Sites })
     foreach ($l in @($c.brand.ticketUrl; $c.accept.linkUrl; $c.items | ForEach-Object { $_.fix.open }) | Where-Object { "$_" -match '\Ahttps://' }) {
-        foreach ($h in (ConvertTo-TdSite $l).Sites) { if (-not @($out | Where-Object { $h -eq $_ -or $h.EndsWith(".$_") }).Count) { $out += $h } }
+        $x = ConvertTo-TdSite $l; if ($x.Problem) { $left += ($l -split '[/?#]')[2] }
+        foreach ($h in $x.Sites) { if (-not @($out | Where-Object { $h -eq $_ -or $h.EndsWith(".$_") }).Count) { $out += $h } }
     }
-    $out
+    [pscustomobject]@{ Sites = $out; Left = @($left | Select-Object -Unique) }
 }
 
 function Read-TdSite {
@@ -634,10 +648,11 @@ function Read-TdSite {
     param([Parameter(Mandatory)]$S, [Parameter(Mandatory)][string]$Text)
     if (($Text | ConvertFrom-Json).PSObject.Properties['linkSites']) { return $Text }
     if ($S.Yes) { Write-Host '  Links in the checklist can go to any website. To allow only your own, start Setup without -Yes and make the script again.'; return $Text }
-    $guess = @(Get-TdSiteGuess $S $Text)
+    $g = Get-TdSiteGuess $S $Text; $guess = @($g.Sites)
     Write-Host "`nWhich websites may the checklist send people to?"
     Write-Host 'Other links are then refused, also when somebody steals the sign-in of an admin. contoso.com also allows help.contoso.com.'
     if ($guess.Count) { Write-Host "Suggested: $($guess -join ', ')" }
+    if ($g.Left.Count) { Write-Host "Not suggested, because anybody can have a page there: $($g.Left -join ', '). The links that are in the checklist now keep working, but the Configurator refuses new ones." }
     $ask = "$(if ($guess.Count) { 'Press Enter for these, or type your own list' } else { 'Type them' }) with a comma between them, or type any for every website"
     while ($true) {
         $said = "$(Read-Host $ask)".Trim(); if ($said -eq 'any') { Write-Host '  Links can go to any website. Setup asks again the next time it makes the script.'; return $Text }

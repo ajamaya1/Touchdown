@@ -282,7 +282,7 @@ const took = r => { const m = endOf(r) - Date.parse(r.startedAt); return m < 0 ?
 const long = r => td.span(took(r));
 // In the list the status says "Policy declined" or "Finished" already, so there only the time is left: "At 5:39 PM", "On Dec 27, 9:18 AM".
 const since = t => { const w = td.when(t); return w && (/^\d/.test(w) ? 'At ' : 'On ') + w; };
-const hint = (r, list) => ({ paused: () => 'Closed ' + ago(r.lastSeenUtc), quiet: () => 'Last heard from ' + ago(r.lastSeenUtc), declined: () => list ? since(r.decision.timeUtc) : 'Policy declined ' + td.when(r.decision.timeUtc).replace(/^\d/, 'at $&'), finished: () => list ? since(r.endedAt || r.lastSeenUtc) : 'Took ' + long(r),
+const hint = (r, list) => ({ paused: () => 'Closed ' + ago(r.lastSeenUtc), quiet: () => (r.onPurpose ? 'Stopped reporting on purpose, last heard from ' : 'Last heard from ') + ago(r.lastSeenUtc), declined: () => list ? since(r.decision.timeUtc) : 'Policy declined ' + td.when(r.decision.timeUtc).replace(/^\d/, 'at $&'), finished: () => list ? since(r.endedAt || r.lastSeenUtc) : 'Took ' + long(r),
   replaced: () => { const n = byNumber.get(r.replacedBy); return 'Set up again' + (n ? ' ' + td.when(n.startedAt) : ' later'); } }[r.status] || (() => ''))();
 // What is happening now, or what went wrong: at most 3 lines, and how many more there are.
 // From "now" when the relay sends it. The checklist fills in what the log has not named yet, so a relay without "now" shows the same row with fewer words.
@@ -361,6 +361,7 @@ function news(r, x, j) {
   if (x.prep === 'FAILED') { wrong.push('Preparing the computer: failed.'); kinds.push('bad'); }
   const ready = r.status === 'ready', quiet = ['paused', 'quiet', 'replaced'].includes(r.status) && hint(r);
   const say = [j.say, quiet && quiet + '.', ready && r.preparedAt && 'Pre-provisioned ' + low(r.preparedAt) + (r.preBy === 'touchdown' ? ', worked out by Touchdown.' : '.'), ready && (r.resealedAt ? 'Resealed ' + low(r.resealedAt) + ', waiting to be handed out.' : r.preBy ? 'Press Reseal.' : 'Waiting for sign-in.'),
+    r.onPurpose && !quiet && 'Stopped reporting on purpose, last heard from ' + ago(r.lastSeenUtc) + '.',
     r.awayMinutes > 0 && 'It was switched off in its box for ' + td.span(r.awayMinutes * 60000) + ', and that time does not count.'].filter(Boolean).join(' ');
   return { wrong, kinds, say };
 }

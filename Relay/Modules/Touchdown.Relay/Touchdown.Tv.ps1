@@ -23,7 +23,8 @@ $script:TvAccessUsual = 30
 $script:TvMaxDays     = 365                   # for a TV from before the admin could choose, since it was added
 $script:TvShows       = 'names', 'serials', 'counts'          # what a TV shows: computer names, serial numbers, or the counters only. One from before that has no choice, and keeps its totals
 $script:TvCacheSeconds = 30                   # so a TV that was removed can go on for this long
-$script:TvSeenMinutes = 15                    # how often "last seen" is written down
+$script:TvSeenMinutes = 5                     # how often "last seen" is written down
+$script:TvAlive       = 8, 15                 # minutes since then: online, after the first number late, and after the second one offline
 $script:TvTriesAddress = 5                    # an hour, for one internet address
 $script:TvTriesAll    = 20                    # an hour, for everybody together. Both are in storage, so they also count after a restart and with more servers
 $script:TvWrong       = 'That code does not work.'          # wrong, used and run out all say this
@@ -48,6 +49,12 @@ function Get-TdTvEnd {
 }
 
 function Test-TdTvOver { param([Parameter(Mandatory)]$Tv) (Test-TdTvLate $Tv['seenUtc'] ($script:TvDays * 24)) -or (Test-TdTvLate (Get-TdTvEnd $Tv)) }          # off for too long, or its time is over
+
+function Get-TdTvAlive {
+    <# online, late or offline. A time that cannot be read is offline. #>
+    param([Parameter(Mandatory)]$Tv)
+    if (Test-TdTvLate $Tv['seenUtc'] ($script:TvAlive[1] / 60)) { 'offline' } elseif (Test-TdTvLate $Tv['seenUtc'] ($script:TvAlive[0] / 60)) { 'late' } else { 'online' }
+}
 
 function Test-TdTvSoon {
     <# Is the end near? The last tenth of its time, and at most 3 days. Then the TV and the list both say so. #>
@@ -308,7 +315,7 @@ function Get-TdTvView {
     $who = { param($id) $p = $Access.people | Where-Object { $_.id -and $_.id -ceq $id } | Select-Object -First 1; if ($p) { $p.name } else { 'Somebody who is no longer on the list' } }
     $show = { param($x) if ($x['show']) { [string]$x['show'] } else { 'totals' } }; $days = { param($x) if ($x['days']) { [int]$x['days'] } else { $script:TvMaxDays } }          # totals: from before an admin could choose
     [ordered]@{
-        tvs   = @($State.Tvs | ForEach-Object { [ordered]@{ id = $_['id']; name = $_['name']; site = $_['site']; names = [bool]$_['names']; people = ($_['people'] -is [bool] -and $_['people']); show = (& $show $_); days = (& $days $_); addedBy = (& $who $_['by']); addedUtc = $_['addedUtc']; seenUtc = $_['seenUtc']; endsUtc = (Get-TdTvEnd $_); soon = (Test-TdTvSoon $_) } })
+        tvs   = @($State.Tvs | ForEach-Object { [ordered]@{ id = $_['id']; name = $_['name']; site = $_['site']; names = [bool]$_['names']; people = ($_['people'] -is [bool] -and $_['people']); show = (& $show $_); days = (& $days $_); addedBy = (& $who $_['by']); addedUtc = $_['addedUtc']; seenUtc = $_['seenUtc']; endsUtc = (Get-TdTvEnd $_); soon = (Test-TdTvSoon $_); alive = (Get-TdTvAlive $_) } })
         codes = @($State.Codes | ForEach-Object { [ordered]@{ id = $_['id']; name = $_['name']; site = $_['site']; names = [bool]$_['names']; show = (& $show $_); days = (& $days $_); addedBy = (& $who $_['by']); madeUtc = $_['madeUtc']; untilUtc = $_['untilUtc'] } })
     }
 }

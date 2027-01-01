@@ -336,7 +336,7 @@ Describe 'The pages' {
     It 'sends a page as gzip when the browser can read it' {
         Reset-Azure; New-Site; $h = New-SignIn; $h['accept-encoding'] = 'gzip, deflate, br'; $a = Invoke-Function Page $h -From $site; Assert-True ($a.Body -is [byte[]]); Assert-Equal $a.Headers['Content-Encoding'] 'gzip'; Assert-Equal $a.ContentType 'text/html; charset=utf-8'
         Assert-Equal ([IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new($a.Body), [IO.Compression.CompressionMode]::Decompress), [Text.Encoding]::UTF8).ReadToEnd()) "live $made"
-        $real = & $mod { param($p) $script:PageCache = $null; Get-TdPagePack $p 'x' } "$root\LiveView\Page\index.html"; Assert-True ($real.Gzip.Length -lt 52000) "$($real.Gzip.Length)"
+        $real = & $mod { param($p) $script:PageCache = $null; Get-TdPagePack $p 'x' } "$root\LiveView\Page\index.html"; Assert-True ($real.Gzip.Length -lt 53000) "$($real.Gzip.Length)"
         $other = [powershell]::Create().AddScript({ param($m, $p) Import-Module $m; & (Get-Module Touchdown.Relay) { param($p) Get-TdPagePack $p 'x' } $p }).AddArgument("$root\Relay\Modules\Touchdown.Relay").AddArgument("$root\LiveView\Page\index.html"); try { Assert-True ([object]::ReferenceEquals(@($other.Invoke())[0].Gzip, $real.Gzip)) 'one copy for requests that run side by side' } finally { $other.Dispose() }
     }
     It 'tells the live page if instant updates are on, in a tag of its own' {

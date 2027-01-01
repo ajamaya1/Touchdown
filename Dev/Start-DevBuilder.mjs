@@ -239,7 +239,8 @@ const server = http.createServer(async (q, r) => {
     if (q.method === 'GET' && which === 'error') return send(503, { message: 'Try again later.' });
     if (path === '/live/data') return send(200, { serverUtc: utc(), ageMs: 0, version: RELEASE, trouble: trouble2(), runs: liveRuns(url.searchParams.get('log')) });
     if (path === '/live/older') return send(200, { serverUtc: utc(), ageMs: 0, version: RELEASE, trouble: trouble2(), runs: which === 'normal' ? [21, 22, 23].map(n => setup(n, 'finished', { start: 1440 * (n - 10) })) : [] });
-    if (path === '/metrics/data') return send(200, metrics([1, 7, 30].includes(+url.searchParams.get('days')) ? +url.searchParams.get('days') : 30));
+    if (path === '/metrics/data' && url.searchParams.get('ready')) return send(200, { ready: true });
+    if (path === '/metrics/data') return send(200, { ageMs: url.searchParams.get('new') ? 0 : 20 * 60000, ...metrics([1, 7, 30].includes(+url.searchParams.get('days')) ? +url.searchParams.get('days') : 30) });          // the last numbers first, and newer ones when the page asks again
     if (path === '/wall-data') return send(200, wallBoard(board, { site: url.searchParams.get('site') || '', people: url.searchParams.get('people') === '1' }));
     if (path.startsWith('/record/')) return as === 'admin' ? plain(200, 'A policy record would be here.') : plain(403, 'Only admins can open policy records.');
     if (!path.startsWith('/api/builder')) return plain(404, 'Nothing here.');

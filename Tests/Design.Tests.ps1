@@ -69,6 +69,26 @@ console.log(['bad', 'warn', 'ok', '', undefined].map(kind => { const l = td.logL
         Assert-Equal $said[1] 'bar s-ok translateX(0%) + bar s-bad translateX(0%) + bar s-go translateX(-55%) + bar s-warn translateX(-92%) + bar s-idle translateX(-92%) + bar translateX(-102%) + bar translateX(-102%)'
         Assert-Equal $said[2] 'progressbar,35,35%,7'; Assert-Equal $said[3] 's-bad|failed: T + s-warn|warning: T + s-ok|done: T + |T + |T'
     }
+    It 'open all displays for an admin and the board for a viewer, under the same tab' { Assert-True ($js -match "links\[3\]\.setAttribute\('href', r === 'admin' \? 'wall-tvs' : 'wall'\)") }
+    It 'show the tabs of an admin from the start, and keep only the role for that' -Skip:(-not $node) {
+        $said = @([IO.File]::ReadAllText("$root\Tests\fake-page.js") + "`n$js`n" + @'
+let say = null; globalThis.fetch = async () => { await soon(5); return say(); };
+const tabs = () => body.querySelector('nav').kids.map(a => a.hidden ? '-' : a.classList.contains('hold') ? '(' + a.textContent[0] + ')' : a.textContent[0]).join(''), kept = () => JSON.stringify([...shelf]);
+const open = async (what, a, page = 'live') => { say = a; body.kids = []; const done = td.header(page), first = tabs(); await done; console.log([what, first, tabs(), kept()].join(' ')); }, me = role => () => reply(200, { name: 'sam@contoso.example', role });
+(async () => {
+  await open('first', me('admin')); await open('next', me('admin')); await open('busy', () => reply(503, {})); await open('offline', () => { throw new Error(); });
+  await open('demoted', me('viewer')); await open('viewer', me('viewer')); await open('promoted', me('admin')); await open('denied', () => reply(403, {})); await open('unknown', () => reply(503, {}));
+  await open('again', me('admin')); await open('signedout', () => reply(401, {})); await open('redirect', () => ({ status: 0, type: 'opaqueredirect' }));
+  await open('again', me('admin')); await td.ask('live/data', { began: reply(403, {}) }).catch(() => { }); console.log('data ' + kept());
+  await open('again', me('admin')); body.all().find(a => a.textContent === 'Sign out').onclick(); console.log('out ' + kept());
+  shelf.set('td.role', 'owner'); await open('odd', me('viewer')); await open('itself', me('admin'), 'settings');
+  keepIn(() => { throw new Error('off'); }); shelf.clear(); await open('off', me('admin')); await open('off', me('viewer'));
+  console.log(body.querySelector('a.mark').kids.length + body.querySelector('a.mark').textContent); process.exit();
+})();
+'@ | & $node - 2>&1)
+        $a = '[["td.role","admin"]]'; $v = '[["td.role","viewer"]]'; $want = "first LM(C)D LMCD $a", "next LMCD LMCD $a", "busy LMCD LMCD $a", "offline LMCD LMCD $a", "demoted LMCD LM-D $v", "viewer LM-D LM-D $v", "promoted LM-D LMCD $a", 'denied LMCD LM-D []', 'unknown LM(C)D LM-D []', "again LM(C)D LMCD $a", 'signedout LMCD LM-D []', 'redirect LM(C)D LM-D []', "again LM(C)D LMCD $a", 'data []', "again LM(C)D LMCD $a", 'out []', "odd LM(C)D LM-D $v", "itself LMCD LMCD $a", 'off LM(C)D LMCD []', 'off LM(C)D LM-D []', '1Touchdown'
+        for ($i = 0; $i -lt $want.Count; $i++) { Assert-Equal "$($said[$i])" $want[$i] }; Assert-True ($css -match '\.top nav a\.hold\{visibility:hidden\}') 'not seen, not read out and not reached with the Tab key'
+    }
     It 'give the times, words and problems the way the design says' -Skip:(-not $node) {
         $code = $js + @'
 

@@ -41,6 +41,15 @@ Describe 'Setup, a first run' {
         $script:Screen.Clear(); foreach ($x in 'y', '4', '') { $script:Answers.Enqueue($x) }; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-NotShown 'Which websites'; Assert-Equal ((Get-FakeText 'builtin.json' | ConvertFrom-Json).linkSites -join ',') 'contoso.com,desk.fabrikam.example'
         Reset-Fake -Installed; Start-Fake 'update' @{ Yes = $true; TenantId = $fakeCompany }; Assert-Equal $script:Exit 0 (Get-Shown); Assert-NotShown 'Which websites'; Assert-Shown 'start Setup without -Yes'
     }
+    It 'takes no website where anybody can have a page, and only plain letters' {
+        foreach ($x in 'docs.google.com', 'https://forms.office.com/r/abc', 'google.com', 'office.com', 'github.com') { $r = ConvertTo-TdSite $x; Assert-Equal @($r.Sites).Count 0 $x; Assert-True ($r.Problem -match 'would open all of it, not only your own form') "$x $($r.Problem)" }
+        foreach ($x in 'sharepoint.com', 'blob.core.windows.net', '*.web.core.windows.net', 'z6.web.core.windows.net', 'windows.net', 'pages.dev', 'vercel.app', 'amazonaws.com', 's3.us-east-1.amazonaws.com', 'eastus-01.azurewebsites.net', 'co.uk', 'com.au', 'nsw.gov.au', 'or.jp', 'k12.tx.us') { $r = ConvertTo-TdSite $x; Assert-Equal @($r.Sites).Count 0 $x; Assert-True ([bool]$r.Problem) $x }
+        foreach ($x in 'contoso.com', 'contoso.co.uk', 'contoso.sharepoint.com', 'contoso.blob.core.windows.net', 'contoso.z6.web.core.windows.net', 'contoso.pages.dev', 'contoso-01.azurewebsites.net', 'contoso.s3.amazonaws.com', 'portal.office.com', 'support.microsoft.com', 'xn--contso-dua.com', 'co.contoso.com') { $r = ConvertTo-TdSite $x; Assert-Equal "$($r.Sites)|$($r.Problem)" "$x|" }
+        foreach ($x in "c$([char]0x043E)ntoso.com", "$([char]0x212A)ontoso.com", "contoso$([char]0x3002)com", "con$([char]0x200D)toso.com", "contos$([char]0xF6).com") { $r = ConvertTo-TdSite $x; Assert-Equal @($r.Sites).Count 0 $x; Assert-True ($r.Problem -match 'not a plain one') $x }
+        $g = Get-TdSiteGuess @{ CompanyText = 'Contoso (contoso.com)' } '{"brand":{"ticketUrl":"https://forms.office.com/r/abc"},"accept":{"linkUrl":"https://contoso.sharepoint.com/policy"},"items":[{"fix":{"open":["https://docs.google.com/x","ms-settings:sync"]}}]}'
+        Assert-Equal "$($g.Sites -join ',')|$($g.Left -join ',')" 'contoso.com,contoso.sharepoint.com|forms.office.com,docs.google.com'
+        Assert-Equal @((Get-TdSiteGuess @{ CompanyText = 'Contoso (co.uk)' } '{"brand":{},"items":[]}').Sites).Count 0
+    }
     It 'never shows or saves the alert link' {
         Reset-Fake $first; Start-Fake; Assert-Equal $script:SavedLink $fakeLink; Assert-NotShown 'SECRETLINK'
         foreach ($f in Get-ChildItem $out -Filter *.txt) { Assert-True ((Get-Content $f.FullName -Raw) -notmatch 'SECRETLINK') $f.Name }

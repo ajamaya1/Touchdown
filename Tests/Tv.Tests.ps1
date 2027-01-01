@@ -13,6 +13,8 @@ $env:WEBSITE_AUTH_ENABLED = 'True'; $env:WEBSITE_HOSTNAME = 'touchdown-live-ab12
     function script:Get-TdStorageHeader { @{} }
     function script:Get-TdLiveRow { foreach ($r in $script:Rows) { foreach ($n in $script:SmallColumns -split ',') { if (-not $r.PSObject.Properties[$n]) { $r | Add-Member $n $null } }; $r } }
     function script:Get-TdWaitingRow { }
+    function script:Get-TdTrouble { }          # the live page shows it. It is one row in the table
+    function script:Invoke-RestMethod { param($Uri) throw "Nothing may be asked from $Uri" }
     function script:Test-TdHasPolicy { $true }
     function script:Start-Sleep { }
     function script:Set-Fake { param($Uri, [byte[]]$Bytes) $script:Tag++; $script:Blobs[$Uri] = @{ Bytes = $Bytes; ETag = "`"0x$($script:Tag)`"" } }
@@ -198,11 +200,15 @@ Describe 'A TV that was added' {
     }
     It 'counts 90 days from the last time it was used' {
         Reset-All; $c = Add-Tv; Edit-Tvs { param($j) $j.tvs[0].seenUtc = Ago (24 * 89) }; $a = Get-Data $c; Assert-Equal $a.StatusCode 200; Assert-True ($a.Headers['Set-Cookie'] -match [regex]::Escape($c)) 'the browser keeps it longer too'; Assert-True (-not (& $mod { param($s) Test-TdTvLate $s 0.05 } (Get-File $tvs | ConvertFrom-Json -DateKind String).tvs[0].seenUtc))
-        Assert-True (-not (Get-Data $c).Headers['Set-Cookie']) 'written down every 15 minutes, not every time'; Edit-Tvs { param($j) $j.tvs[0].seenUtc = Ago (24 * 90.01) }; Assert-Equal (Get-Data $c).StatusCode 401; Assert-Equal @((Invoke-Function WallTvList (New-SignIn)).Json.tvs).Count 0
+        Assert-True (-not (Get-Data $c).Headers['Set-Cookie']) 'written down every 5 minutes, not every time'; Edit-Tvs { param($j) $j.tvs[0].seenUtc = Ago (24 * 90.01) }; Assert-Equal (Get-Data $c).StatusCode 401; Assert-Equal @((Invoke-Function WallTvList (New-SignIn)).Json.tvs).Count 0
     }
     It 'from before the update ends a year after it was added, also when it was used every day' {
         Reset-All; $c = Add-Tv; Set-Old; Edit-Tvs { param($j) $j.tvs[0].addedUtc = Ago (24 * 364.9) }; Assert-Equal (Get-Data $c).StatusCode 200; $t = (Invoke-Function WallTvList (New-SignIn)).Json.tvs[0]; $left = ([DateTimeOffset]$t.endsUtc - [DateTimeOffset]::UtcNow).TotalHours; Assert-True ($left -gt 1 -and $left -lt 4) "$left"
         Edit-Tvs { param($j) $j.tvs[0].addedUtc = Ago (24 * 365.01) }; Assert-Equal (Get-Data $c).StatusCode 401; Assert-Equal @((Invoke-Function WallTvList (New-SignIn)).Json.tvs).Count 0
+    }
+    It 'is online, late or offline by when it was last seen, and offline when that cannot be read' {
+        Reset-All; [void](Add-Tv); foreach ($x in @(0, 'online'), @(7.5, 'online'), @(8.5, 'late'), @(14.5, 'late'), @(15.5, 'offline'), @(3000, 'offline')) { Edit-Tvs { param($j) $j.tvs[0].seenUtc = Ago ($x[0] / 60) }; Assert-Equal (Invoke-Function WallTvList (New-SignIn)).Json.tvs[0].alive $x[1] "$($x[0]) minutes" }
+        Assert-Equal (& $mod { Get-TdTvAlive @{ seenUtc = 'x' } }) 'offline'; Assert-True (& $mod { $script:TvSeenMinutes -lt $script:TvAlive[0] }) 'one report that was missed says nothing'
     }
     It 'goes on by itself when the list was lost and comes back' {
         Reset-All; $c = Add-Tv; $list = Get-File $tvs; foreach ($seen in $list, ($list -replace '(?<="seenUtc":")[^"]+', (Ago 2))) { Set-File $tvs $seen; Clear-Memory; [void](Get-Data $c); & $mod { param($u) $script:Blobs.Remove($u) } $tvs; Clear-Memory; $a = Get-Data $c; Assert-Equal "$($a.StatusCode) $($a.Headers['Set-Cookie'])" '503 '; Assert-True (-not (Get-File $tvs)) 'no empty list is written'; Set-File $tvs $list; Clear-Memory; Assert-Equal (Get-Data $c).StatusCode 200 }
@@ -440,15 +446,17 @@ Describe 'The pages for it' {
     It 'takes a message away when the next answer is good, also one that the page asked for by itself' -Skip:(-not (Get-Command node -ErrorAction SilentlyContinue)) {
         $load = [regex]::Match($html, '(?s)async function load\(quiet\) \{.*?\n\}').Value; Assert-True ($load.Length -gt 300)
         $said = @("$load`n" + @'
-const box = { replaceChildren(...k) { box.now = k.join(); } }, $ = () => box, sites = { replaceChildren() { } }, tvBox = { isConnected: true }, el = () => '', OFF = () => 'off', show = () => { }; let next; const say = [];
+const box = { replaceChildren(...k) { box.now = k.join(); } }, $ = () => box, site = { value: '', replaceChildren() { } }, el = () => '', document = { querySelector: () => null }, show = () => { }; let next, data, drawn; const say = [];
 const td = { ask: async () => { if (next instanceof Error) throw next; return next; }, note: (k, t) => t, when: t => t, trouble: p => p.kind };
 (async () => {
   const good = { sites: [], off: false, fullUntilUtc: '' }, lost = Object.assign(new Error(), { kind: 'offline' });
-  for (const [n, quiet] of [[lost, false], [good, true], [{ ...good, fullUntilUtc: 'noon' }, true], [good, true], [{ ...good, off: true }, true], [lost, true], [good, true]]) { next = n; await load(quiet); say.push(box.now || '-'); }
+  for (const [n, quiet] of [[lost, false], [good, true], [{ ...good, fullUntilUtc: 'noon' }, true], [good, true], [lost, true], [good, true]]) { next = n; await load(quiet); say.push(box.now || '-'); }
   console.log(say.join('|'));
 })();
-'@ | & node -); Assert-Equal $LASTEXITCODE 0 "$said"; Assert-Equal "$said" 'offline|-|Too many codes were tried|-|off|off|-'
+'@ | & node -); Assert-Equal $LASTEXITCODE 0 "$said"; Assert-Equal "$said" 'offline|-|Too many codes were tried|-|-|-'
     }
+    It 'says what turning it on opens, and cannot turn it on' { foreach ($w in '/tv, /tv-code and /tv-data', 'Setup.cmd -Update', 'No TV shows anything, and no code works') { Assert-True $html.Contains($w) $w }; $asks = [regex]::Matches($html, "td\.ask\('([^']+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique; Assert-Equal ($asks -join ' ') 'api/wall-tvs api/wall-tvs/ api/wall-tvs/add'; Assert-Equal (([regex]::Matches($html, "send\('(\w+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object) -join ' ') 'extend people remove' }
+    It 'shows the code once and forgets it when that part is left' { Assert-True ($html -match "'hashchange', \(\) => \{ made = null;"); Assert-True ($html -notmatch "location\.(hash|href)[^;]*code") }
     It 'has no way from a TV to Live' { Assert-True ($wall -match "el\(TV \? 'span' : 'a'"); Assert-True ($wall -match "!TV && e\.key === 'Escape'"); Assert-Equal ([regex]::Matches($wall, "'live'").Count) 2 }
 }
 } finally {

@@ -21,7 +21,7 @@ Describe 'The Metrics page' {
         $kept = { param($V, $Until = 'Date.now() + 9e5') "JSON.stringify({ v: $V, until: $Until })" }; $is = { param($n) "metrics/data?days=$n no-store, api/me no-store" }
         Assert-Equal (& $ask 'null') (& $is 7); Assert-Equal (& $ask (& $kept "'30'")) (& $is 30); Assert-Equal (& $ask (& $kept '1')) (& $is 1)
         Assert-Equal (& $ask (& $kept "'30'" '5')) (& $is 7) 'too old'; foreach ($x in "'7&all=1'", '99', 'null') { Assert-Equal (& $ask (& $kept $x)) (& $is 7) $x }; Assert-Equal (& $ask "'{'") (& $is 7)
-        Assert-True ($html.Contains('String(early.days) === String(want) ? first : null; first = null;') -and $html.Contains('{ seconds: more === true ? 30 : 60, began }')) 'used once, and only for the same period'
+        Assert-True ($html.Contains('String(early.days) === String(want) ? first : null; first = null;') -and $html.Contains('{ seconds: more ? 30 : 60, began }')) 'used once, and only for the same period'
     }
     It 'has a script a browser can read' -Skip:(-not $node) { Assert-True ($sums.Length -gt 1000); $said = @([IO.File]::ReadAllText("$root\LiveView\Shared\td.js") + $code | & $node --check - 2>&1); Assert-Equal $LASTEXITCODE 0 "$said" }
     It 'adds up the boxes, for all sites and for one' -Skip:(-not $node) {

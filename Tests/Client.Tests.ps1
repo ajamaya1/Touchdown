@@ -1813,6 +1813,9 @@ Describe 'The online checklist' {
             Refused "The button of '.*' goes to .*allows only links to contoso\.com" { . $fine; & $button $u }; Refused 'The help desk link goes to' { . $fine; $c.brand | Add-Member ticketUrl $u -Force }
             Refused 'The policy link goes to' { . $fine; $c.accept = [pscustomobject]@{ mode = 'link'; text = 'x'; linkUrl = $u } }
         }
+        # A name with a letter of another alphabet that looks the same, or that becomes a plain one, or a letter nobody sees.
+        foreach ($n in "c$([char]0x043E)ntoso.com", "contos$([char]0x043E).contoso.com", "contoso$([char]0x3002)com", "con$([char]0x200D)toso.com", "x$([char]0x212A).contoso.com") { Assert-True (-not (Test-TdWebLink "https://$n/a")) $n; Assert-True (-not (Test-TdLinkSite "https://$n/a" 'contoso.com')) $n; Refused 'not written the right way|goes to|Only https links' { . $fine; $c.brand | Add-Member ticketUrl "https://$n/a" -Force } }
+        foreach ($u in 'https://xn--contso-dua.com/a', 'https://contoso.com', 'https://contoso.com?x=1', "https://contoso.com/$([char]0xFC)ber") { Assert-True (Test-TdWebLink $u) $u }; foreach ($u in 'https://a@contoso.com/', 'https://contoso.com\.evil.example/', 'https://contoso.com:x/') { Assert-True (-not (Test-TdWebLink $u)) $u }
         Refused 'evil' { . $fine; $c | Add-Member linkSites @('evil.example'); & $button 'https://evil.example/x' }          # its own list does not count
         $x = ConvertFrom-Json -InputObject $good; $x.accept = $built.accept; $x.brand.PSObject.Properties.Remove('ticketUrl'); $x | Add-Member linkSites 7; $x = ConvertFrom-TdChecklist ($x | ConvertTo-Json -Depth 20) $built $h.Root; Assert-Equal "$($x.Problems)|$($x.Config.linkSites)" '|contoso.com'
     }

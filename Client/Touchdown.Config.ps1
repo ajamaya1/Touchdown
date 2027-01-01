@@ -145,15 +145,15 @@ function Test-TdChecklistRule {
 
 function Test-TdWebLink {
     param([string]$Text)
-    $u = $null
-    $Text -match '^https://' -and $Text -notmatch '[\s"<>\\]' -and [Uri]::TryCreate($Text, [UriKind]::Absolute, [ref]$u) -and $u.Scheme -eq 'https' -and $u.Host -and -not $u.UserInfo
+    $u = $null          # the name only in plain letters: one of another alphabet can look the same. The form with xn-- is fine
+    $Text -cmatch '^[A-Za-z]+://[A-Za-z0-9.-]+(:[0-9]+)?([/?#]|\z)' -and $Text -match '^https://' -and $Text -notmatch '[\s"<>\\]' -and [Uri]::TryCreate($Text, [UriKind]::Absolute, [ref]$u) -and $u.Scheme -eq 'https' -and $u.Host -and -not $u.UserInfo
 }
 
 function Test-TdLinkSite {
     <# Does this link go to one of these sites, or to a part of one? contoso.com also allows help.contoso.com. #>
     param([string]$Link, [string[]]$Sites = @())
-    $u = $null; if (-not [Uri]::TryCreate($Link, [UriKind]::Absolute, [ref]$u)) { return $false }
-    foreach ($s in $Sites) { if ($u.Host -eq $s -or $u.Host.EndsWith(".$s", [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    if (-not (Test-TdWebLink $Link)) { return $false }; $u = [Uri]$Link
+    foreach ($s in $Sites) { if ([string]::Equals($u.Host, $s, [StringComparison]::OrdinalIgnoreCase) -or $u.Host.EndsWith(".$s", [StringComparison]::OrdinalIgnoreCase)) { return $true } }
     $false
 }
 

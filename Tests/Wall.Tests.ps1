@@ -34,6 +34,11 @@ const draw = () => drawn.push(data && data.list.map(c => c.person || '-').join()
 '@
         Assert-Equal (Invoke-Page "$load`n$ask") "wall-data?people=1 jordan.lee`nhidden - false wall-data`nolder answer 2 false 1`nno connection offline - 2`nolder error null 0 3"
     }
+    It 'takes the names away after 3 minutes without an answer, and not before' -Skip:(-not $node) {
+        $f = [regex]::Match($code, '(?s)function forget\(\) \{.*?\n\}').Value; Assert-True ($f -match 'forget'); Assert-True ($code -match 'setInterval\(\(\) => \{ tick\(\); forget\(\); \}, 1000\)')
+        $ask = "let data = null, got = 0, drawn = 0; const draw = () => drawn++, put = (ago, person) => { got = Date.now() - ago * 1000; data = { list: [{ name: 'PC-0001', person }, { name: 'PC-0002', person: '' }] }; forget(); return data.list[0].person + drawn; };`n$f`nforget(); console.log([put(170, 'jordan'), put(190, 'jordan'), put(900, '')].join()); data = { list: null }; forget();"
+        Assert-Equal (Invoke-Page $ask) 'jordan0,1,1'
+    }
     It 'takes only the allowed fields, by name, and a person only when the server sends one' -Skip:(-not $node) {
         $bad = @'
 const row = { name: 'PC-0001', site: 'Austin', status: 'progress', pre: false, stage: 'Apps', percent: 41, minutes: 18, sinceUtc: '2027-01-01T10:00:00Z' };
@@ -68,10 +73,15 @@ console.log([0, 1, 2, 9].map(at => turn(list(3, 40, 0, 0), 20, at).rows.slice(0,
     It 'shows only what finished today, as many as the counter says' -Skip:(-not $node) {
         Assert-Equal (Invoke-Page "const c = (name, status, sinceUtc) => ({ name, status, sinceUtc }), of = finishedToday => inList(read({ inProgress: 1, needsAttention: 1, finished: 3, finishedToday, computers: [c('f1', 'finished', '2026-12-30T10:00:00Z'), c('p', 'progress'), c('f3', 'finished', '2027-01-01T10:00:00Z'), c('x', 'failed'), c('f2', 'finished', '2026-12-31T10:00:00Z')] }, true)).map(x => x.name).join(' '); console.log([of(0), of(1), of(2), of(9)].join('|'));") 'x p|x p f3|x p f3 f2|x p f3 f2 f1'
     }
-    It 'has no sentence, site, percentage or reason, and a bar only while a setup goes on' {
-        foreach ($x in 'pattern', 'sentence', "percent \+ '%'", 'c\.site', 'pillOf', 'td\.pill', 'd\.most') { Assert-True ($code -notmatch $x) $x }
-        Assert-True ($code -match "td\.fiveOf\(c\) === 'In progress' \? td\.bar\("); Assert-True ($code -match "c\.status === 'ready' \? null : el\('span', 't', td\.span"); Assert-True ($code -match "'Finished today', 'finished', d\.finishedToday")
+    It 'has no sentence, site or reason, and a bar with its percentage only while a setup goes on' {
+        foreach ($x in 'pattern', 'sentence', 'c\.site', 'pillOf', 'td\.pill', 'd\.most') { Assert-True ($code -notmatch $x) $x }
+        Assert-True ($code -match "td\.fiveOf\(c\) === 'In progress' \? \[td\.bar\(far\(c\), 100, [^\]]+ el\('span', 'pct', far\(c\) \+ '%'\)\] : \[\]"); Assert-True ($code -match "c\.status === 'ready' \? null : el\('span', 't', td\.span"); Assert-True ($code -match "'Finished today', 'finished', d\.finishedToday")
     }
+    It 'says the same percentage as the bar, never 100% while it goes on, in figures that all have the same width' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Page "console.log([0, 68, 67.6, 99, 100, 900, -4, 'x'].map(percent => far(read({ inProgress: 1, finishedToday: 0, computers: [{ name: 'PC-0001', status: 'progress', percent }] }, true).list[0])).join());") '0,68,68,99,99,99,0,0'
+        Assert-True ($html -match '\.pcl \.pct,\.pcl \.t\{text-align:right;font-variant-numeric:tabular-nums\}')
+    }
+    It 'gives up to 8 computers the whole room, and more than that the lines as they were' { Assert-True ($code -match 'GROW = 8;'); Assert-True ($code -match 'grow = !small && all\.length <= GROW && fit\(3\.3\) >= all\.length, one = small \|\| grow \? all\.length : fit') }
     It 'says since when there is no new data, and nothing when all is well' { Assert-True ($code -match 'news\.textContent = \[problem && misses > 1 && `No new data\$\{since\}`, data\.ends && ends\(data\.ends\)\]\.filter\(Boolean\)'); Assert-True ($code -match 'pages > 1 \? `Page') }
     It 'hides the buttons until the mouse moves or a key is pressed, and the keyboard can still reach them' {
         Assert-True ($html -match '<body class="idle">'); Assert-True ($html -match '\.idle \.w-do:not\(:focus-within\)\{opacity:0;pointer-events:none\}'); Assert-True ($html -notmatch 'visibility:hidden'); Assert-True ($code -match "'keydown', e => \{ moved\(\);"); Assert-True ($code -match 'if \(mouse && mouse !== now\) moved\(\)') 'the page moves every minute, and that is not the mouse'
@@ -90,7 +100,7 @@ console.log([0, 1, 2, 9].map(at => turn(list(3, 40, 0, 0), 20, at).rows.slice(0,
         Assert-Equal ([regex]::Matches($code, 'location\.reload\(\)').Count) 2 'the button and the night'; Assert-True ($code -match "got = Date\.now\(\); problem = null; misses = 0;\s+//[^\r\n]*\s+if \(got >= night\) \{ location\.reload\(\)")
     }
     It 'moves a little every minute and stays near the middle' -Skip:(-not $node) {
-        Assert-Equal (Invoke-Page "const w = Array.from({ length: 600 }, (_, i) => stepOf(i)); console.log([w.every(([x, y]) => Math.abs(x) <= 5 && Math.abs(y) <= 5), w.every((p, i) => !i || p.join() !== w[i - 1].join()), new Set(w.map(String)).size > 12].join());") 'true,true,true'
+        Assert-Equal (Invoke-Page "const w = Array.from({ length: 600 }, (_, i) => stepOf(i)); console.log([w.every(([x, y]) => Math.abs(x) <= 3 && Math.abs(y) <= 3), w.every((p, i) => !i || p.join() !== w[i - 1].join()), new Set(w.map(String)).size > 12].join());") 'true,true,true'
     }
     It 'follows the screen for dark and light, and the address when it says one of them' { Assert-True ($html -match '<html lang="en" class="wall">'); Assert-True ($code -match "\['light', 'dark'\]\.includes\(asked\.get\('theme'\)\)") }
 }

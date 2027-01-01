@@ -144,7 +144,7 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 
 | Function | What it does | Example |
 |---|---|---|
-| `await td.header(current, began)` | The header and the title. current: live, metrics or settings. Shows the Configurator to admins only. Gives back `{ name, role }` | `const me = await td.header('live')` |
+| `await td.header(current, began)` | The header and the title. current: live, metrics or settings. Shows the Configurator to admins only. The last known role of this tab is used until `api/me` answers, so nothing moves. Gives back `{ name, role }` | `const me = await td.header('live')` |
 | `await td.ask(url, { body, seconds, post, began })` | An answer as data. `began` is a request for the same address that is on its way already. With `body` it is a POST with the headers the server asks for. A problem is thrown as `td.Problem` with `kind` (offline signedout denied missing conflict refused limit down), `status`, `title`, `text`, `data` | `const d = await td.ask('live')` |
 | `const calm = td.patience()`, `calm.look(problem, began, had)`, `calm.ok()`, `td.getting()` | For 90 seconds "the list is still being made" is a wait and not an error. `look` gives the problem to show: one with the kind `waiting`, or the same one. `ok` after every good answer. `getting` is that wait itself | `p = calm.look(p, began, !!data)` |
 | `td.trouble(problem, retry)` | The note for a problem, with the right button. Without `retry` it says "Trying again." | `catch (p) { box.replaceChildren(td.trouble(p, load)) }` |
@@ -167,5 +167,7 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 - Links that look like buttons: `btn`, `btn main`, `btn text`, `btn danger`. A link-like button: `more`.
 
 ## Digital signage
+
+The tab opens `/wall-tvs` for an admin and the board `/wall` for a viewer.
 
 `<html class="wall">` makes every part larger and lets sizes follow the width of the screen. No `td.header` there. Its own classes: `w-top` with `mark` and `w-clock`, `w-stages` (rows of name, `td.bar`, `b`), `w-sites` with `w-site` (an `h3` and a `dl`), `w-pages` (dots, `on` for this one), `w-full` (one message in the middle).

@@ -35,7 +35,7 @@ function Invoke-Function { param($Name, $Headers = (New-SignIn $kim), $Query = @
 function Reset-Fake {
     & $mod { $script:Table = @{}; $script:Reads = 0; $script:TableDown = $false; $script:List = $null; $script:AccessCache = $null
         $script:Access = '{"people":[{"name":"sam@contoso.com","kind":"user","role":"admin","id":"11111111-1111-1111-1111-111111111111"},{"name":"kim@contoso.com","kind":"user","role":"viewer","id":"22222222-2222-2222-2222-222222222222"}]}'
-        foreach ($n in 'Live.admin', 'Live.viewer', 'Older.admin', 'Older.viewer', 'Metrics.1', 'Metrics.7', 'Metrics.30', 'Wall', 'Waiting') { (Get-TdStore $n).Data = $null } }
+        foreach ($n in 'Live.admin', 'Live.viewer', 'Older.admin', 'Older.viewer', 'Metrics', 'Metrics.First', 'Wall', 'Waiting') { (Get-TdStore $n).Data = $null } }
 }
 function Add-Row { param($Row) & $mod { param($r) $script:Table[$r.RowKey] = $r } $Row }
 function Get-Reads { & $mod { $script:Reads } }
@@ -196,7 +196,7 @@ Describe 'What counts' {
 Describe 'The numbers online' {
     It 'gives both roles the same, and nobody else anything' {
         Reset-Fake; Add-Row (Send-Run (Rep $whole)); $a = Invoke-Function MetricsData (New-SignIn $sam) @{ days = '30' }; $b = Invoke-Function MetricsData (New-SignIn $kim) @{ days = '30' }
-        Assert-Equal $a.StatusCode 200; Assert-Equal $a.Body $b.Body; Assert-Equal ($a.Body | ConvertFrom-Json).setups.Count 1; Assert-Equal $a.Headers['Cache-Control'] 'no-store'; Assert-Equal (Get-Reads) 1 'shared'
+        Assert-Equal $a.StatusCode 200; Assert-True ($a.Body -match '\A\{"ageMs":\d+,'); Assert-Equal ($a.Body -replace '"ageMs":\d+') ($b.Body -replace '"ageMs":\d+'); Assert-Equal ($a.Body | ConvertFrom-Json).setups.Count 1; Assert-Equal $a.Headers['Cache-Control'] 'no-store'; Assert-Equal (Get-Reads) 1 'shared'
         foreach ($f in 'MetricsData', 'Metrics', 'LiveOlder') { Assert-Equal (Invoke-Function $f (New-SignIn $lee) @{ days = '30' }).StatusCode 403 $f; Assert-Equal (Invoke-Function $f @{} @{ days = '30' }).StatusCode 401 $f; $env:WEBSITE_AUTH_ENABLED = 'False'; try { Assert-Equal (Invoke-Function $f (New-SignIn $sam) @{ days = '30' }).StatusCode 401 $f } finally { $env:WEBSITE_AUTH_ENABLED = 'True' } }
     }
     It 'refuses any other number of days' { foreach ($d in $null, '', '0', '2', '90', '31', '-1', '7 ', '07', '1e1', '30;drop') { Assert-Equal (Invoke-Function MetricsData -Query @{ days = $d }).StatusCode 400 "[$d]" } }
@@ -292,9 +292,13 @@ Describe 'Where a setup stands, decided once' {
         foreach ($m in @{}, @{ PreJson = (& $pre '') }) { foreach ($k in $alone.Keys) { $m[$k] = $alone[$k] }; foreach ($min in 5, 59, 62, 3000) { Assert-Equal (& $all $min $m) 'ready ready False False' "nobody touched it, $min minutes" } }
         foreach ($m in @{ User = 'kim@contoso.example' }, @{ User = ''; Provisioned = 'person' }, @{ User = ''; ContinuedSeq = 9 }, @{ User = ''; ContinuedSeq = 9; Account = 'running' }, @{ User = ''; PreJson = (& $pre (Ago 130)) }, @{ User = 'kim@contoso.example'; PreJson = (& $pre '') }) {
             $word = if ($m.User -or $m.Provisioned -or $m.Account) { 'progress' } else { 'ready' }          # nobody signed in: still pre-provisioned
-            foreach ($min in 5, 11, 31, 59) { Assert-Equal (& $all $min $m) "$word $word False False" "$($m.Keys) $min minutes" }; foreach ($min in 62, 3000) { Assert-Equal (& $all $min $m) 'quiet quiet True True' "$($m.Keys) $min minutes"; $told = $m + @{ QuietOnPurpose = $true }; Assert-Equal (& $all $min $told) "$word $word False False" 'it said so itself' }
+            foreach ($min in 5, 11, 31, 59) { Assert-Equal (& $all $min $m) "$word $word False False" "$($m.Keys) $min minutes" }; foreach ($min in 62, 3000) { Assert-Equal (& $all $min $m) 'quiet quiet True True' "$($m.Keys) $min minutes"; $told = $m + @{ QuietOnPurpose = $true }; Assert-Equal (& $all $min ($told + @{ FirstSeenUtc = (Ago ($min + 3000)) })) $(if ($word -eq 'ready') { 'ready ready False False' } else { 'quiet quiet True True' }) 'it said so itself: believed only when nobody is known'; Assert-Equal (& $all $min ($told + @{ FirstSeenUtc = (Ago ($min + 1430)) })) 'quiet quiet True True' 'not for a day yet' }
         }
         Assert-Equal (& $all 62 @{ State = 'active'; User = 'kim@contoso.example'; QuietOnPurpose = $true }) 'quiet quiet True True' 'only during device setup'
+        # It still misses an app it needs: under needs attention, but without an alert, and the report and Live say what it was.
+        $r = New-OldRow @{ State = 'setup'; User = ''; Provisioned = ''; QuietOnPurpose = $true; LastSeenUtc = (Ago 600); FirstSeenUtc = (Ago 4000); StartedUtc = (Ago 4000); SetupUtc = (Ago 4000); FinishedUtc = ''; AcceptedUtc = ''; ChecksJson = (& $list $ok, $w) }; $l = & $one $r
+        Assert-Equal "$($l.status) $($l.needsAttention) $($l.onPurpose) $(& $mod { param($r) Test-TdQuietDue $r ([DateTimeOffset]::UtcNow) } $r) $((ConvertFrom-Json (ConvertTo-Json (& $mod { param($r) ConvertTo-TdWallFact $r ([DateTimeOffset]::UtcNow) } $r))).Status)" 'quiet True True False quiet'; $t = Get-Issues (Get-Sums @($r)); Assert-True ($t -match 'Stopped reporting before its apps were there' -and $t -notmatch 'No contact') $t
+        $r.ChecksJson = & $list $ok, $ok; $l = & $one $r; Assert-Equal "$($l.status) $($l.needsAttention) $($l.onPurpose)" 'ready False True'; $r.User = 'kim@contoso.example'; $l = & $one $r; Assert-Equal "$($l.status) $($l.Contains('onPurpose'))" 'quiet False'
         # The numbers read the same columns from the table.
         foreach ($m in @{ ContinuedSeq = 9 }, @{ Provisioned = 'person' }) { Reset-Fake; Add-Row (New-OldRow (@{ User = ''; State = 'setup'; LastSeenUtc = (Ago 90); ChecksJson = (& $list $ok, $ok); AcceptedUtc = ''; FinishedUtc = '' } + $m)); Assert-True ((Invoke-Function MetricsData -Query @{ days = '7' }).Body -match 'No contact') "$($m.Keys)" }
     }
@@ -400,6 +404,50 @@ Describe 'Finished with problems' {
         $ok = New-OldRow; $bad = New-OldRow; $ok | Add-Member Finish 'ready'; $bad | Add-Member Finish 'problems'; $m = Get-Sums @($ok, $bad, (New-OldRow)); Assert-Equal (@($m.setups.done) -join ',') '1,1,1'; Assert-Equal ($m.setups.problems | Measure-Object -Sum).Sum 1; Assert-Equal (Get-Issues $m) '' 'no new name among the problems'
         $open = New-OldRow @{ AcceptedUtc = ''; Decision = 'declined'; DoneSeq = 0 }; $open | Add-Member Finish 'problems'; Assert-Equal (Get-Sums @($open)).setups[0].problems 0 'not finished yet'
         $l = @(ConvertTo-TdLiveRun @($ok, $bad)); Assert-Equal (@($l.status) -join ',') 'finished,finished'; Assert-Equal @($l | Where-Object { $_.Contains('problems') }).Count 1
+    }
+}
+Describe 'The last numbers at once' {
+    $old = { param($Minutes) & $mod { param($m) $d = (Get-TdStore 'Metrics').Data; $d.FromUtc = [DateTime]::UtcNow.AddMinutes(-$m); $d.ReadyUtc = $d.FromUtc.AddSeconds(1) } $Minutes }
+    $all = { Assert-Equal ((Invoke-Function MetricsData -Query @{ ready = '1' }).Body | ConvertFrom-Json).ready $true }
+    $ask = { param($Query = @{}, $Who = $sam) Invoke-Function MetricsData (New-SignIn $Who) (@{ days = '7' } + $Query) }; $count = { param($Answer) ($Answer.Body | ConvertFrom-Json).setups.Count }
+    It 'gives them with their age, whatever that is, and only makes newer ones when the page asks for them' {
+        Reset-Fake; Add-Row (New-OldRow); $a = & $ask; Assert-Equal (& $count $a) 1; Assert-Equal ($a.Body | ConvertFrom-Json).part $true 'the first visitor waits for one period only'
+        Reset-Fake; Add-Row (New-OldRow); & $all; foreach ($d in '1', '7', '30') { Assert-True ((Invoke-Function MetricsData -Query @{ days = $d }).Body -notmatch '"part"') }; Assert-Equal (Get-Reads) 1 'all periods come from one read'
+        $b = & $mod { New-TdMetricsSet -Only 7 }; Assert-Equal $b.Text[7] (& $mod { New-TdMetricsSet }).Text[7] 'the same numbers'; & $mod { $script:Reads = 1 }
+        & $old 200; Add-Row (New-OldRow); $a = & $ask; Assert-Equal (& $count $a) 1; $age = ($a.Body | ConvertFrom-Json).ageMs; Assert-True ($age -ge 200 * 60000 -and $age -lt 201 * 60000) "$age"; Assert-Equal (Get-Reads) 1 'the visitor does not wait for the table'
+        $a = & $ask @{ new = '1' }; Assert-Equal (& $count $a) 2; Assert-True (($a.Body | ConvertFrom-Json).ageMs -lt 60000); Assert-Equal (Get-Reads) 2; Assert-Equal (& $count (& $ask @{ new = '1' })) 2; Assert-Equal (Get-Reads) 2 'not again within a minute'
+        & $old (73 * 60); [void](& $ask); Assert-Equal (Get-Reads) 3 'too old to be shown'
+    }
+    It 'lets only one of them work, and the others have the last numbers meanwhile' {
+        Reset-Fake; Add-Row (New-OldRow); & $all; & $old 30; $s = & $mod { Get-TdStore 'Metrics' }; Assert-True $s.Gate.Wait(0)
+        try { $s.MakingUtc = [DateTime]::UtcNow; $w = [Diagnostics.Stopwatch]::StartNew(); foreach ($q in @{}, @{ new = '1' }) { Assert-Equal (& $ask $q).StatusCode 200 }; Assert-Equal (Invoke-Function MetricsData -Query @{ ready = '1' }).StatusCode 200; Assert-True ($w.ElapsedMilliseconds -lt 5000) 'nobody stands in line'; Assert-Equal (Get-Reads) 1 } finally { [void]$s.Gate.Release() }
+    }
+    It 'asks who it is first, also when an answer is ready' {
+        Reset-Fake; Add-Row (New-OldRow); [void](& $ask); foreach ($q in @{}, @{ new = '1' }, @{ ready = '1' }) { Assert-Equal (& $ask $q $lee).StatusCode 403; Assert-Equal (Invoke-Function MetricsData @{} (@{ days = '7' } + $q)).StatusCode 401 }
+        # Taken off the list meanwhile: the very next question is refused.
+        Assert-Equal (& $ask @{} $kim).StatusCode 200; & $mod { $script:AccessCache = $null; $script:Access = '{"people":[{"name":"sam@contoso.com","kind":"user","role":"admin","id":"11111111-1111-1111-1111-111111111111"}]}' }; Assert-Equal (& $ask @{} $kim).StatusCode 403
+    }
+    It 'keeps the last numbers when newer ones cannot be made' {
+        Reset-Fake; Add-Row (New-OldRow); & $all; & $old 30; & $mod { $script:TableDown = $true }; Assert-Equal (& $ask @{ new = '1' }).StatusCode 503; $a = & $ask; Assert-Equal $a.StatusCode 200; Assert-True (($a.Body | ConvertFrom-Json).ageMs -ge 30 * 60000) 'and still says how old they are'; & $mod { $script:TableDown = $false }
+    }
+    It 'makes them ahead of time for another page, but not when they are new enough or Live is not full yet' {
+        $ready = { (Invoke-Function MetricsData -Query @{ ready = '1' }).Body | ConvertFrom-Json }
+        Reset-Fake; Add-Row (New-OldRow); $live = & $mod { Get-TdLiveStore 'admin' }; $live.Data = @{ Todo = @(1) }; Assert-Equal (& $ready).ready $false; Assert-Equal (Get-Reads) 0; $live.Data = $null
+        Assert-Equal (& $ready).ready $true; Assert-Equal (Get-Reads) 1; & $old 9; [void](& $ready); Assert-Equal (Get-Reads) 1; & $old 11; [void](& $ready); Assert-Equal (Get-Reads) 2; [void](& $ask); Assert-Equal (Get-Reads) 2 'the visit waits for nothing'
+    }
+    It 'works out a setup again only when it changed, or while time alone can change it' {
+        & $mod { $script:Worked = 0; $script:MetricWas = ${function:script:ConvertTo-TdMetric}; function script:ConvertTo-TdMetric { $script:Worked++; & $script:MetricWas @args } }
+        try {
+            $say = { param($Known) & $mod { param($k) $script:Worked = 0; $s = New-TdMetricsSet -Known $k; $m = $s.Text[7] | ConvertFrom-Json; @{ Known = $s.Known; Said = "$script:Worked $($m.setups.Count) $(@($m.setups | ForEach-Object { $_.issues } | ForEach-Object { $m.issues[$_] }) -join ', ')" } } $Known }
+            Reset-Fake; $a = New-OldRow; $b = New-OldRow @{ State = 'active'; FinishedUtc = ''; AcceptedUtc = ''; LastSeenUtc = (Ago 2) }; Add-Row $a; Add-Row $b
+            $one = & $say @{}; Assert-Equal $one.Said '2 1 ' 'once, for all three periods'; $one = & $say $one.Known; Assert-Equal $one.Said '1 1 ' 'only the open one'
+            & $mod { param($k, $id) $k[$id].At = $k[$id].At.AddMinutes(-20) } $one.Known $b.RowKey; $b.LastSeenUtc = Ago 90; $one = & $say $one.Known; Assert-Equal $one.Said '1 2 No contact'; Assert-Equal (& $say $one.Known).Said '0 2 No contact' 'nothing changes any more'
+            $a | Add-Member Finish 'problems' -Force; $one = & $say $one.Known; Assert-Equal $one.Said '1 2 No contact' 'a changed row'; & $mod { param($id) $script:Table.Remove($id) } $a.RowKey; $one = & $say $one.Known; Assert-Equal $one.Said '0 1 No contact'; Assert-Equal $one.Known.Count 1 'a deleted setup is forgotten'
+        } finally { & $mod { Set-Item function:script:ConvertTo-TdMetric $script:MetricWas } }
+    }
+    It 'goes out small to a browser that can read that' {
+        Reset-Fake; 1..40 | ForEach-Object { Add-Row (New-OldRow) }; $h = New-SignIn $sam; $plain = (Invoke-Function MetricsData $h @{ days = '7' }).Body; $h['accept-encoding'] = 'gzip, br'; $a = Invoke-Function MetricsData $h @{ days = '7' }; Assert-Equal $a.Headers['Content-Encoding'] 'gzip'; Assert-True ($a.Body.Length -lt $plain.Length / 4)
+        $r = [IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new([byte[]]$a.Body), [IO.Compression.CompressionMode]::Decompress)); Assert-Equal ($r.ReadToEnd() -replace '"ageMs":\d+') ($plain -replace '"ageMs":\d+')
     }
 }
 Describe 'The period before' {
@@ -554,6 +602,31 @@ Describe 'Older setups for the live page' {
     }
 }
 Describe 'The page' {
+    It 'shows the last numbers with their own time, gets newer ones behind them, and never empties for another period' -Skip:(-not $node) {
+        $early = [regex]::Match($html, '(?s)<script id="early">(.*?)</script>').Groups[1].Value; $code = [regex]::Match($html, '(?s)<script>/\*td-shared-js\*/(.*?)</script>').Groups[1].Value; Assert-True ($early -and $code)
+        $start = @'
+
+const asked = [], gates = []; let age = 20 * 60000, hold = false, extra = 0;
+const answer = (days, more) => ({ ageMs: age, days, today: '2027-01-01', policy: true, replaced: 0, stages: ['Apps'], sites: [], makers: [], models: [], apps: [], issues: [], setups: Array.from({ length: days + more }, () => ({ day: 0, done: 1, problems: 0, site: -1, maker: -1, model: -1, min: 5, down: null, up: null, stages: [3], answer: 'a', issues: [], apps: [] })) });
+globalThis.fetch = async u => { if (u === 'api/me') return reply(200, { name: 'sam', role: 'viewer' }); asked.push(u.replace('metrics/data?', '')); const n = /new=1/.test(u); if (n) { age = 0; extra = 1; } const d = answer(Number(/days=(\d+)/.exec(u)[1]), extra); if (hold) await new Promise(r => gates.push(r)); return reply(200, d); };
+const $$ = id => document.getElementById(id), look = () => [$$('sub').textContent, $$('fresh').textContent.replace(/\d+:\d+ [AP]M/, 'T'), $$('all').kids.length > 0, $$('all').classList.contains('stale')].join(' | ');
+'@
+        $end = @'
+
+(async () => {
+  const at = td.when(Date.now() - 20 * 60000); await soon(30); hold = true; console.log(asked.join(' '));
+  console.log($$('sub').textContent + ' | ' + $$('fresh').textContent.replace(td.when(Date.now()), 'now').replace(at, 'then'));
+  // another period, and the answer takes long
+  days.value = '30'; load('pick'); console.log(look()); await soon(450); console.log(look()); gates.splice(0).forEach(g => g()); await soon(20); console.log(look());
+  // back to the one before: at once
+  days.value = '7'; load('pick'); console.log(look()); const was = $$('all').kids[0]; gates.splice(0).forEach(g => g()); await soon(20); console.log(was === $$('all').kids[0]); process.exit();
+})();
+'@
+        $early = $early.Replace('AbortSignal.timeout(seconds * 1000)', 'undefined'); $said = @("$([IO.File]::ReadAllText("$root\Tests\fake-page.js"))$start$early`n$([IO.File]::ReadAllText("$root\LiveView\Shared\td.js"))`n$code$end" | & $node - 2>&1)
+        Assert-Equal "$($said[0])" 'days=7 days=7&new=1' "$said"; Assert-True ("$($said[1])" -match '\A8 setups .+? last 7 days \| Updated now\z') "$($said[1])"
+        Assert-True ("$($said[2])" -match '\A8 setups .+? last 7 days \| Updated T \| true \| false\z') "$($said[2])"; Assert-True ("$($said[3])" -match '\A8 setups .+? last 7 days \| Loading \| true \| true\z') "$($said[3])"
+        Assert-True ("$($said[4])" -match '\A31 setups .+? last 30 days \| Updated T \| true \| false\z') "$($said[4])"; Assert-True ("$($said[5])" -match '\A8 setups .+? last 7 days \| Updated T \| true \| false\z') "$($said[5])"; Assert-Equal "$($said[6])" 'true' 'the same numbers move nothing'
+    }
     It 'comes with the same rules as the live page, for both roles' {
         # The page as it is sent: with the shared look and script pasted into their marks.
         $sent = [regex]::Replace($html, '/\*td-shared-(css|js)\*/', { param($m) [IO.File]::ReadAllText("$root\LiveView\Shared\td.$($m.Groups[1].Value)") })

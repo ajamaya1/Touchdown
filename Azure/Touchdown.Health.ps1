@@ -253,9 +253,9 @@ function Get-TdGraphHealth {
 function Get-TdLeftHealth {
     <# Did a script that was stopped leave access behind? #>
     param([Parameter(Mandatory)]$Relay, [DateTime]$NowUtc = [DateTime]::UtcNow)
-    $old = @(Get-TdLeftRight $Relay.Group $Relay.Suffix | Where-Object { $_.Made -lt $NowUtc.AddHours(-$script:RightHours) }); if (-not $old.Count) { return New-TdFinding OK 'No script left access behind.' }
+    $old = @(Get-TdLeftRight $Relay.Group $Relay.Suffix | Where-Object { -not $_.Made -or $_.Made -lt $NowUtc.AddHours(-$script:RightHours) }); if (-not $old.Count) { return New-TdFinding OK 'No script left access behind.' }
     $who = @(foreach ($id in $old.Who | Select-Object -Unique) { $n = try { [string](Invoke-TdGraph GET "/users/${id}?`$select=userPrincipalName" -Allow 404).userPrincipalName } catch { '' }; if ($n) { $n } else { $id } })
-    New-TdFinding WARN "A script that was stopped left $(Get-TdCount $old.Count 'right') behind, on $(@($old.Place | Select-Object -Unique) -join ', ')." 'Start Setup again and choose Update or Repair. It takes them away.' -Who $who
+    New-TdFinding WARN "A script that was stopped left $(Get-TdCount $old.Count 'right') behind, on $(@($old.Place | Select-Object -Unique) -join ', ')." "Start Setup again and choose Update or Repair. It takes them away.$(if (@($old | Where-Object { -not $_.Made }).Count) { ' Azure does not say since when one of them is there. Remove that one in the Azure portal, under Access control (IAM), when no script runs.' })" -Who $who
 }
 
 function Get-TdRecordHealth {

@@ -223,7 +223,7 @@ Describe 'Many open pages at once' {
         }
         It 'never gives the last list for who may see what' {
             $code = "$(Get-Content "$root\Relay\Modules\Touchdown.Relay\*.ps*1" -Raw)"; $uses = @([regex]::Matches($code, 'Get-TdSharedList ([$'']\w+)').ForEach({ $_.Groups[1].Value }))
-            Assert-True ($uses -ccontains '$name') 'the live list'; Assert-Equal @($uses | Where-Object { $_ -cnotin '$name', "'Wall" }).Count 0 'only lists of setups'; Assert-True ($code -cmatch "Get-TdShared '?Tvs") 'the list of TVs is never an old one'
+            Assert-True ($uses -ccontains '$name') 'the live list'; Assert-Equal @($uses | Where-Object { $_ -cnotin '$name', "'Wall", "'Metrics" }).Count 0 'only lists of setups, and the numbers of Metrics'; Assert-True ($code -cmatch "Get-TdShared '?Tvs") 'the list of TVs is never an old one'
         }
         It 'keeps nothing of a policy record' { Assert-True ((Get-Content "$root\LiveView\Record\run.ps1" -Raw) -notmatch 'Live'); Assert-Equal ((& $mod { (Get-Command Invoke-TdRecord).Definition + (Get-Command Get-TdRecordPage).Definition }) -match 'Get-TdLive|\$script:\w*(Kept|Cache)') $false }
         It 'tells the page when the checklist has no policy, and nothing when it cannot know' {
@@ -588,8 +588,9 @@ console.log(say(r, { steps: [{ name: 'Apps', text: '3 of 4, 1 failed', state: 's
         $ask = (Get-TdPageCode needed, older, tabs, words, news) + @'
 const at = new Date(Date.now() - 36e5).toISOString(), N = (more, x = {}) => { const n = news({ runId: '1', state: 'setup', status: 'ready', preProvisioned: true, startedAt: at, lastSeenUtc: at, preparedAt: at, checks: [{ name: 'A', status: 'ok', setup: true }], ...more }, x, { say: 'J.' }); return [n.wrong.join('+'), n.say].join('|').replaceAll(since(at).replace(/^./, c => c.toLowerCase()), 'T'); };
 console.log([N({ preBy: 'touchdown' }), N({ preBy: 'windows', resealedAt: at }), N({ status: 'failed', preProvisioned: false, preFailed: 'it broke at the apps' }), N({ status: 'failed', state: 'failed', preProvisioned: false, awayMinutes: 90, now: { wrong: [{ name: 'B', what: 'failed', why: 'Code 5.' }] }, checks: [{ name: 'C', status: 'waiting', required: true }] }, { prep: 'FAILED' })].join('\n'));
+console.log([{ status: 'quiet', preProvisioned: false, onPurpose: true }, { onPurpose: true, preparedAt: '' }, { status: 'quiet', preProvisioned: false }].map(x => N(x).split('|')[1]).join('|'));
 '@
-        $said = @($ask | & $node -); Assert-Equal $said[0] '|J. Pre-provisioned T, worked out by Touchdown. Press Reseal.'; Assert-Equal $said[1] '|J. Pre-provisioned T. Resealed T, waiting to be handed out.'; Assert-Equal $said[2] 'It broke at the apps.|J.'
+        $said = @($ask | & $node -); Assert-Equal $said[0] '|J. Pre-provisioned T, worked out by Touchdown. Press Reseal.'; Assert-Equal $said[1] '|J. Pre-provisioned T. Resealed T, waiting to be handed out.'; Assert-Equal $said[2] 'It broke at the apps.|J.'; $last = @($said[-1] -split '\|'); Assert-True ($last[0] -match '^J\. Stopped reporting on purpose, last heard from .* ago\.') $last[0]; Assert-True ($last[1] -match 'Stopped reporting on purpose, last heard from .* ago\.') $last[1]; Assert-True ($last[2] -match '^J\. Last heard from .* ago\.') $last[2]
         Assert-Equal $said[3] 'B: failed. Code 5.+Preparing the computer: failed.|J. It was switched off in its box for 1 h 30 min, and that time does not count.'
     }
     It 'asks for the data, the role and the ticket at once, before the rest of the page is there' -Skip:(-not $node) {

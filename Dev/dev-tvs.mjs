@@ -12,7 +12,7 @@ function start(how) {
 start('some');
 // Near the end: the last tenth of the time, at most 3 days.
 const soon = x => Date.parse(x.endsUtc) - Date.now() < Math.min(3, x.days / 10) * 864e5;
-const view = () => ({ tvs: tvs.filter(x => Date.parse(x.endsUtc) > Date.now()).map(({ token, ...x }) => ({ ...x, people: !!x.people, soon: soon(x) })), codes: codes.map(({ code, ...x }) => x) });
+const view = () => ({ tvs: tvs.filter(x => Date.parse(x.endsUtc) > Date.now()).map(({ token, ...x }) => ({ ...x, people: !!x.people, soon: soon(x), alive: (m => m < 8 ? 'online' : m < 15 ? 'late' : 'offline')((Date.now() - Date.parse(x.seenUtc)) / 60000) })), codes: codes.map(({ code, ...x }) => x) });
 // True when this was a request for it. send and page come from the pretend server, role is who is signed in, totals gives what /wall-data answers.
 export async function tvAnswer(q, url, { send, page, role, totals, board }) {
   const path = url.pathname, body = async () => { let t = ''; for await (const c of q) t += c; return JSON.parse(t || '{}'); };

@@ -1623,11 +1623,21 @@ Describe 'A computer that went silent' {
         }
         # It said that it stops sending, because nobody signs in. Anything new takes that away, a sign of life without news does not.
         $last = Ev 3 info; $last.itemId = 'quiet-on-purpose'; $last.detail = 'Nobody has signed in for a long time. This computer stops sending until something happens.'
-        foreach ($more in @(), @(, (Ev 4 info))) {
-            [void](& $start 65 @{} @(@((Ev 1 setup), (Ev 2 check ok), $last) + $more)); Assert-Equal (& $watch) ([int]($more.Count -gt 0)) "$($more.Count) after it"; [void](Get-Sent)
-        }
-        $id = & $start 65 @{} @((Ev 1 setup), (Ev 2 check ok), $last); [void](Send-Report @() $id); Assert-Equal (Get-TableRow $id).QuietOnPurpose $true; Set-TableRow $id @{ LastSeenUtc = (& $at 90) }; Assert-Equal (& $watch) 0
-        [void](Send-Report (Ev 4 info) $id); Assert-Equal (Get-TableRow $id).QuietOnPurpose $false; Set-TableRow $id @{ LastSeenUtc = (& $at 90) }; Assert-Equal (& $watch) 1; [void](Get-Sent)
+        # Believed only when nobody is known for it, and the relay itself heard of it long enough ago: 47 of the 48 hours, and never less than 24.
+        $nobody = @{ user = '' }; $hush = { param($Hours, $With = $nobody) $id = & $start 65 @{ User = ''; Provisioned = ''; FirstSeenUtc = (& $at (60 * $Hours)) } @((Ev 1 setup), (Ev 2 check ok)); [void](Send-Report $last $id $With); [void](Get-Sent); $id }
+        & $mod { $script:ListWas = ${function:script:Get-TdChecklist}; function script:Get-TdChecklist { $script:Online } }
+        try {
+            foreach ($x in @(30, 48, $false), @(46, 48, $false), @(49, 48, $true), @(30, 24, $true), @(20, 4, $false), @(25, 4, $true), @(60, 72, $false), @(73, 72, $true), @(40, 0, $false), @(49, 0, $true)) {
+                & $mod { param($n) $script:Online = if ($n) { [pscustomobject]@{ Json = [pscustomobject]@{ timing = [pscustomobject]@{ giveUpHours = $n } } } } } $x[1]; $id = & $hush $x[0] 3>$null; Assert-Equal (Get-TableRow $id).QuietOnPurpose $x[2] "seen for $($x[0]) hours, gives up after $($x[1])"
+                [void](Send-Report @() $id $nobody); Assert-Equal (Get-TableRow $id).QuietOnPurpose $x[2] 'a sign of life changes nothing'; Set-TableRow $id @{ LastSeenUtc = (& $at 65); FirstSeenUtc = (& $at (60 * $x[0])) }; Assert-Equal (& $watch) 0 'all its apps, nobody signed in: in its box'
+            }
+            & $mod { $script:Online = $null }; $id = & $hush 60 @{} 3>$null; Assert-Equal (Get-TableRow $id).QuietOnPurpose $false 'somebody is known'; Set-TableRow $id @{ LastSeenUtc = (& $at 90) }; Assert-Equal (& $watch) 1; [void](Get-Sent)
+            $id = & $hush 60; [void](Send-Report (Ev 4 info) $id $nobody); Assert-Equal (Get-TableRow $id).QuietOnPurpose $false 'anything new takes it away'; [void](Get-Sent)
+            # Without an app it needs: no alert, and under needs attention.
+            $miss = @{ User = ''; Provisioned = ''; ChecksJson = (@(@{ id = 'a'; name = 'Item A'; required = $true; setup = $true; status = 'waiting'; timeUtc = '' }) | ConvertTo-Json -AsArray -Compress) }; $live = { param($i) @(ConvertTo-TdLiveRun @(Get-TableRow $i))[0] }
+            $id = & $hush 60; Set-TableRow $id ($miss + @{ LastSeenUtc = (& $at 90) }); Assert-Equal (& $watch) 0; $l = & $live $id; Assert-Equal "$($l.status) $($l.needsAttention) $($l.onPurpose)" 'quiet True True'
+            Set-TableRow $id @{ User = 'kim@contoso.example' }; $l = & $live $id; Assert-Equal "$($l.status) $($l.Contains('onPurpose'))" 'quiet False'; Assert-Equal (& $watch) 1 'a row from before this rule is not believed either'; [void](Get-Sent)
+        } finally { & $mod { Set-Item function:script:Get-TdChecklist $script:ListWas } }
         [void](& $start 4000 @{ State = 'setup'; ChecksJson = $done; User = ''; Provisioned = 'done'; ContinuedSeq = 0 }); Assert-Equal (& $watch) 0 'nobody touched it'
         # It stands at the sign-in page for a day, with a line about its health every 5 minutes.
         $id = [guid]::NewGuid().ToString(); $t0 = [DateTimeOffset]::UtcNow.AddDays(-1); $utc = { param($Min) $t0.AddMinutes($Min).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }; $row = $null; $seq = 0
