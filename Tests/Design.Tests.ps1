@@ -52,8 +52,8 @@ const k = (status, more) => td.kindOfRun({ status, stage: 'Apps', state: 'active
 console.log(['progress', 'ready', 'paused', 'late', 'quiet', 'declined', 'failed', 'finished', 'replaced'].map(s => s + '=' + k(s)).join(' '));
 console.log([k('progress', { state: 'completed', stage: 'Policy' }), k('progress', { stage: 'Finished' }), k('finished', { problems: true }), k('finished', { problems: false }), k('progress', { decision: { type: 'declined' } }), k('progress', { stage: 'Checklist', now: { wrong: [{ name: 'a', what: 'failed' }] } }), k('')].join(' '));
 console.log(Object.entries(td.WORK).map(([n, w]) => n + '=' + (w.kind || '-')).join(' '));
-'@ | & $node -); Assert-Equal $said[0] 'progress=go ready=ok paused=idle late=warn quiet=warn declined=warn failed=bad finished=ok replaced=idle'
-        Assert-Equal $said[1] 'warn warn warn ok warn go go' 'the policy, closing the window and problems at the end wait for somebody. One app that failed does not make the setup red'
+'@ | & $node -); Assert-Equal $said[0] 'progress=go ready=ok paused=go late=warn quiet=warn declined=warn failed=bad finished=ok replaced=idle'
+        Assert-Equal $said[1] 'go go warn ok warn go go' 'a setup that waits for the policy or for its window is still in progress. Problems at the end wait for somebody. One app that failed does not make the setup red'
         Assert-Equal $said[2] 'waiting=- downloading=go installing=go installed=ok already=ok skipped=- late=warn failed=bad done=ok' 'an app that only waits has no color'
     }
     It 'colors the stages and the lines of the log, and says it in words too' -Skip:(-not $node) {

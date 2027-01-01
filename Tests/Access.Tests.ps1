@@ -89,7 +89,7 @@ function Send-Change {
     Invoke-Function $Name $h -Body $(if ($Sent -is [string]) { $Sent } else { $Sent | ConvertTo-Json -Depth 30 })
 }
 function Get-Role { param($Headers = (New-SignIn)) $a = Invoke-Function Me $Headers; if ($a.StatusCode -eq 200) { $a.Json.role } else { [int]$a.StatusCode } }
-$all = @(@('Me', 'get'), @('Live', 'get'), @('Record', 'get'), @('Negotiate', 'post'), @('Page', 'get'), @('Wall', 'get'), @('Builder', 'get'), @('BuilderData', 'get'), @('BuilderVersion', 'get'), @('BuilderPublish', 'post'), @('BuilderAccess', 'post'), @('BuilderAlerts', 'get'), @('BuilderAlertSave', 'post'), @('BuilderAlertRemove', 'post'), @('BuilderAlertTest', 'post'))
+$all = @(@('Me', 'get'), @('Live', 'get'), @('Record', 'get'), @('Negotiate', 'post'), @('Page', 'get'), @('Wall', 'get'), @('Builder', 'get'), @('BuilderData', 'get'), @('BuilderVersion', 'get'), @('BuilderPublish', 'post'), @('BuilderAccess', 'post'), @('BuilderAlerts', 'get'), @('BuilderAlertSave', 'post'), @('BuilderAlertRemove', 'post'), @('BuilderAlertTest', 'post'), @('BuilderReport', 'post'))
 
 try {
 Describe 'Who gets in' {
@@ -304,7 +304,7 @@ Describe 'What a viewer never sees' {
         Assert-Equal ([regex]::Matches($script:Log, "AUDIT \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ $sam record $record").Count) 1; Assert-True ($script:Log -notmatch 'contoso')
         $a = Invoke-Function Record -Params @{ id = "x`nAUDIT fake" }; Assert-Equal $a.StatusCode 404; Assert-True ($script:Log -notmatch 'AUDIT')
     }
-    It 'refuses a viewer on every builder address' { Reset-Azure; foreach ($f in 'BuilderData', 'BuilderVersion', 'BuilderPublish', 'BuilderAccess', 'BuilderAlerts', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest') { Assert-Equal (Send-Change $f '{}' $viewer).StatusCode 403 $f } }
+    It 'refuses a viewer on every builder address' { Reset-Azure; foreach ($f in 'BuilderData', 'BuilderVersion', 'BuilderPublish', 'BuilderAccess', 'BuilderAlerts', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest', 'BuilderReport') { Assert-Equal (Send-Change $f '{}' $viewer).StatusCode 403 $f } }
 }
 Describe 'The pages' {
     # The real run.ps1 files with small stand-ins for the pages and the two shared files.
@@ -355,9 +355,9 @@ Describe 'The pages' {
         $a = Invoke-Function Builder -From $site; Assert-Equal $a.StatusCode 200; Assert-True ($a.Headers['Content-Security-Policy'] -match "default-src 'none'.*connect-src 'self';.*; img-src data: blob:$")
     }
     It 'has the addresses from the plan' {
-        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; Settings = 'get settings'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
+        $want = @{ Me = 'get api/me'; BuilderData = 'get api/builder'; BuilderVersion = 'get api/builder/version'; BuilderPublish = 'post api/builder/publish'; BuilderAccess = 'get post api/builder/access'; BuilderAlerts = 'get api/builder/alerts'; BuilderAlertSave = 'post api/builder/alerts'; BuilderAlertRemove = 'post api/builder/alerts/remove'; BuilderAlertTest = 'post api/builder/alerts/test'; BuilderReport = 'post api/builder/report'; Builder = 'get builder'; Live = 'get live/data'; Board = 'get board'; Home = 'get /'; Settings = 'get settings'; LiveOlder = 'get live/older'; Metrics = 'get metrics'; MetricsData = 'get metrics/data'; Record = 'get record/{id}'; Negotiate = 'post negotiate'; Page = 'get live'; Wall = 'get wall' }
         foreach ($n in $want.Keys) { $b = (Get-Content "$root\LiveView\$n\function.json" -Raw | ConvertFrom-Json).bindings[0]; Assert-Equal "$($b.methods) $($b.route)" $want[$n] }
-        Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvExtend', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
+        Assert-Equal @(Get-ChildItem "$root\LiveView" -Directory | Where-Object { $_.Name -notin 'Modules', 'Shared', 'WallData', 'Tv', 'TvCode', 'TvData', 'WallTvs', 'WallTvList', 'WallTvAdd', 'WallTvExtend', 'WallTvPeople', 'WallTvRemove' }).Count $want.Count 'a new address needs a role check and a line here'
     }
 }
 Describe 'The short addresses' {
@@ -438,7 +438,7 @@ Describe 'The builder reads' {
 Describe 'A change must come from our own page' {
     It 'refuses every change that misses one of the three marks, or is too big' {
         Reset-Azure; $sent = @{ checklist = ($good | ConvertFrom-Json); etag = 'x' }
-        foreach ($f in 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest') {
+        foreach ($f in 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest', 'BuilderReport') {
             foreach ($g in @{ origin = '' }, @{ origin = 'null' }, @{ origin = 'https://evil.example' }, @{ origin = 'http://touchdown-live-ab12.azurewebsites.net' }, @{ origin = 'https://touchdown-live-ab12.azurewebsites.net.evil.example' }, @{ 'x-touchdown' = '' }, @{ 'x-touchdown' = '1,1' }, @{ 'content-type' = '' }, @{ 'content-type' = 'text/plain' }, @{ 'content-type' = 'application/jsonx' }, @{ 'content-type' = 'text/plain;application/json' }) {
                 $h = $page.Clone(); foreach ($k in $g.Keys) { $h[$k] = $g[$k] }; $a = Send-Change $f $sent -Guard $h; Assert-Equal $a.StatusCode 403 "$f $($g.Keys) $($g.Values)"; Assert-True ($script:Log -match "AUDIT \S+ $sam \w+ refused 403") $script:Log
             }
@@ -448,7 +448,7 @@ Describe 'A change must come from our own page' {
         Assert-Equal (& $mod { $script:Puts.Count }) 0 'nothing was written'
     }
     It 'says so when what was sent cannot be read, without repeating it' {
-        Reset-Azure; Set-Blob 'alerts.json' '{"places":[]}'; foreach ($f in 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest') { foreach ($bad in '', 'SECRET', '[1]', '"SECRET"', '{"checklist":"SECRET","access":"SECRET"}', '{"checklist":{"a":1},"etag":{"SECRET":1}}', ('{"checklist":' * 60 + '1' + '}' * 60)) { $a = Send-Change $f $bad; Assert-Equal $a.StatusCode 400 "$f $bad"; Assert-True ($a.Json.problems.Count -ge 1); Assert-True ("$($a.Body)$script:Log" -notmatch 'SECRET') } }
+        Reset-Azure; Set-Blob 'alerts.json' '{"places":[]}'; foreach ($f in 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertRemove', 'BuilderAlertTest', 'BuilderReport') { foreach ($bad in '', 'SECRET', '[1]', '"SECRET"', '{"checklist":"SECRET","access":"SECRET"}', '{"checklist":{"a":1},"etag":{"SECRET":1}}', ('{"checklist":' * 60 + '1' + '}' * 60)) { $a = Send-Change $f $bad; Assert-Equal $a.StatusCode 400 "$f $bad"; Assert-True ($a.Json.problems.Count -ge 1); Assert-True ("$($a.Body)$script:Log" -notmatch 'SECRET') } }
     }
 }
 Describe 'Publishing' {
@@ -520,6 +520,29 @@ Describe 'Publishing' {
         $a = Send-Change BuilderPublish (New-Sent { $c.brand | Add-Member @{ logo = $png; theme = 'dark' }; $c | Add-Member @{ words = @{ accept = 'I agree' } } }); Assert-Equal $a.StatusCode 200 $a.Body
         $now = Get-Blob 'touchdown.json' | ConvertFrom-Json; Assert-Equal $now.brand.logo $png; Assert-Equal $now.words.accept 'I agree'
         foreach ($bad in { $c.brand | Add-Member @{ logo = 'https://contoso.com/logo.png' } }, { $c | Add-Member @{ words = @{ relayUrl = 'x' } } }, { $c.brand | Add-Member @{ theme = 'pink' } }) { Reset-Azure; Assert-Equal (Send-Change BuilderPublish (New-Sent $bad)).StatusCode 400 "$bad" }
+    }
+    It 'looks at the first bytes of a picture, not only at what it says it is' {
+        $png = [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A); $jpg = [byte[]](0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 74, 70, 73, 70); $as = { param($b) 'data:image/png;base64,' + [Convert]::ToBase64String($b) }
+        foreach ($k in @{ logo = 'The logo'; logoDark = 'The logo for dark mode'; icon = 'The picture on the taskbar' }.GetEnumerator()) {
+            foreach ($b in $jpg, [Text.Encoding]::UTF8.GetBytes('<svg onload=x>'), [byte[]]$png[0..6], ([byte[]](0) + $png)) {
+                Reset-Azure; $was = Get-Blob 'touchdown.json'; $a = Send-Change BuilderPublish (New-Sent { $c.brand | Add-Member @{ $k.Key = (& $as $b) } -Force }); Assert-Equal $a.StatusCode 400 "$($k.Key)"; Assert-Equal ($a.Json.problems -join '|') "$($k.Value) is not a real PNG picture. Upload it again."; Assert-Equal (Get-Blob 'touchdown.json') $was
+            }
+            Reset-Azure; Assert-Equal (Send-Change BuilderPublish (New-Sent { $c.brand | Add-Member @{ $k.Key = (& $as ($png + [byte[]](1, 2, 3))) } -Force })).StatusCode 200 "$($k.Key)"
+        }
+        Reset-Azure; Assert-Equal (Send-Change BuilderPublish (New-Sent { $c.brand | Add-Member @{ logo = 'data:image/png;base64,iVBORw0KGgo=A' } -Force })).StatusCode 400 'not base64, and no crash'
+    }
+    It 'tells the Configurator which sites links may go to, from the built-in checklist only' {
+        $put = { param($v) $b = $good | ConvertFrom-Json; if ($null -ne $v) { $b | Add-Member linkSites $v -Force } else { $b.PSObject.Properties.Remove('linkSites') }; Set-Blob 'builtin.json' ($b | ConvertTo-Json -Depth 30) }
+        foreach ($online in $true, $false) {
+            foreach ($x in @(@($null, '[]'), @(@(), '[]'), @(@('contoso.example'), '["contoso.example"]'), @(@('contoso.example', 'contoso.sharepoint.com'), '["contoso.example","contoso.sharepoint.com"]'))) {
+                Reset-Azure; & $put $x[0]; if (-not $online) { & $mod { param($u) $script:Blobs.Remove($u) } "${at}touchdown.json" }
+                $a = Invoke-Function BuilderData; Assert-Equal $a.StatusCode 200; Assert-Equal (ConvertTo-Json -InputObject $a.Json.linkSites -Compress) $x[1] "online $online"
+            }
+        }
+        Reset-Azure; & $put $null; $t = $good | ConvertFrom-Json; $t | Add-Member linkSites @('evil.example') -Force; Set-Blob 'touchdown.json' ($t | ConvertTo-Json -Depth 30); Assert-Equal @((Invoke-Function BuilderData).Json.linkSites).Count 0 'the online list does not count'
+        Reset-Azure; & $mod { param($u) $script:Blobs.Remove($u) } "${at}builtin.json"; $a = Invoke-Function BuilderData; Assert-Equal $a.StatusCode 200; Assert-True ($null -eq $a.Json.PSObject.Properties['linkSites']) 'not known is not the same as no list'
+        Reset-Azure; Set-Blob 'builtin.json' 'broken'; $a = Invoke-Function BuilderData; Assert-Equal $a.StatusCode 200; Assert-True ($null -eq $a.Json.PSObject.Properties['linkSites'])
+        Reset-Azure; & $put @('contoso.example'); $a = Send-Change BuilderData '{}' (New-SignIn $kim 'kim@contoso.com'); Assert-Equal $a.StatusCode 403; Assert-True ($a.Body -notmatch 'linkSites|contoso\.example') $a.Body
     }
     It 'gives computers a checklist that they accept' {
         Reset-Azure; Assert-Equal (Send-Change BuilderPublish (New-Sent { $c.timing.openAnywayMinutes = 2.5; $c.accept.text = "I agree 'yes' <b>" })).StatusCode 200

@@ -22,7 +22,7 @@ function Reset-Fake {
     $script:Rights = @(@{ actions = @('*'); notActions = @() }); $script:GroupRights = $null; $script:Off = @('Microsoft.Web'); $script:Roles = @(@{ displayName = 'Global Administrator'; roleTemplateId = '62e90394-69f5-4237-9190-012177145e10' }); $script:Taken = @(); $script:GoneVault = $null
     $script:Things = @(); $script:GroupThere = $false; $script:Code = $false; $script:Settings = @{}; $script:Blobs = @{}; $script:Places = @(); $script:Tests = @(); $script:SaveFails = 0; $script:Queues = @{}; $script:CertOn = $true
     $script:Deploys = @(); $script:DeployFails = @(); $script:DeployWarns = @(); $script:Report = @{ DeviceName = 'LAPTOP-7F3K'; Serial = '5CG1234567' }; $script:Refuse = $null; $script:Last = @{ Last = [DateTime]::UtcNow.AddHours(-2).ToString('o'); Setups = 14; Failed = 1 }
-    $script:Web = @{ relay = 403; live = 401 }; $script:IntuneScripts = $null; $script:InApp = @('id-sam'); $script:AppRights = @{ relay = @('read', 'tags'); live = @() }; $script:LeftRights = @(); $script:StartLog = @{ relay = $fakeStart; live = $fakeStart }; $script:RecordLocks = @(); $script:OpenPaths = ''; $script:Dns = @{}; $script:TvRefused = $false; $script:Dead = @(); $script:Behind = @(); $script:NotThere = @(); $script:NewAlarm = $false; $script:TroubleEmail = 'it@contoso.com'; $script:Tags = @{}; $script:NoTags = $false; $script:Ran = $false; $script:Runs = $null; $script:MoreSettings = @{}; $script:People = @(@{ name = 'sam@contoso.com'; id = 'id-sam'; kind = 'user'; role = 'admin' })
+    $script:Web = @{ relay = 403; live = 401 }; $script:IntuneScripts = $null; $script:InApp = @('id-sam'); $script:AppRights = @{ relay = @('read', 'tags'); live = @() }; $script:LeftRights = @(); $script:StartLog = @{ relay = $fakeStart; live = $fakeStart }; $script:RecordLocks = @(); $script:OpenPaths = ''; $script:Dns = @{}; $script:DnsTxt = @{}; $script:DnsJson = $false; $script:TvRefused = $false; $script:Dead = @(); $script:Behind = @(); $script:NotThere = @(); $script:NewAlarm = $false; $script:TroubleEmail = 'it@contoso.com'; $script:Tags = @{}; $script:NoTags = $false; $script:Ran = $false; $script:Runs = $null; $script:MoreSettings = @{}; $script:People = @(@{ name = 'sam@contoso.com'; id = 'id-sam'; kind = 'user'; role = 'admin' })
     if ($Installed) {
         $script:Sfx = Get-TdSuffix $fakeSub2 'rg-touchdown'; Set-FakeBuilt $Version; $script:Off = @()
         $c = New-TdStarterText -Path "$root\touchdown.starter.json" -Company 'Contoso' -HelpDesk 'https://help.contoso.com' -RelayUrl "https://touchdown-relay-$script:Sfx.azurewebsites.net" -Version '1.1.9'
@@ -38,7 +38,9 @@ function Get-Shown { ($script:Screen -join "`n") + $script:Half }
 
 # ---------------------------------------------------------------- the person and the screen
 function Write-Host { param([Parameter(Position = 0)]$Object = '', $ForegroundColor, [switch]$NoNewline) $t = $script:Half + "$Object"; if ($NoNewline) { $script:Half = $t } else { $script:Half = ''; foreach ($l in $t -split "`n") { $script:Screen.Add($l) } } }
-function Read-Host { param([Parameter(Position = 0)][string]$Prompt, [switch]$AsSecureString) if (-not $script:Answers.Count) { throw "Nobody answers: $Prompt" }; $a = $script:Answers.Dequeue(); foreach ($l in "$($script:Half)${Prompt}: $a" -split "`n") { $script:Screen.Add($l) }; $script:Half = ''; $a }
+# The question about the websites has its own answers, so the lists of answers stay the same everywhere else. None left: any.
+$script:SiteAnswers = [Collections.Generic.Queue[string]]::new()
+function Read-Host { param([Parameter(Position = 0)][string]$Prompt, [switch]$AsSecureString) if ($Prompt -match 'type any for every website') { $a = if ($script:SiteAnswers.Count) { $script:SiteAnswers.Dequeue() } else { 'any' }; $script:Screen.Add("${Prompt}: $a"); return $a }; if (-not $script:Answers.Count) { throw "Nobody answers: $Prompt" }; $a = $script:Answers.Dequeue(); foreach ($l in "$($script:Half)${Prompt}: $a" -split "`n") { $script:Screen.Add($l) }; $script:Half = ''; $a }
 function Read-TdHidden { param($Ask) if (-not $script:Answers.Count) { throw "Nobody answers: $Ask" }; $a = $script:Answers.Dequeue(); $script:Screen.Add("${Ask}: $('*' * [Math]::Min(12, $a.Length))"); $a }
 function Open-TdThing { param($What) $script:Opened += $What }
 function Test-TdStopKey { $script:Polls++; $script:Stop -and $script:Polls -ge $script:Stop }
@@ -59,6 +61,7 @@ function Connect-TdSetup { param($Tenant, [switch]$Saved) $n = [Math]::Min($scri
 function Set-TdSubscription { }
 
 # ---------------------------------------------------------------- Azure
+. "$PSScriptRoot\DnsFake.ps1"; ${function:Find-TdTxtRecord} = ${function:Find-FakeTxt}
 function Invoke-AzRestMethod {
     param($Method = 'GET', $Path, $Uri, $Payload)
     $say = { param($Code, $Data) [pscustomobject]@{ StatusCode = $Code; Content = ($Data | ConvertTo-Json -Depth 40) } }
@@ -89,7 +92,7 @@ function Invoke-AzRestMethod {
         '/functions$' { return $(if ($script:Code) { & $say 200 @{ value = @(& $names $(if ($at -match 'touchdown-relay') { 'Relay' } else { 'LiveView' }) | Where-Object { ($_.name -split '/')[-1] -notin $script:Behind }) } } else { & $say 404 @{} }) }
         '/queues/([^/]+)$' { $q = ($at -split '/')[-1]; return $(if ($script:Queues.ContainsKey($q)) { & $say 200 @{ properties = @{ approximateMessageCount = $script:Queues[$q] } } } else { & $say 404 @{} }) }
         '/sites/touchdown-(relay|live)-\w+$' { return & $say 200 @{ identity = @{ principalId = "id-$($Matches[1])" }; properties = @{ state = 'Running'; clientCertEnabled = $script:CertOn; clientCertMode = 'Required'; defaultHostName = "$(($at -split '/')[-1]).azurewebsites.net"; customDomainVerificationId = 'ABC123'; hostNameSslStates = @(); clientCertExclusionPaths = $script:OpenPaths } } }
-        '/analyzeCustomHostname$' { return & $say 200 @{ properties = $script:Dns } }
+        '/analyzeCustomHostname$' { return Get-FakeNameAnswer }
         '/actionGroups/touchdown-trouble$' { return $(if ($script:GroupThere -and $script:TroubleEmail) { & $say 200 @{ properties = @{ emailReceivers = @(@{ emailAddress = $script:TroubleEmail }) } } } else { & $say 404 @{} }) }
         '/immutabilityPolicies/default$' { return $(if ($script:GroupThere) { & $say 200 @{ properties = @{ immutabilityPeriodSinceCreationInDays = 365; state = 'Unlocked' } } } else { & $say 404 @{} }) }
         '^(.+)/providers/Microsoft\.Authorization/locks$' { $b = $Matches[1]; return & $say 200 @{ value = @($script:RecordLocks | ForEach-Object { @{ id = "$b/providers/Microsoft.Authorization/locks/$_"; name = $_; properties = @{ level = 'CanNotDelete' } } }) } }

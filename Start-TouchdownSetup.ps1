@@ -4,7 +4,7 @@
   Easiest: double-click Setup.cmd. Safe to run again at any point. When Touchdown is there already, it offers to update, check, or remove it.
 
   -Check          is everything working? Changes nothing in Touchdown. Exit code 0 when nothing says FAIL, so it can run on a schedule
-  -Update         go straight to the update. There you can also turn the TV page on or off, and change the own address and the email about problems
+  -Update         go straight to the update. There you can also turn digital signage on a TV on or off, and change the own address and the email about problems
   -Remove         go straight to removing Touchdown. It still asks everything
   -TenantId       which company, when your account is in more than one
   -ResourceGroup  another name than rg-touchdown, for a second Touchdown

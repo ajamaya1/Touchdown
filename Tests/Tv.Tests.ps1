@@ -1,4 +1,4 @@
-# The wall display on a TV with an 8-digit code: the only pages that open without a Microsoft sign-in. Run with PowerShell 7. A pretend storage, never the real one.
+# Digital signage on a TV with an 8-digit code: the only pages that open without a Microsoft sign-in. Run with PowerShell 7. A pretend storage, never the real one.
 $root = Split-Path $PSScriptRoot
 . "$PSScriptRoot\Assert.ps1"
 Set-StrictMode -Off
@@ -82,13 +82,13 @@ Describe 'A code for a TV' {
         [void](Send-Code $code); [void](Send-Code $code); Assert-True ($script:AllLog -notmatch $code) 'not in the log'
     }
     It 'is not for viewers, strangers or another website' {
-        Reset-All; foreach ($f in 'WallTvAdd', 'WallTvRemove', 'WallTvExtend') {
+        Reset-All; foreach ($f in 'WallTvAdd', 'WallTvRemove', 'WallTvExtend', 'WallTvPeople') {
             Assert-Equal (Send-Admin $f @{ name = 'x'; id = 'x' } (New-SignIn $kim)).StatusCode 403 $f; Assert-Equal (Send-Admin $f @{ name = 'x' } @{}).StatusCode 401 $f; Assert-Equal (Invoke-Function $f (New-SignIn) '{"name":"x"}').StatusCode 403 "$f, not our page"
         }
         Assert-Equal (Invoke-Function WallTvList (New-SignIn $kim)).StatusCode 403; Assert-Equal (Invoke-Function WallTvList).StatusCode 401; $a = Invoke-Function WallTvs (New-SignIn $kim); Assert-Equal "$($a.StatusCode) $($a.Headers.Location)" '302 /live'; Assert-Equal (Invoke-Function WallTvs (New-SignIn)).StatusCode 200
         Assert-True (-not (Get-File $tvs))
     }
-    It 'needs a name, and a site the wall display can show' {
+    It 'needs a name, and a site digital signage can show' {
         Reset-All; foreach ($bad in @{ name = '' }, @{ name = ' ' }, @{ name = 'x' * 41 }, @{ name = 4 }, @{ name = 'a'; site = 'pat@contoso.example' }, @{ name = 'a'; site = 'Austin, Texas' }, @{ name = 'a'; site = 'Other' }, @{ name = 'a'; site = 'Nowhere' }, @{ name = 'a'; site = 'Call this number' }) { Assert-Equal (Send-Admin WallTvAdd $bad).StatusCode 400 ($bad | ConvertTo-Json) }
         Assert-Equal (Send-Admin WallTvAdd @{ name = 'a'; site = 'lyon' }).Json.codes[0].site 'Lyon' 'written as the server knows it'; Reset-All
         & $mod { function script:Get-TdWallSite { throw [TimeoutException]::new() } }; try { Assert-Equal (Send-Admin WallTvAdd @{ name = 'b'; site = 'Lyon' }).StatusCode 503; Assert-Equal (Send-Admin WallTvAdd @{ name = 'b' }).StatusCode 200 'all sites needs no list' } finally { & $mod { function script:Get-TdWallSite { @((Get-TdWallData).Sites.Values | Sort-Object) } } }; Reset-All
@@ -255,13 +255,49 @@ Describe 'A TV after the update' {
     It 'is the same for a code that was made before the update and used after it' { Reset-All; $code = New-Code 'Old'; Set-Old; $c = Get-Cookie (Send-Code $code); $a = Get-Data $c; Assert-True ($a.Body -notmatch 'PC-|computers'); $t = (Invoke-Function WallTvList (New-SignIn)).Json.tvs[0]; Assert-Equal "$($t.show) $($t.days)" 'totals 365' }
     It 'gets the least when its entry has a word nobody knows' { Reset-All; $c = Add-Tv; Edit-Tvs { param($j) $j.tvs[0].show = 'everything' }; $a = Get-Data $c; Assert-Equal $a.StatusCode 200; Assert-True (-not $a.Json.PSObject.Properties['computers']) }
 }
-Describe 'What a TV never shows' {
-    # Every column there is, filled with something private. Only the fields a TV may have get a value that may come out.
-    $fill = {
-        param($More = @{}) $r = New-Setup '0001'; $all = (& $mod { $script:SmallColumns -split ',' }) + 'LogJson', 'SetupLogJson', 'Timestamp'; foreach ($n in $all) { if (-not $r.PSObject.Properties[$n] -or $n -in 'PolicyName', 'RecordId', 'ImagedAt') { $r | Add-Member $n "PRIVATE $n" -Force } }
-        $h = @{ User = 'PRIVATEname@contoso.example'; AboutJson = '{"email":"PRIVATEmail@contoso.example","manufacturer":"PRIVATE","model":"PRIVATE","groupTag":"PRIVATE"}'; NowJson = '{"wrong":[{"name":"PRIVATE","what":"failed","why":"PRIVATE"}],"doing":[]}'; SecurityJson = '{"x":"PRIVATE"}'; LastSeq = 5; NewsSeq = 5; DoneSeq = 5; DeclineCount = 1; ContinuedSeq = 0; AwayMinutes = 0; Decision = ''; DeclinedUtc = ''; AcceptedUtc = ''; ProvisionedUtc = ''; Provisioned = ''; EndedUtc = (Ago 0.1); FinishedUtc = (Ago 0.1); PreJson = ''; StatsJson = ''; Finish = ''; Account = ''; ChecksJson = '[{"id":"PRIVATE","name":"PRIVATE app","required":true,"setup":true,"status":"late","timeUtc":"PRIVATE"}]' }
-        foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; foreach ($k in $h.Keys) { $r | Add-Member $k $h[$k] -Force }; $r
+# Every column there is, filled with something private. Only the fields a TV may have get a value that may come out.
+$fill = {
+    param($More = @{}) $r = New-Setup '0001'; $all = (& $mod { $script:SmallColumns -split ',' }) + 'LogJson', 'SetupLogJson', 'Timestamp'; foreach ($n in $all) { if (-not $r.PSObject.Properties[$n] -or $n -in 'PolicyName', 'RecordId', 'ImagedAt') { $r | Add-Member $n "PRIVATE $n" -Force } }
+    $h = @{ User = 'PRIVATEname@contoso.example'; AboutJson = '{"email":"PRIVATEmail@contoso.example","manufacturer":"PRIVATE","model":"PRIVATE","groupTag":"PRIVATE"}'; NowJson = '{"wrong":[{"name":"PRIVATE","what":"failed","why":"PRIVATE"}],"doing":[]}'; SecurityJson = '{"x":"PRIVATE"}'; LastSeq = 5; NewsSeq = 5; DoneSeq = 5; DeclineCount = 1; ContinuedSeq = 0; AwayMinutes = 0; Decision = ''; DeclinedUtc = ''; AcceptedUtc = ''; ProvisionedUtc = ''; Provisioned = ''; EndedUtc = (Ago 0.1); FinishedUtc = (Ago 0.1); PreJson = ''; StatsJson = ''; Finish = ''; Account = ''; ChecksJson = '[{"id":"PRIVATE","name":"PRIVATE app","required":true,"setup":true,"status":"late","timeUtc":"PRIVATE"}]' }
+    foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; foreach ($k in $h.Keys) { $r | Add-Member $k $h[$k] -Force }; $r
+}
+Describe 'Names of people on a TV' {
+    $rows = { Set-Rows @((New-Setup '1' @{ User = 'jordan.lee@contoso.example'; AboutJson = '{"email":"SECRETmail@contoso.example"}' }), (New-Setup '2' @{ User = 'CONTOSO\pat' }), (New-Setup '3')) }; $idOf = { param($Name) ((Get-File $tvs | ConvertFrom-Json).tvs | Where-Object name -eq $Name).id }
+    $say = { param($Name, $On, $Who = (New-SignIn)) Send-Admin WallTvPeople @{ id = (& $idOf $Name); on = $On } $Who }; $who = { param($a) ($a.Json.computers | Sort-Object name | ForEach-Object { if ($_.PSObject.Properties['person']) { $_.person } else { '-' } }) -join ',' }
+    It 'are off at first, and the field is not even in the answer' {
+        foreach ($s in 'names', 'serials') { Reset-All; & $rows; $c = Add-Tv 'A' '' $true $s; Assert-Equal (Get-File $tvs | ConvertFrom-Json).tvs[0].people $false; Assert-Equal (Invoke-Function WallTvList (New-SignIn)).Json.tvs[0].people $false; $a = Get-Data $c; Assert-Equal $a.Json.computers.Count 3; Assert-True ($a.Body -notmatch 'person|jordan|contoso') $a.Body }
     }
+    It 'are off for a TV from before this choice, and for any word that is not a real yes' {
+        Reset-All; & $rows; $c = Add-Tv 'A'; Edit-Tvs { param($j) $j.tvs[0].Remove('people') }; Assert-True ((Get-Data $c).Body -notmatch 'person|jordan'); Assert-Equal (Invoke-Function WallTvList (New-SignIn)).Json.tvs[0].people $false
+        foreach ($odd in 'true', 1, 'false', @($true)) { Edit-Tvs { param($j) $j.tvs[0].people = $odd }; Assert-True ((Get-Data $c).Body -notmatch 'person|jordan') "$odd" }
+        # Totals only, from before the lines: no place for a name, and the answer stays as it was.
+        Reset-All; & $rows; $c = Add-Tv 'Old'; Set-Old; $was = (Get-Data $c).Body; $a = & $say 'Old' $true; Assert-Equal $a.StatusCode 400; Assert-True ($a.Body -match 'no line for each computer'); Edit-Tvs { param($j) $j.tvs[0].people = $true }; Assert-Equal (Get-Data $c).Body $was
+        Reset-All; & $rows; $c = Add-Tv 'Few' '' $true 'counts'; Assert-Equal (& $say 'Few' $true).StatusCode 400; Edit-Tvs { param($j) $j.tvs[0].people = $true }; Assert-True ((Get-Data $c).Body -notmatch 'person|jordan')
+    }
+    It 'come on for that one TV, and go with the next answer when an admin turns them off, without a new code' {
+        Reset-All; & $rows; $c = Add-Tv 'A'; $d = Add-Tv 'B'; $was = (Get-Data $c).Body; $a = & $say 'A' $true; Assert-Equal $a.StatusCode 200 $a.Body; Assert-Equal (($a.Json.tvs | Where-Object name -eq 'A').people) $true; Assert-True ($script:Log -match "AUDIT \S+ $sam tv-people done, TV `"A`" $(& $idOf 'A') shows names of people") $script:Log
+        $a = Get-Data $c; Assert-Equal (& $who $a) 'jordan.lee,pat,-' 'only the name, and nothing when nobody is known'; Assert-True ($a.Body -notmatch '@|contoso|SECRET|SN\d|email|user') $a.Body; Assert-True ((Get-Data $d).Body -notmatch 'person|jordan') 'the other TV'
+        Assert-Equal (& $say 'A' $false).StatusCode 200; Assert-True ($script:Log -match 'tv-people done, .* shows no names of people'); Assert-True ((Get-Data $c).Body -notmatch 'person|jordan'); Assert-Equal ((Get-Data $c).Json.computers[0].PSObject.Properties.Name -join ',') (($was | ConvertFrom-Json).computers[0].PSObject.Properties.Name -join ',')
+    }
+    It 'go at once when another server turned them off, and when the list of TVs cannot be read' {
+        Reset-All; & $rows; $c = Add-Tv 'A'; [void](& $say 'A' $true); Assert-Equal (& $who (Get-Data $c)) 'jordan.lee,pat,-'; $on = Get-File $tvs
+        $old = { & $mod { $s = (Get-TdStore 'Tvs').Data; $s.ReadyUtc = [DateTime]::UtcNow.AddSeconds(-5) } }          # 5 seconds old: still good for a TV without names
+        Set-File $tvs ($on -replace '"people":true', '"people":false'); & $old; Assert-True ((Get-Data $c).Body -notmatch 'person|jordan') 'another server'
+        Set-File $tvs $on; Clear-Memory; Assert-Equal (& $who (Get-Data $c)) 'jordan.lee,pat,-'; & $old; & $mod { $script:Down = $true }; $a = Get-Data $c; & $mod { $script:Down = $false }; Assert-Equal $a.StatusCode 200 $a.Body; Assert-True ($a.Body -notmatch 'person|jordan') 'not sure, so no names'
+    }
+    It 'are only for an admin to change, and never for the TV itself' {
+        Reset-All; & $rows; $c = Add-Tv 'A'; $id = & $idOf 'A'; $was = Get-File $tvs; Assert-Equal (& $say 'A' $true (New-SignIn $kim)).StatusCode 403 'a viewer'; Assert-Equal (& $say 'A' $true @{}).StatusCode 401; Assert-Equal (& $say 'A' $true @{ cookie = $c }).StatusCode 401 'the cookie of the TV'
+        foreach ($odd in 'true', 1, $null) { Assert-Equal (& $say 'A' $odd).StatusCode 400 "$odd" }; Assert-Equal (Send-Admin WallTvPeople @{ id = ('0' * 32); on = $true }).StatusCode 404; Assert-Equal (Get-File $tvs) $was
+        $h = [Collections.Generic.Dictionary[string, string]]::new(); $h['cookie'] = $c; & "$root\LiveView\TvData\run.ps1" -Request ([pscustomobject]@{ Headers = $h; Query = @{ people = '1' }; Params = @{}; RawBody = '{"people":true}' }); Assert-True ($global:TdAnswer.Body -notmatch 'person|jordan')
+        # A code cannot ask for it either: a new TV always starts without names.
+        $code = (Send-Admin WallTvAdd @{ name = 'B'; show = 'names'; people = $true }).Json.code; Assert-True ((Get-Data (Get-Cookie (Send-Code $code))).Body -notmatch 'person|jordan')
+    }
+    It 'stay without an email address, a policy answer or anything else that is private' {
+        foreach ($no in '', 'declined') { Reset-All; Set-Rows @(& $fill @{ State = 'completed'; Decision = $no; DoneSeq = 0; User = 'jordan@contoso.example'; DeclinedUtc = $(if ($no) { Ago 0.1 }) }); $c = Add-Tv 'A'; [void](& $say 'A' $true); $a = Get-Data $c; Assert-Equal $a.Json.computers[0].person 'jordan'; Assert-True ($a.Body -notmatch 'PRIVATE|@|contoso|declin|accept') $a.Body; if ($no) { Assert-Equal $a.Body $was } else { $was = $a.Body } }
+    }
+    It 'come with one plain sentence on the page, before they go on' { $html = Get-Content "$root\LiveView\WallTvs\index.html" -Raw; Assert-True ($html -match "on && !await td\.confirm\([^)]*'Everybody who can see this screen can read who gets which computer\.'") }
+}
+Describe 'What a TV never shows' {
     It 'is a person, an email address, a policy answer, a line of a log or a place, in any state' {
         foreach ($show in 'names', 'serials', 'counts') { foreach ($state in 'setup', 'active', 'paused', 'overdue', 'completed', 'failed', 'PRIVATE') { foreach ($no in '', 'accepted', 'declined') {
             Reset-All; Set-Rows @(& $fill @{ State = $state; Decision = $no; AcceptedUtc = $(if ($no -eq 'accepted') { Ago 0.1 }); DeclinedUtc = $(if ($no -eq 'declined') { Ago 0.1 }) }); $a = Get-Data (Add-Tv 'A' '' $true $show); $at = "$show $state $no $($a.Body)"
@@ -279,7 +315,7 @@ Describe 'What a TV never shows' {
         $states = @{ all = @{ State = 'completed' }; done = @{ State = 'completed'; DoneSeq = 5 }; old = @{ State = 'completed'; DoneSeq = $null }; late = @{ State = 'overdue'; ChecksJson = $late }; failed = @{ State = 'failed' }; closed = @{ State = 'paused' }; busy = @{ State = 'active'; ChecksJson = $late } }
         foreach ($policy in $true, $false) { foreach ($age in 1, 9, 11, 24, 180, 1800) { foreach ($s in $states.Keys) {
             $three = foreach ($no in '', 'declined', 'accepted') {
-                if ($no -eq 'accepted' -and $s -in 'all', 'done', 'old') { continue }          # everything done and accepted is finished, and the wall display is there to say so
+                if ($no -eq 'accepted' -and $s -in 'all', 'done', 'old') { continue }          # everything done and accepted is finished, and digital signage is there to say so
                 $rows = @(foreach ($i in 1..3) { $h = @{ DoneSeq = 0; ChecksJson = $ok; Account = 'done'; User = 'u1234@contoso.example'; StartedUtc = (& $t 1900); BeganUtc = (& $t 1900); SetupUtc = (& $t 1900); FirstSeenUtc = (& $t 1900); FinishedUtc = (& $t ($age + 5)); EndedUtc = (& $t ($age + 5)); LastSeenUtc = (& $t $age); Decision = ($i -le 2 ? $no : ''); AcceptedUtc = $(if ($i -le 2 -and $no -eq 'accepted') { & $t ($age + 1) }); DeclinedUtc = $(if ($i -le 2 -and $no -eq 'declined') { & $t ($age + 1) }); DeclineCount = [int]($no -eq 'declined') }; foreach ($k in $states[$s].Keys) { $h[$k] = $states[$s][$k] }; New-Setup "$i" $h })
                 & $mod { param($r, $n, $p) $f = @($r | ForEach-Object { ConvertTo-TdWallFact $_ $n $p }); foreach ($show in 'names', 'serials', 'counts') { foreach ($site in '', 'Austin') { ConvertTo-Json (Get-TdWallBoard -Fact $f -Now $n -Site $site -Names $true -Show $show) -Depth 5 -Compress } } } $rows $now $policy | Join-String -Separator '|'
             }
@@ -312,7 +348,7 @@ Describe 'What a TV never shows' {
     }
     It 'is anything that a TV asks for' { Reset-All; Set-Rows @(New-Setup '1' @{ User = 'jordan@contoso.example' }); $c = Add-Tv; $was = (Get-Data $c).Body; $h = [Collections.Generic.Dictionary[string, string]]::new(); $h['cookie'] = $c; & "$root\LiveView\TvData\run.ps1" -Request ([pscustomobject]@{ Headers = $h; Query = @{ people = '1'; site = 'Austin'; names = '1' }; Params = @{}; RawBody = '{"people":"1"}' }); Assert-Equal $global:TdAnswer.Body $was; Assert-True ($was -notmatch 'jordan') }
 }
-Describe 'The wall display with many computers' {
+Describe 'Digital signage with many computers' {
     It 'answers for 50 and for 500, and asks storage nothing more for each TV' {
         foreach ($many in 50, 500) {
             Reset-All; $tags = 'Austin', 'Lyon', 'Chicago'; Set-Rows @(1..$many | ForEach-Object { $i = $_; $done = $i % 2; New-Setup ('{0:0000}' -f $i) @{ GroupTag = $tags[$i % 3]; State = $(if ($done) { 'completed' } else { 'active' }); EndedUtc = $(if ($done) { Ago 0.1 } else { '' }); FinishedUtc = $(if ($done) { Ago 0.1 } else { '' }); Decision = $(if ($done) { 'accepted' } else { '' }); DoneSeq = 5 } })
@@ -362,7 +398,7 @@ Describe 'The plan for Azure' {
         Assert-Equal (($routes.Values | Where-Object { $_ -in $plan.variables.openPaths } | Sort-Object) -join ' ') '/tv /tv-code /tv-data'; Assert-True ($routes.Count -ge 25) "$($routes.Count)"
         # Microsoft does not say if a path is compared whole, by its beginning, or with a star. So nothing else may even begin with one of them, and none has a star.
         foreach ($n in $routes.Keys) { if ($n -notin 'Tv', 'TvCode', 'TvData') { Assert-True ($routes[$n] -notmatch '(?i)/tv') "$n would be open too" } }; foreach ($p in $plan.variables.openPaths) { Assert-True ($p -cmatch '\A/[a-z-]+\z') $p }
-        foreach ($x in @('Tv', 'get'), @('TvCode', 'post'), @('TvData', 'get'), @('WallTvs', 'get'), @('WallTvList', 'get'), @('WallTvAdd', 'post'), @('WallTvRemove', 'post'), @('WallTvExtend', 'post')) { Assert-Equal "$((Get-Content "$root\LiveView\$($x[0])\function.json" -Raw | ConvertFrom-Json).bindings[0].methods)" $x[1] $x[0] }
+        foreach ($x in @('Tv', 'get'), @('TvCode', 'post'), @('TvData', 'get'), @('WallTvs', 'get'), @('WallTvList', 'get'), @('WallTvAdd', 'post'), @('WallTvRemove', 'post'), @('WallTvExtend', 'post'), @('WallTvPeople', 'post')) { Assert-Equal "$((Get-Content "$root\LiveView\$($x[0])\function.json" -Raw | ConvertFrom-Json).bindings[0].methods)" $x[1] $x[0] }
     }
     It 'keeps the list in the account of the web app itself and gives no new right' {
         $box = @($plan.resources | Where-Object name -like '*touchdown-tv*'); Assert-Equal $box.Count 1; Assert-True ($box[0].name -match "variables\('liveStorage'\)"); Assert-Equal $box[0].properties.publicAccess 'None'
@@ -384,7 +420,7 @@ Describe 'The health check of the open pages' {
     }
     It 'changes nothing when an address is open, not even with the sign-in of an admin' {
         Reset-All; $c = Add-Tv; $was = Get-File $tvs; $n = (& $mod { $script:Tag }); $made = New-SignIn '99999999-9999-4999-8999-999999999999'
-        foreach ($f in 'Negotiate', 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertTest', 'BuilderAlertRemove', 'WallTvAdd', 'WallTvExtend', 'WallTvRemove') {
+        foreach ($f in 'Negotiate', 'BuilderPublish', 'BuilderAccess', 'BuilderAlertSave', 'BuilderAlertTest', 'BuilderAlertRemove', 'BuilderReport', 'WallTvAdd', 'WallTvExtend', 'WallTvPeople', 'WallTvRemove') {
             Assert-Equal (Invoke-Function $f $made '').StatusCode 403 $f; if ($f -ne 'Negotiate') { Assert-Equal (Invoke-Function $f (New-SignIn) '').StatusCode 403 "$f, an admin, not our page"; $h = New-SignIn; foreach ($k in $page.Keys) { $h[$k] = $page[$k] }; Assert-Equal (Invoke-Function $f $h '').StatusCode 400 "$f, an admin on our page, nothing sent" }
         }
         Assert-Equal (& $mod { $script:Tag }) $n 'nothing was written'; Assert-Equal (Get-File $tvs) $was; Assert-Equal (& $mod { $script:Queue.Count }) 0
@@ -392,7 +428,7 @@ Describe 'The health check of the open pages' {
     }
     It 'is fine when only /tv opens, and alarms when another page is reached without the sign-in' {
         $script:Say = @{ '/tv' = 200; '/tv-data' = -401 }; $f = Get-TdOpenHealth 'x' $true; Assert-Equal $f.Mark 'OK' $f.Text
-        foreach ($p in '/board', '/live', '/wall', '/wall-data', '/wall-tvs', '/builder', '/settings', '/api/builder/access', '/api/wall-tvs', '/api/wall-tvs/extend', '/tv/../live', '/tv/%2e%2e/live', '/live/data', '/live/older', '/metrics', '/record/x', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '/TV/../live') { foreach ($n in 200, 403, -401) { $script:Say = @{ '/tv' = 200; '/tv-data' = 401; $p = $n }; $f = Get-TdOpenHealth 'x' $true; Assert-Equal $f.Mark 'FAIL' "$p $n"; Assert-True $f.Text.Contains("$p (HTTP $([Math]::Abs($n)))") $f.Text } }
+        foreach ($p in '/board', '/live', '/wall', '/wall-data', '/wall-tvs', '/builder', '/settings', '/api/builder/access', '/api/wall-tvs', '/api/wall-tvs/extend', '/api/wall-tvs/people', '/tv/../live', '/tv/%2e%2e/live', '/live/data', '/live/older', '/metrics', '/record/x', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '/TV/../live') { foreach ($n in 200, 403, -401) { $script:Say = @{ '/tv' = 200; '/tv-data' = 401; $p = $n }; $f = Get-TdOpenHealth 'x' $true; Assert-Equal $f.Mark 'FAIL' "$p $n"; Assert-True $f.Text.Contains("$p (HTTP $([Math]::Abs($n)))") $f.Text } }
         $script:Say = @{ '/tv' = 200; '/tv-data' = 200 }; Assert-Equal (Get-TdOpenHealth 'x' $true).Mark 'FAIL'; $script:Say = @{}; Assert-Equal (Get-TdOpenHealth 'x' $true).Mark 'WARN'
         Assert-Equal (Get-TdOpenHealth 'x' $false).Mark 'OK'; $script:Say = @{ '/tv' = 200 }; Assert-Equal (Get-TdOpenHealth 'x' $false).Mark 'FAIL'; $script:Say = @{ '/tv' = 403 }; Assert-Throws { Get-TdOpenHealth 'x' $true } '*refuses this network*'
     }
@@ -401,6 +437,18 @@ Describe 'The pages for it' {
     $html = [IO.File]::ReadAllText("$root\LiveView\WallTvs\index.html"); $wall = [IO.File]::ReadAllText("$root\LiveView\Wall\index.html")
     It 'never put the code in an address, in storage or in the console' { Assert-True ($html -notmatch 'td\.keep|localStorage|sessionStorage|console\.\w|history\.|innerHTML'); Assert-True ($wall -match "td\.ask\('tv-code', \{ body: \{ code \} \}\)"); Assert-True ($wall -notmatch 'console\.|localStorage|td\.keep\([^)]*code') }
     It 'goes back to the code field and drops the numbers when a TV was removed' { Assert-True ($wall -match "TV && kind === 'signedout'\) return askCode\(\)"); Assert-True ($wall -match "TV && \['signedout', 'missing'\]\.includes\(problem\.kind\)\)\) \{ data = null") }
+    It 'takes a message away when the next answer is good, also one that the page asked for by itself' -Skip:(-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        $load = [regex]::Match($html, '(?s)async function load\(quiet\) \{.*?\n\}').Value; Assert-True ($load.Length -gt 300)
+        $said = @("$load`n" + @'
+const box = { replaceChildren(...k) { box.now = k.join(); } }, $ = () => box, sites = { replaceChildren() { } }, tvBox = { isConnected: true }, el = () => '', OFF = () => 'off', show = () => { }; let next; const say = [];
+const td = { ask: async () => { if (next instanceof Error) throw next; return next; }, note: (k, t) => t, when: t => t, trouble: p => p.kind };
+(async () => {
+  const good = { sites: [], off: false, fullUntilUtc: '' }, lost = Object.assign(new Error(), { kind: 'offline' });
+  for (const [n, quiet] of [[lost, false], [good, true], [{ ...good, fullUntilUtc: 'noon' }, true], [good, true], [{ ...good, off: true }, true], [lost, true], [good, true]]) { next = n; await load(quiet); say.push(box.now || '-'); }
+  console.log(say.join('|'));
+})();
+'@ | & node -); Assert-Equal $LASTEXITCODE 0 "$said"; Assert-Equal "$said" 'offline|-|Too many codes were tried|-|off|off|-'
+    }
     It 'has no way from a TV to Live' { Assert-True ($wall -match "el\(TV \? 'span' : 'a'"); Assert-True ($wall -match "!TV && e\.key === 'Escape'"); Assert-Equal ([regex]::Matches($wall, "'live'").Count) 2 }
 }
 } finally {

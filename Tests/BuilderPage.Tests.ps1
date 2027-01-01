@@ -201,6 +201,30 @@ const m = merge(live, S, now); return { title: m.brand.title, support: m.brand.s
         Assert-Equal "$($r.title), $($r.support), $($r.message), $($r.one.name), $($r.one.help), $($r.tasks)" 'Mine, Call us, Theirs, Mine, Theirs, 0'
         Assert-Equal ($r.words | ConvertTo-Json -Compress) '{"accept":"I agree"}'; Assert-True ($r.gone -and $r.both -and $r.order); Test-Made ($r.all | ConvertTo-Json -Depth 20)
     }
+    It 'keeps what both did to the same list of words, and its order' -Skip:(-not $node) {
+        $code = @'
+const m = (b, a, n) => merge(b.split(''), a.split(''), n.split('')).join(''), box = (b, a, n) => merge(...[b, a, n].map(l => l.split('').map(id => ({ id })))).map(x => x.id).join('');
+return [m('ab', 'abc', 'abd').split('').sort().join(''), m('abc', 'ab', 'bc'), m('ab', '', 'abc'), m('ab', 'ab', ''), m('ab', 'abc', 'abc'), m('abcd', 'bacd', 'abdc'), box('abcd', 'bacd', 'abdc'), box('abc', 'cab', 'axbc'), box('abc', 'ab', 'xabc'), merge(undefined, ['a'], ['b']).sort(),
+  merge({ open: ['https://a'] }, { open: ['https://b'] }, { open: ['https://c'] }).open];
+'@
+        $r = Invoke-Rule $code | ConvertFrom-Json
+        Assert-Equal ($r[0..4] -join ',') 'abcd,b,c,,abc'; foreach ($o in $r[5], $r[6]) { Assert-True ($o.IndexOf('b') -lt $o.IndexOf('a') -and $o.IndexOf('d') -lt $o.IndexOf('c') -and $o.Length -eq 4) "both moves stay: $o" }
+        Assert-Equal "$($r[7]),$($r[8]),$($r[9] -join '+'),$($r[10] -join '+')" 'caxb,xab,a+b,https://b'          # a button has one address, so two of them are never mixed
+    }
+    It 'keeps the alert, the left out part and the address the other admin added to the same place' -Skip:(-not $node) {
+        $code = @'
+const $ = () => null, said = [], halt = (...t) => said.push(t.join(' ')), show = () => {}, form = show, trouble = show, say = show; let tab = 'alerts', busy = '', hook = null, shut = false, alerts = null, alertsBad = null, alertsAsked = 0, E = null, E0 = null, pickEach = false, linkGone = false, news = {}, refusedPlace = [], alertType = 'failed', alertAs = 'teams', sent = null;
+const place = (types, hide, mention) => ({ id: 'a', name: 'IT', kind: 'teams', types, hide, mention, details: true }), newest = place(['failed', 'quiet'], ['apps', 'timing'], ['ann@contoso.example', 'bo@contoso.example']);
+const ask = async (path, body) => { if (!body) return { places: [newest], etag: '2' }; if (body.etag === '1') throw { why: 'newer' }; sent = body.place; return { places: [body.place], etag: '3', id: 'a' }; };
+//CODE
+(async () => { const was = place(['failed', 'overdue'], ['apps'], ['ann@contoso.example']); takeAlerts({ places: [was], etag: '1' }); openPlace(toEdit(was)); E.types = ['failed', 'overdue', 'started']; E.hide = ['apps', 'scripts']; E.who += ', cy@contoso.example'; await savePlace(); if (sent) throw 'sent too early'; await savePlace(); console.log(JSON.stringify([sent.types, sent.hide, sent.mention].map(l => l.sort()))); })();
+'@
+        $part = (Get-Part 'alerts') -replace 'const focusOn = [^\n]+', ''; $got = "$rules`n$($code.Replace('//CODE', "$part`nconst focusOn = () => {};"))" | & $node - 2>&1; Assert-Equal $LASTEXITCODE 0 "$got"
+        Assert-Equal "$got" '[["failed","quiet","started"],["apps","scripts","timing"],["ann@contoso.example","bo@contoso.example","cy@contoso.example"]]'
+    }
+    It 'keeps what is typed in the add forms when the page is drawn again' {
+        foreach ($m in 'adding ? addBox ||= addForm(self)', 'whoBox ||= addWho()', "refusedPeople = []; whoBox = null; opened.add('more-who')", 'e.setSelectionRange(from, to)') { Assert-True ($page.Contains($m)) $m }
+    }
     It 'warns the first time a setting is used that older computers cannot read, and not after that' -Skip:(-not $node) {
         $code = "const say = (p, v) => { const o = copy(live); put(o, live, p, v); return firstNew(o, live); }; return [firstNew(live, live), say('brand.title', 'a'), say('words.close', 'a'), say('brand.theme', 'dark'), say('brand.logo', 'x'), say('brand.logoDark', 'x'), say('brand.icon', 'x'), say('brand.glass', false)]"
         Assert-Equal (Invoke-Rule $code $builtIn) '[false,false,true,true,true,true,true,true]'
@@ -260,10 +284,10 @@ return { good: good.map(x => badLink(...x)).join(''), silent: wrong.filter(x => 
     }
     It 'gives a place back exactly when nothing was changed, and only settings that belong to its kind' -Skip:(-not $node) {
         $code = @'
-const base = { types: ['failed'], details: false, hide: ['timing'] }, all = [{ id: 'a', name: 'A', kind: 'teams', ...base, mention: ['a@contoso.example'] }, { id: 'b', name: 'B', kind: 'slack', ...base }, { id: 'c', name: 'C', kind: 'email', ...base, types: ['daily'], from: 'm@contoso.example', to: ['a@contoso.example', 'b@contoso.example'] }];
+const base = { types: ['failed'], details: false, hide: ['timing'] }, all = [{ id: 'a', name: 'A', kind: 'teams', ...base, mention: ['a@contoso.example'] }, { id: 'b', name: 'B', kind: 'slack', ...base }, { id: 'c', name: 'C', kind: 'email', ...base, types: ['daily'], from: 'm@contoso.example', to: ['a@contoso.example', 'b@contoso.example'], report: { every: 'week', day: 5, hour: 16, format: 'pdf', leaveOut: ['policy'] } }, { id: 'd', name: 'D', kind: 'email', ...base, types: ['daily'], from: 'm@contoso.example', to: ['a@contoso.example'] }];
 const moved = { ...toEdit(all[0]), id: '', kind: 'slack' }; return [all.map(p => same(toPlace(toEdit(p)), p)), Object.keys(toPlace(moved)), mails(' a@x.example;b@x.example\n a@x.example, ')];
 '@
-        Assert-Equal (Invoke-Rule $code) '[[true,true,true],["name","kind","types","details","hide"],["a@x.example","b@x.example"]]'
+        Assert-Equal (Invoke-Rule $code) '[[true,true,true,true],["name","kind","types","details","hide"],["a@x.example","b@x.example"]]'
     }
     It 'says what still has to be filled in' -Skip:(-not $node) {
         $code = @'
@@ -277,6 +301,16 @@ return [[e(), ''], [e({ id: '' }), ''], [e({ id: '' }), ok], [e(), 'x'], [e({ na
         Assert-Equal (Invoke-Rule $code) 'true'
         $script = [IO.File]::ReadAllText("$root\Azure\Add-TouchdownAlerts.ps1"); $sets = Invoke-Rule 'return SETS' | ConvertFrom-Json
         if ($script -cmatch "Types = [^}]*'quiet'") { foreach ($s in $sets) { Assert-True ($script.Contains("Types = '$($s[2] -join "', '")'")) "$($s[1])" } }          # the script learns about No contact in its own change
+    }
+    It 'says in one line how the report comes, and has the same columns and formats as the relay' -Skip:(-not $node) {
+        $code = "const r = more => ({ kind: 'email', details: true, types: ['overdue', 'failed', 'quiet', 'daily'], report: { ...newReport(), ...more } }); return [getsText(r({ format: 'xlsx' })), getsText({ ...r({ every: 'day' }), types: ['daily'] }), COLS.map(c => c[0]).sort().join(), COLS.filter(c => c[2]).map(c => c[0]).sort().join(), FORMATS.map(f => f[0]).sort().join(), setOf(r())]"
+        $tech, $all, $formats = & (Get-Module Touchdown.Relay) { , @($script:ReportTechnical | Sort-Object); , @($script:ReportParts | Sort-Object); , @($script:ReportFormats.Keys | Sort-Object) }; $low = { param($l) $x = [string[]]@($l); [Array]::Sort($x, [StringComparer]::Ordinal); $x -join ',' }
+        Assert-Equal ((Invoke-Rule $code | ConvertFrom-Json) -join '|') "Failures only, report every Monday at 7:00 AM as Excel|Report every day at 7:00 AM|$(& $low $all)|$(& $low $tech)|$(& $low $formats)|bad"
+    }
+    It 'says every schedule in words, and gives a second email its own name' -Skip:(-not $node) {
+        $code = "const s = r => reportSaid({ report: { ...newReport(), ...r } }); return [s({ hour: 0 }), s({ day: 7, hour: 12 }), s({ every: 'month', hour: 23, format: 'pdf' }), s({ every: 'day', hour: 13 }), reportSaid({})]"
+        Assert-Equal ((Invoke-Rule $code | ConvertFrom-Json) -join '|') 'Report every Monday at 12:00 AM|Report every Sunday at 12:00 PM|Report on the 1st of every month at 11:00 PM as PDF|Report every day at 1:00 PM|Daily summary'
+        Assert-True ($page.Contains('name: newName()') -and $page.Contains("['month', 'Every month']"))
     }
     It 'says which newer alerts a place from before does not get yet' -Skip:(-not $node) {
         $code = "return [['started', 'completed'], ['overdue', 'failed'], ['started', 'completed', 'overdue', 'failed'], ['started', 'completed', 'overdue', 'failed', 'quiet'], ['started', 'provisioned', 'continued', 'completed', 'overdue', 'failed'], ['started', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined'], ['started', 'provisioned', 'continued', 'completed'], ['failed']].map(types => getsText({ types, details: true }))"
@@ -467,6 +501,24 @@ Describe 'Configurator: the first time' {
         Assert-True ($page -match "if \(first && /\^\\s\*your company\\s\*\`$/i\.test\(S\.brand\.company\)\)") 'nobody may publish "Your company"'
     }
     It 'asks for a policy link, or leaves the policy out' { foreach ($m in 'choose Skip for now', 'if (offered && same(S.accept, offered)) delete S.accept', "if (from === 'policy' && t !== 'policy') noOffer()") { Assert-True ($page.Contains($m)) $m } }
+}
+Describe 'Configurator: links, removing a place, and taking the policy out' {
+    It 'says where links may go, at every box for a link and before publishing' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Rule "return [[], ['contoso.com'], ['contoso.com', 'contoso.sharepoint.com'], null].map(sitesSaid)") '["Links can go to any website. Your setup can limit this to your own sites.","Links can only go to contoso.com, and sites under it.","Links can only go to contoso.com, contoso.sharepoint.com, and sites under them.","Your setup decides which websites links can go to. Without a list of sites there, any website is allowed."]'
+        foreach ($m in "text\('brand\.ticketUrl'", "text\('accept\.linkUrl'", "text\(p \+ 'fix\.open\.0'", "f3 = field\(", "id: 'sites' \}") { Assert-True ($page -match "$m[^`n]*?sitesSaid\(sites\)") $m }
+        $t = [regex]::Match($page, '(?m)^function take\(d\).*').Value; $ask = { param($d) Invoke-Rule "let sites, etag, builtIn, first, cannot, versions, listBad; const f = new Function('noTrue', 'let sites, live, etag, builtIn, first, cannot, versions, listBad; ' + $($t | ConvertTo-Json -Compress) + '; return d => { take(d); return sites; }')(x => x); return f($d) ?? 'unknown'" }
+        Assert-Equal (& $ask "{ checklist: {}, linkSites: ['contoso.com'] }") '["contoso.com"]'; Assert-Equal (& $ask '{ checklist: {}, linkSites: [] }') '[]'; Assert-Equal (& $ask '{ checklist: {} }') '"unknown"'
+        Assert-Equal (& $ask "{ checklist: { linkSites: ['contoso.com'] }, builtIn: true }") '["contoso.com"]'; Assert-Equal (& $ask '{ checklist: {}, builtIn: true, canPublish: false }') '"unknown"'
+    }
+    It 'always says to delete the webhook too when a place is removed' {
+        foreach ($k in 'Teams', 'Slack', 'Teams or Slack') { Assert-True ($page -match "Also delete the webhook in $k, because the old link keeps working there") $k }; Assert-Equal ([regex]::Matches($page, '\bremovePlace\(p\.id\)').Count) 1; Assert-True ($page -match 'if \(await td\.confirm\([^\n]*REMOVE\[p\.kind\][^\n]*removePlace\(p\.id\)')
+        Assert-True ([IO.File]::ReadAllText("$root\Azure\Set-TouchdownWebhook.ps1").Contains('also delete the webhook there, because the old link keeps working'))
+    }
+    It 'asks once more before the policy goes away for everybody, and only then' -Skip:(-not $node) {
+        $f = [regex]::Match($page, '(?s)async function sendIt\(\) \{.*?\n\}').Value; Assert-True ($page -match "act\('publish',[^\n]*?, sendIt, \{"); Assert-Equal ([regex]::Matches($page, '(?<!function )\bpublish\(\)').Count) 1 'nothing else publishes'
+        $js = "$f`nlet live, S, yes, asked, sent; const td = { confirm: async () => { asked++; return yes; } }, publish = () => { sent++; }; (async () => { const out = []; for (const [a, b, y] of [[1, 0, 0], [1, 0, 1], [1, 1, 0], [0, 0, 0], [0, 1, 0]]) { live = a ? { accept: {} } : {}; S = b ? { accept: {} } : {}; yes = !!y; asked = sent = 0; await sendIt(); out.push([asked, sent].join('')); } console.log(out.join()); })();"
+        Assert-Equal "$($js | & $node - 2>&1)" '10,11,01,01,01'
+    }
 }
 Describe 'Configurator: a settings file' {
     New-Root

@@ -58,7 +58,7 @@ const td = (() => {
   // <status>
   const STATUS = {
     progress: { word: 'In progress', icon: 'go', kind: 'go', tab: 'now' },
-    ready: { word: 'Ready for its person', icon: 'ok', kind: 'ok', tab: 'now' },
+    ready: { word: 'Pre-provisioned', icon: 'ok', kind: 'ok', tab: 'prep' },
     paused: { word: 'Window closed', icon: 'pause', kind: 'idle', tab: 'now' },
     late: { word: 'Running late', icon: 'late', kind: 'warn', tab: 'help' },
     quiet: { word: 'No contact', icon: 'quiet', kind: 'warn', tab: 'help' },
@@ -80,10 +80,16 @@ const td = (() => {
   // The status of a setup from /live/data. The relay sends the word as "status", or as "state" when that has one of the new words. '' when it sends neither, for a relay from before this.
   function statusOf(run) {
     const s = Object.hasOwn(STATUS, run.status || '') ? run.status : Object.hasOwn(STATUS, run.state || '') && !['paused', 'failed'].includes(run.state) ? run.state : '';
-    return (s === 'progress' || s === 'ready') && run.decision && run.decision.type === 'declined' ? 'declined' : s;
+    // An older relay also says ready when the person is known. That is a setup in progress.
+    const t = s === 'ready' && (run.preProvisioned === false || (run.preProvisioned == null && (run.user || (run.about && run.about.email)))) ? 'progress' : s;
+    return t === 'progress' && run.decision && run.decision.type === 'declined' ? 'declined' : t;
   }
-  // The one color of a setup: its pill, its bar, the stage it is in and the line at the left when it is open. Apps and sign-ins done means that it waits for an answer to the policy, or for somebody to close the window.
-  const kindOfRun = run => { const s = statusOf(run) || 'progress'; return (s === 'finished' && run.problems === true) || (s === 'progress' && (run.state === 'completed' || ['Policy', 'Finished'].includes(run.stage))) ? 'warn' : STATUS[s].kind; };
+  // The one color of a setup: its pill, its bar, the stage it is in and the line at the left when it is open. As long as a setup goes on it is blue, also while it waits for an answer to the policy or for its window.
+  const kindOfRun = run => { const s = statusOf(run) || 'progress'; return s === 'finished' && run.problems === true ? 'warn' : s === 'paused' ? 'go' : STATUS[s].kind; };
+  // The five words for a setup. What exactly is going on stands under it, as the reason.
+  const FIVE = { ready: 'Pre-provisioned', go: 'In progress', ok: 'Finished', warn: 'Needs attention', bad: 'Failed', idle: 'Replaced' }, fiveOf = run => FIVE[statusOf(run) === 'ready' ? 'ready' : kindOfRun(run)];
+  // The counter and tab a setup is under: now, prep, help, done, or old when it was replaced. The same rule on Live and on digital signage. Finished with problems still needs somebody.
+  const tabOf = run => { const s = statusOf(run) || 'progress'; return s === 'finished' && run.problems === true ? 'help' : STATUS[s].tab || 'old'; };
   // </status>
 
   // ---------------------------------------------------------------- times
@@ -112,6 +118,8 @@ const td = (() => {
 
   // ---------------------------------------------------------------- status parts
   const pill = (status, word, kind) => { const s = STATUS[status] || STATUS.progress; return el('span', cx('pill', kindOf(kind || s.kind)), icon(!kind || kind === s.kind ? s.icon : s.kind === 'go' && kind === 'warn' ? 'late' : kind), word || s.word); };          // a clock for what waits for somebody
+  // The status of a setup: a dot, one of the five words, and the reason in soft text. A ring is a computer that waits for its person.
+  const state = (run, reason) => el('span', cx('is', kindOf(kindOfRun(run)), statusOf(run) === 'ready' && 'ring'), el('i', { class: 'dot', 'aria-hidden': 'true' }), el('span', '', fiveOf(run), reason ? el('small', '', reason) : null));
   const dot = kind => el('i', { class: cx('dot', kindOf(kind)), 'aria-hidden': 'true' });
   const tag = (text, kind) => el('span', cx('tag', kindOf(kind)), text);
   const mark = (kind, text, name) => el('span', cx('st', kindOf(kind)), icon(name || { go: 'go', ok: 'ok', warn: 'warn', bad: 'bad' }[kind] || 'info'), el('span', '', text));          // icon and words in the color of the status
@@ -163,7 +171,7 @@ const td = (() => {
       e.preventDefault(); choose(list[to], to); (row.contains(list[to]) ? list[to] : row.querySelectorAll(what)[to]).focus();
     });
   }
-  const inBox = c => [el('span', c.kind ? kindOf(c.kind) : { }, c.icon ? icon(c.icon) : null, c.name), el('b', '', c.value ?? '\u2013'), c.small ? el('small', '', c.small) : null, c.more ? el('em', '', c.trend ? icon(c.trend) : null, c.more) : null];
+  const inBox = c => [el('span', c.kind ? cx(kindOf(c.kind), c.id === 'prep' && 'ring') : { }, c.icon ? icon(c.icon) : null, c.name), el('b', '', c.value ?? '\u2013'), c.small ? el('small', '', c.small) : null, c.more ? el('em', '', c.trend ? icon(c.trend) : null, c.more) : null];
   // One counter as a plain box: { name, value, small, icon, kind, more, trend: 'rise' | 'fall' }
   const counter = c => el('div', 'count', inBox(c));
   // Counters that are tabs: [{ id, name, value, small, icon, kind }]. pick(id) is called on a click and with the arrow keys. .show(list, id) changes the numbers in place and keeps the focus.
@@ -292,7 +300,7 @@ const td = (() => {
   globalThis.addEventListener?.('pageshow', e => { if (e.persisted) location.reload(); });
 
   // ---------------------------------------------------------------- the header
-  const PAGES = [['live', 'Live', 'live'], ['metrics', 'Metrics', 'metrics'], ['settings', 'Configurator', 'builder'], ['wall', 'Wall display', 'wall']];
+  const PAGES = [['live', 'Live', 'live'], ['metrics', 'Metrics', 'metrics'], ['settings', 'Configurator', 'builder'], ['wall', 'Digital signage', 'wall']];
   let me = { name: '', role: '' };
   // Puts the header at the top of the page. Gives back who is signed in: { name, role }. The Configurator is for admins, and the server decides that again. Without an answer the role is empty and the Configurator stays hidden. began: a request for api/me that is on its way already.
   async function header(current, began) {
@@ -318,7 +326,7 @@ const td = (() => {
   const csv = rows => '\ufeff' + rows.map(r => r.map(c => { const t = String(c ?? '').replace(/([;\t\r\n][\s"]*)(?=[=+\-@\uff1d\uff0b\uff0d\uff20])/g, "$1'"); return '"' + (/^\s*[=+\-@\uff1d\uff0b\uff0d\uff20\t\r]/.test(t) && typeof c !== 'number' ? "'" : '') + t.replace(/"/g, '""') + '"'; }).join(',')).join('\r\n') + '\r\n';
   const copy = async text => { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } };
 
-  return { el, icon, still, move, arrive, tick, unfold, fold, STATUS, STAGES, TABS, WORK, statusOf, kindOfRun, now, setClock: serverUtc => { const t = Date.parse(serverUtc); if (t) skew = t - Date.now(); }, span, took, clock, when, stamp, time, plural,
+  return { el, icon, still, move, arrive, tick, unfold, fold, STATUS, STAGES, TABS, WORK, statusOf, kindOfRun, tabOf, fiveOf, state, now, setClock: serverUtc => { const t = Date.parse(serverUtc); if (t) skew = t - Date.now(); }, span, took, clock, when, stamp, time, plural,
     pill, dot, tag, mark, work, workWord, bar, meter, numberBar, steps, doing, kv, table, logPart, logLine, button, busy, arrows, counter, tabs, seg, select, search, field, toggle, check, panel, line, side, tip, days,
     note, empty, loading, toast, dialog, confirm, ask, Problem, patience, getting, trouble, header, keep, save, csv, copy };
 })();

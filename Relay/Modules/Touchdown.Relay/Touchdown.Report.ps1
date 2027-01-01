@@ -1,15 +1,20 @@
 <#
   Touchdown.Report.ps1
-  The daily summary by email: every setup of the day before. Loaded by Touchdown.Relay.psm1.
+  The report by email: every setup of the day before, of the last 7 days, or of the last month. Loaded by Touchdown.Relay.psm1. Touchdown.ReportFile.ps1 makes the report itself.
 
   1. Start-TdDailyReport   a timer asks every 15 minutes which places are due, and queues one message for each
   2. Send-TdDailyReport    reads the runs, claims the day, and sends one email through the same mailbox as the alerts
-  3. ConvertTo-TdDailyMail the words, and the same rows as a CSV file
+  3. ConvertTo-TdReportMail the words, with the file the admin picked
+     ConvertTo-TdDailyMail  the daily summary from before, for a place that was never saved with the new choices
 
-  An email place gets it when "daily" is in its types. One small row for each place in the Runs table (PartitionKey relay) remembers the last day.
+  An email place gets it when "daily" is in its types. One small row for each place in the Runs table (PartitionKey relay) remembers the last day that was covered.
+  "report" on the place says when it comes and how. A weekly report is the same thing, only that it covers the 7 days up to its day. A monthly one comes on the 1st and covers the whole month before.
+  Each place has its own row, so a company can have as many schedules as it has email places.
   The day is claimed before the email leaves. When nobody can tell whether an email left, it is not sent again: missing one is better than two.
 #>
 $script:ReportCatchUpDays = 7                 # after a longer stop than this, start again with the newest day
+$script:ReportCatchUpWeeks = 3                # the same for a weekly report. Setups are kept 30 days, so an older week would have holes
+$script:MaxReportFile     = 2500000           # Graph takes 4 MB for the whole email, and the encoding adds a third
 $script:ReportTries       = 24                # the queue tries 8 times, and the timer brings a day back up to two more times. That is a little over 2 hours
 $script:ReportLogSeconds  = 180               # how long to look in the logs for apps that failed. After that the rows go without
 $script:MaxReportHtml     = 90000             # some mail programs cut off an email over about 100 KB
@@ -44,6 +49,36 @@ function ConvertFrom-TdDay {
     if ([DateTime]::TryParseExact([string]$Text, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d)) { $d }
 }
 
+# ---------------------------------------------------------------- what a place wants
+function Get-TdReportPlan {
+    <# When a place gets its report, and how. Old: nobody chose anything yet, so it is the daily summary from before. #>
+    param($Hook)
+    $r = Get-TdProp $Hook 'report'
+    if ($null -eq $r) { return [pscustomobject]@{ Every = 'day'; Day = 1; Hour = Get-TdReportHour; Format = 'html'; LeaveOut = @(); Old = $true } }
+    [pscustomobject]@{ Every = [string]$r['every']; Day = [int]$r['day']; Hour = [int]$r['hour']; Format = [string]$r['format']; LeaveOut = @($r['leaveOut']); Old = $false }
+}
+
+function Get-TdReportPeriod {
+    <# The days of a report. To: its last day. Without To, for somebody who asks now: yesterday, or the last 7 or 30 days with today. #>
+    param([Parameter(Mandatory)][string]$Every, $To, [Parameter(Mandatory)][DateTimeOffset]$Now)
+    if (-not $To) { $To = [TimeZoneInfo]::ConvertTime($Now, (Get-TdReportZone)).Date; if ($Every -eq 'month') { return [pscustomobject]@{ From = $To.AddDays(-29); To = $To } }; if ($Every -ne 'week') { $To = $To.AddDays(-1) } }
+    [pscustomobject]@{ From = $(switch ($Every) { 'week' { $To.AddDays(-6) } 'month' { $To.AddDays(1 - $To.Day) } default { $To } }); To = $To }
+}
+
+function Get-TdReportDue {
+    <# The last day that the newest report covers, on the clock of the company. Before: the last day of the one before that. Fresh: it came due less than an hour ago. #>
+    param([Parameter(Mandatory)]$Plan, [Parameter(Mandatory)][DateTimeOffset]$Now)
+    $local = [TimeZoneInfo]::ConvertTime($Now, (Get-TdReportZone)).DateTime; $late = $local.TimeOfDay.TotalMinutes - 60 * $Plan.Hour
+    if ($Plan.Every -eq 'month') {
+        $first = $local.Date.AddDays(1 - $local.Day); if ($local.Day -eq 1 -and $late -lt 0) { $first = $first.AddMonths(-1) }
+        return [pscustomobject]@{ Day = $first.AddDays(-1); Before = $first.AddMonths(-1).AddDays(-1); Fresh = $local.Day -eq 1 -and $late -ge 0 -and $late -lt 60 }
+    }
+    $back = if ($Plan.Every -eq 'week') { ([int]$local.DayOfWeek - $Plan.Day + 7) % 7 } else { 0 }
+    if ($late -lt 0 -and -not $back) { $back = if ($Plan.Every -eq 'week') { 7 } else { 1 } }
+    $day = $local.Date.AddDays(-1 - $back)
+    [pscustomobject]@{ Day = $day; Before = $day.AddDays($(if ($Plan.Every -eq 'week') { -7 } else { -1 })); Fresh = -not $back -and $late -lt 60 }
+}
+
 # ---------------------------------------------------------------- which day is due
 function Get-TdReportMark {
     <# Name is what a queued message calls the place. Under a fingerprint, because a name typed by hand can have signs a table refuses.
@@ -56,8 +91,8 @@ function Get-TdReportMark {
 
 function Save-TdReportMark {
     <# Only when nobody else saved it since it was read. Returns the new ETag. It has no LastSeenUtc, so the live view and the clean-up leave it alone. #>
-    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][DateTime]$Day, [Parameter(Mandatory)][string]$State, [int]$Tries, [string]$ETag, [Parameter(Mandatory)][DateTimeOffset]$Now)
-    Save-TdRun ([pscustomobject]@{ PartitionKey = 'relay'; RowKey = "daily-$((Get-TdSha256 $Name).Substring(0, 24))"; Place = $Name; Day = $Day.ToString('yyyy-MM-dd'); State = $State; Tries = $Tries; UpdatedUtc = $Now.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }) -ETag $ETag -New:(-not $ETag)
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][DateTime]$Day, [Parameter(Mandatory)][string]$State, [int]$Tries, [string]$ETag, [Parameter(Mandatory)][DateTimeOffset]$Now, [string]$Every = 'day')
+    Save-TdRun ([pscustomobject]@{ PartitionKey = 'relay'; RowKey = "daily-$((Get-TdSha256 $Name).Substring(0, 24))"; Place = $Name; Day = $Day.ToString('yyyy-MM-dd'); State = $State; Tries = $Tries; Every = $Every; UpdatedUtc = $Now.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }) -ETag $ETag -New:(-not $ETag)
 }
 
 function Set-TdReportOff {
@@ -66,49 +101,68 @@ function Set-TdReportOff {
     $mark = Get-TdReportMark $Name $OldName; $last = ConvertFrom-TdDay (Get-TdProp $mark 'Day')
     if (-not $last -or $mark.State -eq 'off') { return }
     if ($mark.State -eq 'waiting') { $last = $last.AddDays(-1) }          # this one never left
-    [void](Save-TdReportMark -Name $Name -Day $last -State off -ETag ([string](Get-TdProp $mark 'ETag')) -Now $Now)
+    [void](Save-TdReportMark -Name $Name -Day $last -State off -ETag ([string](Get-TdProp $mark 'ETag')) -Now $Now -Every $(if (Get-TdProp $mark 'Every') { $mark.Every } else { 'day' }))
 }
 
 function Get-TdReportDay {
-    <# The day to queue for one place now, or nothing. A new place starts with the next summary. A day that was missed comes first. #>
-    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][DateTimeOffset]$Now, [string]$OldName)
-    $local = [TimeZoneInfo]::ConvertTime($Now, (Get-TdReportZone)).DateTime; $late = $local.TimeOfDay.TotalMinutes - 60 * (Get-TdReportHour)
-    $due = $local.Date.AddDays($(if ($late -ge 0) { -1 } else { -2 }))
+    <# The last day of the report to queue for one place now, or nothing. A new place starts with the next one. One that was missed comes first. #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][DateTimeOffset]$Now, [string]$OldName, $Plan = (Get-TdReportPlan))
+    $d = Get-TdReportDue $Plan $Now; $due = $d.Day; $week = $Plan.Every -eq 'week'; $month = $Plan.Every -eq 'month'; $step = if ($week) { 7 } else { 1 }; $say = @{ Name = $Name; Now = $Now; Every = $Plan.Every }
+    $first = if ($d.Fresh) { $d.Before } else { $due }          # added just before the hour: the first one is this one
+    $reach = if ($week) { 7 * [Math]::Max(0, [Math]::Min($script:ReportCatchUpWeeks, [Math]::Floor((Get-TdRunDays) / 7) - 1)) } else { $script:ReportCatchUpDays }
     $mark = Get-TdReportMark $Name $OldName; $last = ConvertFrom-TdDay (Get-TdProp $mark 'Day'); $tag = [string](Get-TdProp $mark 'ETag')
-    if ($last -and $mark.State -eq 'off') {
-        # Switched on again: only the last day, and not when it was already sent.
-        if ($last -lt $due.AddDays(-1)) { $last = $due.AddDays(-1) }
-        [void](Save-TdReportMark -Name $Name -Day $last -State new -ETag $tag -Now $Now)
+    $was = [string](Get-TdProp $mark 'Every'); if (-not $was) { $was = 'day' }
+    if ($last -and ($mark.State -eq 'off' -or $was -ne $Plan.Every)) {
+        # Switched on again, or to another rhythm: only the last day, and not when it was already sent. A week waits for its own day, and a month for the 1st.
+        if ($mark.State -eq 'waiting') { $last = $last.AddDays(-1) }
+        $low = if ($week -or $month) { $first } else { $due.AddDays(-1) }; if ($last -lt $low) { $last = $low }
+        [void](Save-TdReportMark @say -Day $last -State new -ETag $tag)
     }
-    elseif (-not $last -or $last -lt $due.AddDays(-$script:ReportCatchUpDays)) {
-        # Added just before the hour: the first one is this one.
-        $last = if ($late -ge 0 -and $late -lt 60) { $due.AddDays(-1) } else { $due }
-        [void](Save-TdReportMark -Name $Name -Day $last -State new -ETag $tag -Now $Now)
+    elseif (-not $last -or (-not $month -and $last -lt $due.AddDays(-$reach))) {
+        $last = $first; [void](Save-TdReportMark @say -Day $last -State new -ETag $tag)
     }
     elseif ($mark.State -in 'waiting', 'sending') {
         if (($Now - [DateTimeOffset](ConvertTo-TdUtc $mark.UpdatedUtc)).TotalMinutes -lt 30) { return }      # still being tried
         if ($mark.State -eq 'waiting' -and [int]$mark.Tries -lt $script:ReportTries) { return $last }
         $why = if ($mark.State -eq 'sending') { 'The relay stopped while sending it, so it may or may not have arrived.' } else { 'It failed too many times.' }
-        [void](Save-TdReportMark -Name $Name -Day $last -State $(if ($mark.State -eq 'sending') { 'unsure' } else { 'failed' }) -ETag $tag -Now $Now)
+        [void](Save-TdReportMark @say -Day $last -State $(if ($mark.State -eq 'sending') { 'unsure' } else { 'failed' }) -ETag $tag)
         Write-Error -ErrorAction Continue "The daily summary of $($last.ToString('yyyy-MM-dd')) for '$Name' will not be tried again. $why Send-TouchdownReport.ps1 can send it."
     }
-    if ($last -lt $due) { $last.AddDays(1) }
+    # The oldest one that was missed. Counted back from the newest, so it also fits after another weekday was chosen.
+    # Of months only the newest, because the setups of an older one are gone.
+    if ($last -lt $due) { if ($month) { return $due }; $due.AddDays(-$step * [Math]::Floor((($due - $last).Days - 1) / $step)) }
 }
 
 function Start-TdDailyReport {
     <# Queues what is due and says how many. Queuing the same day twice does no harm: Send-TdDailyReport claims it first. #>
     param([DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
-    $n = 0
-    foreach ($p in @(Get-TdWebhook | Where-Object kind -eq 'email')) {
+    $n = 0; $mail = @(Get-TdWebhook | Where-Object kind -eq 'email'); try { Save-TdMailIdentity } catch { Write-Warning "The relay could not note who it is: $($_.Exception.Message)" }
+    foreach ($p in $mail) {
         try {
             if (-not (Test-TdHookWants $p 'daily')) { Set-TdReportOff -Name (Get-TdPlaceKey $p) -OldName $p.name -Now $Now; continue }
-            $day = Get-TdReportDay -Name (Get-TdPlaceKey $p) -OldName $p.name -Now $Now
-            if ($day) { Add-TdQueueMessage -Queue touchdown-notify -Message (New-TdPlaceMessage $p @{ Type = 'daily'; Day = $day.ToString('yyyy-MM-dd') }); $n++ }
+            $plan = Get-TdReportPlan $p; $day = Get-TdReportDay -Name (Get-TdPlaceKey $p) -OldName $p.name -Now $Now -Plan $plan
+            if ($day) { Add-TdQueueMessage -Queue touchdown-notify -Message (New-TdPlaceMessage $p @{ Type = 'daily'; Day = $day.ToString('yyyy-MM-dd'); Every = $plan.Every }); $n++ }
         }
         catch [Data.DBConcurrencyException] { Write-Host "Another copy of the relay is busy with the daily summary for '$($p.name)'." }
         catch { Write-Error -ErrorAction Continue "The daily summary for '$($p.name)' could not be queued: $($_.Exception.Message)" }
     }
     $n
+}
+
+function Save-TdMailIdentity {
+    <# Writes down who the relay is in Entra: the three numbers in its own sign-in. The Configurator shows them in the line for Exchange. They are no secret. Saved only when they changed. #>
+    $part = (Get-TdToken 'https://graph.microsoft.com').Split('.'); if ($part.Count -ne 3) { return }
+    $text = $part[1].Replace('-', '+').Replace('_', '/'); $who = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($text.PadRight($text.Length + (4 - $text.Length % 4) % 4, '='))) | ConvertFrom-Json
+    $new = [pscustomobject]@{ PartitionKey = 'relay'; RowKey = 'mail'; AppId = [string](Get-TdProp $who 'appid'); ObjectId = [string](Get-TdProp $who 'oid'); TenantId = [string](Get-TdProp $who 'tid') }
+    $id = [guid]::Empty; foreach ($v in $new.AppId, $new.ObjectId, $new.TenantId) { if (-not [guid]::TryParse($v, [ref]$id)) { return } }
+    $was = Get-TdRun 'relay' 'mail'; if ($was -and "$($was.AppId) $($was.ObjectId) $($was.TenantId)" -ceq "$($new.AppId) $($new.ObjectId) $($new.TenantId)") { return }
+    [void](Save-TdRun $new -ETag ([string](Get-TdProp $was 'ETag')) -New:(-not $was))
+}
+
+function Get-TdMailIdentity {
+    <# The same three numbers for the page, or nothing when the relay did not write them yet. #>
+    try { $r = Get-TdRun 'relay' 'mail' } catch { return }
+    if ($r) { [ordered]@{ appId = [string](Get-TdProp $r 'AppId'); objectId = [string](Get-TdProp $r 'ObjectId'); tenantId = [string](Get-TdProp $r 'TenantId') } }
 }
 
 # ---------------------------------------------------------------- the runs of one day
@@ -134,7 +188,7 @@ function Test-TdReportRun {
 function Get-TdReportRun {
     <# The runs of one day, without their logs. Reads every page. #>
     param([Parameter(Mandatory)][string]$FromUtc, [Parameter(Mandatory)][string]$ToUtc)
-    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,PreJson,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson,GroupTag'
+    $base = "https://$(Get-TdSetting TOUCHDOWN_STORAGE).table.core.windows.net/Runs()?`$filter=" + [uri]::EscapeDataString("LastSeenUtc ge '$FromUtc'") + '&$select=PartitionKey,RowKey,DeviceName,Serial,User,OsBuild,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,ChangedUtc,ChangeTimes,AwayMinutes,PreJson,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclinedUtc,Decision,RecordId,PolicyName,AboutJson,GroupTag,SetupUtc,BeganUtc,EndedUtc,StatsJson,Provisioned,ProvisionedUtc,ContinuedSeq,DeclineCount,Account,QuietOnPurpose'
     $next = ''
     do {
         $h = @{}; $page = Invoke-RestMethod -Uri ($base + $next) -Headers (Get-TdStorageHeader) -ResponseHeadersVariable h -TimeoutSec 20
@@ -287,6 +341,27 @@ function ConvertTo-TdDailyMail {
     [ordered]@{ message = $message; saveToSentItems = $true }
 }
 
+function ConvertTo-TdReportMail {
+    <# The report as Microsoft Graph wants it. HTML is the email itself. Any other format is a file, and then the email only has the numbers: no name of a person or a computer. #>
+    param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][string]$Format, [Parameter(Mandatory)][string[]]$To, [string]$Note, [string]$Every)
+    $en = [Globalization.CultureInfo]::InvariantCulture; $s = $Report.Sum; $more = $Report.From -ne $Report.To; $word = switch ($Every) { 'month' { 'monthly' } 'day' { 'daily' } 'week' { 'weekly' } default { if ($more) { 'weekly' } else { 'daily' } } }; $some = [bool]$Report.Lines.Count; $file = $null
+    if ($Format -eq 'html') {
+        $page = ConvertTo-TdReportHtml $Report -Most $script:MaxReportHtml -Note $Note
+        if ($page.Count -lt $Report.Lines.Count) { $page = ConvertTo-TdReportHtml $Report -Most $script:MaxReportHtml -Note @($Note, "The email shows the first $($page.Count). The attached file has all $($Report.Lines.Count)."); $Format = 'csv' } else { $some = $false }
+    } else { $page = ConvertTo-TdReportHtml $Report -List $false -Note @($(if ($some) { 'The list is in the attached file.' }), $Note) }
+    if ($some) {
+        $file = ConvertTo-TdReportFile $Report $Format
+        if ($file.Bytes.Length -gt $script:MaxReportFile) { throw 'The report is too big for an email. Choose Excel, or a report that comes more often.' }
+    }
+    $days = if (Test-TdWholeMonth $Report.From $Report.To) { $Report.To.ToString('MMMM yyyy', $en) } else { "$($Report.From.ToString('MMM d', $en))$(if ($more) { " to $($Report.To.ToString('MMM d', $en))" })" }; $many = "$($s.All) computer$(if ($s.All -ne 1) { 's' })$(if ($s.Bad) { ", $($s.Bad) with trouble" })"
+    $message = [ordered]@{
+        subject = "Touchdown $word report, ${days}: $(if ($s.All) { $many } else { 'no computers' })"
+        body = @{ contentType = 'HTML'; content = $page.Text }; toRecipients = @($To | ForEach-Object { @{ emailAddress = @{ address = $_ } } })
+    }
+    if ($file) { $message.attachments = @([ordered]@{ '@odata.type' = '#microsoft.graph.fileAttachment'; name = $file.Name; contentType = $file.Type; contentBytes = [Convert]::ToBase64String($file.Bytes) }) }
+    [ordered]@{ message = $message; saveToSentItems = $true }
+}
+
 # ---------------------------------------------------------------- sending
 function Get-TdSendProblem {
     <# What went wrong, without the address in it, and whether the email surely did not leave. After a timeout or a crash on their side it may have. #>
@@ -305,28 +380,33 @@ function Send-TdDailyReport {
     $key = Get-TdPlaceKey $hook; $name = [string]$hook.name          # the day is remembered under the key, and people read the name
     if ($hook.kind -ne 'email') { Write-Warning "'$name' is not an email place. The daily summary only goes by email."; return $false }
     if (-not $ask -and -not (Test-TdHookWants $hook 'daily')) { Write-Warning "'$name' no longer gets the daily summary. Not sent."; return $false }
-    $today = [TimeZoneInfo]::ConvertTime($Now, (Get-TdReportZone)).Date; $day = if ($text -or -not $ask) { ConvertFrom-TdDay $text } else { $today.AddDays(-1) }
-    if (-not $day -or $day -gt $today -or $day -lt $today.AddDays(-(Get-TdRunDays))) { Write-Warning "The daily summary needs a day like 2026-12-27, not in the future and at most $(Get-TdRunDays) days ago. Nothing was sent."; return $false }
-    $label = $day.ToString('yyyy-MM-dd'); $mark = $null; $tag = ''; $tries = 1
+    $plan = Get-TdReportPlan $hook; $every = [string](Get-TdProp $Item 'Every'); if ($every -and $every -ne $plan.Every) { Write-Host "'$name' now gets the report at other times. This one is left out."; return $false }
+    $today = [TimeZoneInfo]::ConvertTime($Now, (Get-TdReportZone)).Date; $day = ConvertFrom-TdDay $text; $days = if ($day -or ($ask -and -not $text)) { Get-TdReportPeriod $plan.Every $day -Now $Now }; $day = if ($days) { $days.To }; $most = [Math]::Max((Get-TdRunDays), $(if ($plan.Every -eq 'month') { 31 } else { 0 }))          # a month that comes late is still sent
+    if (-not $day -or $day -gt $today -or $day -lt $today.AddDays(-$most)) { Write-Warning "The daily summary needs a day like 2026-12-27, not in the future and at most $most days ago. Nothing was sent."; return $false }
+    $label = $day.ToString('yyyy-MM-dd'); $kind = switch ($plan.Every) { 'week' { 'weekly report to' } 'month' { 'monthly report to' } default { 'daily summary of' } }; $mark = $null; $tag = ''; $tries = 1
     if (-not $ask) {
         $mark = Get-TdReportMark $key $name; $last = ConvertFrom-TdDay (Get-TdProp $mark 'Day'); $tag = [string](Get-TdProp $mark 'ETag')
-        if ($last -and ($last -gt $day -or ($last -eq $day -and $mark.State -ne 'waiting'))) { Write-Host "The daily summary of $label for '$name' was already handled ($($mark.State)). Not sent again."; return $false }
+        if ($last -and ($last -gt $day -or ($last -eq $day -and $mark.State -ne 'waiting'))) { Write-Host "The $kind $label for '$name' was already handled ($($mark.State)). Not sent again."; return $false }
         if ($last -eq $day) { $tries = 1 + [int](Get-TdProp $mark 'Tries') }
     }
     try {
-        $report = New-TdDailyReport -Day $day -Details ((Get-TdProp $hook 'details') -ne $false) -Now $Now; $count = $report.Rows.Count
-        $quiet = -not $count -and -not $ask -and (Get-TdSetting TOUCHDOWN_REPORT_QUIET 'false') -ne 'true'
+        $details = (Get-TdProp $hook 'details') -ne $false
+        $report = if ($plan.Old) { New-TdDailyReport -Day $day -Details $details -Now $Now } else { New-TdReport -From $days.From -To $days.To -LeaveOut (Get-TdReportLeaveOut $plan.LeaveOut $details) -Now $Now }
+        $count = if ($plan.Old) { $report.Rows.Count } else { $report.Sum.All }
+        # A week or a month without setups is said too, so nobody wonders whether the report still works.
+        $quiet = -not $count -and -not $ask -and $plan.Every -eq 'day' -and (Get-TdSetting TOUCHDOWN_REPORT_QUIET 'false') -ne 'true'
         if (-not $quiet) {
-            $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-TdDailyMail -Report $report -To @($hook.to) -Note $(if ($ask) { 'Sent again by an admin.' }) | ConvertTo-Json -Depth 8 -Compress))
+            $mail = if ($plan.Old) { ConvertTo-TdDailyMail -Report $report -To @($hook.to) -Note $(if ($ask) { 'Sent again by an admin.' }) } else { ConvertTo-TdReportMail -Report $report -Format $plan.Format -To @($hook.to) -Note $(if ($ask) { 'An admin asked for this one. The next one still comes at its own time.' }) -Every $plan.Every }
+            $body = [Text.Encoding]::UTF8.GetBytes(($mail | ConvertTo-Json -Depth 8 -Compress))
             $web = @{ Uri = "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($hook.from))/sendMail"; Headers = @{ Authorization = 'Bearer ' + (Get-TdToken 'https://graph.microsoft.com') } }
         }
         # The claim. Of two copies with the same message, only one gets past this line.
-        if (-not $ask) { $tag = Save-TdReportMark -Name $key -Day $day -State $(if ($quiet) { 'quiet' } else { 'sending' }) -Tries $tries -ETag $tag -Now $Now }
+        if (-not $ask) { $tag = Save-TdReportMark -Name $key -Day $day -State $(if ($quiet) { 'quiet' } else { 'sending' }) -Tries $tries -ETag $tag -Now $Now -Every $plan.Every }
     }
-    catch [Data.DBConcurrencyException] { Write-Host "Another copy of the relay took the daily summary of $label for '$name'."; return $false }
+    catch [Data.DBConcurrencyException] { Write-Host "Another copy of the relay took the $kind $label for '$name'."; return $false }
     catch {
         $failed = $_
-        if (-not $ask) { try { [void](Save-TdReportMark -Name $key -Day $day -State waiting -Tries $tries -ETag $tag -Now $Now) } catch { Write-Warning "Could not mark the daily summary as failed: $($_.Exception.Message)" } }
+        if (-not $ask) { try { [void](Save-TdReportMark -Name $key -Day $day -State waiting -Tries $tries -ETag $tag -Now $Now -Every $plan.Every) } catch { Write-Warning "Could not mark the daily summary as failed: $($_.Exception.Message)" } }
         throw $failed
     }
     if ($quiet) { Write-Host "No setups on $label. No daily summary for '$name'."; return $false }
@@ -334,17 +414,17 @@ function Send-TdDailyReport {
     try { [void](Invoke-WebRequest -Method Post @web -Body $body -ContentType 'application/json; charset=utf-8' -TimeoutSec 60 -OperationTimeoutSeconds 60) }
     catch {
         $problem = Get-TdSendProblem $_.Exception          # the raw error can have the mailbox in it, so it is not logged
-        if (-not $ask) { try { [void](Save-TdReportMark -Name $key -Day $day -State $(if ($problem.Never) { 'waiting' } else { 'unsure' }) -Tries $tries -ETag $tag -Now $Now) } catch { Write-Warning "Could not mark the daily summary: $($_.Exception.Message)" } }
-        if ($problem.Never) { throw "Sending the daily summary of $label to '$name' failed ($($problem.Text))." }
-        Write-Error -ErrorAction Continue "The daily summary of $label for '$name' may or may not have arrived ($($problem.Text)), so it will not be tried again. Send-TouchdownReport.ps1 can send it."
+        if (-not $ask) { try { [void](Save-TdReportMark -Name $key -Day $day -State $(if ($problem.Never) { 'waiting' } else { 'unsure' }) -Tries $tries -ETag $tag -Now $Now -Every $plan.Every) } catch { Write-Warning "Could not mark the daily summary: $($_.Exception.Message)" } }
+        if ($problem.Never) { throw "Sending the $kind $label to '$name' failed ($($problem.Text))." }
+        Write-Error -ErrorAction Continue "The $kind $label for '$name' may or may not have arrived ($($problem.Text)), so it will not be tried again. Send-TouchdownReport.ps1 can send it."
         return $false
     }
     # It left. From here on nothing may throw, or the queue would send it once more.
-    try { if (-not $ask) { [void](Save-TdReportMark -Name $key -Day $day -State sent -Tries $tries -ETag $tag -Now $Now) } } catch { Write-Warning "Sent, but could not mark it: $($_.Exception.Message)" }
-    Write-Host "Sent the daily summary of $label to '$name': setups: $count."
+    try { if (-not $ask) { [void](Save-TdReportMark -Name $key -Day $day -State sent -Tries $tries -ETag $tag -Now $Now -Every $plan.Every) } } catch { Write-Warning "Sent, but could not mark it: $($_.Exception.Message)" }
+    Write-Host "Sent the $kind $label to '$name': setups: $count."
     try {
         $at = [DateTime]::UtcNow.ToString('o')
-        Add-TdQueueMessage -Queue touchdown-history -Message @{ rows = @(@{ TimeGenerated = $at; EventTime = $at; EventType = 'notification'; Detail = "Sent the daily summary of $label to $name, setups: $count$(if ($ask) { ', asked for by an admin' })" }) }
+        Add-TdQueueMessage -Queue touchdown-history -Message @{ rows = @(@{ TimeGenerated = $at; EventTime = $at; EventType = 'notification'; Detail = "Sent the $kind $label to $name, setups: $count$(if ($ask) { ', asked for by an admin' })" }) }
     } catch { Write-Warning "Sent, but could not record it: $($_.Exception.Message)" }
     $false
 }

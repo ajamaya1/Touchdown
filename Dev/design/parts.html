@@ -11,7 +11,7 @@
 <body>
 <main class="page show" id="page"></main>
 <script>/*td-shared-js*/
-// Every shared part on one page, with made-up data. For pictures and for trying the keyboard. Open /parts on the pretend server. /parts?wall shows the parts of the wall display.
+// Every shared part on one page, with made-up data. For pictures and for trying the keyboard. Open /parts on the pretend server. /parts?wall shows the parts of digital signage.
 const { el } = td, page = document.getElementById('page'), ago = m => new Date(Date.now() - m * 60000).toISOString(), put = (title, ...kids) => page.append(el('h2', '', title), ...kids);
 const counts = [{ id: 'now', name: 'In progress', icon: 'go', kind: 'go', value: 5, small: 'right now' }, { id: 'help', name: 'Needs attention', icon: 'warn', kind: 'warn', value: 4, small: 'right now' }, { id: 'done', name: 'Finished', icon: 'ok', kind: 'ok', value: 31, small: 'last 7 days' }];
 const head = (type, name, sub, status, word, open) => el('div', 'pc-head', td.icon(type, 'lg'), el('div', '', el('div', 'pc-name', td.dot(td.STATUS[status].kind), el('button', { type: 'button', 'aria-expanded': String(!!open), 'aria-label': 'Show details of ' + name }, name)), el('div', 'pc-sub', sub)), td.pill(status, word));
@@ -48,7 +48,7 @@ function parts() {
   put('Metrics', el('div', 'counts even', td.counter({ name: 'Finished', value: 131, small: 'computers', more: '12 more than the 7 days before', trend: 'rise' }), td.counter({ name: 'Typical duration', value: '1 h 3 min', small: 'from 131 computers' }), td.counter({ name: 'Without problems', value: '83%', small: '116 of 140' }), td.counter({ name: 'Longest stage', value: 'Apps', small: '29 min on average' })),
     el('div', 'duo', td.panel('Top problems', '', td.table(['Problem', ['Computers', 'w'], ['Where', '']], top.map(([a, n, w]) => [a, td.numberBar(n, 14, n), w]))), td.panel('Setups per day', '', td.days(list), el('details', '', el('summary', '', 'Show as a table'), td.table(['Day', ['Setups', 'r']], list.slice(0, 3).map(d => [d.label, d.n]), { stack: false }))),
       td.panel('Sites', '', td.table(['Site', ['Finished', 'w'], ['Typical duration', 'r'], ['Problems', 'r']], [['Austin', td.numberBar(51, 51, 51, 'ok'), '1 h 1 min', td.mark('warn', '14 of 40')], ['Lyon', td.numberBar(40, 51, 40, 'ok'), '52 min', '0 of 40']]))));
-  page.append(el('div', 'foot', el('span', '', 'Updated ' + td.clock(Date.now()) + ' \u00b7 instant updates are on'), el('div', '', td.button('Export list', () => {}, { kind: 'text' }), td.button('Copy link', () => {}, { kind: 'text' }), el('a', { class: 'btn text', href: 'wall' }, 'Wall display'))));
+  page.append(el('div', 'foot', el('span', '', 'Updated ' + td.clock(Date.now()) + ' \u00b7 instant updates are on'), el('div', '', td.button('Export list', () => {}, { kind: 'text' }), td.button('Copy link', () => {}, { kind: 'text' }), el('a', { class: 'btn text', href: 'wall' }, 'Digital signage'))));
 }
 function wall() {
   document.documentElement.classList.add('wall'); const show = location.search.includes('off'); td.header = null;

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wall display - Touchdown</title>
+<title>Digital signage - Touchdown</title>
 <style>/*td-shared-css*/
 .two{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 var(--s5);max-width:1100px}.two .f .field{max-width:none}.names{grid-column:1/-1;margin-bottom:var(--s3)}.two .btn{justify-self:start}
 .soon{color:var(--warn)}.acts2{display:flex;justify-content:flex-end}
@@ -15,12 +15,12 @@
 </head>
 <body>
 <main class="page" id="page">
-  <div class="head"><div><h1>TVs</h1><p class="soft">Show the wall display on a TV without a Microsoft sign-in. A TV never shows a person, an email address, a policy answer or a log.</p></div><a class="btn" href="wall">Open the wall display</a></div>
+  <div class="head"><div><h1>TVs</h1><p class="soft">Show digital signage on a TV without a Microsoft sign-in. A TV shows no names of people until you turn that on for it. It never shows an email address, a policy answer or a log.</p></div><a class="btn" href="wall">Open digital signage</a></div>
   <div id="trouble"></div>
   <div id="all"></div>
 </main>
 <script>/*td-shared-js*/
-// The TVs that show the wall display. Names of TVs and sites only go on the page as text, never as HTML.
+// The TVs that show digital signage. Names of TVs and sites only go on the page as text, never as HTML.
 // The server gives a code once. It is only on the screen: not in the address, not in this browser's storage and not in a message of the console.
 const { el } = td, $ = id => document.getElementById(id), LINK = new URL('tv', location.href).href;
 const spaced = code => code.slice(0, 4) + ' ' + code.slice(4);
@@ -46,7 +46,7 @@ const until = x => el('span', x.soon ? 'st soon' : null, x.soon ? td.icon('late'
 const copier = (text, what) => { const b = td.button('Copy', async () => td.toast(await td.copy(text) ? what + ' copied' : 'Copying did not work. Select it and copy it yourself.'), { label: 'Copy the ' + what.toLowerCase() }); return b; };
 function show(d) {
   const t = d.tvs, c = d.codes;
-  tvBox.replaceChildren(td.panel('TVs', '', t.length ? td.table(['Name', 'Shows', 'Added by', 'Added', 'Access ends', 'Last seen', ['', 'r']], t.map(x => [el('b', '', x.name), shows(x), x.addedBy, td.time(x.addedUtc), until(x), td.time(x.seenUtc), el('span', 'acts2', td.button('Extend', () => extend(x), { kind: 'text', label: 'Extend ' + x.name }), td.button('Remove', () => drop(x, true), { kind: 'text danger', label: 'Remove ' + x.name }))]), { label: 'TVs' }) : el('p', 'soft', 'No TV is added yet.'), t.length ? el('p', 'soft small', 'Last seen can be 15 minutes behind. A TV needs a new code when its access has ended, and when it was off for 90 days.') : null));
+  tvBox.replaceChildren(td.panel('TVs', '', t.length ? td.table(['Name', 'Shows', 'Show names of people', 'Added by', 'Added', 'Access ends', 'Last seen', ['', 'r']], t.map(x => [el('b', '', x.name), shows(x), peopleOf(x), x.addedBy, td.time(x.addedUtc), until(x), td.time(x.seenUtc), el('span', 'acts2', td.button('Extend', () => extend(x), { kind: 'text', label: 'Extend ' + x.name }), td.button('Remove', () => drop(x, true), { kind: 'text danger', label: 'Remove ' + x.name }))]), { label: 'TVs' }) : el('p', 'soft', 'No TV is added yet.'), t.length ? el('p', 'soft small', 'Last seen can be 15 minutes behind. A TV needs a new code when its access has ended, and when it was off for 90 days.') : null));
   codeBox.replaceChildren(...(c.length ? [td.panel('Codes that wait', '', td.table(['Name', 'Shows', 'Made by', 'Access for', 'Code works until', ['', 'r']], c.map(x => [el('b', '', x.name), shows(x), x.addedBy, span(x.days), td.time(x.untilUtc), td.button('Cancel', () => drop(x, false), { kind: 'text danger', label: 'Cancel the code for ' + x.name })]), { label: 'Codes that wait' }))] : []));
 }
 function give(d) {
@@ -67,8 +67,20 @@ async function extend(x) {
   box.append(el('h2', '', 'Extend ' + x.name), td.field('From now, the TV keeps access for', pick, 'Nobody has to go to the TV. This can also make the time shorter.'), el('div', 'acts', td.button('Cancel', close), ok)); box.oncancel = e => { e.preventDefault(); close(); };
   document.body.append(box); box.showModal();
 }
+// Names of people on this TV. Off until an admin turns it on. A TV without a line for each computer has no place for them. The server decides, this only asks.
+const peopleOf = x => {
+  if (!['names', 'serials'].includes(x.show)) return el('span', 'soft', 'No lines');
+  const i = el('input', { type: 'checkbox', checked: !!x.people, 'aria-label': 'Show names of people on ' + x.name, onchange: () => people(x, i) }); return el('label', 'check', i, el('span', '', x.people ? 'On' : 'Off'));
+};
+async function people(x, box) {
+  const on = box.checked; box.checked = !on;          // it changes when the server has saved it
+  if (on && !await td.confirm('Show names of people on ' + x.name + '?', 'Everybody who can see this screen can read who gets which computer.', 'Show names', { danger: false })) return;
+  trouble.replaceChildren(); box.disabled = true;
+  try { show(await td.ask('api/wall-tvs/people', { body: { id: x.id, on } })); td.toast(on ? 'Names of people are on' : 'Names of people are off'); }
+  catch (p) { box.disabled = false; trouble.replaceChildren(td.trouble(p)); if (p.kind === 'missing') load(true); }
+}
 async function drop(x, isTv) {
-  if (!await td.confirm(isTv ? 'Remove ' + x.name + '?' : 'Cancel the code for ' + x.name + '?', isTv ? 'The TV stops showing the wall display within a minute and asks for a code again.' : 'Nobody can use this code anymore.', isTv ? 'Remove' : 'Cancel the code', { no: isTv ? 'Cancel' : 'Keep it' })) return;
+  if (!await td.confirm(isTv ? 'Remove ' + x.name + '?' : 'Cancel the code for ' + x.name + '?', isTv ? 'The TV stops showing digital signage within a minute and asks for a code again.' : 'Nobody can use this code anymore.', isTv ? 'Remove' : 'Cancel the code', { no: isTv ? 'Cancel' : 'Keep it' })) return;
   trouble.replaceChildren();
   try { show(await td.ask('api/wall-tvs/remove', { body: { id: x.id } })); if (!isTv) made.replaceChildren(); td.toast(isTv ? 'Removed' : 'Canceled'); }
   catch (p) { trouble.replaceChildren(td.trouble(p)); if (p.kind === 'missing') load(true); }
@@ -76,8 +88,9 @@ async function drop(x, isTv) {
 const OFF = () => td.note('info', 'TVs are switched off', 'No TV shows anything, and no code works. You can still remove TVs here. The person who set up Touchdown can switch them on: run Deploy-TouchdownRelay.ps1 with -WallTv.');
 async function load(quiet) {
   try {
-    const d = await td.ask('api/wall-tvs'); if (!quiet) $('trouble').replaceChildren(d.off ? OFF() : '');  sites.replaceChildren(...d.sites.map(s => el('option', { value: s })));
-    if (d.fullUntilUtc) $('trouble').replaceChildren(td.note('warn', 'Too many codes were tried', 'No code is taken until ' + td.when(d.fullUntilUtc) + '. TVs that are on keep working.'));
+    const d = await td.ask('api/wall-tvs'); sites.replaceChildren(...d.sites.map(s => el('option', { value: s })));
+    // From every good answer, so a message goes away when it is not true any more.
+    $('trouble').replaceChildren(d.fullUntilUtc ? td.note('warn', 'Too many codes were tried', 'No code is taken until ' + td.when(d.fullUntilUtc) + '. TVs that are on keep working.') : d.off ? OFF() : '');
     if (!tvBox.isConnected) $('all').replaceChildren(d.off ? trouble : td.panel('Add a TV', '', form, trouble, made), codeBox, tvBox);
     show(d);
   } catch (p) { if (!quiet || p.kind === 'denied' || p.kind === 'signedout') { if (p.kind !== 'offline' && p.kind !== 'down') $('all').replaceChildren(); $('trouble').replaceChildren(td.trouble(p, () => load())); } }

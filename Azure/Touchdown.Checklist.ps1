@@ -7,6 +7,7 @@
     builtin.json     the checklist inside the last script or package. The builder page compares with it, because computers do too
     history/         every checklist that was online before
 #>
+. "$PSScriptRoot\..\Relay\Modules\Touchdown.Relay\Touchdown.Picture.ps1"          # the picture check of the Configurator
 
 function Get-TdStorageToken {
     $t = (Get-AzAccessToken -ResourceUrl 'https://storage.azure.com/').Token
@@ -75,24 +76,31 @@ function Add-TdLinkSite {
 
 function Publish-TdChecklist {
     <# Publishes a checklist that was checked already. The one before is kept first. Nobody else's change is ever written over.
+       The built-in one is saved after that, so when it says that nothing was published, nothing at all was changed.
+       Written: when the file was last changed. Somebody published a newer one in the Configurator? Then it asks first, unless Force is given.
        Same: the checklist could only be compared with itself, so it never replaces a built-in one that is there. Release: the version of Touchdown that made the built-in one. #>
-    param([Parameter(Mandatory)][string]$Storage, [Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$BuiltInText, [switch]$Same, [string]$Release)
-    Publish-TdBuiltIn -Storage $Storage -Text $BuiltInText -Release $Release -OnlyNew:$Same
+    param([Parameter(Mandatory)][string]$Storage, [Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$BuiltInText, [switch]$Same, [string]$Release, [Nullable[DateTime]]$Written, [switch]$Force)
+    $base = { try { Publish-TdBuiltIn -Storage $Storage -Text $BuiltInText -Release $Release -OnlyNew:$Same } catch { throw "The checklist is online, but the built-in one that the Configurator compares with is not saved. $($_.Exception.Message) Run this again." } }
     $plain = Test-TdPlainWindow $Text; $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-TdOnlineText $Text)); $copy = ''; $only = @{ 'If-None-Match' = '*' }
     $now = Invoke-TdBlob $Storage Get 'touchdown.json'
     if ($now.Code -eq 200) {
-        if ([Convert]::ToBase64String($now.Bytes) -ceq [Convert]::ToBase64String($bytes)) { return [pscustomobject]@{ Changed = $false; Copy = '' } }
-        # Named by when it was published and its contents, so running this twice keeps one copy.
+        if ([Convert]::ToBase64String($now.Bytes) -ceq [Convert]::ToBase64String($bytes)) { & $base; return [pscustomobject]@{ Changed = $false; Copy = '' } }
+        if ($now.Who -and $Written -and $now.Modified -gt $Written -and -not $Force) {
+            Write-Warning "Somebody published a newer checklist in the Configurator, on $($now.Modified.ToString('yyyy-MM-dd HH:mm')) UTC. Your file is from $($Written.ToString('yyyy-MM-dd HH:mm')) UTC, so it does not have those changes."
+            if ("$(Read-Host 'Replace the newer one with your file? It is kept under history. (Y or N)')" -notmatch '^\s*y') { throw 'The newer checklist stays online. Nothing was published. To keep both, download that one in the Configurator and make your changes in it.' }
+        }
+        # Named by when it was published and its contents, so running this twice keeps one copy. 409 or 412: that copy is there already.
         $copy = 'history/touchdown-{0}-{1}.json' -f $now.Modified.ToString('yyyyMMdd-HHmmss'), [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$now.Bytes)).Substring(0, 8).ToLowerInvariant()
         $keep = @{ 'If-None-Match' = '*' }; if ($now.Who) { $keep['x-ms-meta-who'] = $now.Who }          # who published that one on the builder page
         $r = Invoke-TdBlob $Storage Put $copy -Header $keep -Body $now.Bytes
-        if ($r.Code -notin 201, 409) { throw "Could not keep a copy of the current checklist (HTTP $($r.Code)). Nothing was published." }
+        if ($r.Code -notin 201, 409, 412) { throw "Could not keep a copy of the current checklist (HTTP $($r.Code)). Nothing was published." }
         $only = @{ 'If-Match' = $now.ETag }          # stops if someone else changed it in between
     }
     elseif ($now.Code -ne 404) { throw "$(Get-TdStorageProblem $now.Code) Nothing was published." }
     $r = Invoke-TdBlob $Storage Put 'touchdown.json' -Header $only -Body $bytes
     if ($r.Code -in 409, 412) { throw 'Someone else changed the checklist just now. Nothing was published. Run this again.' }
     if ($r.Code -ne 201) { throw "The checklist could not be published. $(Get-TdStorageProblem $r.Code)" }
+    & $base
     if ($plain -and -not ($now.Code -eq 200 -and (Test-TdPlainWindow ([Text.Encoding]::UTF8.GetString($now.Bytes))))) { Write-Warning 'This is the first time the see-through window is switched off (brand.glass). Computers with a Touchdown from before 1.2.0 cannot read that. They skip everything you publish and keep the last checklist that worked, until they get the newest Touchdown. Update Touchdown on your computers first.' }
     [pscustomobject]@{ Changed = $true; Copy = $copy }
 }
@@ -102,7 +110,7 @@ function Publish-TdBuiltIn {
     param([Parameter(Mandatory)][string]$Storage, [Parameter(Mandatory)][string]$Text, [string]$Release, [switch]$OnlyNew)
     $h = @{}; if ($OnlyNew) { $h['If-None-Match'] = '*' }; if ($Release) { $h['x-ms-meta-release'] = $Release }
     $r = Invoke-TdBlob $Storage Put 'builtin.json' -Header $h -Body ([Text.Encoding]::UTF8.GetBytes($Text))
-    if ($r.Code -notin 201, 409, 412) { throw "The built-in checklist could not be saved. $(Get-TdStorageProblem $r.Code) Nothing was published." }
+    if ($r.Code -notin 201, 409, 412) { throw "The built-in checklist could not be saved. $(Get-TdStorageProblem $r.Code)" }
 }
 
 # ---------------------------------------------------------------- the first checklist

@@ -214,15 +214,36 @@ function Get-TdIntuneName {
     if ($n) { $n } elseif ($Seen["name:$g"]) { $Seen["name:$g"] } else { "$Kind $($g.Substring(0, 8))" }
 }
 
+# Names that hold a secret, and the other shapes a secret has. Each shape: the pattern, and what comes in its place. Made once, because every line goes through them.
+$script:SecretName = 'passw|passphrase|passcode|pwd|secret|token|api[_ -]?key|private[_ -]?key|credential|psk|kennwort|wachtwoord|contrase|senha'
+$script:SecretHint = [regex]"(?i)pass|(?:pw|rp|ipk|pin|otp)\b|key|auth|bearer|basic|eyJ|private|net.*user|-p|-\w{5,6}-|$($script:SecretName)"          # a line without any of these is done quickly
+$script:SecretShapes = @(
+    @('(?is)-----BEGIN [\w ]*(?:PRIVATE|SECRET).*?(?:-----END[^-]*-----|\z)', '***'),
+    @('(?<![\w-])eyJ[\w-]{5,}(?:\.[\w*-]*)*', '***'),          # a sign-in token
+    @('(?i)\b(authorization[\\"'']*\s*[:=])[^\r\n]+', '$1***'),
+    @('(?i)\b((?:bearer|basic)\s+)(?=\S*[\d=]|\S{20})[\w.~+/=-]{6,}', '$1***'),
+    @("(?is)((?:[\w-]*(?:$($script:SecretName)|key)[\w-]*|(?<![\w-])(?:pw|pin|otp))(\\*)([""'])\s*:\s*)(?:\2\3(?:(?!(?<!\\)\2\3).)*(?:\2\3|\z)|[^\s,}\]""'\\]+)", '$1***'),          # {"password":"x"}, also as {\"password\":\"x\"}
+    @("(?is)\b((?:key|name|id)\s*=\s*([""'])[^""']*(?:$($script:SecretName)|key)[^""']*\2\s+value\s*=\s*)([""']).*?(?:\3|\z)", '$1***'),          # <add key="ApiKey" value="x"/>
+    @("(?is)(?<![/\w:.-])([\w:.-]*(?:$($script:SecretName)|key)[\w:.-]*(?:\s[^<>]*[""'])?(?:>|&gt;))(?!\s*(?:<|&lt;)/)(?:(?!(?:<|&lt;)/).)*", '$1***'),          # <Password>x</Password>
+    @('(?i)\b((?:pass(?:word|code|phrase|wort)|kennwort|wachtwoord|pwd)\s+(?:(?:(?:is|was|ist)\s+)?(?:set\s+to|now|is|was|ist)\s*:?\s+(?!(?:an?|the|not?|set|in|on|to|go|now|only|still|too|being|changed|saved|stored|wrong|(?:in)?correct|(?:in)?valid|expired|required|missing|empty|ready|never|reset|rejected|refused)\b)|(?=["''])))(?:"[^"]*"?|''[^'']*''?|\S+)', '$1***'),
+    @("(?i)(?<![\w-])((?:[\w-]*(?:$($script:SecretName))\w*|pass|(?:product|licen[cs]e|activation|recovery) key)\s+(?:is\s+|was\s+)?)(?!0x|[{(]|v?\d+(?:\.\d+)*[.,)]?(?:\s|$))(?=\S*\d)(?=\S*[a-z])[^\s""']{4,}", '$1***'),          # a word with letters and numbers right after it
+    @('(?i)\b(passphrase\s*[=:]\s*)(?!["''*])[^,;\r\n]+', '$1***'),
+    @('(?i)(\bnet1?(?:\.exe)?["'']?\s+user\s+)(?!/)(?:"[^"]*"|\S+)\s+(?!/)(?:"[^"]*"?|\S+)', '$1***'),
+    @('(?i)(?<!\S)(-p)(?!ath|ort|ro|ackage|olicy|atch|rint|lat|refix|aram)(?=\S*\d)(?=\S*[a-z])[^\s:=]{4,}', '$1***'),          # -pSecret1
+    @('(?i)(?<![\w-])(?:[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}|\d{6}(?:-\d{6}){3,7})(?![\w-])', '***')) | ForEach-Object { , @([regex]$_[0], $_[1]) }          # a product key, a recovery key of BitLocker
+
+$script:LongWord = [regex]'[\w.-]{200,}|["\\]{40,}'          # no word is this long, so it is a key or a file. It goes first, because the other rules take seconds for it
 function Hide-TdSecret {
     <# A sentence without passwords, keys and tokens. For any line we send. Install commands get ConvertTo-TdSafeCommand first. #>
     param([string]$Text)
+    $Text = $script:LongWord.Replace($Text, '***')
+    if ($script:SecretHint.IsMatch($Text)) { foreach ($s in $script:SecretShapes) { $Text = $s[0].Replace($Text, $s[1]) } }
     $value = '(?:"[^"]*(?:"|$)|''[^'']*(?:''|$)|[^\s"''])+'
     $loose = 'pass(?!ive)|pwd|secret|token|key|credential|sas|sig|auth|licen[cs]e|serial|activation'      # anywhere in a name
-    $whole = '(?:[\w-]*[_-])?(?:pw|pin|psk|otp|cid)\d*'                                                      # too short for that: only as a word of its own
+    $whole = '(?:[\w-]*pw|(?:[\w-]*[_-])?(?:pin|psk|otp|cid|rp|ipk|customer_?id))\d*'                                                      # too short for that: only as a word of its own
     $t = [regex]::Replace($Text, '(?i)(\bnet(?:\.exe)?\s+use\s+)(?=\S*[:\\*]).*', '$1***')
-    $t = [regex]::Replace($t, "(?i)((?:[\w-]*(?:$loose)[\w-]*|(?<![\w-])$whole)[`"']?(?:\s*=\s*|:(?![\s\\]|//)))$value", '$1***')          # NAME=x and name:x
-    $t = [regex]::Replace($t, "(?i)([\w-]*(?:passw|passphrase|pwd|secret|api[_ -]?key|token)[\w-]*[`"']?\s*:\s+)$value", '$1***')        # Password: x
+    $t = [regex]::Replace($t, "(?i)((?:[\w-]*(?:$loose)[\w-]*|(?<![\w-])$whole)[`"']?(?:\s*=\s*|\s*:(?![\s\\]|//)))$value", '$1***')          # NAME=x and name:x
+    $t = [regex]::Replace($t, "(?i)([\w-]*(?:$($script:SecretName))[\w-]*[`"']?\s*:\s+)$value", '$1***')        # Password: x
     $t = [regex]::Replace($t, "(?i)(?<!\S)([`"']?[-/]{1,2}(?:[\w-]*(?:$loose)[\w-]*|$whole|p(?!\s+\S+\.msp\b))[`"']?\s+)$value", '$1***')      # -Password x and -p x
     $t = [regex]::Replace($t, '(?i)(://)[^/\s@]+@', '$1***@')
     # Long random text is probably a key. IDs and setting addresses are long too, but not random.
@@ -253,8 +274,9 @@ function Get-TdPersonWord {
 function Hide-TdPerson {
     <# Windows' or Intune's own words without who it is about: email addresses, account names, account IDs, profile folders, and the company in an address or behind a label. #>
     param([string]$Text, [string[]]$Words = (Get-TdPersonWord))
-    $t = [regex]::Replace($Text, '(?i)https?://([^\s/,;)"'']+)[^\s,;)"'']*', [Text.RegularExpressions.MatchEvaluator]{ param($m) if ($m.Groups[1].Value -match '(^|\.)(microsoft|microsoftonline|windows|azure)\.(com|net)$') { "https://$($m.Groups[1].Value)/***" } else { '***' } })
-    $t = $t -replace '[^\s"''<>(]+@[^\s"''<>)]+', '***' -replace 'S-1-\d+(-\d+)+', '***' -replace '(?i)[\w-]+\.onmicrosoft\.com', '***' -replace '(?i)\bAzureAD\\+[^\\\s,;)]+', '***'
+    $t = [regex]::Replace($script:LongWord.Replace($Text, '***'), '(?i)https?://([^\s/,;)"'']+)[^\s,;)"'']*', [Text.RegularExpressions.MatchEvaluator]{ param($m) if ($m.Groups[1].Value -match '(^|\.)(microsoft|microsoftonline|windows|azure)\.(com|net)$') { "https://$($m.Groups[1].Value)/***" } else { '***' } })
+    $t = $t -replace '(?i)(?<!\w)(CN|OU|O|DC|UID|GN|SN)=(?!Microsoft\b)(?:"[^"]*"?|(?:\\.|[^,+/;"''<>()\r\n\\])+)', '$1=***'          # a name in a certificate or a directory
+    $t = $t -replace '(?i)\b(?:ldaps?|file|smb|ftps?|sftp)://[^\s,;)"''<>]+', '***' -replace '[^\s"''<>(]+(?:@|%40)[^\s"''<>)]+', '***' -replace 'S-1-\d+(-\d+)+', '***' -replace '(?i)[\w-]+\.onmicrosoft\.com', '***' -replace '(?i)\bAzureAD\\+[^\\\s,;)]+', '***'
     # A share: the name of the server is the company's, and a folder on it is often a person's. Not \\?\C:\ and \\.\, which are this computer.
     $t = $t -replace '(?<![^\s"''(=,;<>\[:])(?<![A-Za-z]:)([\\/]{2,})(?![?.][\\/])[^\\/\s"''<>|]+[\\/](?:[^"''<>|\r\n]*[\\/])?[^\s"''<>|]*', '$1***'
     $t = $t -replace '(?i)([\\/]+(?:Users|Profiles)[\\/]+)[^\\/"''<>|\r\n]+', '$1***' -replace '(?i)(\bOneDrive - )[^\\/"''<>|\r\n]+', '$1***'
@@ -263,20 +285,36 @@ function Hide-TdPerson {
     # DOMAIN\name, but no path: the domain is in capitals or stands behind a word like user, there is one backslash, and it is no part of the registry or a file.
     $name = '(?![\w.$-]+\.(?:exe|dll|ps1|psm1|log|json|cmd|bat|msi|msix|txt|inf|sys|xml|cab|dat)\b)[\w.$-]*[\w$](?![\\\w])'
     $t = $t -creplace "(?<![\\/:\w.%-])(?!(?:HK[A-Z_]+|SOFTWARE|SYSTEM|SYSTEM32|SECURITY|SAM|HARDWARE|MACHINE|REGISTRY|WINDOWS|USERS|MICROSOFT|BUILTIN|AUTHORITY)\\)[A-Z0-9][A-Z0-9-]{0,14}\\$name", '***' -replace "(?<=\b(?:for|by|as|user|account) )(?!(?:HK\w+|SOFTWARE|SYSTEM|BUILTIN)\\)[\w-]{1,15}\\$name", '***'
-    $t = $t -replace '(?i)<(\w*(?:user|upn|domain|tenant|displayname)\w*)>[^<]*<', '<$1>***<'
-    $t -replace '(?i)\b((?:(?:current|login|impersonated) )?(?:\w*user(?: ?(?:principal ?name|name|email|id|sid|display ?name))?|upn|sid)|(?:tenant|idp) ?(?:name|id)|\w*(?: |\b|(?<=\w))domain(?: ?name)?|account ?name|vpn(?: ?(?:name|profile|connection))?|auth ?token|password|ssid)(?:\\*["''])? *[:=] *(\((?:[^()]|\([^()]*\))*\)|\\*"[^"]*"|[^,;\r\n]+)', '$1: ***'
+    $t = $t -replace '(?i)<(\w*(?:user|upn|domain|tenant|(?:display|given|full|first|last|family|sur)_?name|mail)\w*)>[^<]*<', '<$1>***<'
+    $t = $t -replace '(?i)\b((?:signed|logged|signing|logging|sign|log)[ -]?(?:in|on) as(?: user)?:? )(?!(?:the|an?|another|this|system|user)\b)(?:"[^"]*"?|''[^'']*''?|[^\s,;]+(?-i:(?: [A-Z][\w''-]+){0,2}))', '$1***'
+    $t = $t -creplace '\b((?i:display|given|full|first|last|family|sur) ?(?i:name) )(?!(?i:is|was|not|of|for|and|or)\b)[A-Z][\w''-]+(?: [A-Z][\w''-]+){0,2}', '$1***'
+    $t -replace '(?i)\b((?:(?:current|login|impersonated) )?(?:\w*user(?: ?(?:principal ?name|name|email|id|sid|display ?name))?|upn|sid)|\w*(?:display|given|full|first|last|family|middle|nick|sur)[ _]?name|(?:preferred|unique|samaccount)_?(?:user)?name|e?-?mail(?: ?address)?|benutzer(?:name)?|utilisateur|usuario|gebruiker|(?:tenant|idp) ?(?:name|id)|\w*(?: |\b|(?<=\w))domain(?: ?name)?|account ?name|vpn(?: ?(?:name|profile|connection))?|auth ?token|password|ssid)(?:\\*["''])? *[:=] *(\((?:[^()]|\([^()]*\))*\)|\\*"[^"]*"|[^,;\r\n]+)', '$1: ***'
+}
+
+# Events of device management that hold what a setting is set to, or a whole command. Some have a label before it that we know, some have none.
+$script:ValueIds = 239, 241, 242, 243, 244, 307, 809, 810, 817, 820, 849, 850, 852, 860, 861, 880, 1108, 1924, 1925, 1926, 1928, 2407, 2449, 2451, 4105, 4223, 4504, 4505, 4510, 4901
+function Hide-TdSettingValue {
+    <# What a setting is set to can be anything, like the key of a Wi-Fi network, with brackets and line breaks in it. So everything from its label up to the last "Result:" goes, or all the rest when there is none.
+       An event that is known to have a value, but not with a label we know, keeps only how it begins and its code. Of a command only the names stay. #>
+    param([string]$Text, [int]$Id)
+    $Text = $script:LongWord.Replace($Text, '***')
+    $t = [regex]::Replace($Text, '(?is)\b((?:(?:un)?install )?command) *: *\((.*?)(?:\)(?=,? *(?:MSI ProductCode|URI)\b)|\z)', [Text.RegularExpressions.MatchEvaluator]{ param($m) "$($m.Groups[1].Value): ($(ConvertTo-TdSafeCommand $m.Groups[2].Value))" })
+    $out = [regex]::Replace($t, '(?is)\b((?:\w+ )?(?:value|data|payload|string|int|binary|blob|xml))["'']? *: *(?:.*(?=\bResult *:)|.*\z)', '$1: *** ')
+    if ($Id -notin $script:ValueIds -or $out -ne $Text) { return $out }
+    $code = [regex]::Match($Text, '(?i)\b(?:Result|HRESULT) *: *\(?(0x[0-9a-f]{1,8})\b', 'RightToLeft'); $end = if ($code.Success) { ' Result: (' + $code.Groups[1].Value + ')' }
+    $Text.Split(',(')[0] + ': ***' + $end
 }
 
 function Get-TdRawText {
     <# The message of an event as Windows wrote it, cleaned. Names stand behind English labels, so for the logs that have them another language gives nothing at all rather than a guess.
        IDs are taken out, except the one of a request (correlation, activity): Microsoft finds its own log with it. #>
-    param([string]$Text, [string]$Area, [bool]$English = ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'en'))
+    param([string]$Text, [string]$Area, [bool]$English = ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'en'), [int]$Id)
     if (-not $Text -or ($Area -and $Area -ne 'Autopilot' -and -not $English)) { return '' }
     $t = if ($Text.Length -gt 4000) { $Text.Substring(0, 4000) } else { $Text }
     if ($Area -eq 'Device registration') {
         # These hold the person, the company and keys, each on a line of its own. Only the first line, and the lines that are known to be safe.
         $n = 0; $t = @($t.Trim() -split '[\r\n]+' | Where-Object { $n++ -eq 0 -or $_ -match '^\s*(Exit code|Error( code)?|Server error( message| code)?|Tenant type|Registration type|Activity Id|(The server returned )?HTTP ?status|Client request ID|Server request ID|CorrelationId|Request status code|Recommended client response)\b' -or $_ -match ': (Yes|No|Not Tested)\s*$' }) -join "`n"
-    } elseif ($Area -eq 'Device management') { $t = (Get-TdSafeSetting $t) -replace '(?is)\b((?:string |int |binary )?(?:value|data|payload)) *:.*?(?=,? *Result *:|$)', '$1: ***' }          # what a setting is set to can be anything
+    } elseif ($Area -eq 'Device management') { $t = Get-TdSafeSetting (Hide-TdSettingValue $t $Id) }
     (Hide-TdPerson $t) -replace "(?<!(?i:correlation|request|activity) ?id[^:=\r\n]{0,25}[:=] *[({]?)\b$script:GuidPattern", '***'
 }
 
@@ -416,7 +454,7 @@ function ConvertFrom-TdImeMessage {
     if ($Message -match 'Get policies = ') { Read-TdPolicyList $Message $Seen; return }
     if ($Message -match "EspManager\].*?App ($g) has been registered.*?App name: (.+?)\s*$" -or $Message -match "for app \(id = ($g), name = (.*?)\)") { $Seen["name:$($Matches[1].ToLower())"] = Limit-TdText $Matches[2] 80 }
     $say = { param($Id, $Words, $Key = 'app') $x = $Id.ToLower(); $Seen["log:$x"] = 'yes'; [pscustomobject]@{ Key = "${Key}:$x"; Text = "$(Get-TdIntuneName $Config $Seen $x) $Words" } }
-    $current = [string]$Seen['current']
+    $current = [string]$Seen['current']; $out = { param($Id) $Seen["kind:$("$Id".ToLower())"] -eq 'out' }          # Intune is removing it
     $start = {
         param($Id)
         & $say $Id 'is installing.'
@@ -462,25 +500,33 @@ function ConvertFrom-TdImeMessage {
         $script:Pace[$x] = @{ Bytes = $have; Time = $TimeUtc }
         return & $say $id $(if ($step -ge 100) { Format-TdText 'has downloaded ({0:N1} MB).' ($all / 1MB) } else { Format-TdText 'is downloading: {0}% of {1:N1} MB{2}.' $step, ($all / 1MB), $speed })
     }
-    if ($Message -match "execution type: (\w+) for policy with id: ($g)") { $kind = $Matches[1]; $Seen['current'] = $Matches[2].ToLower(); if ($kind -eq 'Install') { return & $start $Matches[2] }; return }
+    if ($Message -match "execution type: (\w+) for policy with id: ($g)") {
+        $kind = $Matches[1]; $id = $Matches[2]; $x = $Seen['current'] = $id.ToLower()
+        # Intune also removes apps, and then writes the same lines as for an install. So remember which it is, until the same app is installed.
+        if ($kind -eq 'Install') { $Seen.Remove("kind:$x"); return & $start $id }
+        if ($kind -eq 'Uninstall') { $Seen["kind:$x"] = 'out'; return & $say $id 'is being removed.' }
+        return
+    }
     if ($Message -match "SetCurrentDirectory:.*\\($g)_\d+") { $Seen['current'] = $Matches[1].ToLower(); return }
-    if ($Message -match 'lpExitCode (-?\d+)\s*$' -and $current) { $c = $Matches[1]; $w = Get-TdExitWords $c; return & $say $current "installer ended with code $c$(if ($w) { " ($w)" })." 'exit' }
-    if ($Message -match 'Installation is timeout' -and $current) { return & $say $current 'took too long to install, so Intune stopped it.' }
+    if ($Message -match 'lpExitCode (-?\d+)\s*$' -and $current) { $c = $Matches[1]; $w = Get-TdExitWords $c; return & $say $current "$(if (& $out $current) { 'un' })installer ended with code $c$(if ($w) { " ($w)" })." 'exit' }
+    if ($Message -match 'Installation is timeout' -and $current) { return & $say $current "took too long to $(if (& $out $current) { 'be removed' } else { 'install' }), so Intune stopped it." }
     if ($Message -match "Operation Phase = (\w+)") {
         $phase = $Matches[1]; if ($Message -notmatch "app = ($g)") { return }; $id = $Matches[1]
+        if ($phase -ne 'Downloading' -and (& $out $id)) { if ($phase -eq 'Error') { return & $say $id 'could not be removed.' }; return }
         switch ($phase) { 'Downloading' { return & $say $id 'is downloading.' } 'Installing' { return & $start $id } 'Error' { return & $say $id 'FAILED to install.' } }
         return
     }
     if ($Message -match "Execution state for app with id: ($g).*?`"+NewValue`"+:`"+(\w+)") {
-        $id = $Matches[1]
-        switch -Regex ($Matches[2]) { '^Success' { return & $say $id 'finished installing.' } 'PendingReboot' { return & $say $id 'is installed and needs a restart.' } '^Error' { return & $say $id "FAILED to install ($_)." } }
+        $id = $Matches[1]; $new = $Matches[2]
+        if (& $out $id) { switch -Regex ($new) { '^Success' { return & $say $id 'was removed.' } 'PendingReboot' { return & $say $id 'was removed. The computer needs a restart.' } '^Error' { return & $say $id "could not be removed ($_)." } }; return }
+        switch -Regex ($new) { '^Success' { return & $say $id 'finished installing.' } 'PendingReboot' { return & $say $id 'is installed and needs a restart.' } '^Error' { return & $say $id "FAILED to install ($_)." } }
         return
     }
     if ($Message -match "Download state for app with id: ($g).*?`"+NewValue`"+:`"+(Error\w+)") { return & $say $Matches[1] "FAILED to download ($($Matches[2]))." }
     if ($Message -match "Decryption is failed for appId ($g)") { return & $say $Matches[1] 'FAILED to unpack.' }
     if ($Message -match "Detection for policy with id: ($g).*?detection state: (\w+)") {
         if ($Matches[2] -eq 'Detected') { return & $say $Matches[1] 'was found on the computer.' 'found' }
-        return & $say $Matches[1] 'is not on the computer yet.' 'found'
+        $id = $Matches[1]; return & $say $id "is $(if (& $out $id) { 'no longer on the computer' } else { 'not on the computer yet' })." 'found'
     }
     if ($Message -match "Applicability check for policy with id: ($g).*?applicability state: NotApplicable") { return & $say $Matches[1] 'does not apply to this computer, so it was skipped.' }
     if ($Message -match "App with id: ($g) to install is in GRS") { return & $say $Matches[1] 'failed earlier. Intune will try again later.' }
@@ -732,7 +778,7 @@ function Get-TdHelloFact {
     foreach ($e in @($found | Sort-Object TimeCreated)) {
         if ($e.Id -eq 62404 -and $e.Message -notmatch 'AADHello|NGC') { continue }      # other setup pages use the same number
         $k = "hello:$($e.Id):$($e.RecordId)"; $known.Facts[$k] = $say[[int]$e.Id]; $known.Time[$k] = $e.TimeCreated.ToUniversalTime()
-        $known.Raw[$k] = New-TdEventRaw $e $(if ($e.Id -eq 62404) { [string]@($e.Properties)[0].Value } else { Get-TdRawText $e.Message 'Device registration' })
+        $known.Raw[$k] = New-TdEventRaw $e $(if ($e.Id -eq 62404) { Hide-TdPerson ([string]@($e.Properties)[0].Value) } else { Get-TdRawText $e.Message 'Device registration' })
     }
     $facts = Get-TdKnownCopy $known
     if ('System' -in $Only) { try {          # Windows also writes there when it starts, and number 1 when the clock is set
@@ -932,11 +978,11 @@ function Select-TdFromStart {
 
 function Get-TdTroubleWords {
     <# Windows' own words, cleaned and short. The codes are already in front of the line, so they are left out here. #>
-    param([string]$Text, [string]$Area)
+    param([string]$Text, [string]$Area, [int]$Id)
     $t = $Text
     if ($Area -eq 'Device registration') { $t = ($t.Trim() -split '[\r\n]+')[0]; if ($Text -match '(?i)Server error(?: message)?: *([^\r\n]{3,})') { $t = "$($t.TrimEnd('. ')). $($Matches[1])" } }
     elseif ($Area -eq 'Microsoft Entra sign-in') { $t = $t -replace '(?s)\b(Logged at |Request: |Trace ID: |Exception of type ).*$' }
-    $t = Get-TdRawText $t $Area
+    $t = Get-TdRawText $t $Area -Id $Id
     $t = $t -replace "(?i)[,.;]? *\b(HRESULT|MS-CV|Correlation ?(?:ID|vector)[^:=]{0,25}|Status code|Exit code) *[:=] *(0x[0-9a-f]+|\*\*\*|[\w+/.-]*\w)", '' -replace '\b(Error|Result) *: *\(?(0x[0-9A-Fa-f]{8})\)? *', ''
     ($t -replace '\s+', ' ' -replace ' ([.,])', '$1' -replace '\.{2,}', '.').Trim(' .,:;')
 }
@@ -993,20 +1039,26 @@ function Get-TdTroubleLine {
        Key is the same for an event that repeats itself. #>
     param([string]$Log, $Event, [hashtable]$Seen = @{})
     $a = $script:ErrorLogs[$Log]; $ap = $a.Area -eq 'Autopilot'; $msg = [string]$Event.Message; $codes = @(); $facts = @()
-    $all = ((@($Event.Values | ForEach-Object { [string]$_ }) + $msg) -join "`n") -replace '\\"', '"'
-    foreach ($v in $Event.Values) { if ($v -is [int] -or $v -is [uint32] -or $v -is [long]) { $n = [long]$v; if ($n -lt 0 -or ($n -ge 2147483648 -and $n -le 4294967295)) { $codes += '0x{0:X8}' -f ($n -band 4294967295) } } }
+    # Codes and IDs are taken from everything the event has, but never from what a setting is set to. In another language there is no label to find it by, so then only the last code counts.
+    $values = @($Event.Values); $open = $msg
+    if ($a.Area -eq 'Device management') {
+        $open = Hide-TdSettingValue $msg $Event.Id
+        if ($open -ne $msg) { $values = @(); if ($open -notmatch '\bResult *:') { $open = if ($msg -match '\((0x[0-9A-Fa-f]{8})\)[^()]*\z') { $Matches[1] } } }
+    }
+    $all = ((@($values | ForEach-Object { [string]$_ }) + $open) -join "`n") -replace '\\"', '"'
+    foreach ($v in $values) { if ($v -is [int] -or $v -is [uint32] -or $v -is [long]) { $n = [long]$v; if ($n -lt 0 -or ($n -ge 2147483648 -and $n -le 4294967295)) { $codes += '0x{0:X8}' -f ($n -band 4294967295) } } }
     foreach ($m in [regex]::Matches($all, '\b0x([0-9A-Fa-f]{8})(?![0-9A-Fa-f])')) { $codes += "0x$($m.Groups[1].Value.ToUpperInvariant())" }
     $codes = @($codes | Where-Object { $_ -ne '0x00000000' } | Select-Object -Unique -First 2)
     $name = if ($all -match '"ErrorCode"\s*:\s*"([\w.-]{1,60})"' -or $all -match '\b(AADSTS\d{4,8})\b') { $Matches[1] }
-    $status = if ($all -match '(?i)\b(?:status code|http ?status(?: code)?|request status|response code) *[:=]? *(\d{3})\b') { $Matches[1] } elseif ($ap -and $Event.Id -in 826, 831, 834, 840, 842) { @($Event.Values | Where-Object { "$_" -match '^[1-5]\d\d$' })[0] }
+    $status = if ($all -match '(?i)\b(?:status code|http ?status(?: code)?|request status|response code) *[:=]? *(\d{3})\b') { $Matches[1] } elseif ($ap -and $Event.Id -in 826, 831, 834, 840, 842) { @($values | Where-Object { "$_" -match '^[1-5]\d\d$' })[0] }
     if ($name) { $facts += $name }; foreach ($c in $codes) { $facts += "$(if ($ap -or $a.Area -eq 'Device management') { 'HRESULT' } else { 'code' }) $c" }; if ($status) { $facts += "status $status" }
     # These two name one request, not a person or a computer. Microsoft finds its own log of that request with them.
     if ($ap -and $all -cmatch '(?<![\w+/=.-])([A-Za-z0-9+/]{16,22}(?:\.\d{1,5}){1,6})(?![\w+/=-])') { $facts += "MS-CV $($Matches[1])" }
-    if ($msg -match "(?i)\b(?:correlation|server request|client request|activity) ?id[^:=\r\n]{0,25}[:=] *\{?($script:GuidPattern)") { $facts += "correlation ID $($Matches[1])" }
+    if ($open -match "(?i)\b(?:correlation|server request|client request|activity) ?id[^:=\r\n]{0,25}[:=] *\{?($script:GuidPattern)") { $facts += "correlation ID $($Matches[1])" }
     elseif ($a.Id -eq 'AAD' -and $Event.Id -ne 1263) { $g = @($Event.Values | Where-Object { "$_" -match "^\{?$script:GuidPattern\}?$" })[0]; if ($g) { $facts += "correlation ID $("$g".Trim('{}'))" } }
     $level = switch ($Event.Level) { 1 { 'critical error' } 3 { 'warning' } default { 'error' } }
     $server = if ($all -match '"(?:ErrorMessage|message)"\s*:\s*"([^"]{3,})"') { $Matches[1] }
-    $words = if ($server) { Get-TdTroubleWords $server 'Autopilot' } else { Get-TdTroubleWords $msg $a.Area }
+    $words = if ($server) { Get-TdTroubleWords $server 'Autopilot' } else { Get-TdTroubleWords $msg $a.Area $Event.Id }
     $plain = $script:TroubleNames["$($a.Id)$($Event.Id)"]
     $usual = Test-TdNormalTrouble "$($a.Id)$($Event.Id)" @(@($name) + $codes | Where-Object { $_ }) $msg $Seen; $normal = if ($usual) { ' This can also come in a setup that goes well.' }
     # Some events name one setting each, and come a dozen at a time. Get-TdTroubleFact says those together.
@@ -1070,10 +1122,10 @@ function Get-TdTroubleFact {
             if (-not $line) { if ($script:LineKnown.Count -ge 300) { $script:LineKnown = @{} }; $line = $script:LineKnown[$same] = Get-TdTroubleLine $log $e $Seen }
             $k = "rep:$($line.Key)"; $source = "Event Viewer $log, event $($e.Id)"
             if ($line.Set -and $line.Set.a -eq 'LAPS' -and $line.Set.Code -eq '0x86000011' -and (Test-TdLapsWait $e.TimeUtc)) {          # no error yet, and the same one after joining is
-                if (-not $Seen['lapswait']) { $Seen['lapswait'] = 'yes'; & $add 'err:lapswait' $joinFirst $e.TimeUtc $source; $script:FactRaw['err:lapswait'] = New-TdEventRaw $e (Get-TdRawText $e.Message $a.Area) }; continue
+                if (-not $Seen['lapswait']) { $Seen['lapswait'] = 'yes'; & $add 'err:lapswait' $joinFirst $e.TimeUtc $source; $script:FactRaw['err:lapswait'] = New-TdEventRaw $e (Get-TdRawText $e.Message $a.Area -Id $e.Id) }; continue
             }
             if (-not $Seen[$k]) {
-                $raw = New-TdEventRaw $e (Get-TdRawText $e.Message $a.Area); $s = $line.Set
+                $raw = New-TdEventRaw $e (Get-TdRawText $e.Message $a.Area -Id $e.Id); $s = $line.Set
                 if ($s) {
                     $g = "grp:$($s.Group)"; if (-not @($Seen[$g]).Count -or -not $Seen[$g]) { $Seen[$g] = @(); $Seen["since$g"] = [string]$NowUtc.Ticks }
                     $Seen[$g] = @($Seen[$g]) + @{ t = [string]$e.TimeUtc.Ticks; n = $e.RecordId; p = $s.p; a = $s.a; raw = $(if (-not @($Seen[$g]).Count) { $raw }) }
@@ -1561,7 +1613,7 @@ function Test-TdLateItem {
     <# One item of the checklist, looked at without the person's window. Look: ok, open, or unseen when only that window can tell. #>
     param([Parameter(Mandatory)]$Item, [string]$Sid, [scriptblock]$Owner = { param($Name) foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='$($Name -replace "(['\\])", '\$1').exe'" -ErrorAction Stop)) { (Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid } })
     $c = $Item.check; $own = "Registry::HKEY_USERS\$Sid"; $say = { param($Look, $Detail = '') [pscustomobject]@{ Look = $Look; Detail = $Detail } }          # their own part of the registry. It is only there while they are signed in
-    if ($c.type -in 'onedrive', 'script' -or ($c.type -eq 'process' -and (Get-TdProp $c 'loaded' $false)) -or ($c.type -eq 'file' -and $c.path -match '%(USER\w*|LOCALAPPDATA|APPDATA|TE?MP|HOME\w*|OneDrive\w*)%')) { return & $say 'unseen' }
+    if ($c.type -in 'onedrive', 'script' -or ($c.type -eq 'process' -and (Get-TdProp $c 'loaded' $false)) -or ($c.type -eq 'file' -and $c.path -match $script:OwnPath)) { return & $say 'unseen' }
     try {
         $r = switch ($c.type) {
             'process'  { New-TdResult ($Sid -in @(& $Owner $c.name)) }

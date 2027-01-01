@@ -28,18 +28,22 @@ const early = (() => {
 @media (min-width:641px) and (max-width:860px){.rows .c-state{width:160px}.rows .c-name{width:20%}.rows .c-who{width:18%}}
 /* What opens and closes: its height changes, so the space inside belongs to the part in it */
 .rows tr.inside>td{padding:0}.fold{--c:initial;display:flow-root}.rows .go [aria-expanded=true]>svg{transform:rotate(180deg)}
+/* Calm: numbers, buttons, the chosen menu item and the stage that runs are regular. Semi-bold stays for titles and names of computers. A counter has a dot, a ring for what waits for its person */
+.top nav a[aria-current],.btn,.seg>[aria-current],.pill,.count>b,button.count[aria-selected=true]>span,.steps .on b,.steps .stop b{font-weight:400}
+.count>span[class]{color:var(--soft)}button.count[aria-selected=true]>span{color:var(--ink)}.count>span[class] svg{display:none}.count>span[class]::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--c);forced-color-adjust:none}.count>.s-warn{--c:var(--warn-bar)}.count>span.ring[class]::before{background:none;border:2px solid var(--c)}
 /* Room for the header until the script makes it */
 .top>div:empty{min-height:52px}
 .rest{margin-top:var(--s4)}.lost{display:block}
 /* An open row, from top to bottom: the stages, what is going on, the computer, and then the lists beside the log */
 .said{margin-top:var(--s3);font-size:var(--t-sm)}.said+.said{margin-top:var(--s1)}.said[class*="s-"]{color:var(--c);font-weight:600}.said .st{align-items:baseline}.said .st>svg{align-self:flex-start}
+.extra{margin-top:var(--s2)}.extra>.more{padding:4px 0}.extra>div{display:flow-root}
 .inside .facts{margin-top:var(--s2);font-size:var(--t-xs)}.inside .facts>span{overflow-wrap:anywhere}.inside .facts>span:not(:first-child)::before{display:none}.inside .facts>span:not(:last-child)::after{content:"\B7";margin:0 8px;color:var(--faint)}
 .open{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,7fr);gap:var(--s5) 40px;margin-top:var(--s5)}
 .open h3{display:flex;align-items:baseline;gap:var(--s2);margin:0}.open h3 span{font-weight:400;font-size:var(--t-sm);color:var(--soft)}.ttl{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 var(--s4);min-height:32px;padding-bottom:var(--s1);border-bottom:1px solid var(--edge)}
-/* Apps and scripts: the name, how it is in the color of that, and how long it took. What runs is bold, what waits is grey. */
+/* Apps and scripts: the name, how it is in the color of that, and how long it took. What waits is grey. */
 .plain+.ttl,.plain+.more+.ttl,.plain+p+.ttl{margin-top:var(--s5)}.plain{list-style:none;margin:0;padding:var(--s1) 0 0;font-size:var(--t-sm)}
 .plain li{display:grid;grid-template-columns:minmax(0,1fr) auto 76px;gap:0 var(--s3);padding:3px 0;color:var(--soft)}.plain li>*{overflow-wrap:anywhere}.plain li>:nth-child(2){text-align:right;max-width:150px}.plain li>:nth-child(3){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.plain li[class]>:first-child{color:var(--ink)}.plain li[class]>:nth-child(2){color:var(--c)}.plain .s-go>*,.plain .s-bad>:nth-child(2){font-weight:600}
+.plain li[class]>:first-child{color:var(--ink)}.plain li[class]>:nth-child(2){color:var(--c)}
 .plain li>small{grid-column:1/-1;font-size:var(--t-xs);font-weight:400;color:var(--soft)}.open .more{margin-top:var(--s1);padding:4px 0}
 /* The log: time, where it came from, the text. Details opens under its own line. */
 .more.get{margin:0;text-decoration:underline;text-underline-offset:3px}.more.get[aria-disabled=true]{color:var(--soft);cursor:progress}
@@ -87,7 +91,7 @@ const way = r => ['Started', r.fromSetup !== false && 'Device setup', needed(r).
 
 // <older> For a relay from before status, stage, stagePercent, startedAt, endedAt and replacedBy. It works them out by the same rules as the relay does now.
 // To remove it: delete this block, and write "list" where sorted() below says "older2(list)".
-const QUIET_MIN = 10;
+const QUIET_MIN = 10, TOUCHED_MIN = 60;
 // The same computer set up again, for example after it was wiped: the newest setup counts, and the ones before it are Replaced. By the Intune device or the serial number, never by the name alone.
 // Two people who share a computer both stay, unless it was set up from the start in between.
 const NO_SERIAL = /^(0+|none|n\/?a|unknown|invalid|not (specified|applicable|available)|default ?string|system serial number|to be filled.*)$/;
@@ -106,8 +110,8 @@ function olderStage(r) {
 }
 function older1(r, by) {
   const { got, all } = installed(r), seen = Date.parse(r.lastSeenUtc), no = !!r.decision && r.decision.type === 'declined', done = r.state === 'completed' && !no && (!!r.decision || !!r.closed);
-  const status = by ? 'replaced' : r.state === 'failed' ? 'failed' : done ? 'finished' : r.state === 'overdue' ? 'late' : r.state === 'completed' && no ? 'progress' : r.state === 'setup' && all > 0 && got === all ? 'ready'
-    : td.now() - seen > (r.state === 'paused' ? 1440 : QUIET_MIN) * 60000 ? 'quiet' : r.state !== 'completed' && r.checks.some(c => c.status === 'late') ? 'late' : r.state === 'paused' ? 'paused' : 'progress';
+  const status = by ? 'replaced' : r.state === 'failed' ? 'failed' : done ? 'finished' : r.state === 'overdue' && td.now() - seen <= QUIET_MIN * 60000 ? 'late' : r.state === 'completed' && no ? 'progress' : r.state === 'setup' && all > 0 && got === all && !(r.user || r.about && r.about.email) ? 'ready'
+    : td.now() - seen > (r.state === 'paused' ? 1440 : r.state === 'setup' && all > 0 && got === all ? TOUCHED_MIN : QUIET_MIN) * 60000 ? 'quiet' : r.state !== 'completed' && r.checks.some(c => c.status === 'late') ? 'late' : r.state === 'paused' ? 'paused' : 'progress';
   // The clock of a new computer can be wrong. The relay first heard of this setup at firstSeenUtc.
   const first = Date.parse(r.firstSeenUtc), own = Date.parse(r.startedUtc), from = first && (own > first || own < first - 36e5) ? r.firstSeenUtc : r.startedUtc, end = Date.parse(r.finishedUtc);
   return { ...r, status, ...(done ? { stage: 'Finished', stagePercent: 100 } : olderStage(r)), replacedBy: by ? by.runId : '', startedAt: from, endedAt: !['completed', 'failed'].includes(r.state) ? '' : end >= Date.parse(from) && end <= seen ? r.finishedUtc : r.lastSeenUtc };
@@ -119,10 +123,8 @@ function older2(list) { if (list.every(r => td.statusOf(r))) return list; const 
 // Every setup with its status word. A declined policy is a word of its own here.
 const sorted = list => older2(list).map(r => ({ ...r, status: td.statusOf(r) }));
 // Each computer is under one tab and moves to the next by itself. A setup that was replaced is under none, because the same computer was set up again later. A search finds it under Finished.
-// Pre-provisioned: all apps are there and nobody is known for this computer yet, so it can be handed out. With a person it stays under In progress.
-// The relay says so in preProvisioned. A relay from before that does not, and then the page goes by the person alone.
-const prepped = r => typeof r.preProvisioned === 'boolean' ? r.preProvisioned : r.status === 'ready' && !r.user && !(r.about && r.about.email);
-const groupOf = r => prepped(r) ? 'prep' : (STATUS[r.status] || STATUS.progress).tab || 'old';
+// Pre-provisioned (ready): all apps are there and nobody signed in yet. With a person it is In progress. Finished with problems is under Needs attention until it is solved. td.tabOf alone decides, so the row, the tab and the count cannot differ.
+const groupOf = td.tabOf;
 const inTab = (r, t, find) => groupOf(r) === t || !!find && t === 'done' && groupOf(r) === 'old';
 // The period never hides a computer that is still being set up or waits to be handed out.
 const inPeriod = (r, days) => ['now', 'prep'].includes(groupOf(r)) || td.now() - Date.parse(r.lastSeenUtc) < days * 864e5;
@@ -266,9 +268,11 @@ function model(r) {
   const a = r.about || {}, name = (a.model || '').trim(), maker = (a.manufacturer || '').trim().replace(/[, ]+(inc|corp|corporation|co|ltd|limited|gmbh)\b.*$/i, '').replace(/^[A-Z]{4,}$/, w => w[0] + w.slice(1).toLowerCase());
   return !name || !maker || (name.toLowerCase().startsWith(maker.toLowerCase()) && !/^[\w-]/.test(name.slice(maker.length))) ? name || maker : maker + ' ' + name;
 }
-// The word on the pill: the stage while it goes on, the status otherwise.
+// The stage while it goes on, the status otherwise.
 const rough = r => r.status === 'finished' && r.problems === true;          // it finished with something still wrong. The relay says so. td.kindOfRun knows it too, for the color
-const word = r => prepped(r) ? td.TABS.prep : r.status === 'failed' && r.preFailed ? 'Pre-provisioning failed' : rough(r) ? 'Finished with problems' : r.status !== 'progress' ? '' : r.stage === 'Finished' ? 'Window not closed yet' : r.stage;
+// Why it has that status, in a few words. The app itself stands in the column beside it.
+const reason = r => r.status === 'ready' ? 'Waiting for sign-in' : r.status === 'failed' ? r.preFailed ? 'Pre-provisioning failed' : r.stage ? 'Stopped at ' + r.stage : 'Setup stopped' : rough(r) ? 'Not everything is done' : r.status === 'finished' ? 'Everything is done' : r.status === 'progress' ? word(r) === 'Policy' ? 'Waiting for the policy' : word(r) : STATUS[r.status].word;
+const word = r => r.status === 'ready' ? td.TABS.prep : r.status === 'failed' && r.preFailed ? 'Pre-provisioning failed' : rough(r) ? 'Finished with problems' : r.status !== 'progress' ? '' : r.stage === 'Finished' ? 'Window not closed yet' : r.stage;
 const said = r => word(r) && r.status !== 'progress' ? word(r) : STATUS[r.status].word;          // the status in a file
 // Nothing goes on here, so one line is enough.
 const calm = r => ['paused', 'quiet', 'declined', 'replaced', 'finished'].includes(r.status);
@@ -276,7 +280,7 @@ const calm = r => ['paused', 'quiet', 'declined', 'replaced', 'finished'].includ
 const endOf = r => groupOf(r) === 'prep' && Date.parse(r.preparedAt) >= Date.parse(r.startedAt) ? Date.parse(r.preparedAt) : r.endedAt && ['finished', 'failed', 'replaced'].includes(r.status) ? Date.parse(r.endedAt) : ['quiet', 'replaced', 'failed'].includes(r.status) ? Date.parse(r.lastSeenUtc) : td.now();
 const took = r => { const m = endOf(r) - Date.parse(r.startedAt); return m < 0 ? m : Math.max(0, m - (r.awayMinutes > 0 ? r.awayMinutes * 60000 : 0)); };
 const long = r => td.span(took(r));
-// In the list the pill says "Policy declined" or "Finished" already, so there only the time is left: "At 5:39 PM", "On Dec 27, 9:18 AM".
+// In the list the status says "Policy declined" or "Finished" already, so there only the time is left: "At 5:39 PM", "On Dec 27, 9:18 AM".
 const since = t => { const w = td.when(t); return w && (/^\d/.test(w) ? 'At ' : 'On ') + w; };
 const hint = (r, list) => ({ paused: () => 'Closed ' + ago(r.lastSeenUtc), quiet: () => 'Last heard from ' + ago(r.lastSeenUtc), declined: () => list ? since(r.decision.timeUtc) : 'Policy declined ' + td.when(r.decision.timeUtc).replace(/^\d/, 'at $&'), finished: () => list ? since(r.endedAt || r.lastSeenUtc) : 'Took ' + long(r),
   replaced: () => { const n = byNumber.get(r.replacedBy); return 'Set up again' + (n ? ' ' + td.when(n.startedAt) : ' later'); } }[r.status] || (() => ''))();
@@ -329,10 +333,10 @@ function row(r) {
   const kind = td.kindOfRun(r), tr = keyed(el('tr', { 'data-run': r.runId, class: on ? 'on s-' + kind : null }), r.runId);
   // A click anywhere on the row opens it, but not at the end of selecting text.
   tr.onclick = e => { if (!e.target.closest('a,button') && !String(getSelection())) flip(); };
-  // A phone has no column for the person, so a closed row says it under the name.
-  const under = phone.matches && !on ? person(r) : model(r) || r.serial;
+  // A phone has no column for the person, so the row says it under the name.
+  const under = phone.matches ? person(r) : model(r) || r.serial;
   const began = td.time(r.startedAt); began.textContent = began.textContent.replace(/, \d{4}/, '');          // no year, so it fits. The full date is behind it
-  const cell = { state: () => el('td', 'state', td.pill(r.status, word(r), kind)), name: () => el('td', { class: 'name', title: [name(r), under].filter(Boolean).join('\n') }, el('b', '', name(r)), el('small', '', under)), who: () => el('td', { class: 'hide', title: r.user }, person(r)), site: () => el('td', { class: 'hide', title: site(r) }, site(r)),
+  const cell = { state: () => el('td', 'state', td.state(r, reason(r))), name: () => el('td', { class: 'name', title: [name(r), under].filter(Boolean).join('\n') }, el('b', '', name(r)), el('small', '', under)), who: () => el('td', { class: 'hide', title: r.user }, person(r)), site: () => el('td', { class: 'hide', title: site(r) }, site(r)),
     grow: () => el('td', 'grow', say ? el('span', 'soft', say) : on ? el('span', 'num', pct + '%') : [td.bar(pct, 100, { kind, name: 'Setup', text: pct + '%' }), el('span', 'num', pct + '%'), busyLine(r)]), apps: () => el('td', 'hide num', all ? got + ' of ' + all : ''), long: () => el('td', 'hide num long', long(r)), when: () => el('td', 'hide num', began) };
   tr.append(...COLS().map(c => cell[c]()),
     el('td', 'go', el('button', { type: 'button', class: 'btn text', 'aria-expanded': String(on), 'aria-label': (on ? 'Hide' : 'Show') + ' details of ' + name(r), onclick: flip }, td.icon('chev'))));
@@ -361,12 +365,25 @@ function news(r, x, j) {
   return { wrong, kinds, say };
 }
 // </news>
-// The computer in one quiet line, and what it is busy with in a second one.
+// The computer in one quiet line, and what it is busy with in a second one. Both are behind More details.
 function quietLines(r, x, live) {
   const a = r.about || {}, h = x.health, net = (r.now || {}).net, kind = a.deviceType ? ' (' + a.deviceType.toLowerCase() + ')' : '', windows = [a.windows, a.build && 'build ' + a.build].filter(Boolean).join(', ') || x.facts.Windows, whole = v => v < 10 ? Math.round(v * 10) / 10 : Math.round(v);
   const line = (key, list) => { list = list.filter(Boolean); return list.length ? keyed(el('div', 'facts', list.map(t => el('span', '', t))), key) : null; };
   return [line('who', [a.email || r.user || (phone.matches && person(r)), r.serial && 'Serial ' + r.serial, (model(r) || x.facts.Computer || '') + (model(r) ? kind : ''), windows && 'Windows ' + windows.replace(/^Windows /, ''), a.groupTag && 'Group tag ' + a.groupTag, sites && (r.site ? 'Site ' + r.site : 'No site'), r.imagedAt && 'Imaged at ' + r.imagedAt + ' (approximate)', x.facts.Memory && x.facts.Memory + ' memory', h && h.disk + ' GB disk free', a.touchdownVersion && 'Touchdown ' + a.touchdownVersion, r.log && (x.restarts ? td.plural(x.restarts, 'restart') : 'No restarts'), (live ? 'So far ' : 'Took ') + long(r)]),
     line('busy', [h && h.down !== null && live ? 'Network in use ' + h.down + ' Mbps down, ' + h.up + ' up' : !h && live && net && net.peak > 0 && 'Network in use ' + whole(net.down || 0) + ' Mbps, most so far ' + whole(net.peak), x.net && 'Network at most ' + x.net.down + ' Mbps down, ' + x.net.up + ' up', h && 'Processor ' + h.cpu + '%', h && 'Memory in use ' + h.mem + '%', h && h.top && 'Busiest program ' + h.top])];
+}
+// The computers whose More details are open. They stay open while new answers come in.
+// <extra>
+const extra = new Set();
+function extraPart(id, list) {
+  list = list.filter(Boolean); if (!list.length) return null; const on = extra.has(id);
+  return keyed(el('div', 'extra', el('button', { type: 'button', class: 'more', 'aria-expanded': String(on), onclick: ev => openExtra(id, ev.currentTarget.parentNode) }, 'More details'), on ? keyed(el('div', '', list), 'extra-list') : null), 'extra');
+}
+// </extra>
+function openExtra(id, box) {
+  const old = box.querySelector('div'), b = box.firstChild;
+  if (extra.delete(id)) { b.setAttribute('aria-expanded', 'false'); if (old && td.fold(old, () => old.remove())) old.inert = true; else old?.remove(); return; }
+  old?.remove(); extra.add(id); paint(); td.unfold(box.querySelector('div'));
 }
 const SHOWN = 12;          // apps, or scripts, before "Show all"
 function inside(r, x) {
@@ -391,7 +408,7 @@ function inside(r, x) {
   log.append(...(!r.log ? [el('li', 'hush', 'Loading')] : r.log.length ? byTime(r.log).reverse().map(line) : [el('li', 'hush', 'No log lines yet')]));
   const few = [cut && 'Showing ' + r.log.length.toLocaleString('en-US') + ' of ' + td.plural(r.logTotal, 'line') + '. Download the log to see ' + (gone ? 'the rest.' : 'all of them.'), gone && 'The log was very long: ' + td.plural(gone, 'older line') + (gone === 1 ? ' is' : ' are') + ' no longer kept.'].filter(Boolean).join(' ');
   const pct = forward(r), n = news(r, x, j);
-  return [keyed(td.steps(stages(r, j), { value: pct, text: pct + '%' }), 'steps'), ...n.wrong.map((t, i) => keyed(el('p', 'said s-' + n.kinds[i], t), 'wrong' + i)), keyed(el('p', 'said', n.say), 'say'), r.decision ? keyed(answer(r.decision), 'answer') : null, ...quietLines(r, x, live),
+  return [keyed(td.steps(stages(r, j), { value: pct, text: pct + '%' }), 'steps'), ...n.wrong.map((t, i) => keyed(el('p', 'said s-' + n.kinds[i], t), 'wrong' + i)), keyed(el('p', 'said', n.say), 'say'), r.decision ? keyed(answer(r.decision), 'answer') : null, extraPart(r.runId, quietLines(r, x, live)),
     keyed(el('div', 'open', lists, keyed(el('div', '', head, log, few ? keyed(el('p', 'faint small below', few), 'few') : null), 'right')), 'open'), keyed(el('div', 'shut', td.button('Close', () => open('', 'name'), { kind: 'text', icon: 'up' })), 'shut')].filter(Boolean);
 }
 // What installs, as two lists: the apps, and the scripts with the health scripts. Each has a name, how it is, and how long it took, its percent or which try it is.
@@ -635,7 +652,7 @@ function notes() {
   if (lastGood) put(healthNote(), 'health');
   if (gone()) put(td.note('idle', 'The setup in this link is no longer here', 'It may be too old, or it was removed.'), 'gone');
   if (partial) put(td.note('idle', 'Older setups are still loading', 'The newest ones and those in progress are here already.'), 'partial');
-  const bad = skipped + (days > 7 ? olderSkipped : 0); if (bad) put(td.note('warn', td.plural(bad, 'setup') + ' could not be read', 'Missing here and on Wall display. The log of the web app says which, after "left out of Live".'), 'skipped');
+  const bad = skipped + (days > 7 ? olderSkipped : 0); if (bad) put(td.note('warn', td.plural(bad, 'setup') + ' could not be read', 'Missing here and on Digital signage. The log of the web app says which, after "left out of Live".'), 'skipped');
   if (days > 7 && olderNo) put(td.note('warn', olderNo, 'Trying again.'), 'older');
   fill($('notes'), out);
 }
@@ -717,7 +734,7 @@ function signedIn() { try { const t = sessionStorage.getItem(AGAIN); if (t && Da
 // Somebody who was taken off the list sees nothing more, also nothing that was already on the page.
 function stop(p) {
   unlink(); for (const t of [timer, gapTimer, sleepTimer, waiting]) clearTimeout(t); stopped = true; turn++;
-  base = null; runs = []; older = []; all = []; hits = []; byNumber.clear(); saves.clear(); spread.clear(); openRun = asked = spot = find = ''; document.querySelectorAll('dialog').forEach(d => d.close());
+  base = null; runs = []; older = []; all = []; hits = []; byNumber.clear(); saves.clear(); spread.clear(); extra.clear(); openRun = asked = spot = find = ''; document.querySelectorAll('dialog').forEach(d => d.close());
   for (const id of ['counts', 'tools', 'foot', 'period', 'notes', 'panel']) $(id).replaceChildren(); rows.replaceChildren(); $('tools').hidden = $('foot').hidden = true; $('panel').removeAttribute('role'); $('about').textContent = ''; $('notes').append(td.trouble(p)); document.querySelector('header.top .who span')?.replaceChildren(); document.querySelector('header.top a[href="builder"]')?.remove();          // the name and the Configurator go too
 }
 
@@ -822,7 +839,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 $('period').append(el('label', { class: 'soft', for: 'days' }, 'Show the'), pickDays); $('counts').append(tabs); $('pickers').append(pickSite, typed);
-$('ends').append(td.button('Export list', exportList, { kind: 'text' }), td.button('Copy link', copyLink, { kind: 'text' }), el('a', { class: 'btn text', href: 'wall' }, 'Wall display'));
+$('ends').append(td.button('Export list', exportList, { kind: 'text' }), td.button('Copy link', copyLink, { kind: 'text' }), el('a', { class: 'btn text', href: 'wall' }, 'Digital signage'));
 td.header('live', early.me).then(me => { records = me.role !== 'viewer'; if (!stopped) paint(); });
 paint(); load(); if (early.ticket) join();
 </script>

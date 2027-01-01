@@ -113,7 +113,7 @@ function Get-TdRemoveText {
     if (@($p.Things | Where-Object Name -eq 'touchdown-logs').Count) { '  The log can be brought back for 14 days. After that, Azure deletes it for good.' }
     if (-not (Test-TdRemoveGroup $p)) { "  The resource group $($p.GroupName).$(if ($p.Others.Count) { " These things in it are not from Touchdown: $($p.Others -join ', ')." })" }
     foreach ($n in $p.OwnNames) { "  The DNS records of ${n}: the CNAME, and the TXT asuid.$n. Delete them yourself, before you go on. A CNAME that points at nothing can be misused." }
-    '  Email alerts: the mailbox they come from, and the rule "Touchdown mailbox only" in Exchange. Remove them in the Exchange admin center.'
+    '  Email alerts: the mailbox they come from, and the rule "Touchdown mailbox only" in Exchange. Set-TouchdownMailbox.ps1 -Remove takes the rule and the right away. The mailbox stays until you delete it in the Exchange admin center.'
     "  On computers that were set up: Touchdown's own files and logs."
 }
 

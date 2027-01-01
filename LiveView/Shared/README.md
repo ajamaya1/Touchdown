@@ -1,6 +1,6 @@
 # The shared parts of every page
 
-`td.css` and `td.js` are the one source for how Live, Metrics, Configurator and the wall display look and behave. The server pastes both into a page when it sends it, so a page stays one file and loads nothing else.
+`td.css` and `td.js` are the one source for how Live, Metrics, Configurator and digital signage look and behave. The server pastes both into a page when it sends it, so a page stays one file and loads nothing else.
 
 To try the pages with made-up data: `node Dev/Start-DevBuilder.mjs`, then open `/cases`. Every part at once is on `/parts` (and `/parts?wall`). Pictures: `node Dev/design/shoot.mjs <folder> <address>`. The code of that page, `Dev/design/parts.html`, is the longer example for everything below.
 
@@ -74,8 +74,8 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 
 | Function | What it does | Example |
 |---|---|---|
-| `td.arrive(element, x, y, ms)` | Something new comes in from a few pixels away. Only the wall display uses it | `td.arrive(panel, 10, 0)` |
-| `td.tick(element)` | A number or a word that changed. Only the wall display uses it | `td.tick(b)` |
+| `td.arrive(element, x, y, ms)` | Something new comes in from a few pixels away. Only digital signage uses it | `td.arrive(panel, 10, 0)` |
+| `td.tick(element)` | A number or a word that changed. Only digital signage uses it | `td.tick(b)` |
 | `td.unfold(element, from)`, `td.fold(element, done)` | Opens or closes to its height. `fold` calls `done` after it, and gives `false` when nothing may move: then take the element away yourself | `if (!td.fold(box, f)) f()` |
 | `td.move(element, frames, ms, more)` | Any other movement. Use only `transform` and `opacity` | `td.move(row, [{ opacity: 0 }, { opacity: 1 }])` |
 | `td.still()` | True when nothing may move | `if (td.still()) return` |
@@ -87,8 +87,10 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 | `td.STATUS` | For each status: `word`, `icon`, `kind`, `tab` (now, help, done). Keys: progress ready paused late quiet declined failed finished replaced | `td.STATUS.late.word` |
 | `td.STAGES`, `td.TABS` | The stage names in order; the names of the four tabs | `td.TABS.help` |
 | `td.statusOf(run)` | The key for a setup from `/live/data`. Reads `status`, else `state`, and knows a declined policy. `''` from a relay that sends neither | `td.statusOf(r)` |
-| `td.kindOfRun(run)` | The kind for a setup, for its pill, bar, stage and left line. In progress but only waiting for the policy or for the person to close the window is `warn`, and so is finished with problems | `td.kindOfRun(r)` |
-| `td.pill(status, word)` | The pill. For a setup in progress give the stage as the word ("Apps", "Policy"). `ready` is a computer whose setup is done and that waits for its person | `td.pill('progress', r.stage)` |
+| `td.tabOf(run)` | The counter and tab a setup is under: `now`, `prep`, `help`, `done`, or `old` when it was replaced. Finished with problems is `help` | `td.tabOf(r)` |
+| `td.kindOfRun(run)` | The kind for a setup, for its pill, bar, stage and left line. In progress is `go`, also while it waits for the policy or its window is closed. Finished with problems is `warn` | `td.kindOfRun(r)` |
+| `td.fiveOf(run)`, `td.state(run, reason)` | One of the five words for a setup: In progress, Pre-provisioned, Finished, Needs attention, Failed. `td.state` draws it as a dot, the word and the reason | `td.state(r, 'Stopped at Apps')` |
+| `td.pill(status, word)` | The pill. For a setup in progress give the stage as the word ("Apps", "Policy"). `ready` is a pre-provisioned computer: everything is there and nobody signed in yet | `td.pill('progress', r.stage)` |
 | `td.work(what, percent)`, `td.workWord(what, percent)` | One app or script, with icon or only the words: waiting downloading installing installed already skipped late failed done | `td.work('downloading', 40)` |
 | `td.mark(kind, text, icon)` | Icon and words in the color of the kind | `td.mark('bad', 'Failed, code 1603')` |
 | `td.WORK` | The word, icon and kind for each of those | `td.WORK.failed.icon` |
@@ -164,6 +166,6 @@ Only two things move: a row that opens or closes, and the length of a bar. Nothi
 - Metrics: `duo` (two columns of panels, `wide` for both).
 - Links that look like buttons: `btn`, `btn main`, `btn text`, `btn danger`. A link-like button: `more`.
 
-## The wall display
+## Digital signage
 
 `<html class="wall">` makes every part larger and lets sizes follow the width of the screen. No `td.header` there. Its own classes: `w-top` with `mark` and `w-clock`, `w-stages` (rows of name, `td.bar`, `b`), `w-sites` with `w-site` (an `h3` and a `dl`), `w-pages` (dots, `on` for this one), `w-full` (one message in the middle).

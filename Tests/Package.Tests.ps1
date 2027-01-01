@@ -35,7 +35,7 @@ Describe 'Package' {
         $r = "$TestDrive\slim"; [void](New-Item -ItemType Directory $r); Copy-Item "$root\Client" $r -Recurse; [void](New-Item -ItemType Directory "$r\Client\Checks" -Force); $mine = "# my own note`r`n`r`n'ok'"; [IO.File]::WriteAllText("$r\Client\Checks\Mine.ps1", $mine)
         $p = New-TdPackage -Text $starter -Root $r -OutputFolder "$r\out" -ScriptOnly; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p.Script.FullName -ExtractTo "$r\in" | Out-Null; Assert-Equal $LASTEXITCODE 0
         Assert-Equal ([IO.File]::ReadAllText("$r\in\Checks\Mine.ps1")) $mine; $kinds = { param($Text) $k = $e = $null; [void][Management.Automation.Language.Parser]::ParseInput($Text, [ref]$k, [ref]$e); Assert-Equal $e.Count 0; $k }
-        $src = { param($Name) [IO.File]::ReadAllText("$root\Client\$Name") }; $note = 'Touchdown.SetupLog.ps1'          # that one is in Touchdown.Sender.ps1
+        $src = { param($Name) [IO.File]::ReadAllText("$root\Client\$Name") -replace '\r?\n', "`r`n" }; $note = 'Touchdown.SetupLog.ps1'          # that one is in Touchdown.Sender.ps1
         foreach ($f in Get-ChildItem "$root\Client" -Filter *.ps1 | Where-Object Name -ne $note) {
             $text = & $src $f.Name; if ($f.Name -eq 'Touchdown.Sender.ps1') { $text += "`r`n" + (& $src $note) } elseif ($f.Name -eq 'Send-Touchdown.ps1') { $text = $text.Replace(". `"`$PSScriptRoot\$note`"", '') }
             $was = & $kinds $text; $now = & $kinds ([IO.File]::ReadAllText("$r\in\$($f.Name)")); $code = { param($k) ($k | Where-Object Kind -notin 'Comment', 'NewLine' | ForEach-Object Text) -join ' ' }
@@ -67,6 +67,24 @@ foreach ($do in $bad) { $c = $text | ConvertFrom-Json; . $do; $x = @(Test-TdSche
         $said = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ask "$root\Client" "$root\Client\touchdown.schema.json" "$look\touchdown.schema.json" $good); Assert-Equal @($said -match 'DIFFERENT').Count 0 ($said -join ' '); Assert-Equal $said.Count 20; Assert-Equal $said[0] 'good'; Assert-Equal @($said -eq 'bad').Count 19 ($said -join ' ')
         # A script from before the files were packed as one piece.
         $z = "$TestDrive\old.zip"; [void](New-Item -ItemType Directory "$TestDrive\old"); [IO.File]::WriteAllText("$TestDrive\old\touchdown.json", '{"old":1}'); [IO.Compression.ZipFile]::CreateFromDirectory("$TestDrive\old", $z); [IO.File]::WriteAllText("$TestDrive\old.ps1", "`$data = '$([Convert]::ToBase64String([IO.File]::ReadAllBytes($z)))'`r`n"); Assert-Equal (Get-TdBuiltInText "$TestDrive\old.ps1") '{"old":1}'
+    }
+    It 'makes the same scripts from files with Windows and with Unix line endings, and they run in Windows PowerShell' {
+        # Git keeps the files with Unix line endings, so a ZIP from GitHub can have those.
+        $got = @{}; [IO.File]::WriteAllText("$TestDrive\starter.json", $starter)
+        $load = "$TestDrive\load.ps1"; [IO.File]::WriteAllText($load, 'param($In) $ErrorActionPreference = "Stop"; foreach ($f in Get-ChildItem $In -Filter *.ps1 -Recurse) { $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$e); if ($e) { $f.Name } }; foreach ($n in "Checks", "Config", "Sender") { . "$In\Touchdown.$n.ps1" }; @(Get-ChildItem function: | Where-Object Name -match "-Td").Count -gt 50')
+        foreach ($end in "`r`n", "`n") {
+            $kind = if ($end.Length -eq 2) { 'crlf' } else { 'lf' }; $r = "$TestDrive\$kind"; [void](New-Item -ItemType Directory $r); Copy-Item "$root\Client", "$root\Lib" $r -Recurse
+            foreach ($f in Get-ChildItem $r -Recurse -File) { [IO.File]::WriteAllText($f.FullName, ([IO.File]::ReadAllText($f.FullName) -replace '\r?\n', $end)) }
+            $said = pwsh -NoProfile -Command "`$ErrorActionPreference = 'Stop'; . '$r\Lib\Touchdown.Build.ps1'; [void](New-TdPackage -Text ([IO.File]::ReadAllText('$TestDrive\starter.json')) -Root '$r' -OutputFolder '$r\out' -ScriptOnly)" 2>&1; Assert-Equal $LASTEXITCODE 0 "$kind $said"
+            $made = "$r\out\Touchdown-PlatformScript.ps1"; Assert-True ([IO.File]::ReadAllText($made) -notmatch '(?<!\r)\n') "$kind, the script itself"
+            $said = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $made -ExtractTo "$r\in" 2>&1; Assert-Equal $LASTEXITCODE 0 "$kind $said"
+            $said = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $load "$r\in" 2>&1; Assert-Equal "$said" 'True' $kind
+            $got[$kind] = (Get-ChildItem "$r\in" -Recurse -File | Where-Object Name -ne 'touchdown.json' | Sort-Object FullName | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" }) -join "`n"
+        }
+        Assert-True ($got.lf.Length -gt 500); Assert-Equal $got.lf $got.crlf
+        # Only line endings may differ. Anything else that would change the code still stops it.
+        Assert-Equal (Remove-TdComment "@'`n# stays`n`n  this too`n'@`n# gone`n") "@'`r`n# stays`r`n`r`n  this too`r`n'@`r`n"
+        foreach ($end in "`r`n", "`n") { Assert-Throws { Remove-TdComment "`$a = 1$end`$b = -<# two signs #>-`$a$end" } '*would change the script*' }
     }
     It 'never gives a lower version, and a higher one only when something is different' {
         $v = { param($Release, $Text, $Built, $By) Get-TdScriptVersion -Release $Release -Text $Text -BuiltIn $Built -BuiltInRelease $By }; $other = $starter -replace 'Contoso', 'Fabrikam'; $on = { param($n) Set-TdChecklistValue $starter version $n }
@@ -110,6 +128,15 @@ function Publish-WingmanApp { if (Test-Path "$here\no-upload") { throw 'The uplo
     }
 }
 Describe 'Publish a checklist' {
+    It 'refuses a picture that is not a PNG, with the same check as the Configurator' {
+        # The real script, checking only. An empty Az.Accounts stands in, so this needs no module and reaches nothing.
+        $to = "$TestDrive\pictures"; [void](New-Item -ItemType Directory "$to\Az.Accounts" -Force); [IO.File]::WriteAllText("$to\Az.Accounts\Az.Accounts.psm1", ''); [IO.File]::WriteAllText("$to\built.json", $starter)
+        $run = { param($Bytes, $Key) $c = $starter | ConvertFrom-Json; $c.brand | Add-Member $Key ('data:image/png;base64,' + [Convert]::ToBase64String([byte[]]$Bytes)) -Force; [IO.File]::WriteAllText("$to\new.json", ($c | ConvertTo-Json -Depth 30))
+            $said = (pwsh -NoProfile -Command "`$env:PSModulePath = '$to;' + `$env:PSModulePath; & '$root\Azure\Set-TouchdownChecklist.ps1' -CheckOnly -Path '$to\new.json' -BuiltInPath '$to\built.json'" 2>&1 | Out-String); [pscustomobject]@{ Code = $LASTEXITCODE; Said = $said } }
+        $png = 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A; $r = & $run ($png + 1, 2) 'logo'; Assert-Equal $r.Code 0 $r.Said; Assert-True ($r.Said -match 'The checklist is good') $r.Said
+        $r = & $run (0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 74, 70, 73) 'logoDark'; Assert-True ($r.Code -ne 0) $r.Said; Assert-True ($r.Said -match 'The logo for dark mode is not a real PNG picture' -and $r.Said -match 'Nothing was published') $r.Said
+        foreach ($f in 'Azure\Set-TouchdownChecklist.ps1', 'Azure\Touchdown.Setup.ps1', 'Relay\Modules\Touchdown.Relay\Touchdown.Builder.ps1') { $t = [IO.File]::ReadAllText("$root\$f"); Assert-True ($t -match 'Get-TdPictureProblem' -and $t -notmatch '89-?50-?4E') "$f shares it" }
+    }
     It 'leaves the list of allowed sites out, because an older Touchdown would refuse it' {
         Assert-Equal (Remove-TdLinkSite $starter) $starter; $want = $starter | ConvertFrom-Json | ConvertTo-Json -Depth 30 -Compress
         foreach ($with in ($starter -replace '^\{', '{ "linkSites": ["contoso.com", "help.contoso.com"],'), ($starter.TrimEnd().TrimEnd('}').TrimEnd() + ', "linkSites": [] }')) { Assert-Equal @(($with | ConvertFrom-Json).PSObject.Properties['linkSites']).Count 1; Assert-Equal (Remove-TdLinkSite $with | ConvertFrom-Json | ConvertTo-Json -Depth 30 -Compress) $want }
@@ -132,7 +159,7 @@ Describe 'Publish a checklist' {
         $script:Did.Add($Name); $script:Blobs[$Name] = @{ Bytes = $Body; ETag = 'first'; Who = $Header['x-ms-meta-who'] }; & $a 201
     }
     $text = { param($n) [Text.Encoding]::UTF8.GetString($script:Blobs[$n].Bytes) }
-    It 'puts up the first one with its built-in copy' { $r = Publish-TdChecklist -Storage s -Text 'one' -BuiltInText 'built'; Assert-Equal $r.Changed $true; Assert-Equal $r.Copy ''; Assert-Equal ($script:Did -join ',') 'builtin.json,touchdown.json' }
+    It 'puts up the first one with its built-in copy' { $r = Publish-TdChecklist -Storage s -Text 'one' -BuiltInText 'built'; Assert-Equal $r.Changed $true; Assert-Equal $r.Copy ''; Assert-Equal ($script:Did -join ',') 'touchdown.json,builtin.json' }
     It 'does nothing for the same one' { $r = Publish-TdChecklist -Storage s -Text 'one' -BuiltInText 'built'; Assert-Equal $r.Changed $false }
     It 'keeps the one before, and who published it' { $script:Blobs['touchdown.json'].Who = 'id-1'; $r = Publish-TdChecklist -Storage s -Text 'two' -BuiltInText 'built'; Assert-True ($r.Copy -match '^history/touchdown-20261228-090000-[0-9a-f]{8}\.json$') $r.Copy; Assert-Equal (& $text $r.Copy) 'one'; Assert-Equal $script:Blobs[$r.Copy].Who 'id-1'; Assert-Equal (& $text 'touchdown.json') 'two' }
     It 'never replaces a built-in one with a checklist that was only compared with itself' { [void](Publish-TdChecklist -Storage s -Text 'three' -BuiltInText 'three' -Same); Assert-Equal (& $text 'builtin.json') 'built' }
@@ -144,6 +171,20 @@ Describe 'Publish a checklist' {
         } finally { $script:Blobs = $keep }
     }
     It 'stops when someone else was first' { $script:Race = $true; Assert-Throws { Publish-TdChecklist -Storage s -Text 'four' -BuiltInText 'built' } '*Someone else*'; Assert-Equal (& $text 'touchdown.json') 'three'; $script:Race = $false }
+    It 'changes nothing at all when it says that nothing was published' {
+        $script:Race = $true; try { Assert-Throws { Publish-TdChecklist -Storage s -Text 'four' -BuiltInText 'newer' } '*Nothing was published*' } finally { $script:Race = $false }
+        Assert-Equal (& $text 'builtin.json') 'built' 'the built-in one goes up after the checklist is accepted'; Assert-Equal (& $text 'touchdown.json') 'three'
+        [void](Publish-TdChecklist -Storage s -Text 'three' -BuiltInText 'newer'); Assert-Equal (& $text 'builtin.json') 'newer' 'also when only the built-in one is different'
+    }
+    It 'asks before an older file replaces a newer checklist from the Configurator' {
+        $script:Asked = 0; $script:Say = 'n'; function Read-Host { $script:Asked++; $script:Say }; $old = [DateTime]'2026-12-27T09:00:00'; $script:Blobs['touchdown.json'].Who = 'id-1'; $script:Blobs['touchdown.json'].ETag = 'first'
+        $go = { param($More = @{}) Publish-TdChecklist -Storage s -Text 'mine' -BuiltInText 'mine too' @More 3>$null }
+        Assert-Throws { & $go @{ Written = $old } } '*newer checklist stays online*Nothing was published*'; Assert-Equal $script:Asked 1; Assert-Equal (& $text 'touchdown.json') 'three'; Assert-Equal (& $text 'builtin.json') 'newer'
+        $script:Say = 'y'; Assert-Equal (& $go @{ Written = $old }).Changed $true; Assert-Equal $script:Asked 2; Assert-Equal (& $text 'touchdown.json') 'mine'
+        $again = { param($Who, $More) $script:Blobs['touchdown.json'] = @{ Bytes = [Text.Encoding]::UTF8.GetBytes("theirs $($script:Blobs.Count)"); ETag = 'first'; Who = $Who }; Assert-Equal (& $go $More).Changed $true; Assert-Equal $script:Asked 2 }
+        & $again 'id-1' @{ Written = $old; Force = $true }; & $again 'id-1' @{ Written = [DateTime]'2026-12-29T09:00:00' }; & $again '' @{ Written = $old }
+        Assert-True ([IO.File]::ReadAllText("$root\Azure\Set-TouchdownChecklist.ps1") -match 'Publish-TdChecklist .+-Written \(Get-Item -LiteralPath \$Path\)\.LastWriteTimeUtc -Force:\$Force')
+    }
     It 'opens the container only while the script runs, also when it stops' {
         $t = Get-Content "$root\Azure\Set-TouchdownChecklist.ps1" -Raw; Assert-True ($t -match '(?s)if \(\$CheckOnly\) \{ return \}.+Start-TdRight .+?try \{.+Publish-TdChecklist.+\} finally \{ Stop-TdRight \}\s*\z') 'checking alone needs no access'
         $b = Get-Content "$root\Azure\Touchdown.Checklist.ps1" -Raw; Assert-True ($b -match 'Wait-TdRight .+Invoke-WebRequest') 'every request can wait for the access'

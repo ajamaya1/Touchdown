@@ -69,11 +69,11 @@ function Get-TdHourText {
 
 function Invoke-TdVault {
     <# Reads one secret, or saves it. Gives back the HTTP code and the value. Never throws the real error, because it can hold a link.
-       When a script called Start-TdRight, a missing right is given first. #>
+       When a script called Start-TdRight, a missing right is given first: to save one, or to read, never both at once. #>
     param([Parameter(Mandatory)][string]$Vault, [Parameter(Mandatory)][string]$Secret, [string]$Value)
     $a = @{ Uri = "https://$Vault.vault.azure.net/secrets/${Secret}?api-version=7.4"; Authentication = 'Bearer'; Token = (Get-TdLogin 'https://vault.azure.net'); SkipHttpErrorCheck = $true }
     if ($PSBoundParameters.ContainsKey('Value')) { $a.Method = 'Put'; $a.ContentType = 'application/json; charset=utf-8'; $a.Body = [Text.Encoding]::UTF8.GetBytes((@{ value = $Value } | ConvertTo-Json)) }
-    $r = Wait-TdRight 'vault' { $status = 0; try { $r = Invoke-RestMethod @a -StatusCodeVariable status } catch { throw "Key Vault $Vault did not answer. Try again." }; [pscustomobject]@{ Code = $status; Net = "$($r.error.innererror.code)" -eq 'ForbiddenByFirewall'; Value = $(if ($status -eq 200) { [string]$r.value }) } }
+    $r = Wait-TdRight $(if ($PSBoundParameters.ContainsKey('Value')) { 'link' } else { 'vault' }) { $status = 0; try { $r = Invoke-RestMethod @a -StatusCodeVariable status } catch { throw "Key Vault $Vault did not answer. Try again." }; [pscustomobject]@{ Code = $status; Net = "$($r.error.innererror.code)" -eq 'ForbiddenByFirewall'; Value = $(if ($status -eq 200) { [string]$r.value }) } }
     [pscustomobject]@{ Code = $r.Code; Value = $r.Value }
 }
 
@@ -148,6 +148,7 @@ function Save-TdAlert {
     if ($was -and $was.kind -ne $Entry.kind) { throw "$($was.name) is an alert place for $($was.kind) already. Choose another name, or remove that one first. Nothing was changed." }
     $id = if ($was) { $was.id } else { New-TdPlaceId $Entry.kind $Entry.name @($now.Places | ForEach-Object id) ([guid]::NewGuid().ToString('N').Substring(0, 6)) }
     $x = ConvertFrom-TdPlace @{ id = $id; name = $(if ($was) { $was.name } else { $Entry.name }); kind = $Entry.kind; types = @($Entry.types); details = [bool]($Entry.details ?? $true); hide = @(if ($was) { $was.hide }); mention = @($Entry.mention | Where-Object { $_ }); from = [string]$Entry.from; to = @($Entry.to | Where-Object { $_ }) }
+    if ($was -and 'daily' -cin $x.Place.types -and $was.PSObject.Properties['report']) { $x.Place.report = $was.report }          # how the report comes is chosen in the Configurator
     if ($x.Problems.Count) { throw "$($x.Problems -join ' ') Nothing was changed." }
     if (-not $was -and $now.Places.Count -ge $script:MaxPlaces) { throw "There is room for $script:MaxPlaces alert places. Remove one first. Nothing was changed." }
     # The link first: a place without a link would lose alerts.

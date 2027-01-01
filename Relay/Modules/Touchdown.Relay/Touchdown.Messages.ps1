@@ -67,12 +67,38 @@ function Get-TdTry {
     if ($hit) { [int]($hit -split ':')[1] } else { 0 }
 }
 
+$script:PreTimes = 'start', 'done', 'failed', 'reseal', 'back', 'boot', 'round'
 function Read-TdPre {
-    <# What Windows said about pre-provisioning, kept on the run in PreJson: by ('windows' once it said anything), start, done, failed with why, reseal, back (the first start after Reseal), and round (when a second pre-provisioning began). All times are from the computer's own clock. #>
+    <# What Windows said about pre-provisioning, kept on the run in PreJson: by ('windows' once it said anything), start, done, failed with why, reseal, back (the first start after Reseal), and round (when a second pre-provisioning began).
+       All times are from the computer's own clock. Shift: how many seconds that clock was behind the relay's. Jump: how far it was moved the last time. See Move-TdPreClock. One wrong value and the whole part starts again. #>
     param($Run)
-    $pre = @{ by = ''; start = ''; done = ''; failed = ''; why = ''; reseal = ''; back = ''; boot = ''; round = '' }; $json = [string](Get-TdProp $Run 'PreJson')
-    if ($json) { try { foreach ($p in ($json | ConvertFrom-Json -DateKind String).PSObject.Properties) { $pre[$p.Name] = [string]$p.Value } } catch { Write-Warning 'What Windows said about pre-provisioning could not be read from a run.' -WarningAction Continue } }
-    $pre
+    $pre = @{ by = ''; start = ''; done = ''; failed = ''; why = ''; reseal = ''; back = ''; boot = ''; round = ''; shift = ''; jump = '' }; $json = [string](Get-TdProp $Run 'PreJson')
+    if (-not $json) { return $pre }
+    $good = $pre.Clone()
+    try {
+        $j = $json | ConvertFrom-Json -DateKind String; if ($j -isnot [Management.Automation.PSCustomObject]) { throw [FormatException]::new() }
+        foreach ($p in $j.PSObject.Properties) {
+            $v = [string]$p.Value; if ($v -and (($p.Name -in $script:PreTimes -and -not (ConvertTo-TdUtc $v)) -or ($p.Name -in 'shift', 'jump' -and $v -notmatch '\A-?\d{1,12}\z'))) { throw [FormatException]::new() }
+            $good[$p.Name] = $v
+        }
+        $good
+    } catch { Write-Warning 'What Windows said about pre-provisioning could not be read from a run. That part starts again.' -WarningAction Continue; $pre }
+}
+
+function Move-TdPreTime {
+    <# A time that many seconds later. Unchanged when that cannot be written down. #>
+    param([string]$TimeUtc, [double]$Seconds)
+    if (-not $TimeUtc) { return '' }
+    try { ([DateTimeOffset]$TimeUtc).AddSeconds($Seconds).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') } catch { $TimeUtc }
+}
+
+function Move-TdPreClock {
+    <# The clock of a new computer can be hours wrong until it is online, and then it is set right in the middle of pre-provisioning. Times from before and after that cannot be compared.
+       So when it moved by more than two minutes against the relay's clock, the times kept so far move along. Changes Pre, and gives back how many seconds that was. #>
+    param([Parameter(Mandatory)][hashtable]$Pre, [Parameter(Mandatory)][double]$Shift)
+    $by = if ($Pre.shift) { [double]$Pre.shift - $Shift } else { 0 }; if ($Pre.shift -and [Math]::Abs($by) -le 120) { return 0 }
+    $Pre.shift = [string][long]$Shift; if (-not $by) { return 0 }
+    foreach ($k in $script:PreTimes) { $Pre[$k] = Move-TdPreTime $Pre[$k] $by }; $Pre.jump = [string][long]$by; $by
 }
 
 function Get-TdPreWhy {
@@ -101,7 +127,7 @@ function Step-TdWindowsPre {
         return
     }
     # Started again after the green screen: a new pre-provisioning, which counts from there. What belongs to the one before, and comes late or again, is older than that.
-    if ($Event.ItemId -eq 'win:pre:started' -and $Pre.done -and (& $gap $Pre.done $t) -gt 0) { foreach ($k in @($Pre.Keys)) { $Pre[$k] = '' }; $Pre.start = $Pre.round = $t; $Pre.by = 'windows'; return }
+    if ($Event.ItemId -eq 'win:pre:started' -and $Pre.done -and (& $gap $Pre.done $t) -gt 0) { foreach ($k in @($Pre.Keys)) { if ($k -notin 'shift', 'jump') { $Pre[$k] = '' } }; $Pre.start = $Pre.round = $t; $Pre.by = 'windows'; return }
     if ($Pre.round -and $Event.ItemId -like 'win:pre:*' -and (& $gap $Pre.round $t) -lt 0) { return }
     switch ($Event.ItemId) {
         'win:pre:again'    { if (-not $Pre.failed -or (& $gap $Pre.failed $t) -lt 0) { return }; $Pre.failed = '' }          # a part of the setup screen began again after the red screen. The time still counts from the first start
@@ -219,8 +245,8 @@ function Read-TdSecurity {
     <# The newest word on each, from the run. Runs from before this was kept only have the log lines. #>
     param($Run)
     $out = [ordered]@{}; $json = [string](Get-TdProp $Run 'SecurityJson')
-    if ($json) { foreach ($p in ($json | ConvertFrom-Json).PSObject.Properties) { $out[$p.Name] = [string]$p.Value } }
-    elseif ($Run) {
+    if ($json) { try { foreach ($p in ($json | ConvertFrom-Json).PSObject.Properties) { $out[$p.Name] = [string]$p.Value } } catch { Write-TdDamaged $Run 'SecurityJson'; $json = ''; $out.Clear() } }
+    if (-not $json -and $Run) {
         foreach ($l in @(@(Read-TdLogColumn $Run 'SetupLogJson') + @(Read-TdLogColumn $Run 'LogJson') | Where-Object { $_.type -eq 'info' } | Sort-Object { [int]$_.seq })) {
             $s = Get-TdSecurityFact (Remove-TdLogSource $l.detail); if ($s) { $out[$s.Name] = $s.Value }
         }

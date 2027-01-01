@@ -27,7 +27,7 @@ function Invoke-TdQueue {
     param([Parameter(Mandatory)][string]$Path, [string]$Method = 'Get', [string]$Body, [int[]]$Allow = @())
     $a = @{ Uri = "https://$store.queue.core.windows.net/$Path"; Method = $Method; Authentication = 'Bearer'; Token = (Get-TdLogin 'https://storage.azure.com/'); Headers = @{ 'x-ms-version' = '2020-12-06' }; SkipHttpErrorCheck = $true; TimeoutSec = 60 }
     if ($Body) { $a.Body = $Body; $a.ContentType = 'application/xml' }
-    $r = (Wait-TdRight 'queue' { $r = Invoke-WebRequest @a; [pscustomobject]@{ Code = [int]$r.StatusCode; Net = (Get-TdStoreError $r) -eq 'AuthorizationFailure'; Answer = $r } }).Answer
+    $r = (Wait-TdRight $(if ($Restore) { 'queue' } else { 'queue-look' }) -Queue ($Path -split '[/?]')[0] { $r = Invoke-WebRequest @a; [pscustomobject]@{ Code = [int]$r.StatusCode; Net = (Get-TdStoreError $r) -eq 'AuthorizationFailure'; Answer = $r } }).Answer
     if ($r.StatusCode -eq 403) { throw "Your account is not allowed to open the queues (HTTP 403). You need Owner on the resource group of Touchdown. Or the storage account $store does not let this network in." }
     if ($r.StatusCode -ge 400 -and $r.StatusCode -notin $Allow) { throw "Azure said no to a request for a queue (HTTP $($r.StatusCode))." }
     $r
@@ -60,8 +60,10 @@ Start-TdRight -Suffix $relay.Suffix -Group $relay.Group
 try {
     $total = 0
     foreach ($q in @(@{ Name = 'touchdown-notify'; Say = 'alerts'; Text = 'Alerts' }, @{ Name = 'touchdown-history'; Say = 'history'; Text = 'History' }) | Where-Object { $Queue -in 'all', $_.Say }) {
-        $r = Invoke-TdQueue "$($q.Name)-poison?comp=metadata" -Allow 404
-        $n = if ($r.StatusCode -eq 404) { 0 } else { [int][string]@($r.Headers['x-ms-approximate-messages-count'])[0] }
+        # Azure makes this queue when the first message is put aside. A right can only be given for one that is there, so Azure is asked that first.
+        $there = (Invoke-Arm GET "$($relay.Group)/providers/Microsoft.Storage/storageAccounts/$store/queueServices/default/queues/$($q.Name)-poison?api-version=2023-05-01" -Allow 404).Code -ne 404
+        $r = if ($there) { Invoke-TdQueue "$($q.Name)-poison?comp=metadata" -Allow 404 }
+        $n = if (-not $there -or $r.StatusCode -eq 404) { 0 } else { [int][string]@($r.Headers['x-ms-approximate-messages-count'])[0] }
         Write-Host "`n$($q.Text) put aside: $n" -ForegroundColor Cyan; $total += $n
         if (-not $n) { continue }
         if (-not $Restore) {
@@ -70,6 +72,7 @@ try {
             if ($n -gt $see.Count) { Write-Host "These are $($see.Count) of them. There are more." }
             continue
         }
+        [void](Invoke-TdQueue "$($q.Name)?comp=metadata")          # the right for this queue works before a message is taken, because waiting for it can take longer than a message stays hidden
         $moved = 0; $seen = [Collections.Generic.HashSet[string]]::new(); $old = 0
         while ($true) {
             # Hidden for 5 minutes, so what goes wrong here comes back by itself.

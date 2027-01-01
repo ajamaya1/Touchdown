@@ -372,6 +372,7 @@ function Update-TdReason {
 function Set-TdAppName {
     <# Tells Windows this is Touchdown and not PowerShell. Without it the taskbar shows the PowerShell icon. Has to run before the first window. #>
     try {
+        # Watch runs 20 times a second. Input while the mouse stands still is a click or a key. Used: it was meant for something else than Touchdown.
         if (-not ('Touchdown.App' -as [type])) {
             Add-Type -Namespace Touchdown -Name App -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id); [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int GetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] out string id);
 public struct Box { public int L, T, R, B; }
@@ -400,7 +401,6 @@ static string Kind(IntPtr h) { var s = new System.Text.StringBuilder(99); GetCla
 static bool Shell(string k) { return System.Text.RegularExpressions.Regex.IsMatch(k, "^(Progman|WorkerW|Shell_|Windows\\.UI\\.Core|XamlExplorer)"); }
 public static long Act, Used, By; static long own, last, since; static uint input; static Spot a, b; static System.Threading.Timer timer;
 static void Watch(object o) {
-  // 20 times a second. Input while the mouse stands still is a click or a key. Used: it was meant for something else than Touchdown.
   long now = DateTime.UtcNow.Ticks / 10000, f = (long)GetAncestor(GetForegroundWindow(), 3); Spot p; GetCursorPos(out p); var i = new uint[] { 8, 0 }; GetLastInputInfo(i);
   if (f != last) { last = f; since = now; }
   if (input != 0 && i[1] != input && p.Equals(a) && p.Equals(b)) {

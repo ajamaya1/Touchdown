@@ -399,14 +399,14 @@ function Read-TdExtra {
     Write-Host "`n$script:TvText"
     $S.WallTv = Read-TdYes 'Turn that on? Enter is no'
 }
-$script:TvText = 'A TV on the wall can show your computers and how far their setup is, no names of people, with an 8-digit code, but then three addresses of the live view (/tv, /tv-code and /tv-data) open for everybody, without a Microsoft sign-in.'
+$script:TvText = 'Digital signage: a TV on the wall can show your computers and how far their setup is, no names of people unless an admin turns them on for that TV, with an 8-digit code, but then three addresses of the live view (/tv, /tv-code and /tv-data) open for everybody, without a Microsoft sign-in.'
 
 function Get-TdOptionText {
     <# The three things an admin can change with an update, as they are in Azure. #>
     param([Parameter(Mandatory)][hashtable]$Set)
     [ordered]@{ WallTv = $(if ($Set.wallTvOn) { 'on' } else { 'off' }); CustomDomain = $(if ($Set.liveHost) { $Set.liveHost } else { 'none' }); TroubleEmail = $(if ($Set.troubleEmail) { $Set.troubleEmail } else { 'none' }) }
 }
-$script:OptionName = [ordered]@{ WallTv = 'TV page'; CustomDomain = 'Own address of the live view'; TroubleEmail = 'Email when Touchdown has a problem' }
+$script:OptionName = [ordered]@{ WallTv = 'Digital signage on a TV'; CustomDomain = 'Own address of the live view'; TroubleEmail = 'Email when Touchdown has a problem' }
 
 function Read-TdChange {
     <# What should be different after this update? Enter goes on, and then only the code is new. Fills S.Change, with the switches of Deploy-TouchdownRelay.ps1. Changes nothing in Azure. #>
@@ -419,7 +419,7 @@ function Read-TdChange {
         $k = $keys[$n - 1]; if ($S.Change.ContainsKey($k)) { $S.Change.Remove($k); Write-Host "  That stays as it is: $($now[$k])."; continue }
         switch ($k) {
             'WallTv' {
-                if ($Set.wallTvOn) { if (Read-TdYes 'Turn the TV page off? TVs then show nothing. You can turn it on again later') { $S.Change.WallTv = $false } }
+                if ($Set.wallTvOn) { if (Read-TdYes 'Turn digital signage on a TV off? TVs then show nothing. You can turn it on again later') { $S.Change.WallTv = $false } }
                 else { Write-Host "`n$script:TvText"; if (Read-TdYes 'Turn that on? Enter is no') { $S.Change.WallTv = $true } }
             }
             'TroubleEmail' {
@@ -542,7 +542,7 @@ function New-TdSetupScript {
     <# Makes the script for Intune. With the checklist that is online when there is one, because that is the one the company uses. #>
     param([Parameter(Mandatory)]$S, [string]$Text)
     $was = Get-TdOnlineFile $S.Made.Records 'builtin.json'; $url = $S.Made.RelayUrl.TrimEnd('/')
-    $Text = Set-TdChecklistValue (Add-TdLinkSite $Text "$($was.Text)") 'relayUrl' $url
+    $Text = Set-TdChecklistValue (Read-TdSite $S (Add-TdLinkSite $Text "$($was.Text)")) 'relayUrl' $url
     $before = if ($was) { $was.Text } elseif (Test-TdHigherVersion ($Text | ConvertFrom-Json).version $S.Release) { $Text }          # a file with a higher number was in a script already, and computers keep the higher one
     $v = Get-TdScriptVersion -Release $S.Release -Text $Text -BuiltIn "$before" -BuiltInRelease "$($was.Release)"
     $Text = Set-TdChecklistValue $Text 'version' $v
@@ -602,6 +602,52 @@ function Wait-TdFirstComputer {
     }
 }
 
+# ---------------------------------------------------------------- where links in the checklist may go
+$script:SharedSites = 'sharepoint.com', 'service-now.com', 'azurewebsites.net', 'zendesk.com', 'atlassian.net', 'freshservice.com', 'github.io'          # anybody can have a page below these
+
+function ConvertTo-TdSite {
+    <# Sites the way people type them: "contoso.com, https://help.contoso.com/new". Sites: the clean ones. Problem: what is wrong, in words. #>
+    param([string]$Text)
+    $good = @(); $why = ''
+    foreach ($w in $Text -split '[,;\s]+' | Where-Object { $_ }) {
+        $h = (($w -replace '\A(https?://)?(\*\.)?') -split '[/?#:]')[0].TrimEnd('.').ToLowerInvariant()
+        if ($h.Length -gt 253 -or $h -notmatch '\A[a-z0-9-]+(\.[a-z0-9-]+)+\z' -or $h -match '\A[0-9.]+\z') { $why = "'$w' is not a site. Write it like contoso.com." }
+        elseif ($h -in $script:SharedSites) { $why = "Anybody can have a page at $h. Write only your own part, like contoso.$h." }
+        elseif ($h -notin $good) { $good += $h }
+    }
+    if ($good.Count -gt 30) { $why = 'There is room for 30 sites.' }
+    [pscustomobject]@{ Sites = $good; Problem = $why }
+}
+
+function Get-TdSiteGuess {
+    <# The company's own domain, and the sites that the checklist links to now. #>
+    param([Parameter(Mandatory)]$S, [Parameter(Mandatory)][string]$Text)
+    $c = $Text | ConvertFrom-Json; $out = @(if ("$($S.CompanyText)" -match '\(([^()\s]+\.[^()\s]+)\)\z' -and $Matches[1] -notlike '*.onmicrosoft.com') { $Matches[1].ToLowerInvariant() })
+    foreach ($l in @($c.brand.ticketUrl; $c.accept.linkUrl; $c.items | ForEach-Object { $_.fix.open }) | Where-Object { "$_" -match '\Ahttps://' }) {
+        foreach ($h in (ConvertTo-TdSite $l).Sites) { if (-not @($out | Where-Object { $h -eq $_ -or $h.EndsWith(".$_") }).Count) { $out += $h } }
+    }
+    $out
+}
+
+function Read-TdSite {
+    <# The checklist with the sites its links may go to (linkSites). Asked only when there is no such list yet. Without it, somebody with a stolen admin sign-in could link to any site. #>
+    param([Parameter(Mandatory)]$S, [Parameter(Mandatory)][string]$Text)
+    if (($Text | ConvertFrom-Json).PSObject.Properties['linkSites']) { return $Text }
+    if ($S.Yes) { Write-Host '  Links in the checklist can go to any website. To allow only your own, start Setup without -Yes and make the script again.'; return $Text }
+    $guess = @(Get-TdSiteGuess $S $Text)
+    Write-Host "`nWhich websites may the checklist send people to?"
+    Write-Host 'Other links are then refused, also when somebody steals the sign-in of an admin. contoso.com also allows help.contoso.com.'
+    if ($guess.Count) { Write-Host "Suggested: $($guess -join ', ')" }
+    $ask = "$(if ($guess.Count) { 'Press Enter for these, or type your own list' } else { 'Type them' }) with a comma between them, or type any for every website"
+    while ($true) {
+        $said = "$(Read-Host $ask)".Trim(); if ($said -eq 'any') { Write-Host '  Links can go to any website. Setup asks again the next time it makes the script.'; return $Text }
+        $x = if ($said) { ConvertTo-TdSite $said } else { [pscustomobject]@{ Sites = $guess; Problem = '' } }
+        if ($x.Problem) { Write-Host "  $($x.Problem)" } elseif ($x.Sites.Count) { break }
+    }
+    Write-Host "  Links can go to: $($x.Sites -join ', ')"
+    Add-TdLinkSite $Text (ConvertTo-Json @{ linkSites = @($x.Sites) })
+}
+
 # ---------------------------------------------------------------- when there is no checklist online
 function Read-TdStarter {
     <# The starter checklist, with the name and the help desk of the company in it. #>
@@ -636,7 +682,7 @@ function Publish-TdFirstChecklist {
     $was = Get-TdOnlineFile $S.Made.Records 'builtin.json'
     $bad = @(try {
         $Text = Set-TdChecklistValue (Add-TdLinkSite $Text "$($was.Text)") 'relayUrl' $S.Made.RelayUrl.TrimEnd('/'); $rule = "$($S.Root)\touchdown.schema.json", "$($S.Root)\Client\Checks"
-        Test-TdConfigText $Text @rule; Test-TdConfigText (ConvertTo-TdOnlineText $Text) @rule $(if ($was) { $was.Text } else { $Text })
+        Test-TdConfigText $Text @rule; Test-TdConfigText (ConvertTo-TdOnlineText $Text) @rule $(if ($was) { $was.Text } else { $Text }); Get-TdPictureProblem $Text
     } catch { "The file is not a checklist. $($_.Exception.Message)" })
     if ($bad.Count) { Write-Host '  This checklist cannot go online:'; $bad | Select-Object -Unique -First 5 | ForEach-Object { Format-TdLine '' $_ | Write-TdText }; return $false }
     $S.Changed = $true; $new = New-TdSetupScript $S $Text
@@ -883,7 +929,7 @@ function Start-TdTalk {
     if ($Go -eq 'update' -or $state -eq 'broken') { Start-TdUpdate $S; return 0 }
 
     Write-Host "`nTouchdown$(if ($S.Now) { " $($S.Now)" }) is in $($S.Company): group $($S.GroupName), $($relay.Location). This folder has $($S.Release).`n"
-    Write-Host "  1. $(if ($S.Now -eq $S.Release) { 'Repair: build everything again' } else { "Update to $($S.Release)" }), or change the TV page, own address or email about problems"
+    Write-Host "  1. $(if ($S.Now -eq $S.Release) { 'Repair: build everything again' } else { "Update to $($S.Release)" }), or change digital signage, own address or email about problems"
     Write-Host '  2. Check that everything works'
     Write-Host '  3. Add or test alerts'
     Write-Host '  4. Make the script for Intune again'

@@ -39,15 +39,17 @@ function Get-TdRowMark {
 
 function New-TdListItem {
     <# One setup as the page gets it, with what is needed to find the setup that took its place. The row itself is only kept while time alone can still change the status.
-       A row that cannot be read is no reason to show nobody anything: its text stays empty, so the page does not get it, the wall display does not count it either, the page says how many there are (skipped), and the log says which one. #>
+       A row that cannot be read is no reason to show nobody anything: its text stays empty, so the page does not get it, digital signage does not count it either, the page says how many there are (skipped), and the log says which one. #>
     param([Parameter(Mandatory)]$Row, [Parameter(Mandatory)][string]$Mark, [string]$By, [Parameter(Mandatory)][string]$Role, [bool]$HasPolicy, [Parameter(Mandatory)][DateTimeOffset]$Now)
     $wall = ConvertTo-TdWallFact $Row $Now $HasPolicy
-    try { if (-not $wall) { throw [FormatException]::new() }; $r = ConvertTo-TdLiveRun $Row -Replaced @{ [string]$Row.RowKey = $By } -HasPolicy $HasPolicy -Now $Now | Select-Object -First 1; if ($Role -cne 'admin') { $r = Hide-TdPrivate $r }; $json = ConvertTo-Json $r -Depth 30 -Compress }
+    try { if (-not $wall) { throw [FormatException]::new() }; $r = ConvertTo-TdLiveRun $Row -Replaced @{ [string]$Row.RowKey = $By } -HasPolicy $HasPolicy -Now $Now | Select-Object -First 1; if ($Role -cne 'admin') { $r = Hide-TdPrivate $r }; $json = ConvertTo-Json $r -Depth 30 -Compress
+        $flip = if ($r.lastSeenUtc) { ([DateTimeOffset]$r.lastSeenUtc).AddMinutes($wall.Wait) } else { [DateTimeOffset]::MinValue } }
     catch {
-        Write-Warning "Setup $($Row.RowKey) is left out of Live and Wall display: it could not be read ($($_.Exception.GetType().Name))." -WarningAction Continue; $json = ''; $wall = $null; $p = { param($n) [string](Get-TdProp $Row $n) }; $u = { param($n) [string](ConvertTo-TdUtc (Get-TdProp $Row $n)) }
+        Write-Warning "Setup $($Row.RowKey) is left out of Live and Digital signage: it could not be read ($($_.Exception.GetType().Name))." -WarningAction Continue; $json = ''; $wall = $null; $p = { param($n) [string](Get-TdProp $Row $n) }; $u = { param($n) [string](ConvertTo-TdUtc (Get-TdProp $Row $n)) }
         $r = [pscustomobject]@{ deviceId = (& $p PartitionKey); serial = (& $p Serial); user = (& $p User); state = (& $p State); startedUtc = (& $u StartedUtc); lastSeenUtc = (& $u LastSeenUtc); firstSeenUtc = (& $u FirstSeenUtc); fromSetup = [bool](Get-TdProp $Row 'SetupUtc') }
+        $flip = try { ([DateTimeOffset]$r.lastSeenUtc).AddMinutes($script:QuietMinutes) } catch { [DateTimeOffset]::MinValue }
     }
-    $flip = if ($r.lastSeenUtc) { ([DateTimeOffset]$r.lastSeenUtc).AddMinutes($(if ($r.state -eq 'paused') { 1440 } else { $script:QuietMinutes })) } else { [DateTimeOffset]::MinValue }; $open = $flip -ge $Now          # at that very second it is not late yet
+    $open = $flip -ge $Now          # at that very second it is not late yet
     [pscustomobject]@{
         Id = [string]$Row.RowKey; Device = [string]$r.deviceId; By = $By; Mark = $Mark; Until = $(if ($open) { $flip } else { [DateTimeOffset]::MaxValue }); Row = $(if ($open) { $Row }); Json = $json; Wall = $wall
         RowKey = [string]$Row.RowKey; PartitionKey = [string]$r.deviceId; Serial = [string]$r.serial; User = [string]$r.user; StartedUtc = [string]$r.startedUtc; Seen = [string]$r.lastSeenUtc; FirstSeenUtc = $r.firstSeenUtc; SetupUtc = $r.fromSetup
@@ -160,7 +162,7 @@ function New-TdList {
 }
 
 function Get-TdListRole {
-    <# The role whose list the wall display counts. Both have the same facts. One that is whole costs the least, then the one that is being filled already, so a screen on the wall never begins a second one. #>
+    <# The role whose list digital signage counts. Both have the same facts. One that is whole costs the least, then the one that is being filled already, so a screen on the wall never begins a second one. #>
     $best = 'viewer'; $top = -1
     foreach ($r in 'viewer', 'admin') {
         $s = Get-TdLiveStore $r; $d = $s.Data; $n = if ($d -and ([DateTimeOffset]::UtcNow - $d.Since).TotalHours -lt $script:ListNewHours) { if (-not $d.Todo) { 3 } elseif (Test-TdFillLater $r $d.Born) { 1 } else { 2 } } elseif (-not $d -and $s['MakingUtc']) { 2 } else { 0 }
@@ -170,7 +172,7 @@ function Get-TdListRole {
 }
 
 function Get-TdListFact {
-    <# What the wall display counts: the facts of the setups that were not replaced, in the order of the table, because the first one decides how a group tag is written.
+    <# What digital signage counts: the facts of the setups that were not replaced, in the order of the table, because the first one decides how a group tag is written.
        A setup that is too old by now can stay in the list for some minutes. It does not count, unless it waits for its person. Item: the whole entry of the list, which also has the person. #>
     param([Parameter(Mandatory)][hashtable]$List, [switch]$Item)
     $week = [DateTime]::UtcNow.AddDays(-7).ToString('yyyy-MM-ddTHH:mm:ssZ'); $fact = [Collections.Generic.SortedDictionary[string, object]]::new([StringComparer]::Ordinal)

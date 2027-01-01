@@ -12,7 +12,7 @@ function start(how) {
 start('some');
 // Near the end: the last tenth of the time, at most 3 days.
 const soon = x => Date.parse(x.endsUtc) - Date.now() < Math.min(3, x.days / 10) * 864e5;
-const view = () => ({ tvs: tvs.filter(x => Date.parse(x.endsUtc) > Date.now()).map(({ token, ...x }) => ({ ...x, soon: soon(x) })), codes: codes.map(({ code, ...x }) => x) });
+const view = () => ({ tvs: tvs.filter(x => Date.parse(x.endsUtc) > Date.now()).map(({ token, ...x }) => ({ ...x, people: !!x.people, soon: soon(x) })), codes: codes.map(({ code, ...x }) => x) });
 // True when this was a request for it. send and page come from the pretend server, role is who is signed in, totals gives what /wall-data answers.
 export async function tvAnswer(q, url, { send, page, role, totals, board }) {
   const path = url.pathname, body = async () => { let t = ''; for await (const c of q) t += c; return JSON.parse(t || '{}'); };
@@ -27,7 +27,7 @@ export async function tvAnswer(q, url, { send, page, role, totals, board }) {
       return send(200, { ok: true }, undefined, { 'Set-Cookie': `td-tv=${token}; Max-Age=7776000; Path=/; HttpOnly; SameSite=Strict` }), true;
     }
     const token = (/(?:^|;\s*)td-tv=([0-9a-f]{64})/.exec(q.headers.cookie || '') || [])[1], tv = token && tvs.find(t => t.token === token && Date.parse(t.endsUtc) > Date.now()); if (!tv) return send(401, { message: 'This TV is not added.' }), true;
-    tv.seenUtc = utc(); return send(200, { ...board({ site: tv.site, names: tv.names, each: tv.show !== 'counts', serials: tv.show === 'serials' }), site: tv.site, ...(soon(tv) ? { accessEndsUtc: tv.endsUtc } : {}) }), true;
+    tv.seenUtc = utc(); return send(200, { ...board({ site: tv.site, names: tv.names, each: tv.show !== 'counts', serials: tv.show === 'serials', people: !!tv.people }), site: tv.site, ...(soon(tv) ? { accessEndsUtc: tv.endsUtc } : {}) }), true;
   }
   if (path === '/wall-tvs') { if (role === 'admin') page('LiveView/WallTvs/index.html'); else send(302, '', 'text/plain', { Location: '/live' }); return true; }
   if (!path.startsWith('/api/wall-tvs') || role === 'out') return false;
@@ -41,6 +41,7 @@ export async function tvAnswer(q, url, { send, page, role, totals, board }) {
     const code = String(randomInt(1e8)).padStart(8, '0'); codes.push({ id: id(), name: b.name, site: b.site || '', names: !!b.names, show: b.show, days: b.days || 30, addedBy: ME, madeUtc: utc(), untilUtc: utc(60 * (b.hours || 24)), code }); return send(200, { code, name: b.name, days: b.days || 30, untilUtc: utc(60 * (b.hours || 24)), ...view() }), true;
   }
   if (path.endsWith('/extend')) { const t = tvs.find(x => x.id === b.id); if (t) { t.days = b.days; t.endsUtc = utc(b.days * 1440); } return send(200, view()), true; }
+  if (path.endsWith('/people')) { const t = tvs.find(x => x.id === b.id); if (t) t.people = b.on === true; return send(200, view()), true; }
   if (path.endsWith('/test-end')) { for (const t of tvs) if (t.token) t.endsUtc = utc(b.minutes); return send(200, view()), true; }          // only here: moves the end of the TVs that are on, to see what they say
   tvs = tvs.filter(x => x.id !== b.id); codes = codes.filter(x => x.id !== b.id); send(200, view()); return true;
 }

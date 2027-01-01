@@ -148,7 +148,7 @@ A browser window opens. Sign in with the account that has the roles from part 2.
 | `Type a region near you, like West Europe or East US` Only when Setup has no suggestion | The name of the region nearest to most of your computers |
 | `Press Enter to keep it, or type another, like America/Chicago` This is the time zone for alerts | **Enter**, when it is yours |
 | `Email address, or Enter for none` Azure sends an email there when Touchdown itself has a problem, also when it cannot send alerts. About $1.50 a month | One address, like `it@contoso.example`. Or **Enter** for none |
-| `Turn that on? Enter is no (Y or N)` This is for a TV on the wall, with the computers and how far they are, and no names of people. Three addresses then open without a Microsoft sign-in | **Enter**. You can turn it on [later](#put-the-wall-display-on-a-tv) |
+| `Turn that on? Enter is no (Y or N)` This is Digital signage on a TV, with the computers and how far they are, and no names of people unless you turn them on for a TV. Three addresses then open without a Microsoft sign-in | **Enter**. You can turn it on [later](#put-digital-signage-on-a-tv) |
 
 - **`Your account has no Azure subscription`:** ask for Owner on one, or sign in with another account.
 
@@ -201,6 +201,7 @@ First make the link, in Teams:
 |---|---|
 | `Your company's name, as people should see it. Press Enter for "Contoso"` | **Enter**, when that is the name people know |
 | `Your help desk website, or press Enter for none` | `https://help.contoso.example`, or **Enter** |
+| `Which websites may the checklist send people to?` | **Enter** for the suggested ones, or your own list, like `contoso.example, contoso.sharepoint.com`. Everything below a site counts too. Links to other websites are then refused. `any` allows every website |
 
 - **It worked when** it says `The checklist is online.`
 
@@ -310,7 +311,8 @@ Without pre-provisioning, go to 5.3.
 | Intune has run the script, during device setup | The computer shows under **In progress** | **Autopilot enrollment started** |
 | The green screen | It moves to **Pre-provisioned** and says to press Reseal | **Pre-provisioning completed** |
 | You press Reseal | It waits to be handed out | None |
-| The computer is switched on again | Back under **In progress** | **Setup resumed** |
+| The computer is switched on again | It stays under **Pre-provisioned** | **Setup resumed** |
+| Somebody signs in | Back under **In progress** | None |
 | The person reaches the desktop | The steps of the checklist | None |
 | The person answers the policy, if you have one | The answer | **Policy declined**, or **Policy accepted**. The second is left out when **Ready to work** follows within 10 minutes at the same place |
 | The person closes the finished window | **Finished** | **Ready to work**, or **Finished with problems** when something is still wrong. That one says what it is and what to do |
@@ -324,7 +326,7 @@ Three more alerts come only when there is a problem:
 | Alert | When |
 |---|---|
 | **Running late** | After 2 hours with the computer on, or when a step is past its own limit |
-| **No contact** | Nothing was heard for 30 minutes during a setup |
+| **No contact** | Nothing was heard for 30 minutes during a setup. 60 minutes when all apps are there and the computer was handed out |
 | **Setup failed** | After 48 hours with the computer on, or after 14 days. A red screen gives **Pre-provisioning failed** |
 
 **It worked when** the computer is under **Finished** and **Ready to work** arrived. If **Finished with problems** arrived, do what it says first. Then run the check:
@@ -413,6 +415,26 @@ At the end it sends a test.
 - **Never give the app the permission `Mail.Send` in Entra.** It could then send from every mailbox. The script allows only this one.
 - The **daily summary** comes at 7 AM. It has names and computer details in it, so think about who gets it.
 
+### Send a report every day, week or month
+
+You need to be an admin in Touchdown. Open the **Configurator**, then **Alerts**.
+
+1. Choose **Edit** next to an email, or **Add an email**.
+2. Under **Alerts about one computer**, choose **Failures only**, **Success and failures**, **Let me choose** or **No alerts**.
+3. Turn on **Send a report**. Choose how often, the time and the format: HTML, Excel, CSV or PDF. Every month means on the 1st, with the month before.
+4. Under **What is in it**, turn off what nobody needs, like the person or the policy answer.
+5. Use **Download now** to see it first. Then choose **Save**, and **Send the report** to try it.
+
+For another schedule, choose **Add an email** again. Each email has its own people, rhythm and format.
+
+If Touchdown has never sent email before, someone who manages Exchange Online has to allow it once. Open **Allow Touchdown to send from this mailbox** and give them the line there. They run it in the `Azure` folder of Touchdown:
+
+```powershell
+.\Set-TouchdownMailbox.ps1 -Mailbox touchdown@contoso.example -RelayAppId <app ID> -RelayObjectId <object ID> -TenantId <tenant ID>
+```
+
+The script shows what it will do and asks first. At the end it checks that this mailbox is allowed and another one is not. To take it all away again, run it with `-Remove -RelayObjectId <object ID>`.
+
 ### Change the look
 
 In the **Configurator**, open **Company** for the name, logo and color, and **Words and help** for the texts. A preview shows the window while you work. You can also click something in the preview to change it. Then publish.
@@ -441,17 +463,17 @@ In the **Configurator**, open **Company** for the name, logo and color, and **Wo
 
 **They have to answer** and **Sign them out if they decline** do not work with the script from Setup. They must be in the script itself as well. Signing out loses unsaved work. To use them, read [the policy](../README.md#the-policy) first.
 
-### Put the wall display on a TV
+### Put digital signage on a TV
 
-The TV shows how many setups are going on, need attention or are finished, and a line for each computer. It never shows a person, an email address or a policy answer. It needs no Microsoft sign-in, only a code.
+The TV shows how many setups are going on, need attention or are finished, and a line for each computer. It shows no names of people until an admin turns that on for the TV. It never shows an email address or a policy answer. It needs no Microsoft sign-in, only a code.
 
-![Wall display: four counters, one sentence about what fails now, and a line for each computer](wall-display.png)
+![Digital signage: four counters and a line for each computer](wall-display.png)
 
-**Turn it on,** if you did not do that in Setup. Three addresses of the live view then open without a Microsoft sign-in: `/tv`, `/tv-code` and `/tv-data`. Ask your security team first. Then [change it in Setup](#change-the-tv-page-the-address-or-the-email).
+**Turn it on,** if you did not do that in Setup. Three addresses of the live view then open without a Microsoft sign-in: `/tv`, `/tv-code` and `/tv-data`. Ask your security team first. Then [change it in Setup](#change-digital-signage-the-address-or-the-email). In the deployment script, the switch for Digital signage on a TV is `-WallTv`.
 
 **Add the TV:**
 
-1. Open **Wall display**, then **Add a TV**. Only admins see that button.
+1. Open **Digital signage**, then **Add a TV**. Only admins see that button.
 2. Give the TV a name. Choose one site from the list, or leave it empty for all sites. A TV for one site always shows that site and its computers, also when there is only one.
 3. Choose **What it shows**: serial numbers, computer names, or counters only. Take computer names only if they never say who uses the computer, like `PC-0001`. Take counters only if visitors can see the screen.
 4. Choose how long **the TV keeps access**: 24 hours, 7, 30 or 90 days, or 1 year. And how long **the code works**: 24 hours or 1 hour.
@@ -459,6 +481,8 @@ The TV shows how many setups are going on, need attention or are finished, and a
 6. Open the link in the browser of the TV and type the code. Make it the start page.
 
 On the same page you can **Extend** a TV, which can also make the time shorter, or **Remove** it. It then stops within a minute. A TV needs a new code when its access has ended, or when it was off for 90 days. It says so on the screen when the end is near.
+
+**Names of people** are off for every TV. To show who gets which computer, turn on **Show names of people** in the line of that TV, and confirm. Everybody who can see this screen can read who gets which computer, so keep it off where visitors come. Turn it off again in the same place. The names are gone with the next update of the screen, and the TV needs no new code. A TV with counters only has no place for names.
 
 A TV from before this choice keeps showing totals only. Remove it and add it again to see computers there.
 
@@ -489,13 +513,13 @@ Computers that are in use are skipped, so assigning to everyone does not open wi
 
 You can skip this. The pages can have a name like `touchdown.contoso.example` instead of the long one.
 
-1. Run `.\Setup.cmd -Update` and choose **Own address of the live view**, as in [the next part](#change-the-tv-page-the-address-or-the-email). Type the name.
+1. Run `.\Setup.cmd -Update` and choose **Own address of the live view**, as in [the next part](#change-digital-signage-the-address-or-the-email). Type the name.
 2. Setup shows two DNS records, a **CNAME** and a **TXT**, and leaves the address as it is for now. They are also in `Output\Touchdown-dns.txt`. Ask whoever manages your DNS to add both. The CNAME has to go straight to Azure, without a proxy. Answer **N** to the last question if you do not want to update now.
 3. Do step 1 again when they are there. A new record can take an hour. If your domain has CAA records, they have to allow `digicert.com`.
 
 Live is then at `https://touchdown.contoso.example/live`. The long address keeps working. TVs have to be added again under the new name. **Do you stop using the name, or remove Touchdown?** Delete both records, or somebody else could take the name over.
 
-### Change the TV page, the address or the email
+### Change digital signage, the address or the email
 
 Run this in the Touchdown folder:
 
@@ -507,7 +531,7 @@ After the sign-in, Setup asks `What do you want to change?` and shows what is se
 
 | Type | To |
 |---|---|
-| **1** | Turn the TV page on or off |
+| **1** | Turn Digital signage on a TV on or off |
 | **2** | Set, change or take away an address of your own. Type `off` to take it away |
 | **3** | Set or change who gets the email when Touchdown itself has a problem. Type `off` for none |
 | **Enter** | Go on. Without a choice, this is only the update |
@@ -515,7 +539,7 @@ After the sign-in, Setup asks `What do you want to change?` and shows what is se
 Chose the wrong line? Choose it again, and it stays as it is. Before anything changes, Setup lists what will be different. Then answer **Y**. It builds again, so this takes 6 to 15 minutes, and Setup also makes the script for Intune again.
 
 - **It worked when** the lines you changed come back at the end with `OK`.
-- **`WARN` there:** Azure did not take that change. The reason is above it, under `Good to know`. For example, Setup turns the TV page off again when it is not certain that all other pages are closed.
+- **`WARN` there:** Azure did not take that change. The reason is above it, under `Good to know`. For example, Setup turns Digital signage on a TV off again when it is not certain that all other pages are closed.
 
 ### Add the remediation
 
@@ -539,14 +563,14 @@ A remediation is a pair of scripts: one looks for a problem, the other repairs i
    ```powershell
    .\Setup.cmd -Update
    ```
-3. Press **Enter** at `What do you want to change?`, or [choose something](#change-the-tv-page-the-address-or-the-email). Read the list under `Changes`, also for costs. Then answer **Y** to `Update now?` Azure starts the new version of each app one after the other. On the small server that can take up to 10 minutes each. When something goes wrong, the whole update can take about an hour before it says so. The old version answers until then. If it says at the end that the old version still answers, wait 15 minutes and run the update again.
+3. Press **Enter** at `What do you want to change?`, or [choose something](#change-digital-signage-the-address-or-the-email). Read the list under `Changes`, also for costs. Then answer **Y** to `Update now?` Azure starts the new version of each app one after the other. On the small server that can take up to 10 minutes each. When something goes wrong, the whole update can take about an hour before it says so. The old version answers until then. If it says at the end that the old version still answers, wait 15 minutes and run the update again.
 4. In Intune, open the script, **Properties**, and edit the script settings. Choose the new `Output\Touchdown-PlatformScript.ps1`.
 
 Your checklist, alerts, people and records stay.
 
 ### Go back
 
-**With TVs on the wall:** first remove them on the Wall display page, or close the TV page with `-WallTv:$false`. A version from before the end date does not know it, so a TV would keep access for a year after it was added.
+**With TVs on the wall:** first remove them on the Digital signage page, or close the TV page with `-WallTv:$false`. A version from before the end date does not know it, so a TV would keep access for a year after it was added.
 
 This puts the earlier code back in Azure. Run it in the **old** folder. Look in `Output\Deployed` there for the name of the folder to put back. It has the version, the date and the time:
 

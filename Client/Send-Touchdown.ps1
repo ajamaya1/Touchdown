@@ -146,7 +146,7 @@ while ($true) {
             if (-not $quick) { $nextLook = $now + $(if ($now - $script:LastNews -gt 20 -and (Test-TdPrepared)) { 30 } else { [Math]::Min(20, [Math]::Max(5, 15 * ($now - $from))) }) }
         }
     }
-    . $safely 'the time limits' { Stop-TdOldRun $paths $config }
+    . $safely 'the time limits' { Move-TdRunClock $paths; Stop-TdOldRun $paths $config }
     $follow = $false; . $safely 'what was still open at the finish' { $follow = Update-TdFollowUp $paths $config }; if ($follow) { $idleSince = & $tick }
 
     $sent = $false; $now = & $tick; $later = $now -lt $script:LastPost + $breathe

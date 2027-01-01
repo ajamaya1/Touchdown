@@ -37,7 +37,7 @@ export const STATUS = {
 const pill = k => { const [w, i, c] = STATUS[k]; return `<span class="pill ${c}">${icon(i)}${w}</span>`; };
 
 export function page(title, here, body, extra = '') {
-  const nav = [['Live', 'live.html'], ['Metrics', '#'], ['Settings', 'settings.html'], ['Wall display', '#']];
+  const nav = [['Live', 'live.html'], ['Metrics', '#'], ['Settings', 'settings.html'], ['Digital signage', '#']];
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -119,7 +119,7 @@ const tools = (title, view) => `<div class="tools"><h2>${title}</h2>
   <div class="seg" role="group" aria-label="View"><a href="live.html" ${view === 'cards' ? 'aria-current="true"' : ''}>${icon('cards')}Cards</a><a href="live-list.html" ${view === 'list' ? 'aria-current="true"' : ''}>${icon('list')}List</a></div></div>
 </div>`;
 const headLive = total => `<div class="head"><div><h1>Live</h1><p class="soft">${total} computers · Austin · Chicago · Lyon</p></div><div class="pickers"><label class="soft" for="days">Show the</label><select class="field" id="days"><option>last 24 hours</option><option selected>last 7 days</option><option>last 30 days</option></select></div></div>`;
-const foot = `<div class="foot"><span>Updated 10:55 AM · instant updates are on</span><div><button class="btn text" type="button">Export list</button><button class="btn text" type="button">Copy link</button><a class="btn text" href="#">Wall display</a></div></div>`;
+const foot = `<div class="foot"><span>Updated 10:55 AM · instant updates are on</span><div><button class="btn text" type="button">Export list</button><button class="btn text" type="button">Copy link</button><a class="btn text" href="#">Digital signage</a></div></div>`;
 const wrap = (tab, body, n, total = 40) => `<main class="page">${headLive(total)}${counts(tab, n)}${body}${foot}</main>`;
 
 const inTab = t => PCS.filter(p => p.tab === t);

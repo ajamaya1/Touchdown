@@ -1,7 +1,7 @@
 # The scripts that set up Azure, above all a second run. Run with PowerShell 7.
 # A pretend Azure, Entra and Exchange, never the real ones. No module is loaded by itself here, so a call nobody pretends fails instead of reaching the real thing.
 $root = Split-Path $PSScriptRoot
-. "$PSScriptRoot\Assert.ps1"
+. "$PSScriptRoot\Assert.ps1"; . "$PSScriptRoot\DnsFake.ps1"
 Set-StrictMode -Off
 Import-Module Microsoft.PowerShell.Archive, Microsoft.PowerShell.Utility, Microsoft.PowerShell.Management, Microsoft.PowerShell.Security
 $oldLoad = $global:PSModuleAutoLoadingPreference; $global:PSModuleAutoLoadingPreference = 'None'
@@ -41,7 +41,7 @@ function Read-Pem { param([string]$Pem) $c = [Security.Cryptography.X509Certific
 function Set-Azure {
     param([switch]$Empty)
     $script:Az = @{}; $script:Codes = @{}; $script:Rights = [Collections.Generic.List[object]]::new(); $script:Calls = [Collections.Generic.List[string]]::new(); $script:Bodies = @{}; $script:Off = [Collections.Generic.List[string]]::new(); $script:AzMe = @{ id = $me; userPrincipalName = 'sam@contoso.com' }; $script:Deleted = @()
-    $script:MyId = $me; $script:Files = @{}; $script:Boxes = [Collections.Generic.List[string]]::new(); $script:Vault = @{}; $script:Guard = $false; $script:OnUpload = $null; $script:OnPut = $null; $script:Tag = 0; $script:MyRoles = $null; $script:GraphCodes = @{}; $script:Zips = @(); $script:Uploads = @(); $script:Web = @{}; $script:Dns = @{}; $script:Raw = @{}; $script:Owners = @(); $script:Clock = [DateTime]::new(2026, 12, 30, 10, 0, 0, [DateTimeKind]::Utc); $script:Logs = @{}; $script:NoDate = $false; $script:OnLog = $null
+    $script:MyId = $me; $script:Files = @{}; $script:Boxes = [Collections.Generic.List[string]]::new(); $script:Vault = @{}; $script:Guard = $false; $script:OnUpload = $null; $script:OnPut = $null; $script:Tag = 0; $script:MyRoles = $null; $script:GraphCodes = @{}; $script:Zips = @(); $script:Uploads = @(); $script:Web = @{}; $script:Dns = @{}; $script:DnsTxt = @{}; $script:DnsJson = $false; $script:Raw = @{}; $script:Owners = @(); $script:Clock = [DateTime]::new(2026, 12, 30, 10, 0, 0, [DateTimeKind]::Utc); $script:Logs = @{}; $script:NoDate = $false; $script:OnLog = $null
     if (-not $Empty) { 'touchdown-config', 'touchdown-access', 'policy-records' | ForEach-Object { $script:Boxes.Add($_) }; Set-File 'touchdown-access/access.json' '{"people":[]}'; Set-File 'touchdown-access/alerts.json' '{"places":[]}' }
     if ($Empty) { return }
     $script:Az["$rg"] = @{ location = 'westeurope' }
@@ -78,7 +78,7 @@ function Invoke-WebRequest {
     $script:Calls.Add("$Method $Uri")
     if ($Uri -like '*.scm.azurewebsites.net/api/zipdeploy*') { $script:Uploads += $(if ($Uri -like '*relay*') { 'relay' } else { 'live' }); if ($InFile) { $x = [IO.Compression.ZipFile]::OpenRead($InFile); $script:Zips += , @($x.Entries.FullName -replace '\\', '/'); $x.Dispose() }; if ($script:OnUpload) { & $script:OnUpload $Uri }; $script:Clock = $script:Clock.AddSeconds(20); if (-not $script:OnLog) { Add-Copy $script:Uploads[-1] "new-$($script:Uploads.Count)" }; return & $say 200 }
     if ($Uri -match '^https://touchdownrec\w+\.blob\.core\.windows\.net/([\w-]+)/([^?]+)$') {
-        $box = $Matches[1]; $at = "$box/$($Matches[2])"; if (-not (Test-May "$recStore/blobServices/default/containers/$box" 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')) { return & $say 403 '' @{ 'x-ms-error-code' = 'AuthorizationPermissionMismatch' } }
+        $box = $Matches[1]; $at = "$box/$($Matches[2])"; if (-not (Test-May "$recStore/blobServices/default/containers/$box" 'ba92f5b4-2d11-453d-a403-e96b0029c9fe', 'id-config')) { return & $say 403 '' @{ 'x-ms-error-code' = 'AuthorizationPermissionMismatch' } }
         if ($box -notin $script:Boxes) { return & $say 404 '' @{ 'x-ms-error-code' = 'ContainerNotFound' } }
         $f = $script:Files[$at]
         if ($Method -eq 'Get') { if (-not $f) { return & $say 404 '' @{ 'x-ms-error-code' = 'BlobNotFound' } }; $h = @{ ETag = $f.ETag }; foreach ($k in $f.Meta.Keys) { $h["x-ms-meta-$k"] = $f.Meta[$k] }; return & $say 200 $f.Text $h }
@@ -93,7 +93,7 @@ function Invoke-WebRequest {
 function Invoke-RestMethod {
     param($Uri, $Method = 'Get', $Body, $ContentType, $Authentication, $Token, $StatusCodeVariable, [switch]$SkipHttpErrorCheck)
     if ($Uri -notmatch '^https://touchdown-\w+\.vault\.azure\.net/secrets/([\w-]+)\?') { throw "Nobody pretends $Uri" }
-    $n = $Matches[1]; $code = if (-not (Test-May $vaultAt 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7')) { 403 } elseif ($Method -eq 'Put') { $script:Vault[$n] = ([Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json).value; 200 } elseif ($script:Vault.ContainsKey($n)) { 200 } else { 404 }
+    $n = $Matches[1]; $code = if (-not (Test-May $vaultAt 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7', $(if ($Method -eq 'Put') { 'id-link' } else { '4633458b-17de-408a-b874-0445c86b69e6' }))) { 403 } elseif ($Method -eq 'Put') { $script:Vault[$n] = ([Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json).value; 200 } elseif ($script:Vault.ContainsKey($n)) { 200 } else { 404 }
     Set-Variable $StatusCodeVariable $code -Scope 1; [pscustomobject]@{ value = $(if ($code -eq 200) { $script:Vault[$n] }) }
 }
 function Get-AzAccessToken { [pscustomobject]@{ Token = 'x' } }
@@ -106,14 +106,14 @@ function Invoke-AzRestMethod {
     if ($at -match '^/subscriptions/[^/]+/providers/(Microsoft\.\w+)(/register)?$') { $p = $Matches[1]; if ($Matches[2]) { [void]$script:Off.Remove($p) }; return & $say 200 @{ registrationState = $(if ($p -in $script:Off) { 'NotRegistered' } else { 'Registered' }) } }
     if ($at -match '/touchdown-(relay|live)-\w+/containerlogs$') { $app = $Matches[1]; if ($script:OnLog) { & $script:OnLog $app }; return [pscustomobject]@{ StatusCode = $(if ($script:Logs[$app]) { 200 } else { 404 }); Content = $script:Logs[$app] } }
     if ($at -like '*/hostruntime/admin/host/status') { return & $say 200 @{ state = 'Running' } }
-    if ($at -like '*/analyzeCustomHostname') { return & $say 200 @{ properties = $script:Dns } }
+    if ($at -like '*/analyzeCustomHostname') { return Get-FakeNameAnswer }
     if ($Method -eq 'PUT' -and $at -like '*/certificates/*') { $script:Az[$at] = @{ properties = @{ thumbprint = 'PRINT' } } }
     if ($at -like '*/deletedVaults') { return & $say 200 @{ value = @($script:Deleted) } }
-    if ($at -match '^(.+)/providers/Microsoft\.Authorization/roleAssignments$') { $p = $Matches[1]; return & $say 200 @{ value = @($script:Rights | Where-Object { $_.properties.scope -eq $p }) + @(New-Right $me $rg '8e3af657-a8ff-443c-a75c-2fe8c4bcb635') } }
+    if ($at -match '^(.+)/providers/Microsoft\.Authorization/roleAssignments$') { $p = $Matches[1]; $below = $Path -notlike '*atScope()*'; return & $say 200 @{ value = @($script:Rights | Where-Object { $_.properties.scope -eq $p -or ($below -and $_.properties.scope -like "$p/*") }) + @(New-Right $me $rg '8e3af657-a8ff-443c-a75c-2fe8c4bcb635') } }
     if ($at -match '^(.+)/providers/Microsoft\.Authorization/roleAssignments/([0-9a-f-]{36})$') {
         $place = $Matches[1]; $name = $Matches[2]
         if ($Method -eq 'DELETE') { [void]$script:Rights.RemoveAll({ param($x) $x.name -eq $name }); return & $say 200 @{} }
-        if ($Method -eq 'PUT') { $p = ($Payload | ConvertFrom-Json).properties; if (@($script:Rights | Where-Object { $_.properties.scope -eq $place -and $_.properties.principalId -eq $p.principalId -and "$($_.properties.roleDefinitionId)" -eq "$($p.roleDefinitionId)" }).Count) { return & $say 409 @{ error = @{ code = 'RoleAssignmentExists' } } }; $x = New-Right $p.principalId $place (("$($p.roleDefinitionId)" -split '/')[-1]); $x.name = $name; $x.id = $at; $x.properties.description = $p.description; $x.properties.createdOn = [DateTime]::UtcNow.ToString('o'); $script:Rights.Add($x); return & $say 201 @{} }
+        if ($Method -eq 'PUT') { $p = ($Payload | ConvertFrom-Json).properties; if (@($script:Rights | Where-Object { $_.properties.scope -eq $place -and $_.properties.principalId -eq $p.principalId -and "$($_.properties.roleDefinitionId)" -eq "$($p.roleDefinitionId)" }).Count) { return & $say 409 @{ error = @{ code = 'RoleAssignmentExists' } } }; $x = New-Right $p.principalId $place (("$($p.roleDefinitionId)" -split '/')[-1]); $x.name = $name; $x.id = $at; $x.properties.description = $p.description; $x.properties.principalType = $p.principalType; $x.properties.createdOn = [DateTime]::UtcNow.ToString('o'); $script:Rights.Add($x); return & $say 201 @{} }
     }
     if ($Method -eq 'PUT' -and $at -like '*/deployments/touchdown') {
         # The build: what is in the template and not there yet.
@@ -258,9 +258,34 @@ Describe 'Which sign-in app is ours' {
     It 'stops at a secret in an app it only knows by name, and says who else owns it' { Set-Azure; Reset-SignIn; $script:App = & $make 'a'; $script:Owners = @(@{ id = $other }); Assert-True ("$(& $find 3>&1)" -match 'Somebody else also owns'); $script:App | Add-Member passwordCredentials @(@{ keyId = 'k' }); Assert-Throws { & $find } '*has a secret or a certificate*'; & $know 'a'; Assert-Equal (& $find).appId 'a' }
     It 'finds nothing when there is none' { Set-Azure -Empty; Reset-SignIn; Assert-Equal (& $find) $null }
 }
+Describe 'An answer from Azure that is not JSON' {
+    $page = '<html><body><h1>502 Bad Gateway</h1></body></html>'; function Invoke-AzRestMethod { param($Method, $Path, $Payload) [pscustomobject]@{ StatusCode = $script:Plain[0]; Content = $script:Plain[1] } }
+    It 'is kept as text when it is an error that is allowed' {
+        $script:Plain = 502, $page; $r = Invoke-Arm POST '/x/syncfunctiontriggers?api-version=1' -Allow 502; Assert-Equal $r.Code 502; Assert-Equal $r.Data $page; Assert-Equal @($r.Data.value).Where({ $_ }).Count 0
+        $script:Plain = 404, $page; Assert-Equal $null (Get-TdArmThing '/x?api-version=1'); $script:Plain = 502, $page; Assert-Throws { Invoke-Arm GET '/x' } '*HTTP 502*Bad Gateway*'
+    }
+    It 'stops with the address and the code when Azure said yes' {
+        $script:Plain = 200, $page; $why = try { Invoke-Arm GET '/subscriptions/1/functions?api-version=1' } catch { $_.Exception.Message }; Assert-Equal $why 'Azure answered in a form this script cannot read (HTTP 200, GET /subscriptions/1/functions).'
+    }
+    It 'may be empty' { foreach ($x in $null, '', " `r`n") { $script:Plain = 204, $x; $r = Invoke-Arm DELETE '/x'; Assert-Equal $r.Code 204; Assert-Equal $r.Data $null }; $script:Plain = 200, '{ "a": 1 }'; Assert-Equal (Invoke-Arm GET '/x').Data.a 1 }
+}
 Describe 'An own name for the live view' {
     It 'only takes a name that can work' {
         Assert-Equal (Resolve-TdOwnName ' Touchdown.Contoso.Example. ') 'touchdown.contoso.example'; foreach ($bad in '', 'touchdown', 'contoso.example', 'https://touchdown.contoso.example', 'touchdown.contoso.example/live', '*.contoso.example', 'a b.contoso.example', 'x.azurewebsites.net', "$('a' * 60).contoso.example") { Assert-Throws { Resolve-TdOwnName $bad } '*Nothing was changed*' }
+    }
+    It 'asks DNS for a TXT record itself, so it also works in Cloud Shell' {
+        # A real question to a pretend DNS server on this computer. Its answer: an alias first, then the record in two parts, with names as pointers.
+        $udp = [Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0)); $at = $udp.Client.LocalEndPoint; $quiet = [Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0)); $ps = [powershell]::Create()
+        try {
+            [void]$ps.AddScript({ param($u) $u.Client.ReceiveTimeout = 15000; foreach ($code in 0, 3) { $from = $null; $q = $u.Receive([ref]$from); $q
+                $a = [Collections.Generic.List[byte]]::new([byte[]]$q); $a[2] = 0x81; $a[3] = 0x80 + $code; $a[7] = 2
+                $a.AddRange([byte[]](0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 2, 0xC0, 12)); $a.AddRange([byte[]](0xC0, 12, 0, 16, 0, 1, 0, 0, 0, 60, 0, 8, 3, 65, 66, 67, 3, 49, 50, 51)); [void]$u.Send($a.ToArray(), $a.Count, $from) } }).AddArgument($udp)
+            $job = $ps.BeginInvoke(); Assert-Equal @(Find-TdTxtRecord 'asuid.touchdown.contoso.example' -Server $quiet.Client.LocalEndPoint, $at -Milliseconds 1500) 'ABC123' 'the first server says nothing, the second one does'
+            Assert-Equal @(Find-TdTxtRecord 'asuid.touchdown.contoso.example' -Server $at -Milliseconds 5000).Count 0 'the server says there is no such name'
+            $q = [byte[]]@($ps.EndInvoke($job)); $want = [byte[]]@(1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 5) + [Text.Encoding]::ASCII.GetBytes('asuid') + 9 + [Text.Encoding]::ASCII.GetBytes('touchdown') + 7 + [Text.Encoding]::ASCII.GetBytes('contoso') + 7 + [Text.Encoding]::ASCII.GetBytes('example') + [byte[]]@(0, 0, 16, 0, 1)
+            Assert-Equal ($q[2..($want.Count + 1)] -join ',') ($want -join ',')
+        } finally { $ps.Dispose(); $udp.Dispose(); $quiet.Dispose() }
+        foreach ($bad in @(1, 2, 3), (@(0, 7, 0x81, 0x80, 0, 1, 0, 9) + @(255) * 20), (@(0, 8, 0x81, 0x80) + @(0) * 20)) { Assert-Equal @(Read-TdTxtAnswer ([byte[]]$bad) 7).Count 0 }
     }
     It 'does not take over a name that is in use' { $s = [pscustomobject]@{ Name = 'touchdown.contoso.example'; Taken = $true }; Assert-Throws { Assert-TdOwnName $s } '*Another web app*Nothing was changed*' }
 }
@@ -268,7 +293,7 @@ Describe 'The whole deploy script, with a pretend Azure' {
     $script:pemFile = Join-Path ([IO.Path]::GetTempPath()) "td-$([guid]::NewGuid()).pem"; [IO.File]::WriteAllText($script:pemFile, (New-Cert 'Intune new').ExportCertificatePem())
     $script:Permits = @{ read = 'DeviceManagementManagedDevices.Read.All'; tags = 'DeviceManagementServiceConfig.Read.All'; write = 'DeviceManagementServiceConfig.ReadWrite.All' }; $script:Given = 'read', 'tags'; $script:NotAllowed = ''; $script:Allowed = @()
     $script:Kept = Join-Path ([IO.Path]::GetTempPath()) "td-kept-$([guid]::NewGuid())"
-    $deploy = [scriptblock]::Create((Get-Script 'Deploy-TouchdownRelay.ps1').ToString().Replace('"$here\..\Output\Deployed"', "'$script:Kept'").Replace('Touchdown.Health.ps1"', 'Touchdown.Health.ps1"; ${function:Get-TdRawAnswer} = ${function:Get-FakeRaw}'))
+    $deploy = [scriptblock]::Create((Get-Script 'Deploy-TouchdownRelay.ps1').ToString().Replace('"$here\..\Output\Deployed"', "'$script:Kept'").Replace('Touchdown.Health.ps1"', 'Touchdown.Health.ps1"; ${function:Get-TdRawAnswer} = ${function:Get-FakeRaw}').Replace('Touchdown.Domain.ps1"', 'Touchdown.Domain.ps1"; ${function:Find-TdTxtRecord} = ${function:Find-FakeTxt}'))
     $run = { param([hashtable]$More = @{}) $a = @{ TenantId = $company; SubscriptionId = $subId; IntuneCaPath = $script:pemFile } + $More; $script:Said = (& { try { & $deploy @a } catch { "THROWN $($_.Exception.Message)" } } *>&1 | ForEach-Object { if ($_ -is [Management.Automation.WarningRecord]) { "WARNING: $_" } else { $_ } } | Out-String -Width 4000); $script:Said }
     $sent = { $script:Bodies["PUT $rg/providers/Microsoft.Resources/deployments/touchdown"].properties }
     $wrote = { @($script:Calls | Where-Object { $_ -match '^(PUT|PATCH|DELETE) |/register$' }).Count + @($script:Graph | Where-Object { $_ -notlike 'GET *' }).Count }
@@ -461,8 +486,8 @@ Describe 'The whole deploy script, with a pretend Azure' {
     }
     It 'leaves the open pages for TVs off, and switches them off again when something else is open' {
         $auth = "$rg/providers/Microsoft.Web/sites/touchdown-live-$sfx/config/authsettingsV2/list"; $go = { param($Raw, $More = @{ WallTv = $true }) Set-Azure; Reset-SignIn; $script:Raw = $Raw; $script:Az[$auth] = @{ properties = @{ platform = @{ enabled = $true }; globalValidation = @{ requireAuthentication = $true; excludedPaths = @('/tv', '/tv-code', '/tv-data') } } }; & $run $More }
-        $t = & $go @{} @{}; Assert-Equal ($null -eq (& $sent).parameters.wallTv) $true; Assert-True ($t -match 'with a code: off') $t; $t = & $go @{}; Assert-Equal (& $sent).parameters.wallTv.value $true; Assert-True ($t -match 'Only the wall display for TVs opens' -and $t -notmatch 'switched off') $t; Assert-Equal @($script:Calls -like 'PUT */authsettingsV2').Count 0
-        foreach ($r in @{ '/tv/../live' = -401 }, @{ '/live' = 200 }, @{ '/tv' = 0 }, @{ '/tv-data' = 200 }) { $t = & $go $r; Assert-True ($t -match 'So the wall display on a TV is being switched off again') $t; $b = $script:Bodies["PUT $rg/providers/Microsoft.Web/sites/touchdown-live-$sfx/config/authsettingsV2"].properties; Assert-Equal @($b.globalValidation.excludedPaths).Count 0; Assert-Equal $b.globalValidation.requireAuthentication $true; Assert-True ($t -match 'RelayUrl') }
+        $t = & $go @{} @{}; Assert-Equal ($null -eq (& $sent).parameters.wallTv) $true; Assert-True ($t -match 'with a code: off') $t; $t = & $go @{}; Assert-Equal (& $sent).parameters.wallTv.value $true; Assert-True ($t -match 'Only digital signage for TVs opens' -and $t -notmatch 'switched off') $t; Assert-Equal @($script:Calls -like 'PUT */authsettingsV2').Count 0
+        foreach ($r in @{ '/tv/../live' = -401 }, @{ '/live' = 200 }, @{ '/tv' = 0 }, @{ '/tv-data' = 200 }) { $t = & $go $r; Assert-True ($t -match 'So digital signage on a TV is being switched off again') $t; $b = $script:Bodies["PUT $rg/providers/Microsoft.Web/sites/touchdown-live-$sfx/config/authsettingsV2"].properties; Assert-Equal @($b.globalValidation.excludedPaths).Count 0; Assert-Equal $b.globalValidation.requireAuthentication $true; Assert-True ($t -match 'RelayUrl') }
     }
     It 'says so when the relay does not answer, and does not say it is done' { Set-Azure; Reset-SignIn; $script:Web['/events'] = 503; $t = & $run; Assert-True ($t -match 'not everything answers yet' -and $t -match 'touchdown-relay-\w+ did not answer within 12 minutes' -and $t -notmatch 'Both answer') $t }
     It 'has a delete lock on the records only when asked' {
@@ -470,12 +495,22 @@ Describe 'The whole deploy script, with a pretend Azure' {
         $script:Az[$at] = @{ value = @(@{ id = "$at/touchdown-records"; name = 'touchdown-records'; properties = @{ level = 'CanNotDelete' } }, @{ id = "$rg/providers/Microsoft.Authorization/locks/other"; name = 'other' }) }; [void](& $run); Assert-Equal (& $sent).parameters.recordsLock.value $true 'stays'; $script:Calls.Clear(); [void](& $run @{ RecordsLock = $false }); Assert-Equal @($script:Calls -like "DELETE $at/touchdown-records").Count 1
     }
     It 'warns when the relay may do more in Entra' { Set-Azure; Reset-SignIn; try { $script:Given = 'read', 'tags', 'write'; $t = & $run; Assert-True ($t -match 'WARNING: The relay may do more in Entra.*DeviceManagementServiceConfig\.ReadWrite\.All') $t } finally { $script:Given = 'read', 'tags' } }
-    $dnsId = 'ABCDEF0123'; $named = { param([switch]$NoDns) Set-Azure; Reset-SignIn; $s = $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-live-$sfx"]; $s.location = 'westeurope'; $s.properties = @{ defaultHostName = "touchdown-live-$sfx.azurewebsites.net"; customDomainVerificationId = $dnsId; serverFarmId = 'plan'; hostNameSslStates = @() }; if (-not $NoDns) { $script:Dns = @{ cNameRecords = @("touchdown-live-$sfx.azurewebsites.net"); txtRecords = @($dnsId); customDomainVerificationTest = 'Passed' } } }
+    $dnsId = 'ABCDEF0123'; $named = { param([switch]$NoDns) Set-Azure; Reset-SignIn; $s = $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-live-$sfx"]; $s.location = 'westeurope'; $s.properties = @{ defaultHostName = "touchdown-live-$sfx.azurewebsites.net"; customDomainVerificationId = $dnsId; serverFarmId = 'plan'; hostNameSslStates = @() }; if (-not $NoDns) { $script:Dns = @{ cNameRecords = @("touchdown-live-$sfx.azurewebsites.net"); customDomainVerificationTest = 'Passed' }; $script:DnsTxt = @{ 'asuid.touchdown.contoso.example' = $dnsId } } }
     It 'has an own name only when asked, and shows the two DNS records before anything changes' {
         Set-Azure; Reset-SignIn; $t = & $run; Assert-Equal ($null -eq (& $sent).parameters.liveHost) $true; Assert-True ($t -match "https://touchdown-live-$sfx\.azurewebsites\.net/live") $t; Assert-Equal @($script:Calls -match 'hostNameBindings|certificates|analyze').Count 0
         . $named -NoDns; $t = & $run @{ CustomDomain = 'touchdown.contoso.example' }; Assert-True ($t -match "CNAME\s+touchdown\.contoso\.example\s+->\s+touchdown-live-$sfx" -and $t -match "TXT\s+asuid\.touchdown\.contoso\.example\s+->\s+$dnsId" -and $t -match 'THROWN The DNS records.*Nothing was changed') $t; Assert-Equal (& $wrote) 0
         . $named; $t = & $run @{ CustomDomain = 'Touchdown.Contoso.Example.' }; Assert-True ($t -match 'https://touchdown\.contoso\.example/live' -and $t -notmatch 'THROWN') $t; Assert-Equal (& $sent).parameters.liveHost.value 'touchdown.contoso.example'
         $b = $script:Bodies["PUT $rg/providers/Microsoft.Web/sites/touchdown-live-$sfx/hostNameBindings/touchdown.contoso.example"].properties; Assert-Equal "$($b.sslState) $($b.thumbprint)" 'SniEnabled PRINT'; $u = @($script:GraphBodies.Values | Where-Object { $_.web.redirectUris }).web.redirectUris; foreach ($h in 'touchdown.contoso.example', "touchdown-live-$sfx.azurewebsites.net") { Assert-True ("https://$h/.auth/login/aad/callback" -in $u) $h }
+    }
+    It 'reads what Azure sees in XML and in JSON, and only warns about the TXT record when DNS does not have it either' {
+        $ask = @{ CustomDomain = 'touchdown.contoso.example' }
+        . $named; $t = & $run $ask; Assert-True ($t -match 'TXT .+\(it is in DNS\)' -and $t -match 'CNAME .+\(Azure sees it\)' -and $t -notmatch 'THROWN|WARNING: The TXT') $t
+        . $named; $script:DnsTxt = @{}; $t = & $run $ask; Assert-True ($t -match 'WARNING: The TXT record asuid\.touchdown\.contoso\.example was not found, not by Azure and not in DNS' -and $t -notmatch 'THROWN') $t
+        . $named; $script:DnsTxt = @{ 'asuid.touchdown.contoso.example' = 'somebody-else' }; Assert-True ((& $run $ask) -match 'WARNING: The TXT record') 'another value does not count'
+        foreach ($json in $false, $true) { . $named; $script:DnsJson = $json; $script:DnsTxt = @{}; $script:Dns.txtRecords = @($dnsId); $t = & $run $ask; Assert-True ($t -match 'TXT .+\(Azure sees it\)' -and $t -notmatch 'THROWN|WARNING: The TXT') "json $json. $t" }
+        . $named; $script:Dns.hasConflictOnScaleUnit = $true; $t = & $run $ask; Assert-True ($t -match 'THROWN Another web app') $t; Assert-Equal (& $wrote) 0
+        . $named; $script:Dns.customDomainVerificationTest = 'Failed'; $t = & $run $ask; Assert-True ($t -match 'THROWN The DNS records') 'Azure has the last word'; Assert-Equal (& $wrote) 0
+        . $named; $script:Codes['GET */analyzeCustomHostname'] = 500; $t = & $run $ask; Assert-True ($t -match 'THROWN Azure could not look at the name \(HTTP 500\)') $t
     }
     It 'keeps the name on an update, and takes it away with off' {
         $set = "$rg/providers/Microsoft.Web/sites/touchdown-live-$sfx/config/appsettings/list"; . $named; $script:Az[$set] = @{ properties = @{ TOUCHDOWN_LIVE_HOST = 'touchdown.contoso.example' } }; $t = & $run; Assert-Equal (& $sent).parameters.liveHost.value 'touchdown.contoso.example' $t; Assert-Equal @($script:Calls -like 'PUT */hostNameBindings/*').Count 0
@@ -613,6 +648,23 @@ Describe 'Access for the person, only while a script runs' {
         Set-Azure; Reset-SignIn; $script:Guard = $true; $script:Codes['PUT */roleAssignments/*'] = 403; Start-TdRight -Suffix $sfx -Group $rg; Assert-Throws { Get-TdAlertStore "touchdown-$sfx" "touchdownrec$sfx" } '*not allowed to open the container touchdown-access (HTTP 403)*Owner*Nothing was changed*'; Stop-TdRight
         function Invoke-WebRequest { [pscustomobject]@{ StatusCode = 403; Headers = @{ 'x-ms-error-code' = 'AuthorizationFailure' } } }; Set-Azure; Start-TdRight -Suffix $sfx -Group $rg; Assert-Equal (& $ask).StatusCode 403; Assert-Equal @($script:Calls -like 'PUT *').Count 0; Stop-TdRight
     }
+    It 'gives no wider right than needed: no deleting, and no reading when it only saves a link' {
+        $mine = { @($script:Rights | Where-Object { $_.properties.principalId -eq $me } | ForEach-Object { ($_.properties.roleDefinitionId -split '/')[-1] }) -join ',' }
+        Set-Azure; Reset-SignIn; $script:Guard = $true; $v = "touchdown-$sfx"; $script:Vault['alert-x'] = 'old'; Start-TdRight -Suffix $sfx -Group $rg; [void](& $ask 6>$null); [void](& $ask 'touchdown.json' 6>$null); Assert-Equal (& $mine) 'id-config,id-config'
+        Assert-Equal (Invoke-TdVault $v 'alert-x' -Value 'y' 6>$null).Code 200; Assert-Equal (& $mine) 'id-config,id-config,id-link'; Assert-Equal (Invoke-TdVault $v 'alert-x' 6>$null).Value 'y'; Assert-Equal (& $mine) 'id-config,id-config,id-link,4633458b-17de-408a-b874-0445c86b69e6' 'reading is a right of its own'; Stop-TdRight; Assert-Equal (& $mine) ''
+        # A setup from before those roles.
+        Set-Azure; Reset-SignIn; $script:Guard = $true; $script:Az["$rg/providers/Microsoft.Authorization/roleDefinitions"] = @{ value = @() }; Start-TdRight -Suffix $sfx -Group $rg; Assert-Equal (& $ask 6>$null).StatusCode 200; Assert-Equal (Invoke-TdVault $v 'alert-x' -Value 'y' 6>$null).Code 200; Assert-Equal (& $mine) 'ba92f5b4-2d11-453d-a403-e96b0029c9fe,b86a8fe4-44ce-4948-aee5-eccb2c155cd7'; Stop-TdRight; Assert-Equal (& $mine) ''
+        Start-TdRight -Suffix $sfx -Group $rg; Assert-Equal (Add-TdRight queue) $false 'never for all queues at once'; Stop-TdRight
+    }
+    It 'looks at the start of every script for what a stopped one left, and takes only that away' {
+        $left = { param($Where, $Hours, $Note = $script:RightNote, $Who = $me) $x = New-Right $Who $Where 'id-config'; $x.properties.description = $Note; $x.properties.createdOn = [DateTime]::UtcNow.AddHours(-$Hours).ToString('o'); $script:Rights.Add($x) }
+        Set-Azure; Reset-SignIn; $n = $script:Rights.Count; & $left $access 5; & $left "$mainStore/queueServices/default/queues/touchdown-notify-poison" 30 $script:RightNote $other; & $left $mainStore 50
+        & $left $access 50 'somebody gave this'; & $left $liveStore 50; & $left $config 1; $script:LeftLooked.Clear(); $t = "$(Start-TdRight -Suffix $sfx -Group $rg 6>&1)"; Stop-TdRight
+        Assert-Equal $script:Rights.Count ($n + 3) 'not one without our words, not one in another place, and not one that can be in use'; Assert-True ($t -match 'stopped early' -and $t -match 'has access now \(touchdown-config\)') $t
+        $script:Calls.Clear(); Start-TdRight -Suffix $sfx -Group $rg; Stop-TdRight; Assert-Equal $script:Calls.Count 0 'once for each run'
+        # Somebody who may not look at rights gets no message and no error. Without a group it is looked up.
+        $script:Codes['GET */roleAssignments'] = 403; $script:LeftLooked.Clear(); Assert-Equal "$(Start-TdRight -Suffix $sfx -Group $rg *>&1)" ''; Stop-TdRight; $script:Codes.Clear(); $script:Az['/subscriptions'] = @{ value = @() }; $script:LeftLooked.Clear(); Assert-Equal "$(Start-TdRight -Suffix $sfx *>&1)" ''; Stop-TdRight
+    }
     It 'warns when a right could not be taken away' { Set-Azure; Reset-SignIn; $script:Guard = $true; Start-TdRight -Suffix $sfx -Group $rg; [void](& $ask 6>$null); $script:Codes['DELETE */roleAssignments/*'] = 500; $w = "$(Stop-TdRight 3>&1)"; Assert-True ($w -match 'still has access to touchdown-access.*Remove it') $w }
     It 'takes away what an old script left, but not what a running one uses' {
         Set-Azure; foreach ($d in -3, 0) { $x = New-Right $me $access 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'; $x.properties.description = $script:RightNote; $x.properties.createdOn = [DateTime]::UtcNow.AddDays($d).ToString('o'); $script:Rights.Add($x) }
@@ -649,8 +701,8 @@ Describe 'Trying again what could not be delivered' {
         if ($Uri -like '*graph.microsoft.com*') { return [pscustomobject]@{ StatusCode = 200; Content = "{`"id`":`"$me`"}" } }
         if ($Uri -notmatch "^https://$([regex]::Escape($at))/([\w-]+)(/messages)?(/[^?]+)?(\?.*)?$") { throw "Nobody pretends $Uri" }
         $q = $Matches[1]; $id = "$($Matches[3])".TrimStart('/'); $query = "$($Matches[4])"; $script:Q.Did.Add("$Method $q $id")
-        if (-not (Test-May $mainStore '974c5e8b-45b9-4653-ba55-5f855dd0fb88')) { return & $say 403 }
-        if ($query -like '*comp=metadata*') { if (-not $script:Q[$q]) { return & $say 404 }; return & $say 200 '' @{ 'x-ms-approximate-messages-count' = @("$($script:Q[$q].Count)") } }
+        $roles = @('974c5e8b-45b9-4653-ba55-5f855dd0fb88'; if ($query -like '*comp=metadata*' -or $query -like '*peekonly=true*') { '19e7f393-937e-4f77-808e-94535e297925' }); if (-not (Test-May "$mainStore/queueServices/default/queues/$q" $roles)) { return & $say 403 }
+        if ($query -like '*comp=metadata*') { if (-not $script:Q.ContainsKey($q)) { return & $say 404 }; return & $say 200 '' @{ 'x-ms-approximate-messages-count' = @("$($script:Q[$q].Count)") } }
         if ($Method -eq 'Post') { if ($script:Q.Full) { return & $say 503 }; $script:Q[$q] += , @{ Id = "n$($script:Q[$q].Count)"; Raw = ([xml]$Body).QueueMessage.MessageText }; return & $say 201 }
         if ($Method -eq 'Delete') { $script:Q[$q] = @($script:Q[$q] | Where-Object { $_.Id -ne $id }); return & $say 204 }
         $see = @($script:Q[$q] | Where-Object { -not $_.Hidden } | Select-Object -First 32); if ($query -notlike '*peekonly*') { foreach ($m in $see) { $m.Hidden = $true } }
@@ -662,13 +714,19 @@ Describe 'Trying again what could not be delivered' {
         $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx/config/appsettings/list"] = @{ properties = @{ TOUCHDOWN_STORAGE = "touchdown$sfx" } }
         $script:Q = @{ Did = [Collections.Generic.List[string]]::new(); 'touchdown-notify' = @(); 'touchdown-history' = @(); 'touchdown-history-poison' = @(@{ Id = 'h1'; Raw = (& $b64 @{ rows = @(@{ EventTime = [DateTime]::UtcNow.ToString('o'); DeviceName = 'LAB-9' }) }) })
             'touchdown-notify-poison' = @(@(0..39 | ForEach-Object { @{ Id = "a$_"; Raw = (& $b64 @{ Webhook = 'it-team'; Type = 'failed'; TimeUtc = [DateTime]::UtcNow.AddHours(-1).ToString('o'); Run = @{ DeviceName = "LAB-$_" } }) } }) + @{ Id = 'old'; Raw = (& $b64 @{ Webhook = 'hr'; Type = 'declined'; TimeUtc = '2020-01-01T00:00:00Z' }) }) }
-        $script:N0 = $script:Rights.Count
+        foreach ($n in 'touchdown-notify-poison', 'touchdown-history-poison') { $script:Az["$mainStore/queueServices/default/queues/$n"] = @{ name = $n } }; $script:N0 = $script:Rights.Count
     }
     $say = { param([hashtable]$With = @{}) (& { try { & $go @With } catch { "THROWN $($_.Exception.Message)" } } *>&1 | ForEach-Object { if ($_ -is [Management.Automation.WarningRecord]) { "WARNING: $_" } else { $_ } } | Out-String -Width 4000) }
     function Out-Host { process { $_ } }
     It 'only shows what is there first' { . $start; $t = & $say; Assert-True ($t -match 'Alerts put aside: 41' -and $t -match 'History put aside: 1' -and $t -match 'There are more' -and $t -match 'Nothing was changed') $t; Assert-Equal @($script:Q.Did -notlike 'Get *').Count 0; Assert-Equal $script:Rights.Count $script:N0 'the right is gone again' }
     It 'moves everything as it was, more than fits in one answer' {
         . $start; $raw = $script:Q['touchdown-notify-poison'][3].Raw; $t = & $say @{ Restore = $true }; Assert-True ($t -match 'Tried again: 41' -and $t -match 'Tried again: 1\.') $t; Assert-Equal "$($script:Q['touchdown-notify'].Count) $($script:Q['touchdown-notify-poison'].Count) $($script:Q['touchdown-history'].Count)" '41 0 1'; Assert-True ($raw -cin $script:Q['touchdown-notify'].Raw); Assert-Equal $script:Rights.Count $script:N0
+    }
+    It 'gives a right on single queues only, and only to look when nothing is moved' {
+        $gave = { @($script:Bodies.Keys | Where-Object { $_ -like 'PUT */roleAssignments/*' } | ForEach-Object { "$((($_ -split '/providers/Microsoft.Authorization/')[0] -split '/')[-1]) $(($script:Bodies[$_].properties.roleDefinitionId -split '/')[-1].Substring(0, 8))" } | Sort-Object) -join ',' }
+        . $start; [void](& $say); Assert-Equal (& $gave) 'touchdown-history-poison 19e7f393,touchdown-notify-poison 19e7f393'
+        . $start; [void](& $say @{ Restore = $true; Queue = 'history' }); Assert-Equal (& $gave) 'touchdown-history 974c5e8b,touchdown-history-poison 974c5e8b'; Assert-Equal $script:Rights.Count $script:N0
+        . $start; $script:Az.Remove("$mainStore/queueServices/default/queues/touchdown-notify-poison"); $t = & $say @{ Queue = 'alerts' }; Assert-True ($t -match 'Alerts put aside: 0' -and $t -notmatch 'THROWN') $t; Assert-Equal (& $gave) '' 'nothing was ever put aside, so no right is needed'
     }
     It 'leaves old ones and the other queue when asked' { . $start; $t = & $say @{ Restore = $true; SkipOlderThanHours = 24; Queue = 'alerts' }; Assert-True ($t -match 'too old: 1') $t; Assert-Equal "$($script:Q['touchdown-notify'].Count) $($script:Q['touchdown-notify-poison'].Id) $($script:Q['touchdown-history'].Count)" '40 old 0' }
     It 'deletes nothing when the copy did not arrive' { . $start; $script:Q.Full = $true; $t = & $say @{ Restore = $true }; Assert-True ($t -match 'THROWN.*HTTP 503') $t; Assert-Equal @($script:Q.Did -like 'Delete *').Count 0; Assert-Equal $script:Q['touchdown-notify-poison'].Count 41 }
@@ -695,27 +753,44 @@ Describe 'The one mailbox' {
     function Get-Mailbox { param($Identity, $ResultSize) if ($Identity) { $script:Boxes[$Identity] } else { $script:Boxes.Values } }
     function New-Mailbox { param([switch]$Shared, $Name, $PrimarySmtpAddress, $Alias) $script:Did += "new $PrimarySmtpAddress"; $script:Boxes[$PrimarySmtpAddress] = [pscustomobject]@{ Alias = $Alias; PrimarySmtpAddress = $PrimarySmtpAddress; ExternalDirectoryObjectId = [guid]::NewGuid() } }
     function Get-Recipient { param($Filter) $script:Boxes.Values | Where-Object { $Filter -eq "Alias -eq '$($_.Alias)'" } }
-    function Get-ServicePrincipal { 'there' }
+    function Get-ServicePrincipal { $script:Pointer }; function New-ServicePrincipal { param($AppId, $ObjectId, $DisplayName) $script:Did += 'pointer'; $script:Pointer = 'there' }; function Remove-ServicePrincipal { param($Identity, [switch]$Confirm) $script:Did += 'no pointer'; $script:Pointer = $null }
     function Get-ManagementScope { [pscustomobject]@{ Name = 'Somebody elses rule'; RecipientFilter = "Alias -eq 'kim'" }; $script:Rule }          # an unknown name gives every rule
     function Set-ManagementScope { param($Identity, $RecipientRestrictionFilter) $script:Did += "set $RecipientRestrictionFilter"; $script:Rule.RecipientFilter = $RecipientRestrictionFilter }
     function New-ManagementScope { param($Name, $RecipientRestrictionFilter) $script:Did += "make $RecipientRestrictionFilter"; $script:Rule = [pscustomobject]@{ Name = $Name; RecipientFilter = $RecipientRestrictionFilter } }
-    function New-ManagementRoleAssignment { $script:Did += 'assign' }
-    function Test-ServicePrincipalAuthorization { param($Identity, $Resource) [pscustomobject]@{ RoleName = 'Application Mail.Send'; InScope = "Alias -eq '$($script:Boxes[$Resource].Alias)'" -eq $script:Rule.RecipientFilter } }
+    function Remove-ManagementScope { param($Identity, [switch]$Confirm) $script:Did += "delete $Identity"; $script:Rule = $null }
+    function New-ManagementRoleAssignment { param($App, $Role, $CustomResourceScope) $script:Did += 'assign'; $script:Given += [pscustomobject]@{ Name = "$Role-1"; Role = $Role; RoleAssigneeName = $App; Scope = $CustomResourceScope } }
+    function Get-ManagementRoleAssignment { $script:Given; [pscustomobject]@{ Name = 'someone else'; Role = 'Application Mail.Send'; RoleAssigneeName = 'another app' } }; function Remove-ManagementRoleAssignment { param($Identity, [switch]$Confirm) $script:Did += "take $Identity"; $script:Given = @($script:Given | Where-Object Name -ne $Identity) }
+    function Test-ServicePrincipalAuthorization { param($Identity, $Resource) foreach ($g in $script:Given) { [pscustomobject]@{ RoleName = $g.Role; InScope = -not $g.Scope -or "Alias -eq '$($script:Boxes[$Resource].Alias)'" -eq $script:Rule.RecipientFilter } } }
     $tool = [scriptblock]::Create((Get-Script 'Set-TouchdownMailbox.ps1').ToString().Replace('exit 1', 'throw "STOPPED"'))
-    $go = { param($Box, [hashtable]$More = @{}) $script:Did = @(); (& { try { & $tool -Mailbox $Box -RelayAppId $relayId -RelayObjectId $relayId @More } catch { "$_" } } *>&1 | ForEach-Object { if ($_ -is [Management.Automation.WarningRecord]) { "WARNING: $_" } else { $_ } } | Out-String -Width 4000) }
-    $start = { Reset-SignIn; $script:Rule = $null; $script:Boxes = @{}; foreach ($n in 'touchdown', 'hr') { $script:Boxes["$n@contoso.com"] = [pscustomobject]@{ Alias = $n; PrimarySmtpAddress = "$n@contoso.com"; ExternalDirectoryObjectId = [guid]::NewGuid() } } }
-    It 'makes the rule the first time, and asks nothing for the same mailbox again' {
-        . $start; $t = & $go 'touchdown@contoso.com'; Assert-True ($t -match 'can send from touchdown@contoso.com' -and $t -notmatch 'STOPPED') $t; Assert-Equal ($script:Did -join '|') "make Alias -eq 'touchdown'"
-        $t = & $go 'touchdown@contoso.com'; Assert-True ($t -notmatch 'STOPPED') $t; Assert-Equal $script:Questions.Count 0
+    $go = { param($Box, [hashtable]$More = @{}) $script:Did = @(); $what = if ($More["Remove"]) { @{} } else { @{ Mailbox = $Box; RelayAppId = $relayId } }; (& { try { & $tool @what -RelayObjectId $relayId @More } catch { "$_" } } *>&1 | ForEach-Object { if ($_ -is [Management.Automation.WarningRecord]) { "WARNING: $_" } else { $_ } } | Out-String -Width 4000) }
+    $start = { Reset-SignIn; $script:Rule = $script:Pointer = $null; $script:Given = @(); $script:Boxes = @{}; foreach ($n in 'touchdown', 'hr') { $script:Boxes["$n@contoso.com"] = [pscustomobject]@{ Alias = $n; PrimarySmtpAddress = "$n@contoso.com"; ExternalDirectoryObjectId = [guid]::NewGuid() } } }
+    It 'shows what it will do, and does nothing without a yes' {
+        . $start; $script:Answers.Enqueue(''); $t = & $go 'touchdown@contoso.com'; Assert-True ($t -match 'This would change' -and $t -match 'Add a pointer' -and $t -match "Make the rule 'Touchdown mailbox only', for touchdown@contoso.com and nothing else" -and $t -match '(?s)Nothing was changed.*STOPPED') $t; Assert-Equal $script:Did.Count 0
+        $script:Answers.Enqueue('n'); $t = & $go 'new@contoso.com'; Assert-True ($t -match 'Make the shared mailbox new@contoso.com') $t; Assert-Equal $script:Did.Count 0
+    }
+    It 'makes the rule the first time, and asks and changes nothing for the same mailbox again' {
+        . $start; $script:Answers.Enqueue('y'); $t = & $go 'touchdown@contoso.com'; Assert-True ($t -match 'can send from touchdown@contoso.com' -and $t -match 'Refused: hr@contoso.com' -and $t -notmatch 'STOPPED') $t; Assert-Equal ($script:Did -join '|') "pointer|make Alias -eq 'touchdown'|assign"; Assert-Equal $script:Given[0].Scope 'Touchdown mailbox only'
+        $script:Questions.Clear(); $t = & $go 'touchdown@contoso.com'; Assert-True ($t -match 'there already' -and $t -match 'Refused: hr@contoso.com' -and $t -notmatch 'STOPPED') $t; Assert-Equal $script:Questions.Count 0; Assert-Equal $script:Did.Count 0
+    }
+    It 'fails when another mailbox is allowed too, or when there is none to check with' {
+        foreach ($r in 'Application Mail.Send', 'Application Mail Full Access') { . $start; $script:Pointer = 'there'; $script:Given = @([pscustomobject]@{ Name = 'wide'; Role = $r; RoleAssigneeName = $relayId; Scope = '' }); $t = & $go 'touchdown@contoso.com' @{ Yes = $true }; Assert-True ($t -match 'could also send from other mailboxes' -and $t -match 'STOPPED') $t }
+        . $start; $script:Boxes.Remove('hr@contoso.com'); $t = & $go 'touchdown@contoso.com' @{ Yes = $true }; Assert-True ($t -match 'no other mailbox to check with' -and $t -match 'STOPPED') $t
+        . $start; $t = & $go 'touchdown@contoso.com' @{ Yes = $true; OtherMailbox = 'hr@contoso.com' }; Assert-True ($t -match 'Refused: hr@contoso.com') $t
+    }
+    It 'takes everything away again, after a yes, and only its own' {
+        . $start; [void](& $go 'touchdown@contoso.com' @{ Yes = $true }); $script:Answers.Enqueue('n'); $t = & $go '' @{ Remove = $true }; Assert-True ($t -match 'Delete the rule' -and $t -match 'Nothing was changed') $t; Assert-Equal $script:Did.Count 0
+        $script:Answers.Enqueue('y'); $t = & $go '' @{ Remove = $true }; Assert-True ($t -match 'Removed' -and $t -notmatch 'STOPPED') $t; Assert-Equal ($script:Did -join '|') 'take Application Mail.Send-1|delete Touchdown mailbox only|no pointer'; Assert-Equal $script:Boxes.Count 2 'the mailbox stays'
+        $script:Questions.Clear(); $t = & $go '' @{ Remove = $true }; Assert-True ($t -match 'nothing from Touchdown') $t; Assert-Equal "$($script:Did.Count) $($script:Questions.Count)" '0 0'
+        . $start; [void](& $go 'touchdown@contoso.com' @{ Yes = $true }); $script:Given += [pscustomobject]@{ Name = 'other'; Role = 'Application Calendars.Read'; RoleAssigneeName = $relayId; Scope = 'x' }; $t = & $go '' @{ Remove = $true; Yes = $true }; Assert-True ($t -match 'pointer to the relay stays' -and $script:Did -notcontains 'no pointer') $t
     }
     It 'says which mailbox is used, and leaves it when the answer is no' {
-        . $start; [void](& $go 'touchdown@contoso.com'); $script:Answers.Enqueue(''); $t = & $go 'hr@contoso.com' @{ Yes = $true }
+        . $start; [void](& $go 'touchdown@contoso.com' @{ Yes = $true }); $script:Answers.Enqueue(''); $t = & $go 'hr@contoso.com' @{ Yes = $true }
         Assert-True ($t -match 'sends from touchdown@contoso.com now' -and $t -match 'still sends from touchdown@contoso.com. Nothing was changed' -and $t -match 'STOPPED') $t; Assert-Equal $script:Did.Count 0; Assert-Equal $script:Rule.RecipientFilter "Alias -eq 'touchdown'"
         $script:Answers.Enqueue('n'); $t = & $go 'new@contoso.com' @{ Yes = $true }; Assert-Equal $script:Did.Count 0 'no mailbox was made either'
     }
     It 'changes it after a yes, and without a question when the old mailbox is gone' {
-        . $start; [void](& $go 'touchdown@contoso.com'); $script:Answers.Enqueue('Y'); $t = & $go 'hr@contoso.com'; Assert-True ($t -match 'can send from hr@contoso.com') $t; Assert-Equal ($script:Did -join '|') "set Alias -eq 'hr'"
-        $script:Boxes.Remove('hr@contoso.com'); $script:Questions.Clear(); $t = & $go 'touchdown@contoso.com'; Assert-True ($t -match 'can send from touchdown') $t; Assert-Equal $script:Questions.Count 0
+        . $start; [void](& $go 'touchdown@contoso.com' @{ Yes = $true }); $script:Answers.Enqueue('Y'); $t = & $go 'hr@contoso.com'; Assert-True ($t -match 'can send from hr@contoso.com') $t; Assert-Equal ($script:Did -join '|') "set Alias -eq 'hr'"
+        $script:Boxes.Remove('hr@contoso.com'); $script:Boxes['sam@contoso.com'] = [pscustomobject]@{ Alias = 'sam'; PrimarySmtpAddress = 'sam@contoso.com'; ExternalDirectoryObjectId = [guid]::NewGuid() }; $script:Questions.Clear(); $t = & $go 'touchdown@contoso.com' @{ Yes = $true }; Assert-True ($t -match 'can send from touchdown') $t; Assert-Equal $script:Questions.Count 0
     }
     It 'stops when it cannot see the rule' { . $start; $script:Rule = [pscustomobject]@{ Name = 'Touchdown mailbox only' }; $t = & $go 'touchdown@contoso.com'; Assert-True ($t -match 'Cannot see which mailbox.*Nothing was changed') $t; Assert-Equal $script:Did.Count 0 }
 }

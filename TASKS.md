@@ -1,6 +1,6 @@
 # Touchdown: tasks
 
-What is done, what is next, and what only a real run can prove. This is about version 1.4.0.
+What is done, what is next, and what only a real run can prove. This is about version 1.5.0.
 
 ## Done
 
@@ -9,7 +9,7 @@ Built, and tested with made-up data and a pretend Azure, Entra, Intune and Teams
 - [x] The window: steps, apps, policy, problems, light and dark, see-through on Windows 11
 - [x] The sender: keeps working when a part fails or hangs, counts only the time the computer is on, and never loses a policy answer
 - [x] The relay: daily limits, a check of its own health, and the alert "No contact"
-- [x] The pages: Live, Metrics, Configurator and Wall display, with one shared look
+- [x] The pages: Live, Metrics, Configurator and Digital signage, with one shared look
 - [x] Live changes only what is new, and the first load does less: the page is sent compressed and kept for 5 minutes, and the first questions go out together. How much faster that is in Azure still has to be measured
 - [x] All pages have rounded white or dark surfaces, without blur, shadows or boxes in boxes. Green is done, blue runs, yellow might be an issue, red failed, grey has not started, the same everywhere
 - [x] The log on Live shows every line and colors it like CMTrace, instead of a filter. The downloaded file was not opened in CMTrace itself yet
@@ -21,12 +21,13 @@ Built, and tested with made-up data and a pretend Azure, Entra, Intune and Teams
 - [x] The log has every warning and error Windows writes about Autopilot, device management and sign-in, also from before Touchdown started, and more facts about the computer. Not seen on a real laptop yet
 - [x] A log line on Live has Details: when it was written and received, and the original text. Download log has them too
 - [x] Alerts in Teams, Slack and email, with one short layout. The daily summary
+- [x] A report every day, week or month as HTML, Excel, CSV or PDF, set up in the Configurator, with a download. Email places can be added there. Not tried with a real mailbox, Exchange or Excel yet
 - [x] Alerts have no emoji, shorter titles and only the lines that help. "Policy accepted" is left out where "Ready to work" says it already. Not seen in a real Teams, Slack or mailbox yet
 - [x] Live and the relay know the lines of the new log reader: started again after a red screen, a second pre-provisioning, computers that wait for weeks, errors that are no problem, estimated times. Not tried on a real computer yet
 - [x] "Ready to work" only for a clean setup, otherwise "Finished with problems". Alerts wait when Teams, Slack or email is down. Not tried with a real outage yet
 - [x] The computer says what was repaired after the finish, for 24 hours with the computer on, so "Ready to work" can follow. Not tried on a real computer yet
-- [x] Wall display on a TV with an 8-digit code, without a Microsoft sign-in. Off by default. Not tried in a real Azure yet
-- [x] Wall display has a line for each computer and one sentence when several fail. A TV keeps access for 1 to 365 days, and an admin can extend it. TVs from before keep their totals. Not tried in a real Azure or on a real TV yet
+- [x] Digital signage on a TV with an 8-digit code, without a Microsoft sign-in. Off by default. Not tried in a real Azure yet
+- [x] Digital signage has a line for each computer and one sentence when several fail. A TV keeps access for 1 to 365 days, and an admin can extend it. TVs from before keep their totals. Not tried in a real Azure or on a real TV yet
 - [x] The deployment checks more: it waits for answers, finds the right sign-in app, updates the pages before the relay, and reports access that was left behind. An own name for the pages and a delete lock for the records are options. Not tried in a real Azure yet
 - [x] Setup: one command to build, update, check and remove everything
 - [x] The web app has its own storage. No person keeps rights on files or links
@@ -110,7 +111,9 @@ This starts the cost, about $13 a month. If a step shows an error, stop there.
 - [ ] "Setup resumed" goes out once when that computer is switched on again, with the right time it was off
 - [ ] "No contact" goes out once for a computer that is switched off, and not for one in its box
 - [ ] The daily summary arrives at 7 AM, once
-- [ ] Wall display on a real screen for some days: how long the sign-in lasts
+- [ ] The weekly report arrives on its day, once. The Excel file opens without a question, and the email looks right in Outlook
+- [ ] `Set-TouchdownMailbox.ps1`: the line from the Configurator, a second run, and `-Remove`. Another mailbox is refused
+- [ ] Digital signage on a real screen for some days: how long the sign-in lasts
 - [ ] A TV with a code: it opens `/tv` without a sign-in, keeps its cookie after a restart, and goes back to the code when it is removed. Setup's check says that only the addresses for TVs are open
 - [ ] Instant updates with the real SignalR and version 1.3.0
 
@@ -120,7 +123,7 @@ This starts the cost, about $13 a month. If a step shows an error, stop there.
 - [ ] Get a code signing certificate that your computers trust
 - [ ] Decide on the policy: must people answer, and are they signed out when they decline?
 - [ ] Decide how many days policy records are protected, and whether to lock that rule
-- [ ] Fill in `linkSites`, so links in an online checklist only go to your own sites
+- [ ] Give Setup your own websites when it asks (`linkSites`), so links in an online checklist only go there
 - [ ] Let IT security read [SECURITY-ARCHITECTURE.md](Docs/SECURITY-ARCHITECTURE.md), with its list of open gaps
 - [ ] Tell staff about the approximate location, or turn it off
 - [ ] Check that the test ISO has no passwords or app secrets saved in it

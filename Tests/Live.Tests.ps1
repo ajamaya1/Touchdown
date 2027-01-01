@@ -396,12 +396,12 @@ const say = r => { const l = lines(r); return JSON.stringify(Object.values(l).fl
 const two = { checks: [c('Company Portal', 'waiting'), c('7-Zip', 'waiting')] };
 console.log(say(R(two))); console.log(say(R({ ...two, status: 'progress', stage: 'Apps', now: { doing: [{ name: 'Company Portal (whole computer)', what: 'downloading', percent: 40 }], wrong: [], more: 0 } })));
 console.log(say(R({ state: 'failed', checks: [c('Defender', 'waiting'), c('OneDrive', 'waiting')], status: 'failed', now: { wrong: [{ name: 'Defender', what: 'failed', why: 'The installer ended with code 1603.' }] } })));
-const w = (status, stage, more) => word({ status, stage, ...more }); console.log([w('progress', 'Policy'), w('progress', 'Finished'), w('ready', 'Desktop', { user: 'Sam' }), w('late', 'Apps'), w('ready', 'Desktop'), w('failed', 'Apps', { preFailed: 'x' }), w('finished', 'Finished', { problems: true }), w('finished', 'Finished')].join('|'));
+const w = (status, stage, more) => word({ status, stage, ...more }); console.log([w('progress', 'Policy'), w('progress', 'Finished'), w(td.statusOf({ status: 'ready', preProvisioned: false, user: 'Sam' }), 'Desktop'), w('late', 'Apps'), w('ready', 'Desktop'), w('failed', 'Apps', { preFailed: 'x' }), w('finished', 'Finished', { problems: true }), w('finished', 'Finished')].join('|'));
 const back = m => ago(new Date(Date.now() - m * 60000).toISOString()); console.log([back(47), back(65), back(121), back(1500)].join('|'));
 '@
         $said = @($ask | & $node -)
         Assert-Equal $said[0] '["Company Portal=Waiting","7-Zip=Waiting"]'; Assert-Equal $said[1] '["Company Portal (whole computer)=Downloading 40%","7-Zip=Waiting"]'
-        Assert-Equal $said[2] '["Defender=Failed (The installer ended with code 1603.)","OneDrive=Not finished"]'; Assert-Equal $said[3] 'Policy|Window not closed yet|||Pre-provisioned|Pre-provisioning failed|Finished with problems|'; Assert-Equal $said[4] '47 min ago|1 h 5 min ago|2 h ago|1 d ago'
+        Assert-Equal $said[2] '["Defender=Failed (The installer ended with code 1603.)","OneDrive=Not finished"]'; Assert-Equal $said[3] 'Policy|Window not closed yet|Desktop||Pre-provisioned|Pre-provisioning failed|Finished with problems|'; Assert-Equal $said[4] '47 min ago|1 h 5 min ago|2 h ago|1 d ago'
     }
     It 'does not call an installer code that means success a problem' -Skip:(-not $node) {
         $ask = (Get-TdPageCode text, script, app, time, digest) + @'
@@ -443,8 +443,28 @@ const s = (status, more) => journey({ ...r, status, ...more }).steps.filter(s =>
 console.log([s('late'), s('paused'), s('quiet'), s('ready', { stage: 'Desktop' }), s('progress', { state: 'completed', stage: 'Policy' }), s('failed'), s('failed', { stage: 'Checklist', now: { wrong: [{ name: 'Teams', what: 'failed' }] } })].join(' | '));
 const l = { ...r, status: 'late', now: { doing: [], wrong: [{ name: 'Teams', what: 'late' }] }, log: [{ seq: 1, type: 'info', timeUtc: at, detail: 'Teams is installing.' }] }; console.log(work(l, digest(l), () => '').apps.map(a => a.name + ' ' + a.text + ' ' + a.cls).join());
 '@
-        $said = @($ask | & $node -); Assert-Equal $said[0] 'Zoom ok,Teams - -,bad,warn,ok go done,done,on:go,-,-,-,-'; Assert-Equal $said[1] 'Apps on:warn | Apps on:idle | Apps on:warn | Desktop on:none | Policy on:warn | Apps stop | Apps stop+Checklist on:idle'
+        $said = @($ask | & $node -); Assert-Equal $said[0] 'Zoom ok,Teams - -,bad,warn,ok go done,done,on:go,-,-,-,-'; Assert-Equal $said[1] 'Apps on:warn | Apps on:go | Apps on:warn | Desktop on:none | Policy on:go | Apps stop | Apps stop+Checklist on:idle'
         Assert-Equal $said[2] 'Teams Running late warn,Zoom Done ok'
+    }
+    It 'says one of five words for a setup, with the reason in a few words' -Skip:(-not $node) {
+        $ask = (Get-TdPageCode needed) + [regex]::Match((Get-Content "$root\LiveView\Page\index.html" -Raw), '(?s)const rough = r =>.*?const word = r =>[^\r\n]*').Value + @'
+
+const s = (status, more) => { const r = { status, stage: 'Apps', ...more }; return td.fiveOf(r) + ': ' + reason(r); };
+console.log([s('progress'), s('progress', { stage: 'Policy' }), s('progress', { stage: 'Finished' }), s('paused'), s('ready'), s('finished'), s('finished', { problems: true }), s('late'), s('quiet'), s('declined'), s('failed'), s('failed', { preFailed: true })].join('|'));
+'@
+        Assert-Equal ($ask | & $node -) (@('In progress: Apps', 'In progress: Waiting for the policy', 'In progress: Window not closed yet', 'In progress: Window closed', 'Pre-provisioned: Waiting for sign-in', 'Finished: Everything is done', 'Needs attention: Not everything is done', 'Needs attention: Running late', 'Needs attention: No contact', 'Needs attention: Policy declined', 'Failed: Stopped at Apps', 'Failed: Pre-provisioning failed') -join '|')
+    }
+    It 'keeps the small details of a computer behind More details, closed until somebody opens them' -Skip:(-not $node) {
+        $ask = @'
+class Node { constructor(tag) { this.tag = tag; this.kids = []; this.at = {}; this.className = ''; this.dataset = {}; this.style = {}; } append(...k) { this.kids.push(...k); } setAttribute(k, v) { if (k === 'class') this.className = v; else this.at[k] = v; } get text() { return this.kids.map(k => k.text ?? k).join(' '); } }
+globalThis.Node = Node; globalThis.document = { createElement: t => new Node(t), createElementNS: (n, t) => new Node(t) };
+const keyed = (n, key) => { n.dataset.key = key; return n; };
+'@ + "`n" + (Get-TdPageCode extra) + @'
+const line = t => el('div', 'facts', t), say = () => { const p = extraPart('1', [line('Serial 1'), null, line('Processor 5%')]), b = p.kids[0]; return [b.tag, b.at.type, b.at['aria-expanded'], p.text].join(); };
+const first = say(); extra.add('1'); console.log([first, say(), say(), extraPart('2', [line('x')]).text, extraPart('2', [null, null])].join(' | '));
+'@
+        Assert-Equal ($ask | & $node -) 'button,button,false,More details | button,button,true,More details Serial 1 Processor 5% | button,button,true,More details Serial 1 Processor 5% | More details | '
+        Assert-True ($html -match "keyed\(el\('p', 'said', n\.say\), 'say'\), [^\r\n]*extraPart\(r\.runId, quietLines\(r, x, live\)\)") 'the sentence stays above it, always in view'; Assert-True ($html -match 'spread\.clear\(\); extra\.clear\(\);') 'nothing stays when the access ends'
     }
     It 'ends a script where the next one starts, when its result comes later' -Skip:(-not $node) {
         $ask = (Get-TdPageCode text, script, app, time, digest) + @'
@@ -516,7 +536,7 @@ const from = performance.now(), t = setInterval(() => { for (let i = 0; i < 20; 
     It 'shows nothing more to somebody who was taken off the list, and closes the connection' -Skip:(-not $node) {
         $ask = (Get-TdPageCode unlink, stop, push, load) + @'
 const box = {}, $ = id => box[id] ??= { kids: ['computer'], replaceChildren() { this.kids = []; }, append(x) { this.kids.push(x); }, removeAttribute() { } }, rows = $('rows'), gone = []; globalThis.document = { hidden: false, querySelectorAll: () => [], querySelector: s => ({ replaceChildren: () => gone.push(s), remove: () => gone.push(s) }) };
-const spread = new Set(), question = () => 'live/data', patient = td.patience(), lastGood = 1; let base = null, partial = false, first = null, closed = 0, asks = 0, drawn = 0, sock = { close: () => closed++ }, linked = true, joining = 0, retryTimer = 0, timer = 0, gapTimer = 0, sleepTimer = 0, waiting = 0, stopped = false, turn = 0, runs = [{ runId: '1' }], older = [1], all = [1], hits = [1], openRun = '1', asked = '', spot = '', find = ''; byNumber.set('1', 1); const saves = new Map([[1, 1]]), owed = new Map(), told = [], draw = () => drawn++, splitSource = x => x;
+const spread = new Set(), extra = new Set(), question = () => 'live/data', patient = td.patience(), lastGood = 1; let base = null, partial = false, first = null, closed = 0, asks = 0, drawn = 0, sock = { close: () => closed++ }, linked = true, joining = 0, retryTimer = 0, timer = 0, gapTimer = 0, sleepTimer = 0, waiting = 0, stopped = false, turn = 0, runs = [{ runId: '1' }], older = [1], all = [1], hits = [1], openRun = '1', asked = '', spot = '', find = ''; byNumber.set('1', 1); const saves = new Map([[1, 1]]), owed = new Map(), told = [], draw = () => drawn++, splitSource = x => x;
 globalThis.fetch = async () => { asks++; return new Response('{}', { status: 403 }); }; td.trouble = p => p.title;
 (async () => { await load(); await load(); onPush({ version: 1, run: { runId: '2' } }); console.log([closed, asks, drawn, runs.length + older.length + all.length + hits.length + byNumber.size + saves.size, linked, ['counts', 'tools', 'foot', 'period', 'panel', 'rows'].map(id => box[id].kids.length).join(''), box.notes.kids.join(), gone.length].join(' ')); })();
 '@

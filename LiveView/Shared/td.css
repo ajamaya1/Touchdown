@@ -70,6 +70,8 @@ textarea.field{padding:8px 10px;line-height:1.45;resize:vertical}.field[aria-inv
 /* Status: always an icon and a word, never color alone */
 .pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px 2px 7px;border-radius:var(--r-pill);font-size:var(--t-xs);font-weight:600;line-height:1.5;white-space:nowrap;color:var(--c);background:var(--w)}
 .pill svg.i{width:.8125rem;height:.8125rem}
+/* A setup: a dot, a plain word, and the reason under it */
+.is{display:flex;align-items:baseline;gap:8px}.is>span{min-width:0}.is small{display:block;color:var(--soft);font-size:var(--t-xs);overflow:hidden;text-overflow:ellipsis}.is .dot{position:relative;top:-1px}.is.s-warn .dot{--c:var(--warn-bar)}.is.ring .dot{background:none;border:2px solid var(--c)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c,var(--accent));flex:none}
 .tag{padding:1px 8px;border-radius:6px;background:var(--raise);color:var(--soft);font-size:var(--t-xs);font-weight:400;white-space:nowrap}.tag.s-bad,.tag.s-warn,.tag.s-ok{color:var(--c)}
 .st{display:inline-flex;align-items:flex-start;gap:5px;color:var(--c,var(--soft))}.st svg.i{width:.875rem;height:.875rem;margin-top:.2em}
@@ -158,7 +160,7 @@ button.count{cursor:pointer}button.count:hover{border-color:var(--edge)}button.c
 .tip{position:fixed;z-index:9;width:max-content;max-width:260px;padding:5px 9px;border-radius:6px;background:var(--ink);color:var(--bg);font-size:var(--t-sm);pointer-events:none;transform:translate(-50%,calc(-100% - 8px))}
 details{margin-top:var(--s3);font-size:var(--t-sm)}summary{cursor:pointer;color:var(--soft)}summary:hover{color:var(--ink)}details .tbl{margin-top:var(--s2)}
 
-/* The wall display: <html class="wall">. The same parts, larger. Every size follows the width of the screen. */
+/* Digital signage: <html class="wall">. The same parts, larger. Every size follows the width of the screen. */
 :root.wall{font-size:clamp(16px,.95vw,40px);--s1:.25rem;--s2:.5rem;--s3:.75rem;--s4:1rem;--s5:1.5rem;--s6:2rem;--s7:3rem;--r-ctl:.5rem;--r-card:.9rem;--t-xs:.9rem;--t-sm:1rem;--t-md:1.1rem;--t-lg:1.35rem;--t-xl:1.7rem;--t-2xl:3.6rem;--icon:1.2rem;--bar:.6rem;--wide:none}
 .wall body{min-height:100vh;display:flex;flex-direction:column}.wall .page{flex:1;display:flex;flex-direction:column;gap:var(--s5);width:calc(100% - 2*var(--s4));margin:var(--s4) auto}
 .wall .counts{margin:0}.wall .count{padding:var(--s4) var(--s5)}.wall .panel{margin:0}.wall .note{margin:0;font-size:var(--t-lg)}.wall .pc-name{font-size:var(--t-lg)}.wall .cards{grid-template-columns:repeat(auto-fill,minmax(min(22rem,100%),1fr))}

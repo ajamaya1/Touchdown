@@ -10,7 +10,11 @@ function Invoke-Arm {
     if ($null -ne $Body) { $a.Payload = $Body | ConvertTo-Json -Depth 60 -Compress }
     $r = Invoke-AzRestMethod @a
     if ($r.StatusCode -ge 400 -and $r.StatusCode -notin $Allow) { throw "Azure said no (HTTP $($r.StatusCode)).$(if ($r.StatusCode -eq 403) { ' Your account is not allowed to do this. You need Owner on the resource group of Touchdown. If your company uses PIM, switch the role on first.' }) Azure says: $($r.Content)" }
-    [pscustomobject]@{ Code = $r.StatusCode; Data = $(if ($r.Content) { $r.Content | ConvertFrom-Json -Depth 60 }) }
+    $data = if ("$($r.Content)".Trim()) {
+        try { $r.Content | ConvertFrom-Json -Depth 60 -ErrorAction Stop }
+        catch { if ($r.StatusCode -lt 400) { throw "Azure answered in a form this script cannot read (HTTP $($r.StatusCode), $Method $(($Path -split '\?')[0]))." }; [string]$r.Content }          # a page that says an app is busy is often HTML
+    }
+    [pscustomobject]@{ Code = $r.StatusCode; Data = $data }
 }
 
 function Get-TdWebCode {
@@ -486,7 +490,7 @@ function Show-TdAnswer {
 }
 
 function Close-TdTv {
-    <# Switches the wall display on a TV off in a running Touchdown: first the three addresses ask for a sign-in again, then both apps hear it. #>
+    <# Switches digital signage on a TV off in a running Touchdown: first the three addresses ask for a sign-in again, then both apps hear it. #>
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
     $live = "$Group/providers/Microsoft.Web/sites/touchdown-live-$Suffix"
     $set = (Invoke-Arm GET "$live/config/authsettingsV2/list?api-version=2023-12-01").Data.properties; if (-not $set.globalValidation) { throw 'Azure did not give the sign-in settings of the live view.' }
@@ -496,16 +500,16 @@ function Close-TdTv {
 }
 
 function Confirm-TdOpenPage {
-    <# After a deploy with the wall display on a TV: may it stay on? Only when the check proves that nothing else is open. Otherwise it is switched off here, and the script says so. $true when it stays on. #>
+    <# After a deploy with digital signage on a TV: may it stay on? Only when the check proves that nothing else is open. Otherwise it is switched off here, and the script says so. $true when it stays on. #>
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [int]$Tries = 4, [int]$Seconds = 15)
-    Write-Host "`nChecking that only the wall display for TVs opens without a sign-in" -ForegroundColor Cyan
+    Write-Host "`nChecking that only digital signage for TVs opens without a sign-in" -ForegroundColor Cyan
     $look = { param($On) try { Get-TdOpenHealth "touchdown-live-$Suffix.azurewebsites.net" $On } catch { New-TdFinding WARN "It could not be checked. $($_.Exception.Message)" } }
     for ($n = 1; ; $n++) { $f = & $look $true; if ($f.Mark -ne 'WARN' -or $n -ge $Tries) { break }; Start-Sleep $Seconds }
     if ($f.Mark -eq 'OK') { Write-Host "  $($f.Text)"; return $true }
-    Write-Warning "$($f.Text) So the wall display on a TV is being switched off again."
+    Write-Warning "$($f.Text) So digital signage on a TV is being switched off again."
     try { Close-TdTv $Group $Suffix } catch { Write-Warning "It could not be switched off. Run Deploy-TouchdownRelay.ps1 with -WallTv:`$false now. $($_.Exception.Message)"; return $false }
     for ($n = 1; ; $n++) { $f = & $look $false; if ($f.Mark -eq 'OK' -or $n -ge $Tries) { break }; Start-Sleep $Seconds }
-    if ($f.Mark -eq 'OK') { Write-Warning 'The wall display on a TV is off. Every page asks for the Microsoft sign-in, and the rest of Touchdown works.' } else { Write-Warning "The wall display on a TV is off, but this is still not right: $($f.Text) Start Setup and choose Check if everything works." }
+    if ($f.Mark -eq 'OK') { Write-Warning 'Digital signage on a TV is off. Every page asks for the Microsoft sign-in, and the rest of Touchdown works.' } else { Write-Warning "Digital signage on a TV is off, but this is still not right: $($f.Text) Start Setup and choose Check if everything works." }
     $false
 }
 
@@ -592,52 +596,79 @@ function Copy-TdClientRule {
 $script:RightNote = 'Touchdown: only while a script runs. You can remove this.'
 $script:RightFor = $null
 $script:RightHours = 4          # no script runs this long, so an older one is left over
+$script:LeftLooked = @{}
 
 function Start-TdRight {
     <# From now on, a "no" from storage or Key Vault can be solved by a right for this person. Suffix: the end of the names. Group: left out, it is looked up when needed. Always call Stop-TdRight in "finally". #>
     param([Parameter(Mandatory)][string]$Suffix, [string]$Group, [string]$UserId)
     $script:RightFor = @{ Suffix = $Suffix; Group = $Group; UserId = $UserId; Made = [Collections.Generic.List[string]]::new(); Tried = @{} }
+    # What a script left that was stopped hard. Once for each run, and never a reason to stop.
+    if ($script:LeftLooked.ContainsKey($Suffix)) { return }; $script:LeftLooked[$Suffix] = $true
+    try { if (Get-TdRightGroup) { Remove-TdLeftRight $script:RightFor.Group $Suffix -AtStart } } catch { }
+}
+
+function Get-TdRightGroup {
+    <# The resource group of the Touchdown that Start-TdRight was called for. Looked up once. #>
+    $c = $script:RightFor; if (-not $c.Group) { $c.Group = [string]@(Get-TdRelayApp | Where-Object Suffix -eq $c.Suffix)[0].Group }
+    $c.Group
+}
+
+function Get-TdOwnRole {
+    <# The ID of a role that the template made for Touchdown, or nothing: a setup from before that role. #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$RoleName)
+    [string]@(Get-TdArmList "$Group/providers/Microsoft.Authorization/roleDefinitions?api-version=2022-04-01&`$filter=type eq 'CustomRole'" | Where-Object { $_.properties.roleName -eq $RoleName })[0].name
 }
 
 function Add-TdRight {
-    <# Gives the person one right, once. $true when it is worth waiting for. $false when nothing can be done, so the caller says what is wrong. #>
-    param([Parameter(Mandatory)][ValidateSet('access', 'config', 'records', 'vault', 'queue')][string]$Kind)
-    $c = $script:RightFor; if (-not $c) { return $false }; if ($c.Tried.ContainsKey($Kind)) { return $c.Tried[$Kind] }
-    $c.Tried[$Kind] = $false
+    <# Gives the person one right, once, and never a wider one than needed. $true when it is worth waiting for. $false when nothing can be done, so the caller says what is wrong.
+       access, config: read and write the files there, not delete. records: read. link: save an alert link, not read one. vault: read one, for a test from here and for the list from before alerts.json.
+       queue: read, add and delete messages in the one queue called Queue. queue-look: only look at them. #>
+    param([Parameter(Mandatory)][ValidateSet('access', 'config', 'records', 'link', 'vault', 'queue', 'queue-look')][string]$Kind, [string]$Queue)
+    $c = $script:RightFor; if (-not $c) { return $false }; $key = "$Kind $Queue".Trim(); if ($c.Tried.ContainsKey($key)) { return $c.Tried[$key] }
+    $c.Tried[$key] = $false
     try {
-        if (-not $c.Group) { $c.Group = [string]@(Get-TdRelayApp | Where-Object Suffix -eq $c.Suffix)[0].Group; if (-not $c.Group) { return $false } }
+        if (-not (Get-TdRightGroup)) { return $false }
         if (-not $c.UserId) { $c.UserId = [string](Invoke-TdGraph GET '/me?$select=id').id }
         $files = "$($c.Group)/providers/Microsoft.Storage/storageAccounts/touchdownrec$($c.Suffix)/blobServices/default/containers"
-        $where, $role = switch ($Kind) {
-            'access'  { "$files/touchdown-access", 'ba92f5b4-2d11-453d-a403-e96b0029c9fe' }          # Storage Blob Data Contributor
-            'config'  { "$files/touchdown-config", 'ba92f5b4-2d11-453d-a403-e96b0029c9fe' }
-            'records' { "$files/policy-records", '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1' }            # Storage Blob Data Reader
-            'vault'   { "$($c.Group)/providers/Microsoft.KeyVault/vaults/touchdown-$($c.Suffix)", 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7' }          # Key Vault Secrets Officer
-            'queue'   { "$($c.Group)/providers/Microsoft.Storage/storageAccounts/touchdown$($c.Suffix)", '974c5e8b-45b9-4653-ba55-5f855dd0fb88' }   # Storage Queue Data Contributor
+        $vault = "$($c.Group)/providers/Microsoft.KeyVault/vaults/touchdown-$($c.Suffix)"; $line = "$($c.Group)/providers/Microsoft.Storage/storageAccounts/touchdown$($c.Suffix)/queueServices/default/queues/$Queue"
+        if ($Kind -like 'queue*' -and -not $Queue) { return $false }          # never the whole storage account
+        # Own: a role of the template. Without it, in a setup from before that role, the nearest one of Azure.
+        $where, $role, $own = switch ($Kind) {
+            'access'     { "$files/touchdown-access", 'ba92f5b4-2d11-453d-a403-e96b0029c9fe', 'checklist writer' }          # or Storage Blob Data Contributor
+            'config'     { "$files/touchdown-config", 'ba92f5b4-2d11-453d-a403-e96b0029c9fe', 'checklist writer' }
+            'records'    { "$files/policy-records", '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1' }          # Storage Blob Data Reader
+            'link'       { $vault, 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7', 'alert link writer' }          # or Key Vault Secrets Officer
+            'vault'      { $vault, '4633458b-17de-408a-b874-0445c86b69e6' }          # Key Vault Secrets User
+            'queue'      { $line, '974c5e8b-45b9-4653-ba55-5f855dd0fb88' }          # Storage Queue Data Contributor
+            'queue-look' { $line, '19e7f393-937e-4f77-808e-94535e297925' }          # Storage Queue Data Reader
         }
+        if ($own) { $id = Get-TdOwnRole $c.Group "Touchdown $own $($c.Suffix)"; if ($id) { $role = $id } else { $own = '' } }
         $at = "$where/providers/Microsoft.Authorization/roleAssignments/$([guid]::NewGuid())"; $sub = ($c.Group -split '/')[2]
         $c.Made.Add($at)          # before the call, so it is also taken away when the answer never comes
-        $r = Invoke-Arm PUT "${at}?api-version=2022-04-01" @{ properties = @{ roleDefinitionId = "/subscriptions/$sub/providers/Microsoft.Authorization/roleDefinitions/$role"; principalId = $c.UserId; principalType = 'User'; description = $script:RightNote } } -Allow 400, 403, 404, 409
+        for ($n = 1; ; $n++) {
+            $r = Invoke-Arm PUT "${at}?api-version=2022-04-01" @{ properties = @{ roleDefinitionId = "/subscriptions/$sub/providers/Microsoft.Authorization/roleDefinitions/$role"; principalId = $c.UserId; principalType = 'User'; description = $script:RightNote } } -Allow 400, 403, 404, 409
+            if ($r.Code -ne 404 -or -not $own -or $n -ge 6) { break }; Start-Sleep 10          # right after the first build, Azure does not know the new role everywhere yet
+        }
         if ($r.Code -ge 400) { [void]$c.Made.Remove($at) }
         if ($r.Code -eq 409) {
             # The person has it already, but it does not work yet. Left over from a script that was stopped? Then it goes away at the end as well.
             foreach ($x in Get-TdArmList "$where/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()") { if ($x.properties.scope -eq $where -and $x.properties.principalId -eq $c.UserId -and $x.properties.description -eq $script:RightNote) { $c.Made.Add([string]$x.id) } }
-            if ($at -notin $c.Made -and -not $c.Made.Where({ $_ -like "$where/*" }).Count) { $c.Tried[$Kind] = $true; return $true }          # it is the person's own, so it stays
+            if ($at -notin $c.Made -and -not $c.Made.Where({ $_ -like "$where/*" }).Count) { $c.Tried[$key] = $true; return $true }          # it is the person's own, so it stays
         }
-        elseif ($r.Code -eq 404) { $c.Tried.Remove($Kind); return $false }          # not made yet, so a later try can work
+        elseif ($r.Code -eq 404) { $c.Tried.Remove($key); return $false }          # not made yet, so a later try can work
         elseif ($r.Code -ge 400) { return $false }
         if (-not $c.Said) { $c.Said = $true; Write-Host '  Azure is giving your account access to this. That can take a few minutes. It is taken away again at the end.' }
-        $c.Tried[$Kind] = $true; $true
+        $c.Tried[$key] = $true; $true
     } catch { $false }
 }
 
 function Wait-TdRight {
     <# Does a request. When Azure says no because a right is missing, it gives the right and tries again for up to ten minutes. Ask gives back something with Code, and Net when it is the network that says no. #>
-    param([Parameter(Mandatory)][string]$Kind, [Parameter(Mandatory)][scriptblock]$Ask, [int]$Tries = 40, [int]$Seconds = 15)
+    param([Parameter(Mandatory)][string]$Kind, [Parameter(Mandatory)][scriptblock]$Ask, [int]$Tries = 40, [int]$Seconds = 15, [string]$Queue)
     $r = & $Ask
-    if ($r.Code -ne 403 -or $r.Net -or -not (Add-TdRight $Kind)) { return $r }
+    if ($r.Code -ne 403 -or $r.Net -or -not (Add-TdRight $Kind $Queue)) { return $r }
     for ($n = 1; $r.Code -eq 403 -and $n -lt $Tries; $n++) { Start-Sleep $Seconds; $r = & $Ask }
-    if ($r.Code -eq 403) { $script:RightFor.Tried[$Kind] = $false }          # waiting once is enough
+    if ($r.Code -eq 403) { $script:RightFor.Tried["$Kind $Queue".Trim()] = $false }          # waiting once is enough
     $r
 }
 
@@ -656,19 +687,23 @@ function Get-TdLeftRight {
     <# Every right a script gave that is still there. "finally" takes them away, but a window that is closed or a computer that stops never gets there. Id, Place, Who and Made (UTC). #>
     param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix)
     $rec = "$Group/providers/Microsoft.Storage/storageAccounts/touchdownrec$Suffix/blobServices/default/containers"
-    foreach ($place in "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix", "$Group/providers/Microsoft.KeyVault/vaults/touchdown-$Suffix", "$rec/touchdown-access", "$rec/touchdown-config", "$rec/policy-records") {
-        foreach ($x in Get-TdArmList "$place/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&`$filter=atScope()") {
-            if ($x.properties.scope -ne $place -or $x.properties.description -ne $script:RightNote) { continue }
-            [pscustomobject]@{ Id = [string]$x.id; Place = ($place -split '/')[-1]; Who = [string]$x.properties.principalId; Made = $(if ($x.properties.createdOn) { ([DateTime]$x.properties.createdOn).ToUniversalTime() } else { [DateTime]::MinValue }) }
-        }
+    $store = "$Group/providers/Microsoft.Storage/storageAccounts/touchdown$Suffix"
+    # Only where a script gives one. The whole storage account: that is what version 1.4 and older did for the queues.
+    $places = @($store, "$Group/providers/Microsoft.KeyVault/vaults/touchdown-$Suffix", "$rec/touchdown-access", "$rec/touchdown-config", "$rec/policy-records") + @('touchdown-notify', 'touchdown-history' | ForEach-Object { "$store/queueServices/default/queues/$_"; "$store/queueServices/default/queues/$_-poison" })
+    foreach ($x in Get-TdArmList "$Group/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01") {          # without a filter, Azure also gives what is below the group
+        if ($x.properties.scope -notin $places -or $x.properties.description -ne $script:RightNote) { continue }
+        [pscustomobject]@{ Id = [string]$x.id; Place = ("$($x.properties.scope)" -split '/')[-1]; Who = [string]$x.properties.principalId; Made = $(if ($x.properties.createdOn) { ([DateTime]$x.properties.createdOn).ToUniversalTime() } else { [DateTime]::MinValue }) }
     }
 }
 
 function Remove-TdLeftRight {
-    <# Takes away what a stopped script left. Only what is too old to belong to a script that runs now. Never throws, because it runs in "finally". #>
-    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [DateTime]$NowUtc = [DateTime]::UtcNow)
+    <# Takes away what a stopped script left. Only what is too old to belong to a script that runs now. Never throws, because it runs in "finally".
+       AtStart: says when there is a newer one, and is silent when this person may not look. #>
+    param([Parameter(Mandatory)][string]$Group, [Parameter(Mandatory)][string]$Suffix, [DateTime]$NowUtc = [DateTime]::UtcNow, [switch]$AtStart)
     try {
-        $old = @(Get-TdLeftRight $Group $Suffix | Where-Object { $_.Made -lt $NowUtc.AddHours(-$script:RightHours) }); if (-not $old.Count) { return }
+        $all = @(try { Get-TdLeftRight $Group $Suffix } catch { if (-not $AtStart) { throw } }); $old = @($all | Where-Object { $_.Made -lt $NowUtc.AddHours(-$script:RightHours) }); $new = @($all | Where-Object { $_ -notin $old })
+        if ($AtStart -and $new.Count) { Write-Host "  Another Touchdown script has access now ($(@($new.Place | Select-Object -Unique) -join ', ')). Was it stopped halfway? Then the next script that starts after $((@($new.Made | Sort-Object)[-1]).AddHours($script:RightHours).ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture)) UTC takes that access away." }
+        if (-not $old.Count) { return }
         foreach ($x in $old) { [void](Invoke-Arm DELETE "$($x.Id)?api-version=2022-04-01" -Allow 404) }
         Write-Host "  Access that was left over from a script that stopped early is taken away ($(@($old.Place | Select-Object -Unique) -join ', '))."
     } catch { Write-Warning "Could not take away access that a stopped script left. Run this script again later. $($_.Exception.Message)" }

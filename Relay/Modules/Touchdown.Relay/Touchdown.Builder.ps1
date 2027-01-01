@@ -11,6 +11,7 @@
   admin   everything, also policy records and reasons for declining
   viewer  the live view, without records and reasons
 #>
+. (Join-Path $PSScriptRoot 'Touchdown.Picture.ps1')
 $script:AccessContainer = 'touchdown-access'      # access.json, alerts.json and their older copies. The checklist is in touchdown-config
 $script:AccessBlob   = 'access.json'
 $script:BuiltInBlob  = 'builtin.json'
@@ -392,16 +393,19 @@ function Read-TdStarter {
 
 function Invoke-TdBuilder {
     <# Everything the builder page needs to start. First: no checklist is online yet, so the page starts from the built-in one, or from the starter file.
-       Without a built-in one nothing can be published, and the message says what to do. #>
+       Without a built-in one nothing can be published, and the message says what to do.
+       linkSites: the only sites links may go to, from the built-in one. Empty means any site. Left out when the built-in one cannot be read. #>
     param([Parameter(Mandatory)]$Request)
     $me = Get-TdAdmin $Request
     if ($me.Code -ne 200) { return New-TdAnswer $me.Code @{ message = $me.Message } }
     try {
         $now = Read-TdConfigBlob $script:ConfigBlob; $list = if ($now) { $now.Json }; $built = $false
-        if (-not $list) { $b = Read-TdConfigBlob $script:BuiltInBlob; $list = if ($b) { $b.Json }; $built = $true }
+        $b = Read-TdConfigBlob $script:BuiltInBlob; $own = if ($b) { $b.Json }; if (-not $list) { $list = $own; $built = $true }
         $can = [bool]$list; if (-not $can) { $list = Read-TdStarter }
         if (-not $list) { return New-TdAnswer 404 @{ message = $script:NoBuiltIn } }
-        New-TdAnswer 200 ([ordered]@{ checklist = $list; etag = $(if ($now) { $now.ETag } else { '' }); builtIn = $built; first = -not $now; canPublish = $can; message = $(if ($can) { '' } else { $script:NoBuiltIn }); versions = @(Get-TdVersionList $now); access = (Get-TdAccessView $me.Access); accessEtag = $me.ETag; me = [ordered]@{ name = $me.Name; role = $me.Role } })
+        $say = [ordered]@{ checklist = $list; etag = $(if ($now) { $now.ETag } else { '' }); builtIn = $built; first = -not $now; canPublish = $can; message = $(if ($can) { '' } else { $script:NoBuiltIn }); versions = @(Get-TdVersionList $now); access = (Get-TdAccessView $me.Access); accessEtag = $me.ETag; me = [ordered]@{ name = $me.Name; role = $me.Role } }
+        if ($own) { $say.linkSites = @($own['linkSites'] | Where-Object { $_ }) }
+        New-TdAnswer 200 $say
     } catch {
         Write-Error -ErrorAction Continue "The builder could not read storage: $($_.Exception.Message)"
         New-TdAnswer 503 @{ message = 'Could not read the checklist. Try again later.' }
@@ -503,6 +507,7 @@ function Invoke-TdPublish {
         $out['relayUrl'] = $was['relayUrl']; $text = ConvertTo-Json $out -Depth 30
         $bad = @(Test-TdChecklist $text $built)
         if ($asks -match 'CHANGE-ME') { $bad += 'A web address still says CHANGE-ME.' }
+        $bad += @(Get-TdPictureProblem $text)
         if ($bad.Count) { return New-TdAnswer 400 @{ problems = @($bad | Select-Object -First 50) } }
 
         if ($now) { Save-TdCopy $now }

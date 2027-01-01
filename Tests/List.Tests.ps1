@@ -103,6 +103,16 @@ Describe 'The list behind Live' {
             $d = Step-List (Get-Whole); Assert-Equal "$(($d.Known['busy'].Json | ConvertFrom-Json).status) $(($d.Known['still'].Json | ConvertFrom-Json).status)" 'progress quiet' "$skew minutes"
         }
     }
+    It 'sees after an hour that a prepared computer with a person went silent, and waits for nothing when nobody touched it' {
+        $box = @{ State = 'setup'; Decision = ''; AcceptedUtc = ''; ChecksJson = '[{"id":"a","name":"A","required":true,"setup":true,"status":"ok"}]' }; $seen = [DateTimeOffset]'2026-12-31T10:00:00Z'; $make = { param($r, $n) & $mod { param($r, $n) New-TdListItem ([pscustomobject]$r) '1' '' admin $true $n } $r $n }
+        $row = New-Row 'r1' 0 ($box + @{ LastSeenUtc = '2026-12-31T10:00:00Z' }); foreach ($min in 1, 11, 60) { $x = & $make $row $seen.AddMinutes($min); Assert-Equal "$(($x.Json | ConvertFrom-Json).status) $($x.Wall.Is)" 'progress inProgress' "$min"; Assert-Equal $x.Until $seen.AddMinutes(60); Assert-True $x.Row }
+        $x = & $make $row $seen.AddMinutes(60).AddTicks(1); Assert-Equal "$(($x.Json | ConvertFrom-Json).status) $($x.Wall.Is)" 'quiet needsAttention'; Assert-True ($null -eq $x.Row)
+        $row.User = ''; $x = & $make $row $seen.AddMinutes(61); Assert-Equal "$(($x.Json | ConvertFrom-Json).status) $($x.Wall.Is)" 'ready preProvisioned'; Assert-True ($null -eq $x.Row)
+        $row.ContinuedSeq = 9; foreach ($t in @(60, 'ready preProvisioned'), @(61, 'quiet needsAttention')) { $x = & $make $row $seen.AddMinutes($t[0]); Assert-Equal "$(($x.Json | ConvertFrom-Json).status) $($x.Wall.Is)" $t[1] 'switched on again' }
+        # Nothing new from the computer, only time.
+        Reset-Table; Set-Row (New-Row 'r1' (30 / 1440) $box); $a = Get-Whole; Assert-Equal ($a.Known['r1'].Json | ConvertFrom-Json).status 'progress'; $x = $a.Known['r1']; $x.Until = [DateTimeOffset]::UtcNow.AddSeconds(-1); $x.Row.LastSeenUtc = [DateTime]::UtcNow.AddMinutes(-61); & $mod { $script:Table.r1.Timestamp = '2026-01-01T00:00:00.0000000Z' }
+        $b = Step-List $a; Assert-Equal ($b.Known['r1'].Json | ConvertFrom-Json).status 'quiet'
+    }
     It 'gets another mark when it was made without its turn' {
         Reset-Table; Set-Row (New-Row 'r1'); $clean = { & $mod { $s = Get-TdStore 'Live.viewer'; $s.Data = $null } }; & $clean; $a = & $mod { Get-TdLiveData viewer }; $s = & $mod { Get-TdStore 'Live.viewer' }; $w = & $mod { $script:WaitSeconds; $script:LiveSeconds }
         [void]$s.Gate.Wait(0); $s.MakingUtc = [DateTime]::UtcNow.AddHours(-1); $a.FromUtc = $a.ReadyUtc = [DateTime]::UtcNow.AddHours(-1)
@@ -140,7 +150,7 @@ Describe 'The list behind Live' {
         $x = & $say $null 0.4 0; Assert-Equal $x.Text ''; $x = & $say $x.W 2.34 5; Assert-Equal $x.Text 'Live (admin): the search for what changed took 2.3 s.'; $x = & $say $x.W 1.5 10; Assert-Equal $x.Text '' 'not worse than before'
         $x = & $say $x.W 0.2 61; Assert-Equal $x.Text 'Live (admin): 3 searches for what changed since 2026-12-31T10:00:00Z, the slowest took 2.3 s.'; Assert-Equal "$($x.W.Times) $($x.W.Worst)" '1 0.2'
     }
-    It 'gives the wall display the same totals as all rows added up, and no name' {
+    It 'gives digital signage the same totals as all rows added up, and no name' {
         Reset-Table; $dice = [Random]::new(5); $one = { param($from) $from[$dice.Next($from.Count)] }; $list = @{ admin = $null; viewer = $null }; $seen = @{}
         foreach ($round in 1..25) {
             foreach ($i in 1..6) {
@@ -156,7 +166,7 @@ Describe 'The list behind Live' {
             }
             $t = $both[0] | ConvertFrom-Json; foreach ($n in 'inProgress', 'needsAttention', 'finishedToday', 'typicalMinutes') { if ($t.$n) { $seen[$n] = 1 } }
         }
-        Assert-Equal $seen.Count 4 'all kinds were there'; foreach ($x in $list.admin.Known.Values) { Assert-Equal ($x.Wall.PSObject.Properties.Name -join ',') 'Is,Minutes,Ended,Stage,Tag,Status,Declined,Pre,Problems,Percent,Began,Until,Off,Since,Name,Serial,Plain' 'no person in it' }
+        Assert-Equal $seen.Count 4 'all kinds were there'; foreach ($x in $list.admin.Known.Values) { Assert-Equal ($x.Wall.PSObject.Properties.Name -join ',') 'Is,Wait,Minutes,Ended,Stage,Tag,Status,Declined,Pre,Problems,Percent,Began,Until,Off,Since,Name,Serial,Plain' 'no person in it' }
     }
     It 'says nothing on the wall while the list is still coming in, then everything' {
         Reset-Table; foreach ($i in 1..8) { Set-Row (New-Row "r$i" ($i / 2)) ([DateTime]::UtcNow.AddDays(-$i / 2)) }; $clean = { & $mod { foreach ($n in 'Wall', 'Live.admin', 'Live.viewer') { (Get-TdStore $n).Data = $null } } }; $w = & $mod { $script:WaitSeconds; $script:LiveSeconds }; & $clean
@@ -166,9 +176,9 @@ Describe 'The list behind Live' {
     }
     It 'leaves out a row that cannot be read everywhere, says how many and which, and shows the others' {
         $clean = { & $mod { foreach ($n in 'Live.admin', 'Live.viewer', 'Older.viewer', 'Wall', 'Fill') { $s = Get-TdStore $n; $s.Data = $s.MakingUtc = $null } } }; $ask = { param($h) & $mod { param($h) Get-TdLiveText viewer @h } $h }
-        foreach ($more in @{ LastSeq = 'x' }, @{ AboutJson = '{"a' }, @{ NowJson = '{"a' }, @{ ChecksJson = '[{' }, @{ EndedUtc = 'x'; BeganUtc = 'x' }) {
+        foreach ($more in @{ LastSeq = 'x' }, @{ AboutJson = '{"a' }, @{ NowJson = '{"a' }, @{ ChecksJson = '[{' }, @{ EndedUtc = 'x'; BeganUtc = 'x' }, @{ LastSeenUtc = '9999-12-31T23:59:59Z' }) {
             Reset-Table; & $clean; Set-Row (New-Row 'r1'); Set-Row (New-Row 'bad' 0 $more); $out = @(& $ask @{} 3>&1); $a = $out[-1] | ConvertFrom-Json; $shown = @($a.runs).Count; $n = "$($more.Keys)"
-            if ($more.Contains('EndedUtc')) { Assert-Equal ($shown + [int]$a.skipped) 2 $n } else { Assert-Equal (@($a.runs).runId -join ',') 'r1' $n; Assert-Equal $a.skipped 1 $n; Assert-True ("$($out[0..($out.Count - 2)])" -match 'Setup bad is left out of Live and Wall display') $n }
+            if ($more.Contains('EndedUtc')) { Assert-Equal ($shown + [int]$a.skipped) 2 $n } else { Assert-Equal (@($a.runs).runId -join ',') 'r1' $n; Assert-Equal $a.skipped 1 $n; Assert-True ("$($out[0..($out.Count - 2)])" -match 'Setup bad is left out of Live and Digital signage') $n }
             Assert-Equal (& $mod { Get-TdWallText } 3>$null | ConvertFrom-Json).typicalFrom $(if ($shown -ge 3) { $shown } else { 0 }); Assert-Equal @(& $mod { Get-TdListFact (Get-TdLiveData viewer) } | Where-Object { $_ }).Count $shown "$n, the same on the wall"
         }
         # Opened by its number: the others are still there. Mended: it is back.

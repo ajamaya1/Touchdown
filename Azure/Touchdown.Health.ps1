@@ -29,16 +29,16 @@ function Get-TdOpenHealth {
        Each address is asked in the way it takes, because our app answers 404 to another way, and that looked closed. On a real address 400 and 404 are answers of our app too, so it is open. Only a path that does not exist may say that. #>
     param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][bool]$On)
     $get = '/', '/board', '/wall', '/wall-data', '/wall-tvs', '/live', '/live/data', '/live/older', '/metrics', '/metrics/data', '/record/x', '/builder', '/settings', '/api/me', '/api/builder', '/api/builder/version', '/api/builder/access', '/api/builder/alerts', '/api/wall-tvs'
-    $post = '/negotiate', '/api/builder/publish', '/api/builder/access', '/api/builder/alerts', '/api/builder/alerts/test', '/api/builder/alerts/remove', '/api/wall-tvs/add', '/api/wall-tvs/extend', '/api/wall-tvs/remove'
+    $post = '/negotiate', '/api/builder/publish', '/api/builder/access', '/api/builder/alerts', '/api/builder/alerts/test', '/api/builder/alerts/remove', '/api/builder/report', '/api/wall-tvs/add', '/api/wall-tvs/extend', '/api/wall-tvs/people', '/api/wall-tvs/remove'
     $trick = '/tv/../live', '/tv/%2e%2e/live', '/tv/..%2flive', '/tv;/../live', '/tv/live', '/TV/../live', '/tv-data/../live', '/tv-code/../live', '/tv-data/live', '//live'
     $code = (Get-TdRawAnswer $Server '/tv').Code; if ($code -eq 403) { throw 'The web app refuses this network (HTTP 403).' }
     $look = { param($p, $a, $fine) if ($a.Code -eq 0 -or $a.Code -ge 500) { throw "No good answer for $p ($($a.Code))." }; if ($a.Own -or $a.Code -notin $fine) { "$p (HTTP $($a.Code))" } }
     $open = @(foreach ($p in $get) { & $look $p (Get-TdRawAnswer $Server $p) (301, 302, 401) }; foreach ($p in $post) { & $look $p (Get-TdRawAnswer $Server $p -Post) (301, 302, 401) }; foreach ($p in $trick) { & $look $p (Get-TdRawAnswer $Server $p) (301, 302, 400, 401, 404) }) | Select-Object -Unique
     if ($open) { return New-TdFinding FAIL "These pages can be reached without the Microsoft sign-in: $($open -join ', ')." 'Run Deploy-TouchdownRelay.ps1 with -WallTv:$false now. It sets the sign-in right and closes the open addresses for TVs. Then tell the people who make Touchdown.' }
-    if (-not $On) { if ($code -in 301, 302, 401, 404) { return New-TdFinding OK 'The wall display on a TV is off, and every page asks for a sign-in.' }; return New-TdFinding FAIL "The wall display on a TV is off, but /tv answers (HTTP $code)." 'Start Setup again and choose Update or Repair.' }
-    if ($code -ne 200) { return New-TdFinding WARN "A TV cannot open the wall display (HTTP $code)." 'Start Setup again and choose Update or Repair. If it stays, restart the web app in the Azure portal.' }
+    if (-not $On) { if ($code -in 301, 302, 401, 404) { return New-TdFinding OK 'Digital signage on a TV is off, and every page asks for a sign-in.' }; return New-TdFinding FAIL "Digital signage on a TV is off, but /tv answers (HTTP $code)." 'Start Setup again and choose Update or Repair.' }
+    if ($code -ne 200) { return New-TdFinding WARN "A TV cannot open digital signage (HTTP $code)." 'Start Setup again and choose Update or Repair. If it stays, restart the web app in the Azure portal.' }
     $data = (Get-TdRawAnswer $Server '/tv-data').Code; if ($data -ne 401) { return New-TdFinding FAIL "/tv-data should refuse a TV that was not added, but it does not (HTTP $data)." 'Run Deploy-TouchdownRelay.ps1 with -WallTv:$false, and look at FunctionAppLogs.' }
-    New-TdFinding OK 'Only the wall display for TVs opens without a sign-in, and it gives nothing to a TV that was not added.'
+    New-TdFinding OK 'Only digital signage for TVs opens without a sign-in, and it gives nothing to a TV that was not added.'
 }
 
 function Get-TdSignInProblem {
@@ -180,7 +180,7 @@ function Get-TdHealth {
         else { New-TdFinding OK 'No messages are stuck.' }
     }
     & $try 'The last report' {
-        $r = @(Invoke-TdLogQuery $group 'TouchdownEvents_CL | where TimeGenerated > ago(30d) | summarize Last = max(TimeGenerated), Setups = dcountif(RunId, TimeGenerated > ago(7d)), Failed = dcountif(RunId, TimeGenerated > ago(7d) and EventType == "failed") | where isnotnull(Last)')
+        $r = @(Invoke-TdLogQuery $group 'TouchdownEvents_CL | where TimeGenerated > ago(30d) | summarize Last = max(TimeGenerated), Bad = countif(TimeGenerated > ago(7d) and EventType == "failed"), Good = countif(EventType == "completed") by RunId | summarize Last = max(Last), Setups = countif(Last > ago(7d)), Failed = countif(Bad > 0 and Good == 0) | where isnotnull(Last)')          # one that failed and finished later is finished
         if (-not $r.Count -or -not $r[0].Last) { New-TdFinding WARN 'No computer has reported in the last 30 days.' 'Fine when nobody got a new computer. Otherwise: is the script assigned, and is SSL inspection off for the relay?' }
         else { New-TdFinding OK "The last computer reported $(Get-TdAgeText ($NowUtc - ([DateTime]$r[0].Last).ToUniversalTime())). In 7 days: $(Get-TdCount $r[0].Setups 'setup'), $($r[0].Failed) not finished." }
     }

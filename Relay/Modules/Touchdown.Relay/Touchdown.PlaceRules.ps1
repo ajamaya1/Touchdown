@@ -8,7 +8,8 @@
 #>
 $script:PlaceTypes  = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined', 'daily'
 $script:PlaceGroups = 'applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer'      # "Needs attention" is not here, so it can never be hidden
-$script:PlaceFields = 'id', 'name', 'kind', 'types', 'details', 'hide', 'mention', 'from', 'to'
+$script:PlaceFields = 'id', 'name', 'kind', 'types', 'details', 'hide', 'mention', 'from', 'to', 'report'
+$script:ReportParts = 'person', 'reason', 'serial', 'model', 'windows', 'groupTag', 'policy'          # columns of the report that can be left out. The computer, its status and its times always stay
 $script:PlaceId     = '\A[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\z'
 $script:MaxPlaces   = 20
 $script:MaxLinkChars = 2000
@@ -59,6 +60,20 @@ function New-TdPlaceId {
     }
 }
 
+function ConvertFrom-TdReportPlan {
+    <# How a place gets its report: every 'day', 'week' or 'month' (on the 1st), on which weekday for a week (1 is Monday, 7 is Sunday), at which hour, in which format and without which columns. Gives back a clean one, and what is wrong with it. #>
+    param($Json)
+    $bad = [Collections.Generic.List[string]]::new()
+    if ($Json -isnot [Collections.IDictionary] -or @($Json.Keys | Where-Object { $_ -cnotin 'every', 'day', 'hour', 'format', 'leaveOut' }).Count) { return [pscustomobject]@{ Plan = $null; Problems = @('The report is not written the right way.') } }
+    $whole = { param($k, $Low, $High, $Else) $v = $Json[$k] ?? $Else; if (($v -is [long] -or $v -is [int]) -and $v -ge $Low -and $v -le $High) { [int]$v } else { $null } }
+    $every = $Json['every'] ?? 'week'; $format = $Json['format'] ?? 'html'; $day = & $whole 'day' 1 7 1; $hour = & $whole 'hour' 0 23 7; $out = @($Json['leaveOut'] | Where-Object { $null -ne $_ })
+    if ($every -cnotin 'day', 'week', 'month') { $bad.Add('The report can come every day, every week or every month.') }
+    if ($null -eq $day) { $bad.Add('Choose a day of the week for the report.') }; if ($null -eq $hour) { $bad.Add('Choose an hour for the report.') }
+    if ($format -cnotin 'csv', 'xlsx', 'pdf', 'html') { $bad.Add('The report can be CSV, Excel, PDF or HTML.') }
+    if (@($out | Where-Object { $_ -cnotin $script:ReportParts }).Count) { $bad.Add('There is a column here that cannot be left out of the report.') }
+    [pscustomobject]@{ Plan = [ordered]@{ every = $every; day = $day; hour = $hour; format = $format; leaveOut = @($script:ReportParts | Where-Object { $_ -cin $out }) }; Problems = $bad.ToArray() }
+}
+
 function ConvertFrom-TdPlace {
     <# Turns one place into a clean one, and says what is wrong with it. #>
     param($Json)
@@ -86,6 +101,11 @@ function ConvertFrom-TdPlace {
     }
     elseif ($from -or $to.Count) { $bad.Add('Only email has a mailbox and people to send to.') }
     $place = [ordered]@{ id = $id; name = $name; kind = $kind; types = @($script:PlaceTypes | Where-Object { $_ -cin $types }); details = $details; hide = @($script:PlaceGroups | Where-Object { $_ -cin $hide }); mention = $mention; from = $from; to = $to }
+    # Without this an email place that gets the report still gets the daily summary from before.
+    if ($null -ne $Json['report']) {
+        if ($kind -cne 'email') { $bad.Add('The report only goes by email.') }
+        elseif ('daily' -cin $types) { $r = ConvertFrom-TdReportPlan $Json['report']; foreach ($b in $r.Problems) { $bad.Add($b) }; $place.report = $r.Plan }
+    }
     [pscustomobject]@{ Place = $place; Problems = $bad.ToArray() }
 }
 

@@ -43,7 +43,7 @@ Describe 'Health' {
             foreach ($x in @({ $s.platform.enabled = $false }, 'sign-in is off'), @({ $s.globalValidation.requireAuthentication = $false }, 'let through'), @({ $s.globalValidation.unauthenticatedClientAction = 'AllowAnonymous' }, 'let through'), @({ $s.globalValidation.excludedPaths = @('/live') }, 'should not be: /live'), @({ $s.globalValidation.excludedPaths = @('/tv') }, 'should not be: /tv'), @({ $s.identityProviders.azureActiveDirectory.registration.openIdIssuer = 'https://login.microsoftonline.com/common/v2.0' }, 'one company'), @({ $s.identityProviders.azureActiveDirectory.validation.allowedAudiences = @('other') }, 'another app')) {
                 Reset-Fake -Installed; $s = & $good; . $x[0]; $script:SignInSet = $s; Assert-Finding $x[1] 'FAIL' 'Update or Repair'
             }
-            Reset-Fake -Installed; $script:Settings['TOUCHDOWN_TV'] = 'on'; $s = & $good; $s.globalValidation.excludedPaths = @('/tv', '/tv-code', '/tv-data'); $script:SignInSet = $s; Assert-Finding 'live view is running' 'OK'; Assert-Finding 'Only the wall display for TVs opens' 'OK'
+            Reset-Fake -Installed; $script:Settings['TOUCHDOWN_TV'] = 'on'; $s = & $good; $s.globalValidation.excludedPaths = @('/tv', '/tv-code', '/tv-data'); $script:SignInSet = $s; Assert-Finding 'live view is running' 'OK'; Assert-Finding 'Only digital signage for TVs opens' 'OK'
         } finally { $script:SignInSet = $null }
     }
     It 'fails when people sign in with another company, or an address of the relay needs no certificate' {
@@ -88,6 +88,7 @@ Describe 'Health' {
         Reset-Fake -Installed; $script:Queues = @{ 'touchdown-notify-poison' = 2; 'touchdown-history-poison' = 1 }; Assert-Finding '2 alerts could not be sent, and 1 batch of history' 'FAIL'; Reset-Fake -Installed; $script:Queues = @{ 'touchdown-notify' = 80 }; Assert-Finding '80 messages are waiting' 'WARN'
     }
     It 'says when the last computer reported, and why one was refused' {
+        $q = [regex]::Match([IO.File]::ReadAllText("$root\Azure\Touchdown.Health.ps1"), "'(TouchdownEvents_CL [^']+)'").Groups[1].Value; Assert-True ($q -match 'Good = countif\(EventType == "completed"\) by RunId \|' -and $q -match 'Failed = countif\(Bad > 0 and Good == 0\)') "a setup that failed and finished later is finished: $q"
         Reset-Fake -Installed; Assert-Finding 'reported 2 hours ago\. In 7 days: 14 setups, 1 not finished' 'OK'; $script:Last = $null; Assert-Finding 'No computer has reported' 'WARN'
         $script:Refuse = @{ Times = 1; Message = 'Refused: Not a certificate we trust (PartialChain). Issuer: CN=New CA, O=x' }; Assert-Finding 'refused a computer 1 time in 24 hours.+\(New CA\)' 'WARN' 'Export-IntuneCa'
         $script:Refuse = @{ Times = 2; Message = "Refused: x is not in this tenant's Intune." }; Assert-Finding 'refused a computer 2 times.+not in your Intune' 'WARN' 'just wiped'; foreach ($t in 'tenants', "tenant$([char]0x2019)s", 'tenant&#39;s') { $script:Refuse.Message = "WARNING: Refused: x is not in this $t Intune."; Assert-Finding 'refused a computer 2 times.+not in your Intune' 'WARN' }; $script:Refuse = @{ Times = 2; Message = 'Refused: No certificate was sent.' }; Assert-Finding 'sent no certificate' 'WARN' 'SSL inspection'

@@ -23,7 +23,7 @@
                Azure sends the email, so it also works when the relay is down. -TroubleEmail off removes it again
   -RemoveUnknownSettings  do not ask about app settings that somebody added by hand in Azure. They are removed, because every run writes the whole list again
   -OnlyFileCertificates  trust only the certificates in -IntuneCaPath. Left out: the ones the relay trusts already stay too
-  -WallTv      the wall display on a TV, with an 8-digit code instead of a Microsoft sign-in. Three addresses open for everybody then: /tv, /tv-code and /tv-data.
+  -WallTv      digital signage on a TV, with an 8-digit code instead of a Microsoft sign-in. Three addresses open for everybody then: /tv, /tv-code and /tv-data.
                After the build this checks that nothing else is open. If that is not certain, it switches the TVs off again and says so
   -SignInAppId   the client ID of the sign-in app in Entra. Only needed when this script says it is not sure which app is yours
   -RecordsLock   also put a delete lock on the container with policy records. Off by default: Touchdown cannot be removed while it is there. -RecordsLock:$false takes it off
@@ -47,7 +47,7 @@ param(
     [ValidateRange(0, 23)][int]$ReportHour,                  # the hour of the daily summary, in the time zone above. Left out: what is there now, or 7 the first time
     [switch]$ReportWhenQuiet,                                # also send it when there were no setups. Left out: what is there now. -ReportWhenQuiet:$false turns it off
     [switch]$ImagedAt,                                       # look up the approximate location where a computer was set up, from its internet address. Left out: what is there now, or on the first time. -ImagedAt:$false turns it off
-    [switch]$WallTv,                                         # the wall display on a TV with an 8-digit code, without a Microsoft sign-in. Left out: what is there now, or off. It opens three addresses without a sign-in. -WallTv:$false turns it off
+    [switch]$WallTv,                                         # digital signage on a TV with an 8-digit code, without a Microsoft sign-in. Left out: what is there now, or off. It opens three addresses without a sign-in. -WallTv:$false turns it off
     [switch]$RecordsLock,                                    # left out: what is there now, or off
     [string]$CustomDomain,                                   # left out: what is there now, or none
     [guid]$SignInAppId,
@@ -149,7 +149,7 @@ Write-Host "  Version running now: $(if ($there.version) { $there.version } else
 if (($there.version -as [version]) -gt [version]$version) { Write-Warning "Azure has a newer version ($($there.version)) than this folder ($version). Use the newest folder, unless you want to go back." }
 Write-Host "  Time zone: $($keep.timeZone). Policy records are protected for $($keep.recordRetentionDays) days.$(if ($there.recordRuleLocked) { ' That rule is locked in Azure, so it stays exactly as it is.' })"
 Write-Host "  Approximate location of each setup: $(if ($keep.ContainsKey('imagedAt')) { 'off' } else { 'on. -ImagedAt:$false turns it off' })."
-Write-Host "  Wall display on a TV with a code: $(if ($keep.wallTv) { 'on. /tv, /tv-code and /tv-data open without a sign-in. -WallTv:$false turns it off' } else { 'off. -WallTv turns it on' })."
+Write-Host "  Digital signage on a TV with a code: $(if ($keep.wallTv) { 'on. /tv, /tv-code and /tv-data open without a sign-in. -WallTv:$false turns it off' } else { 'off. -WallTv turns it on' })."
 Write-Host "  Delete lock on policy records: $(if ($keep.recordsLock) { 'on. -RecordsLock:$false takes it off' } else { 'off' })."
 if ($keep.troubleEmail) { Write-Host "  Email when the relay is in trouble: to $($keep.troubleEmail). -TroubleEmail off turns it off."; if ($there.troubleAlarmNew) { Write-Host "  New: $script:TdAlarmText" } }
 $site = "$rg/providers/Microsoft.Web/sites/$live"; $ownOld = [string]$there.liveHost; $ownNew = $null

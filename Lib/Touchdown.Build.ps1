@@ -227,7 +227,7 @@ try {
 }
 exit $code
 '@
-    $text = $text.Replace('__VERSION__', $Version).Replace('__HASH__', [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))).Replace('__DATA__', [Convert]::ToBase64String($bytes))
+    $text = ($text -replace '\r?\n', "`r`n").Replace('__VERSION__', $Version).Replace('__HASH__', [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))).Replace('__DATA__', [Convert]::ToBase64String($bytes))
     [void](New-Item -ItemType Directory (Split-Path $OutFile) -Force)
     [IO.File]::WriteAllText($OutFile, $text)
     if ($Certificate) { Set-TdSignature $OutFile $Certificate $TimestampServer }
@@ -236,8 +236,9 @@ exit $code
 }
 
 function Remove-TdComment {
-    <# A script without comments, empty lines and the spaces that only people need, so more fits in the platform script. Strings and here-strings stay as they are. Stops when the code itself would change. Run it before signing. #>
+    <# A script without comments, empty lines and the spaces that only people need, so more fits in the platform script. Strings and here-strings stay as they are, but every line ends the Windows way: Git and a ZIP from GitHub can give the same file with other line endings. Stops when the code itself would change. Run it before signing. #>
     param([Parameter(Mandatory)][string]$Text)
+    $Text = $Text -replace '\r?\n', "`r`n"
     $code = { param($T) $tok = $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($T, [ref]$tok, [ref]$err); if ($err.Count) { throw "The script cannot be read: $($err[0].Message)" }; $tok }
     $words = { param($Tok) @($Tok | Where-Object Kind -notin 'Comment', 'NewLine' | ForEach-Object { "$($_.Kind) $($_.Text)" }) -join "`n" }
     $tok = & $code $Text; $was = & $words $tok; $sb = [Text.StringBuilder]::new($Text)

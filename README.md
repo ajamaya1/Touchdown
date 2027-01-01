@@ -37,7 +37,7 @@ No password or alert link is ever on a computer.
 
 Touchdown works in the commercial Microsoft cloud. Azure Government and Azure in China are not supported.
 
-**Start in a test tenant** if you have one. Version 1.3.1 was tested in one real Azure, with a real laptop. What is new in 1.4.0 is tested with made-up data only. It is not in production yet. [TASKS.md](TASKS.md) lists what is still to prove.
+**Start in a test tenant** if you have one. Version 1.3.1 was tested in one real Azure, with a real laptop. What is new since then is tested with made-up data only. It is not in production yet. [TASKS.md](TASKS.md) lists what is still to prove.
 
 ## Set up Touchdown
 
@@ -52,7 +52,7 @@ In short:
 
 - **Azure cannot move the region later.** Check it before you say yes.
 - **Setup stopped, or you closed it?** Start it again. It continues where it was.
-- **Your account gets access to the checklist and the alert links only while Setup runs.** If the window is closed in the middle, that access can stay. An update with Setup, 4 hours later or more, takes it away.
+- **Your account gets access to the checklist and the alert links only while Setup runs.** If the window is closed in the middle, that access can stay. The next Touchdown script that needs access, 4 hours later or more, takes it away.
 
 For choices Setup does not ask about, such as how long records are kept, see [deploying with more options](Docs/ARCHITECTURE.md#deploying-with-more-options).
 
@@ -89,7 +89,7 @@ One sign-in opens all four. The links are at the top of each page.
 | **Live** | Every setup of the last 7 days (or 1 or 30), under In progress, Pre-provisioned, Needs attention and Finished. Open a computer for its stages, details, apps, scripts and log. Export the list or a log, or copy a link to what you see |
 | **Metrics** | The last 1, 7 or 30 days: typical duration, setups without problems, the top problems, slow stages and apps, sites and policy answers. No names of people or computers |
 | **Configurator** | Admins only. Change what new computers show, choose who gets alerts, and say who may open the pages |
-| **Wall display** | For a screen on the wall: four counters, a line for each computer, and one sentence when several fail. No names of people |
+| **Digital signage** | For a screen on the wall: four counters and a line for each computer. No names of people |
 
 A **site** is the Autopilot group tag of a computer. Without a tag it is the approximate location where the setup started, like "Austin, Texas". You do not have to set up anything for that.
 
@@ -103,31 +103,31 @@ An online checklist has less power than the one built into the script. It cannot
 
 ![Configurator: everything on one page, with a preview of the window](Docs/settings.png)
 
-### Wall display
+### Digital signage
 
-Open `/wall` on the screen, or choose **Wall display** on another page.
+Open `/wall` on the screen, or choose **Digital signage** on another page.
 
-- **On a TV:** this is off by default, because three addresses then open without a Microsoft sign-in. Turn it on with `.\Setup.cmd -Update`. Then choose **Add a TV** and give it a name. Send the address and the 8-digit code to somebody. They open it on the TV and type the code. The TV needs no Microsoft sign-in, and never shows a person. You choose what it shows (serial numbers, computer names or counters only) and how long it keeps access, from 24 hours to 1 year. The code works once, for 24 hours or 1 hour. You can extend or remove a TV at any time.
+- **On a TV:** this is off by default, because three addresses then open without a Microsoft sign-in. Turn it on with `.\Setup.cmd -Update`. Then choose **Add a TV** and give it a name. Send the address and the 8-digit code to somebody. They open it on the TV and type the code. The TV needs no Microsoft sign-in, and shows no names of people unless an admin turns that on for that TV. You choose what it shows (serial numbers, computer names or counters only) and how long it keeps access, from 24 hours to 1 year. The code works once, for 24 hours or 1 hour. You can extend or remove a TV at any time.
 - On your own screen, `/wall` needs the same sign-in as the other pages. Your sign-in settings in Microsoft Entra ID decide how long a screen can run before somebody has to sign in again.
 - `/wall?site=Austin` shows one site. `/wall?theme=light` or `dark` is always that look. Without it, the setting of the screen counts.
-- A site is named only when 3 or more computers of the last 7 days have that group tag. The rest has no site on the screen. A wall display or TV for one site always shows that site. Do not put the name of a person in a group tag.
-- Press Escape or click the logo to go to Live.
+- A site is named only when 3 or more computers of the last 7 days have that group tag. The rest has no site on the screen. A screen or a TV for one site always shows that site. Do not put the name of a person in a group tag.
+- Press Escape or click the word Touchdown to go to Live. The buttons show when the mouse moves or a key is pressed.
 
-![Wall display: four counters, one sentence about what fails now, and a line for each computer](Docs/wall-display.png)
+![Digital signage: four counters and a line for each computer](Docs/wall-display.png)
 
 ## Alerts
 
 There are nine: **Autopilot enrollment started**, **Pre-provisioning completed**, **Setup resumed**, **Ready to work**, **Running late**, **Setup failed**, **No contact**, **Policy accepted** and **Policy declined**. Each alert place gets the ones you choose.
 
 - **Teams and Slack:** in the **Configurator**, under **Alerts**. You paste a link that you make in the channel, and send a test. Setup can add the first Teams channel too. Touchdown gets no permissions in Teams or Slack.
-- **Email:** run `.\Azure\Add-TouchdownAlerts.ps1` and answer the questions. You need to be an Exchange Administrator. Touchdown can only send from the one mailbox you choose.
-- **The daily summary:** one email at 7 AM with every setup of the day before, and the same rows as a file for Excel. Run the same script, choose email, then the daily summary. It has names and computer details in it, so think about who gets it.
+- **Email:** in the **Configurator**, under **Alerts**. Someone who manages Exchange Online runs one line first, which the page shows. Or run `.\Azure\Add-TouchdownAlerts.ps1`, which does both. Touchdown can only send from the one mailbox you choose.
+- **The report:** every day, week or month, with each computer that was set up, its status and the reason. In the email itself, or as an Excel, CSV or PDF file. You choose the day, the time and the columns in the **Configurator**, under **Alerts**. It has names and computer details in it, so think about who gets it.
 - **Pre-provisioning completed** means that Autopilot set up a computer before anyone signed in. Press Reseal, then hand it over. **Setup resumed** follows when that computer is switched on again. A place you already have gets them after you turn them on in the **Configurator**, under **Alerts**.
 - **No contact** means that a computer stopped reporting during setup. A new place gets it when you choose every alert or problems. For a place from before 1.2.0, turn it on in the **Configurator**, under **Alerts**.
 - **Ready to work** comes only when nothing is wrong. Otherwise that alert says **Finished with problems**, with what is wrong and what to do. Places that get only problems get it too, and hear when it is solved.
 - **Policy accepted** is left out at a place that gets **Ready to work** within 10 minutes, because that has the answer in it.
 
-More in [alerts](Docs/ARCHITECTURE.md#62-alerts) and [the daily summary](Docs/ARCHITECTURE.md#the-daily-summary).
+More in [alerts](Docs/ARCHITECTURE.md#62-alerts) and [the report](Docs/ARCHITECTURE.md#the-report).
 
 ## The policy
 
@@ -166,7 +166,7 @@ Start Setup again. It finds Touchdown and shows a menu.
 .\Azure\Deploy-TouchdownRelay.ps1 -TenantId <tenant> -SubscriptionId <id> -Package .\Output\Deployed\<folder>
 ```
 
-Only the code in Azure goes back. Settings, records, alerts and computers do not change. **With TVs on the wall:** first remove them on the Wall display page, or close the TV page with `-WallTv:$false`. A version from before the end date does not know it, so a TV would keep access for a year after it was added. There is no saved copy of versions before 1.2.0.
+Only the code in Azure goes back. Settings, records, alerts and computers do not change. **With TVs on the wall:** first remove them on the Digital signage page, or close the TV page with `-WallTv:$false`. A version from before the end date does not know it, so a TV would keep access for a year after it was added. There is no saved copy of versions before 1.2.0.
 
 **Coming from a version before 1.2.0?** Run the update once. The lists of people and alert places move to a storage place of their own, and nothing is lost. The pages can take up to 10 minutes to open, because new access in Azure needs that time. Is there no checklist online? Then your computers keep the one inside their script, unless you choose another in Setup.
 

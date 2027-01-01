@@ -23,7 +23,7 @@ Each connection starts on the left side of the table and uses TLS on port 443. P
 | 1 | Computer, Intune | Intune's own | The Touchdown script or app. This is normal Intune traffic |
 | 2 | Computer, relay | Intune device certificate, sent by SYSTEM | Out: name, email, computer, serial number, progress, log lines, policy answer. The log lines include Windows' own warnings and errors, see [chapter 4](#4-data-and-how-long-it-stays). In: the checklist |
 | 3 | Relay, Intune through Microsoft Graph | Managed identity | Device ID out. Computer name, serial number, primary user and group tag back |
-| 4 | Relay, Exchange through Microsoft Graph | Managed identity, one mailbox | Alerts and the daily summary, if you use email |
+| 4 | Relay, Exchange through Microsoft Graph | Managed identity, one mailbox | Alerts and the report, if you use email |
 | 5 | Relay, Teams or Slack | The secret webhook link | Alerts, if you use them |
 | 6, 11, 16 | Relay, web app and browser, SignalR (optional) | Managed identity. The browser has a ticket, to be used within 5 minutes | The relay sends changes (6). The web app asks for a ticket (11). The browser listens over a secure WebSocket (16) |
 | 7 | Relay, work storage | Managed identity | Status of each setup, and the queues for alerts and history |
@@ -36,7 +36,7 @@ Each connection starts on the left side of the table and uses TLS on port 443. P
 | 15 | Web app, records storage | Managed identity | Saves the checklist and lists. Opens policy records for admins |
 | 17, 18 | Browser, web app and Entra ID | Microsoft sign-in under your rules, then the access list | Pages and data (17), the sign-in (18) |
 | 19 | Records reader, records storage | Microsoft sign-in and an Azure role | Policy records, read only |
-| 20 | TV, web app (off by default) | An 8-digit code once, then a cookie. No Microsoft sign-in | The status of computers, no person. See [the TV](#the-tv-on-the-wall) |
+| 20 | TV, web app (off by default) | An 8-digit code once, then a cookie. No Microsoft sign-in | The status of computers. User names only if an admin turns them on for that TV. See [the TV](#the-tv-on-the-wall) |
 
 Not in the picture: when the policy is a link to a file, the computer downloads that file to make a fingerprint of it. If you turn on `-TroubleEmail`, Azure Monitor sends an email in three cases: the relay's timer was silent for an hour, the relay refused 20 or more reports in an hour, or an alert could not be sent. With `-CustomDomain` the pages also have a name of your own. The relay never does.
 
@@ -46,7 +46,7 @@ Not in the picture: when the policy is a link to a file, the computer downloads 
 |---|---|---|---|
 | **Relay** | Microsoft Graph | `DeviceManagementManagedDevices.Read.All` | Is this computer in our Intune, and whose is it? |
 | | Microsoft Graph | `DeviceManagementServiceConfig.Read.All` | The Autopilot group tag. The permission can read more than that |
-| | Exchange | `Application Mail.Send`, one mailbox | Email alerts. Only if you set it up |
+| | Exchange | `Application Mail.Send`, one mailbox | Email alerts and the report. Only if you set it up. No app registration and no secret |
 | | Work storage | Blob Data Owner, Queue and Table Data Contributor | Runs the app, keeps the status and queues |
 | | `touchdown-config`, `touchdown-access` | Blob Data Reader | Checklist and list of alert places |
 | | `policy-records` | Own role: read and add | Cannot change or delete a record |
@@ -61,10 +61,10 @@ Not in the picture: when the policy is a link to a file, the computer downloads 
 
 Both are managed identities. The web app has no right in Graph or Exchange. For people:
 
-- **Viewer:** sees Live, Metrics and the Wall display. Live has names, serial numbers and the approximate location. No policy records.
+- **Viewer:** sees Live, Metrics and Digital signage. Live has names, serial numbers and the approximate location. No policy records.
 - **Admin:** the same, and can open policy records and change the checklist, the alerts and the access list.
 - **Records reader:** not a Touchdown role. Someone you give Storage Blob Data Reader on `policy-records` in Azure.
-- **Who deploys:** needs Owner on the resource group, Privileged Role Administrator and Cloud Application Administrator, only to set up or update. This person becomes the first admin. While a script runs, it can give this person a right on the checklist, the lists or the Key Vault. It takes that away at the end. If the script is cut off, the right stays until the next deployment 4 hours later or more. Setup's check reports it.
+- **Who deploys:** needs Owner on the resource group, Privileged Role Administrator and Cloud Application Administrator, only to set up or update. This person becomes the first admin. While a script runs, it can give this person a right on the checklist, the lists, the Key Vault or one queue, and no wider one than it needs. It takes that away at the end. If the script is cut off, the right stays until the next script that needs one, 4 hours later or more. Setup's check reports it.
 
 ## 4. Data, and how long it stays
 
@@ -99,7 +99,8 @@ The steps of one setup are in a [picture of their own](diagrams/one-setup.svg).
 
 - **The code:** an admin makes 8 digits for one TV. They work once, for 24 hours or 1 hour. At most 5 codes wait at the same time.
 - **What a TV sees:** what the admin chose for it: computers by name or by serial number with how far they are, or only four counters. Of all sites or of one. Serial numbers is the first choice. A TV for one site always shows that site, also with a single computer.
-- **What it cannot see:** people, email addresses, policy answers, models, locations, logs or records. A computer name with the user name or a part of it is replaced by the serial number. Nicknames and initials are not recognized, so take computer names only when they never say who uses them. The cookie opens no other address and never counts as a person.
+- **Names of people:** off for every TV. An admin can turn them on for one TV. Then everybody who can see that screen can read who gets which computer. Only the user name is sent, and each change is in the log with who and when.
+- **What it cannot see:** email addresses, policy answers, models, locations, logs or records. A computer name with the user name or a part of it is replaced by the serial number. Nicknames and initials are not recognized, so take computer names only when they never say who uses them. The cookie opens no other address and never counts as a person.
 - **Guessing:** 5 tries an hour for one internet address, and 20 an hour for everybody together. The chance to guess a code while it works is about 1 in 200,000, or 1 in 40,000 when five codes wait. When a limit is reached, the places that get "Setup failed" get one alert, at most once a day.
 - **The end:** 1, 7, 30, 90 or 365 days after the TV was added, as the admin chose, or 90 days after it was last used. The server checks it with every request. An admin can extend or remove a TV, and it stops within a minute. Before going back to an older version, remove the TVs or turn the page off: the older one ignores the end date.
 - **What is kept:** the name of the TV, what it shows, who added it, when its access ends, when it was last seen, and fingerprints of the code, the cookie and the internet addresses that tried a code this hour.
@@ -134,7 +135,7 @@ The steps of one setup are in a [picture of their own](diagrams/one-setup.svg).
 4. Are 30 days for finished setups and 365 days for history right for you?
 5. Show the approximate location? `-ImagedAt:$false` turns it off.
 6. Show technical details in alerts? This also decides on the reason for declining.
-7. Which websites may the checklist link to? Fill in `linkSites`. Without that list, every https site is allowed.
+7. Which websites may the checklist link to? Setup asks this and fills in `linkSites`. After the answer `any`, every https site is allowed.
 8. Will you sign the scripts? It is recommended for production, not required. Without your certificate they are not signed.
 9. Leave the relay's address out of TLS inspection. Inspection breaks the certificate check.
 10. Do you want any of these? All are off by default:

@@ -46,9 +46,10 @@ if ($do -eq 'test') {
     $what = Read-TdChoice 'Which alerts?' @(
         @{ Text = 'Everything: start, finish, problems and policy answers'; Types = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet', 'accepted', 'declined' }
         @{ Text = 'Start and finish'; Types = 'started', 'provisioned', 'continued', 'completed' }, @{ Text = 'Only problems'; Types = 'overdue', 'failed', 'quiet' }
+        @{ Text = 'Success and failures'; Types = 'provisioned', 'completed', 'overdue', 'failed', 'quiet' }
         @{ Text = 'Start, finish and problems'; Types = 'started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet' }
         @{ Text = 'Policy answers, without technical details (for HR)'; Types = 'accepted', 'declined' }
-        if ($do -eq 'email') { @{ Text = "A daily summary at $at of all setups of the day before"; Types = , 'daily' } }) { $_.Text }
+        if ($do -eq 'email') { @{ Text = "A daily summary at $at of all setups of the day before. Weekly, and as a file, are in the Configurator"; Types = , 'daily' } }) { $_.Text }
     $entry = [ordered]@{ name = ''; kind = ''; types = @($what.Types); details = $what.Types -contains 'failed' -or $what.Types -contains 'started' }
 }
 

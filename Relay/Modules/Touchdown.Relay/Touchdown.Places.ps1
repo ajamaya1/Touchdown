@@ -45,7 +45,7 @@ function Invoke-TdAlerts {
     if ($me.Code -ne 200) { return New-TdAnswer $me.Code @{ message = $me.Message } }
     try {
         $now = Read-TdPlaceFile
-        New-TdAnswer 200 ([ordered]@{ places = @($now.Places); etag = $now.ETag; samples = (Get-TdSample); ready = [bool](Get-TdSetting TOUCHDOWN_VAULT ''); old = $now.Old })
+        New-TdAnswer 200 ([ordered]@{ places = @($now.Places); etag = $now.ETag; samples = (Get-TdSample); ready = [bool](Get-TdSetting TOUCHDOWN_VAULT ''); old = $now.Old; mail = (Get-TdMailIdentity); zone = (Get-TdReportZone).Id })
     } catch {
         Write-Error -ErrorAction Continue "The alert places could not be read: $($_.Exception.Message)"
         New-TdAnswer 503 @{ message = 'Could not read the alert places. Try again later. If this stays, look in the log of this app.' }
@@ -83,10 +83,11 @@ function Invoke-TdPlaceSave {
         if ($was) {
             if ($p.kind -cne $was.kind) { $bad += 'A place cannot change from one kind to another. Add a new one.' }
             if ($p.from -cne $was.from) { $bad += 'The mailbox alerts come from cannot be changed here. Run Add-TouchdownAlerts.ps1 to change it.' }
-        } elseif ($p.kind -ceq 'email') { $bad += 'An email place cannot be added here. Run Add-TouchdownAlerts.ps1 to add it.' }
-        elseif ($now.Places.Count -ge $script:MaxPlaces) { $bad += "At most $script:MaxPlaces places fit. Remove one first." }
+        } elseif ($now.Places.Count -ge $script:MaxPlaces) { $bad += "At most $script:MaxPlaces places fit. Remove one first." }
+        # Exchange lets Touchdown send from one mailbox only, so a second one would never work.
+        if ($p.kind -ceq 'email' -and -not $was) { $used = @($now.Places | Where-Object { $_.kind -ceq 'email' } | ForEach-Object { $_.from } | Select-Object -Unique); if ($used.Count -and $p.from -notin $used) { $bad += "Touchdown sends from $($used[0]) already, and it can only use one mailbox." } }
         if (@($now.Places | Where-Object { $_.id -cne $p.id -and [string]::Equals($_.name, $p.name, [StringComparison]::OrdinalIgnoreCase) }).Count) { $bad += 'Another alert place already has this name.' }
-        if ($p.kind -ceq 'email') { if ($was -and $has) { $bad += 'Email does not use a link.' } }
+        if ($p.kind -ceq 'email') { if ($has) { $bad += 'Email does not use a link.' } }
         elseif ($p.kind -cin 'teams', 'slack' -and ($has -or -not $was)) { $why = Get-TdLinkProblem $p.kind $link -New; if ($why) { $bad += $why } }
         if ($bad.Count) { return & $no $bad }
         if ($sent['etag'] -cne $now.ETag) { return & $late }
@@ -104,7 +105,7 @@ function Invoke-TdPlaceSave {
         $etag = Save-TdPlaceFile $all $now $me.Id; $which = "$($p.kind) place $($p.id)"
         if (-not $etag) { $a = New-TdAnswer 409 @{ message = "Someone else changed the alerts just now. Refresh the page to see it.$(if ($has -and $was) { ' Your new link was saved, so check this place with a test.' })" }; if ($has) { $a.Audit = "but a new link was saved for $which" }; return $a }
         $a = New-TdAnswer 200 ([ordered]@{ places = $all; etag = $etag; id = $p.id })
-        $a.Audit = if ($was) { $parts = @(@($p.Keys | Where-Object { (ConvertTo-Json @($p[$_]) -Compress) -cne (ConvertTo-Json @($was[$_]) -Compress) }) + @(if ($has) { 'link' })); "changed ${which}: $(if ($parts.Count) { $parts -join ', ' } else { 'nothing was different' })" }
+        $a.Audit = if ($was) { $parts = @(@(@($p.Keys) + @($was.Keys) | Select-Object -Unique | Where-Object { (ConvertTo-Json @($p[$_]) -Compress) -cne (ConvertTo-Json @($was[$_]) -Compress) }) + @(if ($has) { 'link' })); "changed ${which}: $(if ($parts.Count) { $parts -join ', ' } else { 'nothing was different' })" }
             else { "added $which, which gets $($p.types -join ', ')" }
         $a
     }
@@ -143,15 +144,32 @@ function Test-TdTestRoom {
 }
 
 function Invoke-TdPlaceTest {
-    <# Asks the relay for the test message. Only the id and the time go in the queue, so nobody can use it to send words of their own. #>
+    <# Asks the relay for the test message, or for the report now when about is 'report'. Only the id, that one word and the time go in the queue, so nobody can use it to send words of their own. #>
     param([Parameter(Mandatory)]$Request)
     Invoke-TdPlaceChange $Request 'alertTest' {
         param($me, $sent, $now)
         if ($sent['id'] -isnot [string]) { return & $no 'Choose the place to test.' }
         $was = $now.Places | Where-Object { $_.id -ceq $sent['id'] } | Select-Object -First 1; if (-not $was) { return & $gone }
-        $why = Test-TdTestRoom $was.id; if ($why) { return New-TdAnswer 429 @{ message = $why } }
-        Add-TdQueueMessage -Queue touchdown-test -Message ([ordered]@{ id = $was.id; whenUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') })
-        $a = New-TdAnswer 202 @{ message = 'The test is on its way. It can take up to a minute.' }; $a.Audit = "sent to $($was.kind) place $($was.id)"; $a
+        $report = $sent['about'] -ceq 'report'; if ($report -and ($was.kind -cne 'email' -or 'daily' -cnotin $was.types)) { return & $no 'This place does not get the report. Save that first.' }
+        $why = Test-TdTestRoom "$($was.id)$(if ($report) { '/report' })"; if ($why) { return New-TdAnswer 429 @{ message = $why } }
+        $ask = [ordered]@{ id = $was.id; whenUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }; if ($report) { $ask.about = 'report' }
+        Add-TdQueueMessage -Queue touchdown-test -Message $ask
+        $a = New-TdAnswer 202 @{ message = 'The test is on its way. It can take up to a minute.' }; $a.Audit = "$(if ($report) { 'report ' })sent to $($was.kind) place $($was.id)"; $a
+    }
+}
+
+function Invoke-TdReportDownload {
+    <# The report as a file, for the admin who asks. The same code as the email, with the choices that are on the page now, saved or not. Nothing is sent and nothing is kept here. #>
+    param([Parameter(Mandatory)]$Request)
+    Invoke-TdChange $Request 'reportDownload' {
+        param($me, $sent)
+        $x = ConvertFrom-TdReportPlan $sent['report']; $bad = @($x.Problems); if ($null -ne $sent['details'] -and $sent['details'] -isnot [bool]) { $bad += 'Technical details can only be on or off.' }
+        if ($bad.Count) { return New-TdAnswer 400 @{ problems = $bad } }
+        $now = [DateTimeOffset]::UtcNow; $days = Get-TdReportPeriod $x.Plan.every -Now $now
+        # A page waits less long than an email, so less time for reading logs.
+        $r = New-TdReport -From $days.From -To $days.To -LeaveOut (Get-TdReportLeaveOut $x.Plan.leaveOut ($sent['details'] ?? $true)) -Now $now -LogSeconds 20; $f = ConvertTo-TdReportFile $r $x.Plan.format
+        $a = New-TdAnswer 200 ([ordered]@{ name = $f.Name; type = $f.Type; computers = $r.Lines.Count; data = [Convert]::ToBase64String($f.Bytes) })
+        $a.Audit = "$($x.Plan.format), computers: $($r.Lines.Count), without: $(if ($x.Plan.leaveOut) { $x.Plan.leaveOut -join ' ' } else { 'nothing' })"; $a
     }
 }
 
@@ -251,6 +269,7 @@ function Send-TdPlaceTest {
     if ($j -isnot [Collections.IDictionary]) { $j = @{} }; if ($j['about'] -ceq 'tvLimit') { return Send-TdTvLimit $j }; $id = $j['id']; $when = ConvertTo-TdUtc $j['whenUtc']
     if ($id -isnot [string] -or $id -cnotmatch $script:PlaceId -or -not $when) { Write-Warning 'A test without a place or a time was not sent.'; return }
     if ([Math]::Abs(([DateTimeOffset]::UtcNow - [DateTimeOffset]$when).TotalMinutes) -gt $script:TestMinutes) { Write-Warning "A test for '$id' waited too long, so it was not sent."; return }
+    if ($j['about'] -ceq 'report') { try { [void](Send-TdDailyReport ([pscustomobject]@{ Webhook = $id; ById = $true; Type = 'daily'; Ask = $true })) } catch { Write-Error -ErrorAction Continue "The report for '$id' was not sent. $($_.Exception.Message)" }; return }
     try { if (Send-TdNotification @{ Webhook = $id; ById = $true; Type = 'test' }) { Write-Host "Sent a test to '$id'." } }
     catch { Write-Error -ErrorAction Continue "The test for '$id' was not sent. $($_.Exception.Message)" }
 }

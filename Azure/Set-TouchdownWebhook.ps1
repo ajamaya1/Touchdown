@@ -51,7 +51,7 @@ $storage = 'touchdownrec' + $VaultName.Substring(10)          # both names end t
 
 Start-TdRight -Suffix $VaultName.Substring(10)
 try {
-if ($PSCmdlet.ParameterSetName -eq 'Remove') { Remove-TdAlert $VaultName $storage $Name; "Removed $Name."; return }
+if ($PSCmdlet.ParameterSetName -eq 'Remove') { Remove-TdAlert $VaultName $storage $Name; "Removed $Name."; Write-Host 'Was it a Teams or Slack channel? Then also delete the webhook there, because the old link keeps working.'; return }
 if ($PSCmdlet.ParameterSetName -ne 'Set') {
     $all = @(Get-TdAlert $VaultName $storage)
     if ($List) { return $all | Select-Object name, kind, @{ n = 'gets'; e = { (Get-TdOldType $_) -join ', ' } }, @{ n = 'technical details'; e = { if ($_.details -eq $false) { 'no' } else { 'yes' } } } }

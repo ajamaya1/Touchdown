@@ -147,7 +147,7 @@ function draw() {
 const days = td.select('Period', PERIODS, PERIODS.some(p => String(p[0]) === String(td.keep('days'))) ? td.keep('days') : 7, v => { td.keep('days', v); load(); });
 const site = td.select('Site', [['', 'All sites']], '', draw); site.hidden = true;
 $('pickers').append(site, el('span', 'soft', 'Show the'), days);
-const again = td.button('Refresh', () => load(), { kind: 'text' }); $('acts').append(again, el('a', { class: 'btn text', href: 'wall' }, 'Wall display'));
+const again = td.button('Refresh', () => load(), { kind: 'text' }); $('acts').append(again, el('a', { class: 'btn text', href: 'wall' }, 'Digital signage'));
 
 let first = early.data;          // on its way already, and good for one time
 const calm = td.patience(); let timer = 0;

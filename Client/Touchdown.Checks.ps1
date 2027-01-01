@@ -180,6 +180,7 @@ function Add-TdCloudType {
     <# The Windows calls below, compiled once. False when this computer does not allow that. It is not tried again, because trying is slow. #>
     if ('Touchdown.Cloud' -as [type]) { return $true }
     if ($script:NoCloudType) { return $false }
+    # Status asks for CF_SYNC_ROOT_INFO_PROVIDER (2): a status number, a name and a version. State: Windows can hide the cloud marks from a program, so it shows them, for its own thread only.
     try {
         Add-Type -ErrorAction Stop -TypeDefinition 'using System; using System.Runtime.InteropServices;
 namespace Touchdown {
@@ -194,10 +195,9 @@ namespace Touchdown {
     [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr h);
     [DllImport("ntdll.dll")] static extern sbyte RtlSetThreadPlaceholderCompatibilityMode(sbyte mode);
     [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
-    // CF_SYNC_ROOT_INFO_PROVIDER (2): a status number, a name and a version
     public static int? Status(string path) { var b = new byte[4 + 2 * 256 * 2]; int got; return CfGetSyncRootInfoByPath(path, 2, b, b.Length, out got) < 0 || got < 4 ? (int?)null : BitConverter.ToInt32(b, 0); }
     public static int? State(string path) {
-      sbyte was = RtlSetThreadPlaceholderCompatibilityMode(2);          // Windows can hide the cloud marks from a program. Show them, for this thread only
+      sbyte was = RtlSetThreadPlaceholderCompatibilityMode(2);
       try {
         FindData d; IntPtr h = FindFirstFileW(path, out d); if (h == new IntPtr(-1)) return null; FindClose(h);
         int s = CfGetPlaceholderStateFromAttributeTag(d.Attributes, (d.Attributes & 0x400) != 0 ? d.Tag : 0); return s == -1 ? (int?)null : s;
@@ -225,21 +225,23 @@ function Get-TdKnownFolder {
 function Join-TdWords { param([string[]]$Words) if ($Words.Count -lt 2) { "$Words" } else { "$($Words[0..($Words.Count - 2)] -join ', ') and $($Words[-1])" } }
 
 function Get-TdSyncAnswer {
-    <# Is OneDrive syncing? Ok only on something Windows really says. Why is in plain words, and never has a path in it. #>
+    <# Is OneDrive syncing? Ok only on something Windows really says. Why is in plain words, and never has a path in it. Folders come in the order of BackupFolders. #>
     param([string]$Root, [string[]]$Folders)
-    $no = { param($w) New-TdResult $false "OneDrive is signed in but not syncing yet. $w" }
+    $no = { param($w) New-TdResult $false "OneDrive is signed in but not syncing yet. $w" | Add-Member -NotePropertyName Break -NotePropertyValue $true -PassThru }          # Break: signed in, and only the syncing stopped. Update-TdState goes by it
     $s = Get-TdSyncStatus $Root
     if ($null -ne $s) {
         if ($s -eq -1073741823) { return & $no 'It has stopped.' }          # 0xC0000001
         if ($s -lt 0) { return & $no 'It reports an error.' }               # 0xC0000002
         if ($s -band 0x40) { return & $no 'It has lost its connection.' }
-        if ($s -band 0x3E) { return New-TdResult $true "Syncing now (status $s)." }
     }
-    $look = @(if ($Folders) { $Folders } else { $Root }); $states = @($look | ForEach-Object { Get-TdCloudState $_ } | Where-Object { $null -ne $_ })
     if ($s) {
-        if ($Folders -and @($states | Where-Object { -not ($_ -band 1) }).Count) { return & $no 'Your folders are still being added.' }
+        # Before "busy": OneDrive is also busy while it still adds the folders.
+        $names = @($script:BackupFolders.Keys); $late = @(for ($n = 0; $n -lt @($Folders).Count; $n++) { $x = Get-TdCloudState $Folders[$n]; if ($null -ne $x -and -not ($x -band 1)) { $names[$n] } })
+        if ($late.Count) { return New-TdResult $false "OneDrive is signed in but not syncing yet. Your $(Join-TdWords $late) $(if ($late.Count -eq 1) { 'folder is' } else { 'folders are' }) still being added." }
+        if ($s -band 0x3E) { return New-TdResult $true "Syncing now (status $s)." }
         return New-TdResult $true "Syncing, nothing waiting (status $s)."
     }
+    $look = @(if ($Folders) { $Folders } else { $Root }); $states = @($look | ForEach-Object { Get-TdCloudState $_ } | Where-Object { $null -ne $_ })
     # No status, or 0 for not connected. Folders that Windows marks as in sync with the cloud are proof too. Without either, the answer is no.
     if ($states.Count -eq $look.Count -and -not @($states | Where-Object { -not ($_ -band 8) }).Count) { return New-TdResult $true 'In sync with the cloud.' }
     & $no $(if ($null -eq $s) { "Windows can't tell yet if it works." } else { 'It is not connected yet.' })
@@ -520,14 +522,19 @@ function Invoke-TdSignOut {
 }
 
 function Get-TdSignIn {
-    <# A name for this sign-in: Windows gives each one its own number. '' if it can't be read. #>
-    try { $x = & "$env:WINDIR\System32\whoami.exe" /logonid 2>$null; if ("$x" -match 'S-1-5-5-\d+-\d+') { "$($Matches[0]) $(Format-TdTime (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime() 'yyyyMMddHH')" } else { '' } } catch { '' }
+    <# A name for this sign-in: the number Windows gave it, and when Windows started. '' if it can't be read. #>
+    try { $x = & "$env:WINDIR\System32\whoami.exe" /logonid 2>$null; if ("$x" -match 'S-1-5-5-\d+-\d+') { "$($Matches[0]) $(Format-TdTime (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime() 'yyyyMMddHHmmss')" } else { '' } } catch { '' }
 }
 
+$script:BootSlack = 10          # minutes the start time of Windows can move while it is the same start
 function Test-TdAskedAlready {
-    <# True when this person already closed or declined the policy in this same sign-in. It comes back at the next one, not before. #>
+    <# True when this person already closed or declined the policy in this same sign-in. It comes back at the next one, not before.
+       Windows works out its start time from the clock, so that moves a little each time the clock is set right. After a restart the numbers begin again, and then the start time is another one. #>
     param([Parameter(Mandatory)]$State, [string]$SignIn = (Get-TdSignIn))
-    [bool]($SignIn -and (Get-TdProp $State 'askedSignIn') -eq $SignIn)
+    $was = [string](Get-TdProp $State 'askedSignIn'); if (-not $SignIn -or -not $was) { return $false }
+    $a, $from = $was -split ' '; $b, $to = $SignIn -split ' '; if ($a -ne $b) { return $false }
+    if ("$from" -eq "$to" -or ("$from".Length -eq 10 -and "$to".StartsWith("$from"))) { return $true }          # an older Touchdown kept only the hour
+    try { $x, $y = $from, $to | ForEach-Object { [DateTime]::ParseExact($_, 'yyyyMMddHHmmss', [Globalization.CultureInfo]::InvariantCulture) }; [Math]::Abs(($x - $y).TotalMinutes) -le $script:BootSlack } catch { $false }
 }
 
 function Update-TdState {
@@ -540,11 +547,12 @@ function Update-TdState {
         $s = $State.items.($i.id)
         $r = $Results[$i.id]
         if ($r) {
-            $drive = (Get-TdProp (Get-TdProp $i 'check') 'type') -eq 'onedrive'          # once proven it stays green, unless latch says no: a short break in syncing is not news
-            $ok = $r.Ok -or ((Get-TdProp $i 'latch' $drive) -and $s.everOk)
+            $drive = (Get-TdProp (Get-TdProp $i 'check') 'type') -eq 'onedrive'
+            # Once proven it stays green, unless latch says no. For OneDrive only while they are signed in with their folders in it: a short break in syncing is not news, signing out is.
+            $ok = $r.Ok -or ((Get-TdProp $i 'latch' $drive) -and $s.everOk -and (-not $drive -or (Get-TdProp $r 'Break')))
             $limit = Get-TdProp $i 'timeoutMinutes' $(if ($i.required) { $overdue } else { 0 })          # without a limit of its own, a required item would never count as stuck
             $new = if ($ok) { 'ok' } elseif ($limit -and $minutes -ge $limit) { 'late' } else { 'waiting' }
-            if ($ok) { $s.everOk = $true }
+            if ($ok) { $s.everOk = $true } elseif ($drive) { $s.everOk = $false }          # it has to be proven again
             $s.detail = if ($ok) { '' } else { $r.Detail }
             if ($new -ne $s.status) {
                 $s.status = $new

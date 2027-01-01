@@ -14,15 +14,15 @@ $script:QuietMinutes  = 10                    # the same as QUIET_MIN on the liv
 $script:MaxStatApps   = 40                    # apps kept on one run
 $script:MaxStageMinutes = 720                 # longer than half a day is waiting, for example a computer that was set up in advance, or a clock that jumped
 $script:MaxStatScripts = 60                   # setup scripts counted on one run
-$script:WallSeconds   = 30                    # how long the totals of the wall display are shared
-$script:FewComputers  = 3                     # the wall display names no site and no duration for fewer computers than this, and its one sentence needs as many with the same trouble
+$script:WallSeconds   = 30                    # how long the totals of digital signage are shared
+$script:FewComputers  = 3                     # digital signage names no site and no duration for fewer computers than this, and its one sentence needs as many with the same trouble
 $script:PatternHours  = 2                     # that sentence is only about what happened this recently
 $script:WallLines     = 500                   # computers in one answer. Only the ones that finished longest ago are left out. The counters still count them
 $script:WallParts     = 60                    # different answers kept at the same time, each for one choice of site, names and people. So many for TVs, and so many for signed-in pages
 # The words for a stage and a status. Where an alert means the same, it is the same word as in $script:TypeNames, and a test compares the two. The pages have their own copy, and a test compares it with Get-TdStageName and Get-TdStatusWord.
 $script:StageNames    = 'Started', 'Device setup', 'Apps', 'Account setup', 'Desktop', 'Checklist', 'Policy', 'Finished'
 $script:Stages        = $script:StageNames[1..6]          # the ones that take time
-$script:StatusWords   = [ordered]@{ progress = 'In progress'; ready = 'Ready for its person'; paused = 'Window closed'; late = 'Running late'; quiet = 'No contact'; declined = 'Policy declined'; failed = 'Setup failed'; finished = $script:TypeNames.completed; replaced = 'Replaced' }
+$script:StatusWords   = [ordered]@{ progress = 'In progress'; ready = 'Pre-provisioned'; paused = 'Window closed'; late = 'Running late'; quiet = 'No contact'; declined = 'Policy declined'; failed = 'Setup failed'; finished = $script:TypeNames.completed; replaced = 'Replaced' }
 function Get-TdStageName { $script:StageNames }
 function Get-TdStatusWord { $script:StatusWords }
 
@@ -77,6 +77,12 @@ function Get-TdScreenFact {
     $part = $Matches[1]; $said = $Matches[2]
     $state = switch -Regex ($said) { '^finished$' { 'done'; break } '^FAILED$' { 'failed'; break } '^(waiting|pending|skipped|disabled|no setup|not[ _-]?(yet |being )?(started|needed|required|applicable|used|configured))' { ''; break } default { 'running' } }
     if ($state) { [pscustomobject]@{ Part = $part; State = $state } }
+}
+
+function Test-TdAccountLine {
+    <# True for a line that only comes when account setup really runs: it started or finished, or it counts the apps of the person. Other words are not enough, because Windows says "waiting" in its own language. #>
+    param([string]$Text)
+    (Remove-TdLogSource $Text) -cmatch '^Setup screen, account setup: (?:started|running|finished|.*\b\d+ of \d+\b.*)\.?$'
 }
 
 function Get-TdAppStep {
@@ -206,14 +212,23 @@ function Get-TdMinutes {
     <# Minutes between two times, or $null when one is missing or the answer cannot be true. Less: minutes that do not count, because the computer was switched off in its box. #>
     param([string]$From, [string]$To, [double]$Max = $script:MaxStageMinutes, [int]$Less)
     if (-not $From -or -not $To) { return $null }
-    $m = ([DateTimeOffset]$To - [DateTimeOffset]$From).TotalMinutes; if ($Less -gt 0 -and $m -ge 0) { $m = [Math]::Max(0, $m - $Less) }
+    $m = ([DateTimeOffset]$To - [DateTimeOffset]$From).TotalMinutes; if ($Less -gt 0 -and $m -ge 0) { $m = [Math]::Max([double]0, $m - $Less) }
     if ($m -lt 0 -or $m -gt $Max) { return $null }
     [Math]::Round($m, 1)
 }
 
 # Where a setup stands. The live page, the Metrics numbers and the quiet alert all ask these, so they cannot disagree.
+$script:TouchedMinutes = 60                   # a prepared computer that its person has gets this long, also for the alert: people switch it off before they sign in
+function Test-TdPersonKnown {
+    <# True when somebody signed in to the setup of this computer. An email address alone also makes it 'person'. See Update-TdRun. Account setup after it was switched on again only runs for a person. #>
+    param([Parameter(Mandatory)]$Run)
+    [bool]((Get-TdProp $Run 'User') -or (Get-TdProp $Run 'Provisioned') -eq 'person' -or ([int](Get-TdProp $Run 'ContinuedSeq') -and (Get-TdProp $Run 'Account') -in 'running', 'done'))
+}
+
 function Get-TdRunFact {
-    <# Check: the items from ChecksJson. Quiet: not heard from for a while. Boxed: all its apps are there and nobody has signed in yet, so perhaps it was set up in advance and is still in its box. That is no trouble.
+    <# Check: the items from ChecksJson. Quiet: not heard from for a while. Boxed: all its apps are there and nobody has signed in yet: it is pre-provisioned and perhaps still in its box. That is no trouble.
+       When it was switched on again, that only holds for an hour without news. A laptop that stands at the sign-in page still sends every few minutes, so it stays Boxed. With a known person it is a setup in progress, and gets that hour too.
+       A computer that said it stops sending on purpose (QuietOnPurpose) is not Quiet. Wait: after how many minutes without news it is.
        Must and MustOk: the apps that decide if device setup is done, which are the required ones, or all of them when none is required. Asked for every setup every few seconds, so it goes over the list once. #>
     param([Parameter(Mandatory)]$Run, [object[]]$Check, [Parameter(Mandatory)][DateTimeOffset]$Now, [double]$QuietMinutes = $script:QuietMinutes)
     $p = $Run.PSObject.Properties; $state = [string]$p['State']?.Value; $seen = [string](ConvertTo-TdUtc $p['LastSeenUtc']?.Value)
@@ -227,20 +242,22 @@ function Get-TdRunFact {
     if (-not $must) { $must = $can; $mustOk = $canOk }; $ready = $must -gt 0 -and $mustOk -eq $must
     # When Windows itself says how pre-provisioning went, that counts, and not what the checklist makes of it. Once the computer is back on with its person, the checklist counts again.
     $pre = Read-TdPre $(if ($state -eq 'setup' -and $p['PreJson']?.Value) { $Run }); $boxed = $state -eq 'setup' -and $(if ($pre.by -and -not $pre.back) { [bool]$pre.done } else { $ready })
+    $known = $boxed -and (Test-TdPersonKnown $Run); $held = $known -or ($boxed -and ($pre.back -or [int]$p['ContinuedSeq']?.Value -or ($pre.done -and -not $pre.reseal -and $pre.boot -gt $pre.done))); $wait = if ($state -eq 'paused') { 1440 } elseif ($held) { $script:TouchedMinutes } else { $QuietMinutes }
+    $quiet = [bool]$seen -and ($Now - [DateTimeOffset]$seen).TotalMinutes -gt $wait -and -not ($state -eq 'setup' -and $p['QuietOnPurpose']?.Value); if ($known -or ($held -and $quiet)) { $boxed = $false }
     [pscustomobject]@{
         State = $state; Seen = $seen; Answer = $answer; All = $all; AllOk = $allOk; Late = $late; Must = $must; MustOk = $mustOk; Ready = $ready; Boxed = $boxed; PreFailed = [bool]$pre.failed; PreWhy = [string]$pre.why
-        Quiet = [bool]$seen -and ($Now - [DateTimeOffset]$seen).TotalMinutes -gt $(if ($state -eq 'paused') { 1440 } else { $QuietMinutes }); Done = $state -eq 'completed' -and [bool](Test-TdRunDone $Run)
+        Quiet = $quiet; Wait = $wait; Done = $state -eq 'completed' -and [bool](Test-TdRunDone $Run); Rough = $state -eq 'completed' -and $p['Finish']?.Value -eq 'problems'          # finished with problems, until everything is right
     }
 }
 
 function Get-TdRunStatus {
-    <# One word: progress, late, quiet, paused, ready (for its person), failed, finished or replaced. A declined policy is still in progress: the person is asked again. See Test-TdNeedsAttention. #>
+    <# One word: progress, late, quiet, paused, ready (pre-provisioned, and nobody signed in yet), failed, finished or replaced. Every row, counter, tab, bar and sentence goes by this word and by nothing else. A declined policy is still in progress: the person is asked again. See Test-TdNeedsAttention. #>
     param([Parameter(Mandatory)]$Fact, [bool]$Replaced)
     if ($Replaced) { return 'replaced' }
     if ($Fact.State -eq 'failed') { return 'failed' }
     if ($Fact.PreFailed) { return 'failed' }
     if ($Fact.Done) { return 'finished' }
-    if ($Fact.State -eq 'overdue') { return 'late' }
+    if ($Fact.State -eq 'overdue' -and -not $Fact.Quiet) { return 'late' }
     if ($Fact.State -eq 'completed' -and $Fact.Answer -eq 'declined') { return 'progress' }
     if ($Fact.Boxed) { return 'ready' }
     if ($Fact.Quiet) { return 'quiet' }
@@ -248,14 +265,7 @@ function Get-TdRunStatus {
     if ($Fact.State -eq 'paused') { 'paused' } else { 'progress' }
 }
 
-function Test-TdNeedsAttention { param([Parameter(Mandatory)]$Fact, [Parameter(Mandatory)][string]$Status) $Status -in 'late', 'quiet', 'failed' -or ($Status -eq 'progress' -and $Fact.State -eq 'completed' -and $Fact.Answer -eq 'declined') }
-
-function Test-TdPreProvisioned {
-    <# True when all apps are there and nobody is known for this computer yet, so it can be handed out. Not when it was switched on again after that ("Setup resumed"): then its person has it.
-       Live and Wall display both use this. An email address alone also makes it 'person'. See Update-TdRun. #>
-    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Status)
-    $Status -eq 'ready' -and -not (Get-TdProp $Run 'User') -and (Get-TdProp $Run 'Provisioned') -ne 'person' -and -not [int](Get-TdProp $Run 'ContinuedSeq')
-}
+function Test-TdNeedsAttention { param([Parameter(Mandatory)]$Fact, [Parameter(Mandatory)][string]$Status) $Status -in 'late', 'quiet', 'failed' -or ($Status -eq 'progress' -and $Fact.Answer -eq 'declined') -or ($Status -eq 'finished' -and $Fact.Rough) }          # finished with problems counts here, and never under finished
 
 function Get-TdRunStage {
     <# The stage a setup is in, and how far it is on the whole way, in percent. Only the stages this company uses count. The same steps as journey on the live page.
@@ -322,7 +332,7 @@ function ConvertTo-TdMetric {
     foreach ($c in $checks) { if (($c.status -eq 'late' -or $c.id -in $stats.late) -and (Get-TdBareName $c.name) -notin $bare) { $issues.Add("$($c.name) took too long") } }
     if ($state -eq 'failed') { $issues.Add('Setup failed') } elseif ($state -eq 'overdue' -or $stats.bad.Count) { $issues.Add('Running late') }
     elseif ($fact.PreFailed) { $issues.Add('Pre-provisioning failed') }
-    elseif ($state -in 'setup', 'active', 'paused' -and $quiet -and -not $boxed) { $issues.Add('No contact') }
+    if ($state -in 'setup', 'active', 'paused', 'overdue' -and $quiet -and -not $boxed -and -not $fact.PreFailed) { $issues.Add('No contact') }
     if ($answer -eq 'declined') { $issues.Add('Policy declined') } elseif ($done -and $HasPolicy -and -not $answer -and $quiet -and -not $fact.Done) { $issues.Add('Policy was not answered') }
     if ($done -and (& $get 'Account') -eq 'running') { $issues.Add('Account setup did not finish') }
     if (-not $done -and ($boxed -or -not $issues.Count)) { return }          # still going, or waiting for its person
@@ -355,7 +365,7 @@ function ConvertTo-TdMetric {
 function Get-TdMetricRow {
     <# Only the small columns. The filter goes by the relay's own clock. #>
     param([Parameter(Mandatory)][int]$Days)
-    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt,AwayMinutes,PreJson'
+    Get-TdLiveRow -Days $Days -Select '$select=PartitionKey,RowKey,Serial,User,State,StartedUtc,FinishedUtc,LastSeenUtc,FirstSeenUtc,SetupUtc,SignedInUtc,DoneSeq,Finish,ChecksJson,AcceptedUtc,DeclineCount,Decision,AboutJson,Account,StatsJson,GroupTag,ImagedAt,Provisioned,ContinuedSeq,QuietOnPurpose,AwayMinutes,PreJson'
 }
 
 function New-TdMetrics {
@@ -403,7 +413,7 @@ function Get-TdMiddle {
     $h = [Math]::Floor($v.Count / 2); if ($v.Count % 2) { $v[$h] } else { [Math]::Round(($v[$h - 1] + $v[$h]) / 2, 1) }
 }
 
-# ---------------------------------------------------------------- the wall display
+# ---------------------------------------------------------------- digital signage
 function Get-TdPlainName {
     <# A name in small letters without accents, to compare it. Twice when there are two ways to write it, such as muller and mueller. #>
     param([string]$Text)
@@ -433,7 +443,7 @@ function Get-TdWallName {
 }
 
 function Get-TdWallSince {
-    <# Since when a setup is in trouble, or '' when nobody wrote that down. Never a guess, because the sentence on the wall display counts what happened in the last hours.
+    <# Since when a setup is in trouble, or '' when nobody wrote that down. Never a guess, because the sentence on digital signage counts what happened in the last hours.
        failed: the red screen, or the end of the setup. quiet: the last report. late: when the first item on the checklist that is late now became late. A setup that is only overdue has no time. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Fact, [Parameter(Mandatory)][string]$Status, [object[]]$Check, [string]$Began)
     $at = switch ($Status) {
@@ -446,22 +456,22 @@ function Get-TdWallSince {
 }
 
 function ConvertTo-TdWallFact {
-    <# What the wall display needs of one setup. The list behind Live keeps this next to each setup, so the wall display does not have to read and work it out again. $null when it cannot be counted.
+    <# What digital signage needs of one setup. The list behind Live keeps this next to each setup, so digital signage does not have to read and work it out again. $null when it cannot be counted.
        Nothing about a person. Name and Serial are safe to show already: see Get-TdWallName. Only the time of day is left for later.
        Declined is not for a TV. Plain is: the same setup, worked out as if nobody had answered the policy yet, so a screen without a sign-in cannot tell the two apart, whatever happens later. Empty when there is no answer, and when it is finished. See Get-TdWallBoard. #>
     param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][DateTimeOffset]$Now, [bool]$HasPolicy = $true)
     try {
         $r = $Run; $checks = @([string](Get-TdProp $r 'ChecksJson') | ConvertFrom-Json -DateKind String); $f = Get-TdRunFact -Run $r -Check $checks -Now $Now; $status = Get-TdRunStatus -Fact $f; $m = $ended = $null
-        $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $stage = Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy; $help = Test-TdNeedsAttention $f $status; $prep = Test-TdPreProvisioned $r $status; $done = [string](ConvertTo-TdUtc (Get-TdProp $r 'ProvisionedUtc'))
+        $t = Get-TdRunTime -Run $r -Fact $f -Began (Get-TdProp $r 'BeganUtc') -Ended (Get-TdProp $r 'EndedUtc'); $stage = Get-TdRunStage -Run $r -Fact $f -HasPolicy $HasPolicy; $help = Test-TdNeedsAttention $f $status; $prep = $status -eq 'ready'; $done = [string](ConvertTo-TdUtc (Get-TdProp $r 'ProvisionedUtc'))
         $is = if ($status -eq 'finished') {
             $m = Get-TdMinutes $t.Began $t.Ended -Less (Get-TdOffMinutes $r); if ($t.Ended) { $ended = [DateTimeOffset]$t.Ended }
-            'finished'
+            if ($help) { 'needsAttention' } else { 'finished' }
         } elseif ($help) { 'needsAttention' } elseif ($prep) { 'preProvisioned' } else { 'inProgress' }
         $who = @([string](Get-TdProp $r 'User'); if ([string](Get-TdProp $r 'AboutJson') -match '"email":\s*"([^"]+)"') { $Matches[1] })
         $plain = if ($f.Answer -and -not $f.Done) { $x = $r | Select-Object *; foreach ($n in 'Decision', 'AcceptedUtc', 'DeclinedUtc', 'DeclineCount') { $x | Add-Member $n '' -Force }; $x = ConvertTo-TdWallFact $x $Now $HasPolicy; if (-not $x) { return }; $x }
         [pscustomobject]@{
-            Is = $is; Minutes = $m; Ended = $ended; Stage = $stage.Name; Tag = ([string](Get-TdProp $r 'GroupTag')).Trim()
-            Status = $status; Declined = $help -and $status -eq 'progress'; Pre = if ($status -eq 'failed') { $f.State -ne 'failed' } else { $prep }; Problems = $status -eq 'finished' -and (Get-TdProp $r 'Finish') -eq 'problems'; Percent = $stage.Percent
+            Is = $is; Wait = $f.Wait; Minutes = $m; Ended = $ended; Stage = $stage.Name; Tag = ([string](Get-TdProp $r 'GroupTag')).Trim()
+            Status = $status; Declined = $help -and $status -eq 'progress'; Pre = if ($status -eq 'failed') { $f.State -ne 'failed' } else { $prep }; Problems = $status -eq 'finished' -and $f.Rough; Percent = $stage.Percent
             # How long it takes: the same rule as endOf on the live page. The clock stands still in the box, and stops at the end or at the last report.
             Began = $t.Began; Until = if ($prep -and $done -ge $t.Began) { $done } elseif ($t.Ended) { $t.Ended } elseif ($status -in 'quiet', 'failed') { $f.Seen } else { '' }; Off = Get-TdOffMinutes $r
             Since = if ($status -in 'failed', 'quiet', 'late') { Get-TdWallSince -Run $r -Fact $f -Status $status -Check $checks -Began $t.Began } elseif ($prep) { $done } elseif ($status -eq 'finished') { $t.Ended } else { '' }
@@ -520,9 +530,9 @@ function Get-TdWallPattern {
 }
 
 function Get-TdWallBoard {
-    <# The wall display: four counters, the sentence, and a line for each computer. Every line is written out here from a list of allowed fields, so something new on a setup never reaches a TV by itself.
+    <# Digital signage: four counters, the sentence, and a line for each computer. Every line is written out here from a list of allowed fields, so something new on a setup never reaches a TV by itself.
        Fact: the answers of ConvertTo-TdWallFact, without setups that were replaced. Show: names, serials, or counts for no lines at all. Names: whether sites are named. Site: only the setups with this group tag.
-       SignedIn: for /wall, behind the Microsoft sign-in. Only there a declined policy is called that. On a TV an answer to the policy changes nothing until the setup is finished: see Plain in ConvertTo-TdWallFact. Person: the user names in the same order as Fact, only for /wall and only when somebody asked for them.
+       SignedIn: for /wall, behind the Microsoft sign-in. Only there a declined policy is called that. On a TV an answer to the policy changes nothing until the setup is finished: see Plain in ConvertTo-TdWallFact. Person: the user names in the same order as Fact. Only given for /wall when somebody asked for them, and for a TV when an admin turned them on for that TV. Without it, no line has that field.
        A group tag is named from 3 computers on, and never one with an @ (a person) or a comma (an approximate place). With Site it is always named, also for one computer, because somebody asked for that site. #>
     param([object[]]$Fact, [Parameter(Mandatory)][DateTimeOffset]$Now, [string]$Site, [bool]$Names, [ValidateSet('names', 'serials', 'counts')][string]$Show = 'counts', [switch]$SignedIn, [string[]]$Person)
     if ($null -eq $Fact) { $Fact = @() }; $zone = Get-TdReportZone; $today = [TimeZoneInfo]::ConvertTime($Now, $zone).Date; $n = @{ inProgress = 0; preProvisioned = 0; needsAttention = 0; finished = 0; failed = 0; today = 0 }; $each = $Show -ne 'counts'
@@ -536,9 +546,9 @@ function Get-TdWallBoard {
         if ($is -eq 'inProgress' -and $where) { $busy[$where]++ }
         if ($status -in 'failed', 'quiet', 'late') { $trouble.Add([pscustomobject]@{ What = $status; At = $(if ($status -eq 'quiet') { '' } elseif ($status -eq 'failed' -and $f.Pre) { 'pre' } else { $f.Stage }); Since = $f.Since; Site = $where }) }
         if (-not $each) { continue }
-        $minutes = 0; if ($f.Began) { $to = if ($f.Until) { [DateTimeOffset]$f.Until } else { $Now }; $minutes = [int][Math]::Min(999999, [Math]::Max(0, [Math]::Round(($to - [DateTimeOffset]$f.Began).TotalMinutes) - $f.Off)) }
+        $minutes = 0; if ($f.Began) { $to = if ($f.Until) { [DateTimeOffset]$f.Until } else { $Now }; $minutes = [int][Math]::Min([double]999999, [Math]::Max([double]0, [Math]::Round(($to - [DateTimeOffset]$f.Began).TotalMinutes) - $f.Off)) }
         $line = [ordered]@{ name = $(if ($Show -eq 'names' -and $f.Name) { $f.Name } else { $f.Serial }); site = $where; status = $status; pre = [bool]$f.Pre; stage = $f.Stage; percent = [int]$f.Percent; minutes = $minutes; sinceUtc = $f.Since }
-        if ($f.Problems) { $line.problems = $true }; if ($SignedIn -and $Person -and $Person[$i]) { $line.person = $Person[$i] }
+        if ($f.Problems) { $line.problems = $true }; if ($Person -and $Person[$i]) { $line.person = $Person[$i] }
         if ($is -eq 'finished') { $old.Add($line) } else { $lines.Add($line) }
     }
     $most = if ($Names -and -not $Site) { $busy.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1 | Where-Object { $_.Value -ge $script:FewComputers -and 2 * $_.Value -ge $n.inProgress } }
@@ -558,7 +568,7 @@ function Get-TdWallPart {
        A site that no computer has is answered, and not kept: anybody who is signed in can write any word in the address. TVs and signed-in pages have room of their own, so one cannot fill that of the other. #>
     param([string]$Site, [bool]$Names, [string]$Show = 'counts', [switch]$SignedIn, [switch]$People)
     $wall = Get-TdWallData; $known = -not $Site -or $wall.Sites.ContainsKey($Site); if ($Site -and $known) { $Site = $wall.Sites[$Site] }; $key = "$([int][bool]$SignedIn)$([int][bool]$People)$([int]$Names)|$Show|$($Site.ToLowerInvariant())"; $part = $wall.Parts[$key]; if ($part) { return $part }
-    $a = @{ Fact = $wall.Fact; Now = [DateTimeOffset]::UtcNow; Site = $Site; Names = $Names; Show = $Show; SignedIn = $SignedIn }; if ($SignedIn -and $People) { $a.Person = $wall.Person }
+    $a = @{ Fact = $wall.Fact; Now = [DateTimeOffset]::UtcNow; Site = $Site; Names = $Names; Show = $Show; SignedIn = $SignedIn }; if ($People) { $a.Person = $wall.Person }
     $text = ConvertTo-Json (Get-TdWallBoard @a) -Depth 5 -Compress; $part = @{ Text = $text; Gzip = (ConvertTo-TdGzip $text) }
     if ($known -and @($wall.Parts.Keys -like "$($key[0])*").Count -lt $script:WallParts) { $wall.Parts[$key] = $part }; $part
 }
@@ -587,14 +597,14 @@ function Get-TdWallText {
 }
 
 function Get-TdWallData {
-    <# What the wall display is made from: setups heard from in the last 7 days, and the pre-provisioned computers that wait longer than that.
-       Made from the list Live already keeps (Touchdown.List.ps1), so a screen on the wall reads nothing from storage by itself. Fact: what may be shown, see ConvertTo-TdWallFact. Person: the user names, apart from that, only for /wall. Sites: the group tags that may be shown, each as it is written first. Parts: the answers that were made from it.
+    <# What digital signage is made from: setups heard from in the last 7 days, and the pre-provisioned computers that wait longer than that.
+       Made from the list Live already keeps (Touchdown.List.ps1), so a screen on the wall reads nothing from storage by itself. Fact: what may be shown, see ConvertTo-TdWallFact. Person: the user names, apart from that: see Get-TdWallBoard. Never an email address or a domain. Sites: the group tags that may be shown, each as it is written first. Parts: the answers that were made from it.
        After a start the list comes in piece by piece. Totals of a part would be wrong, so until then there are none ("waiting"). #>
     Get-TdSharedList 'Wall' $script:WallSeconds {
         $role = Get-TdListRole
         $watch = [Diagnostics.Stopwatch]::StartNew(); while (($list = Get-TdLiveData $role).Todo) { if ($watch.Elapsed.TotalSeconds -gt $script:WaitSeconds) { throw [TimeoutException]::new('The list is still being made. Try again in a moment.') }; Start-Sleep -Milliseconds 200 }
         $items = @(Get-TdListFact $list -Item | Where-Object Wall); $fact = @(foreach ($x in $items) { $x.Wall })
         $sites = @{}; foreach ($f in $fact) { $s = Limit-TdText $f.Tag 40; if ($s -and $s -notmatch '[@,]' -and -not $sites.ContainsKey($s)) { $sites[$s] = $s } }
-        @{ Sites = $sites; Fact = $fact; Person = [string[]]@(foreach ($x in $items) { Limit-TdText ($x.User -split '@')[0] 60 }); Parts = [hashtable]::Synchronized(@{}); Text = (ConvertTo-Json (Get-TdWallTotal -Fact $fact -Now ([DateTimeOffset]::UtcNow)) -Depth 5 -Compress) }
+        @{ Sites = $sites; Fact = $fact; Person = [string[]]@(foreach ($x in $items) { Limit-TdText (($x.User -split '@')[0] -split '\\')[-1] 60 }); Parts = [hashtable]::Synchronized(@{}); Text = (ConvertTo-Json (Get-TdWallTotal -Fact $fact -Now ([DateTimeOffset]::UtcNow)) -Depth 5 -Compress) }
     }
 }

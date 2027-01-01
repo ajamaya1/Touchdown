@@ -1,4 +1,4 @@
-// A pretend live app for trying Live, Metrics, the Configurator and the wall display on this PC. Everything is made up and kept in memory.
+// A pretend live app for trying Live, Metrics, the Configurator and digital signage on this PC. Everything is made up and kept in memory.
 // Listens on 127.0.0.1 only. It does not check who you are and does not check a checklist the way the real one does.
 //
 //   node Dev/Start-DevBuilder.mjs [port] [viewer]       then open http://127.0.0.1:8797/cases, a list of everything to try
@@ -13,13 +13,13 @@
 //   ?as=admin | viewer | nobody | out     who you are from now on. "out" means the sign-in has ended
 //   ?next=400 | 401 | 403 | 409 | 503     what the next POST answers, once. 409 also publishes something from "someone else" first
 //   ?start=fresh | builtin | none | new   start over: with a published checklist, only the built-in one, none online yet, or the very first day with the starter checklist
-//   ?alerts=some | empty | old | notready | full | down     the alert places: a few, none, only from before this page, no vault, 20 of them, or an error
+//   ?alerts=some | more | before | empty | old | notready | full | down     the alert places: a few, one with the daily summary from before, none, only from before this page, no vault, 20 of them, or an error
 // Nothing is ever sent to Teams or Slack. A pasted link is checked, then only the word "saved" is kept.
 import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tvAnswer } from './dev-tvs.mjs';          // /tv and /wall-tvs
-import { wallBoard } from './wall-data.mjs';          // /wall?board= calm | fifty | many | failing | long | empty
+import { wallBoard } from './wall-data.mjs';          // /wall?board= calm | few | fifty | many | failing | long | empty
 
 const root = new URL('../', import.meta.url), port = Number(process.argv.find(a => /^\d+$/.test(a))) || 8797;
 const at = 'http://127.0.0.1:' + port, id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -27,7 +27,7 @@ const PEOPLE = { admin: 'priya.shah@contoso.example', viewer: 'dana.ortiz@contos
 const PAGE = { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' };          // the same rules as Get-TdPageHeader
 const BUILDER = { ...PAGE, 'Content-Security-Policy': PAGE['Content-Security-Policy'] + '; img-src data: blob:' };          // and what the builder gets on top
 
-let RELEASE = readFileSync(new URL('VERSION', root), 'utf8').trim(), since = Date.now(), which = 'normal', as = process.argv.includes('viewer') ? 'viewer' : 'admin', next = 0, now, history, access, alerts, links, tested, trouble;
+let sites = [], RELEASE = readFileSync(new URL('VERSION', root), 'utf8').trim(), since = Date.now(), which = 'normal', as = process.argv.includes('viewer') ? 'viewer' : 'admin', next = 0, now, history, access, alerts, links, tested, trouble;
 const tag = o => '"' + createHash('sha256').update(JSON.stringify(o)).digest('hex').slice(0, 16) + '"';
 function builtIn() {
   const c = JSON.parse(readFileSync(new URL('touchdown.json', root), 'utf8'));
@@ -39,7 +39,9 @@ function builtIn() {
 const SAMPLES = JSON.parse(readFileSync(new URL('Dev/sample-alerts.json', root), 'utf8')), KINDS = ['started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'accepted', 'declined', 'quiet'];          // made by the real Get-TdMessage from a made-up run
 function places(kind = 'some') {
   const place = (id, name, kind, types, more) => ({ id, name, kind, types, details: true, hide: [], ...(kind === 'teams' ? { mention: [] } : {}), ...more });
-  alerts = { places: [place('teams-it-alerts', 'IT alerts', 'teams', [...KINDS], { mention: ['alex.kim@contoso.example'] }), place('slack-hr', 'HR <b>policy</b>', 'slack', ['accepted', 'declined'], { details: false }), place('email-morning', 'Morning email', 'email', ['daily'], { from: 'touchdown@contoso.example', to: ['it@contoso.example', 'helpdesk@contoso.example'] })] };
+  alerts = { places: [place('teams-it-alerts', 'IT alerts', 'teams', [...KINDS], { mention: ['alex.kim@contoso.example'] }), place('slack-hr', 'HR <b>policy</b>', 'slack', ['accepted', 'declined'], { details: false }), place('email-morning', 'Morning email', 'email', ['overdue', 'failed', 'quiet', 'daily'], { from: 'touchdown@contoso.example', to: ['it@contoso.example', 'helpdesk@contoso.example'], report: { every: 'week', day: 1, hour: 7, format: 'xlsx', leaveOut: ['policy'] } })] };
+  if (kind === 'more') alerts.places.push(place('email-manager', 'For the manager', 'email', ['daily'], { from: 'touchdown@contoso.example', to: ['morgan.diaz@contoso.example'], report: { every: 'month', day: 1, hour: 8, format: 'pdf', leaveOut: ['person', 'policy'] } }));
+  if (kind === 'before') { delete alerts.places[2].report; alerts.places[2].types = ['daily']; }
   if (kind === 'full') alerts.places = Array.from({ length: 20 }, (_, n) => place('teams-' + (n + 1), 'Channel ' + (n + 1), n % 2 ? 'slack' : 'teams', n % 3 ? KINDS : ['overdue', 'failed']));
   if (kind === 'empty' || kind === 'old') alerts = null;
   links = new Map((alerts?.places || []).filter(p => p.kind !== 'email').map(p => [p.id, 'saved'])); tested = []; trouble = ['old', 'notready', 'down'].includes(kind) ? kind : '';
@@ -75,8 +77,8 @@ function wrongLink(kind, link) {
 }
 function wrongPlace(p, was) {
   const out = [], list = (v, most) => Array.isArray(v) && v.length <= most && v.every(x => typeof x === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)); if (!p || typeof p !== 'object') return ['The place is not complete.'];
-  for (const k of Object.keys(p)) if (!['id', 'name', 'kind', 'types', 'details', 'hide', ...(p.kind === 'teams' ? ['mention'] : p.kind === 'email' ? ['from', 'to'] : [])].includes(k)) out.push(`'${k}' is not a known setting.`);
-  if (!['teams', 'slack', 'email'].includes(p.kind) || (was && was.kind !== p.kind)) out.push('The kind of place cannot be this.'); else if (p.kind === 'email' && !was) out.push('Email is added with Add-TouchdownAlerts.ps1.');
+  for (const k of Object.keys(p)) if (!['id', 'name', 'kind', 'types', 'details', 'hide', ...(p.kind === 'teams' ? ['mention'] : p.kind === 'email' ? ['from', 'to', 'report'] : [])].includes(k)) out.push(`'${k}' is not a known setting.`);
+  if (!['teams', 'slack', 'email'].includes(p.kind) || (was && was.kind !== p.kind)) out.push('The kind of place cannot be this.'); else if (p.kind === 'email' && !was) { const used = alerts?.places.find(x => x.kind === 'email')?.from; if (used && used !== p.from) out.push(`Touchdown sends from ${used} already, and it can only use one mailbox.`); }
   if (typeof p.name !== 'string' || !p.name.trim() || p.name.length > 60) out.push('The name has to be 1 to 60 characters.');
   if (!Array.isArray(p.types) || !p.types.length || p.types.some(x => ![...KINDS, ...(p.kind === 'email' ? ['daily'] : [])].includes(x))) out.push('Pick at least one alert.');
   if (typeof p.details !== 'boolean' || !Array.isArray(p.hide) || p.hide.some(x => !['applications', 'afterSignIn', 'scripts', 'security', 'policy', 'timing', 'computer'].includes(x))) out.push('What the message shows is not written the right way.');
@@ -101,7 +103,7 @@ function pick(name) {
   if (!Object.hasOwn(CASES, name)) return; since = Date.now();
   as = ['out', 'viewer', 'nobody'].includes(name) ? name : 'admin'; which = ['out', 'viewer', 'nobody', 'first', 'new'].includes(name) ? 'normal' : name; next = 0; fresh(name === 'first' ? 'none' : name === 'new' ? 'new' : 'fresh'); if (name === 'empty') places('empty');
 }
-const caseList = () => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Things to try - Touchdown</title><style>/*td-shared-css*/</style></head><body><main class="page"><div class="head"><div><h1>Things to try</h1><p class="soft">Everything here is made up. What you pick stays until you pick something else.</p></div></div><div class="wrapx"><table class="rows"><tbody>${Object.entries(CASES).map(([k, t]) => `<tr><td class="name"><b>${t}</b><small>?case=${k}</small></td>${[['live', 'Live'], ['metrics', 'Metrics'], ['builder', 'Configurator'], ['wall', 'Wall display']].map(([p, n]) => `<td><a href="${p}?case=${k}">${n}</a></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="foot"><span>Also: <a href="parts">every shared part</a> and <a href="parts?wall">the parts of the wall display</a></span></div></main></body></html>`.replace('/*td-shared-css*/', () => file('LiveView/Shared/td.css'));
+const caseList = () => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Things to try - Touchdown</title><style>/*td-shared-css*/</style></head><body><main class="page"><div class="head"><div><h1>Things to try</h1><p class="soft">Everything here is made up. What you pick stays until you pick something else.</p></div></div><div class="wrapx"><table class="rows"><tbody>${Object.entries(CASES).map(([k, t]) => `<tr><td class="name"><b>${t}</b><small>?case=${k}</small></td>${[['live', 'Live'], ['metrics', 'Metrics'], ['builder', 'Configurator'], ['wall', 'Digital signage']].map(([p, n]) => `<td><a href="${p}?case=${k}">${n}</a></td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="foot"><span>Also: <a href="parts">every shared part</a> and <a href="parts?wall">the parts of digital signage</a></span></div></main></body></html>`.replace('/*td-shared-css*/', () => file('LiveView/Shared/td.css'));
 // ---- setups in the shape of /live/data. state is what the computer last said, status is the word for it.
 const ago = m => new Date(Date.now() - m * 60000).toISOString().slice(0, 19) + 'Z', APPS = ['Company Portal', 'Microsoft 365 Apps', 'Microsoft Teams', 'Zscaler Client Connector', 'OneDrive', 'Windows Hello'];
 const MODELS = [['Dell Inc.', 'Latitude 5450', 'Laptop'], ['LENOVO', 'ThinkPad T14 Gen 5', 'Laptop'], ['HP', 'EliteDesk 800 G9', 'Desktop'], ['HP', 'EliteBook 840 G11', 'Laptop']], SITES = ['Austin', 'Lyon', 'Chicago', ''], WHO = ['jordan.lee', 'alex.kim', 'casey.moore', 'sam.rivera', 'morgan.diaz', 'taylor.nguyen', 'robin.haas'];
@@ -223,7 +225,7 @@ const server = http.createServer(async (q, r) => {
   if (q.method === 'GET' && ['/', '/board', '/live/'].includes(path)) { r.writeHead(302, { Location: '/live' + url.search, 'Cache-Control': 'no-store' }); return r.end(); }          // where the live page was before
     if (path === '/live' && q.headers['sec-fetch-dest'] === 'empty') return send(401, { message: 'This page is from before an update. Refresh it.' });          // a page from before asks here for its data
     if (q.method === 'GET' && Object.hasOwn(PAGES, path)) {
-      const p = url.searchParams; if (p.has('case')) pick(p.get('case')); if (p.has('start')) fresh(p.get('start')); if (['admin', 'viewer', 'nobody', 'out'].includes(p.get('as'))) as = p.get('as'); if (p.has('alerts')) places(p.get('alerts')); if (p.has('next')) next = Number(p.get('next')) || 0;
+      const p = url.searchParams; if (p.has('case')) pick(p.get('case')); if (p.has('start')) fresh(p.get('start')); if (['admin', 'viewer', 'nobody', 'out'].includes(p.get('as'))) as = p.get('as'); if (p.has('alerts')) places(p.get('alerts')); if (p.has('sites')) sites = p.get('sites') ? p.get('sites').split(',') : []; if (p.has('next')) next = Number(p.get('next')) || 0;
       if (path === '/builder' && as === 'viewer') { r.writeHead(302, { Location: '/live' }); return r.end(); }
       if (as === 'nobody' && path !== '/parts') return plain(403, 'You are not on the list of people who can open this. Ask a Touchdown admin to add you.');
       if (!existsSync(new URL(PAGES[path], root))) return plain(404, 'This page is not in this copy yet: ' + PAGES[path]);
@@ -243,9 +245,9 @@ const server = http.createServer(async (q, r) => {
     if (!path.startsWith('/api/builder')) return plain(404, 'Nothing here.');
     if (as !== 'admin') return send(403, { message: 'Only admins can do this.' });
 
-    if (q.method === 'GET' && path === '/api/builder') return send(200, { checklist: now.checklist, etag: etagOf(now), builtIn: !!now.builtIn, first: !!now.first, canPublish: true, message: '', versions: versions(), access, accessEtag: tag(access), me });
+    if (q.method === 'GET' && path === '/api/builder') return send(200, { checklist: now.checklist, etag: etagOf(now), builtIn: !!now.builtIn, first: !!now.first, canPublish: true, message: '', linkSites: sites, versions: versions(), access, accessEtag: tag(access), me });
     if (q.method === 'GET' && path === '/api/builder/version') { const v = [...history, ...(now && !now.builtIn ? [now] : [])].find(x => nameOf(x) === url.searchParams.get('name')); return v ? send(200, { checklist: v.checklist }) : send(404, { message: 'There is no version with this name.' }); }
-    if (q.method === 'GET' && path === '/api/builder/alerts') return trouble === 'down' ? send(503, { message: 'Try again later.' }) : send(200, { places: alerts?.places || [], etag: alertsTag(), samples: SAMPLES, ready: trouble !== 'notready', ...(trouble === 'old' && !alerts ? { old: true } : {}) });
+    if (q.method === 'GET' && path === '/api/builder/alerts') return trouble === 'down' ? send(503, { message: 'Try again later.' }) : send(200, { places: alerts?.places || [], etag: alertsTag(), samples: SAMPLES, zone: 'America/Chicago', mail: { appId: id(61), objectId: id(62), tenantId: id(63) }, ready: trouble !== 'notready', ...(trouble === 'old' && !alerts ? { old: true } : {}) });
     if (q.method !== 'POST') return plain(404, 'Nothing here.');
 
     if (q.headers['x-touchdown'] !== '1' || !/^application\/json\b/.test(q.headers['content-type'] || '') || ![at, `http://localhost:${port}`].includes(q.headers.origin)) return send(403, { message: 'Not allowed.' });
@@ -272,12 +274,17 @@ const server = http.createServer(async (q, r) => {
       const mine = a.people.find(x => x.name === PEOPLE.admin); if (mine?.role !== 'admin') as = mine ? 'viewer' : 'nobody';
       return send(200, { access, etag: tag(access) });
     }
+    // The files are made by the real code: Dev/New-SampleReports.ps1 -To <folder>, and the folder in TD_REPORTS.
+    if (path === '/api/builder/report') {
+      const f = String(body.report?.format), name = `touchdown-2026-12-21-to-2026-12-27.${f}`, at = process.env.TD_REPORTS && `${process.env.TD_REPORTS}/${name}`; if (!['csv', 'xlsx', 'pdf', 'html'].includes(f)) return send(400, { problems: ['The report can be CSV, Excel, PDF or HTML.'] });
+      return send(200, { name, type: 'application/octet-stream', computers: 12, data: (at && existsSync(at) ? readFileSync(at) : Buffer.from('made up')).toString('base64') });
+    }
     if (path.startsWith('/api/builder/alerts')) {
       const list = alerts?.places || [], done = more => send(200, { places: alerts.places, etag: alertsTag(), ...more });
       if (path === '/api/builder/alerts/test') {
         const since = Date.now() - 3600000; tested = tested.filter(t => t.at > since); if (!list.some(p => p.id === body.id)) return send(404, { message: 'This place is not there any more.' });
-        if (tested.length >= 10 || tested.some(t => t.id === body.id && t.at > Date.now() - 60000)) return send(429, { message: 'One test a minute for each place, and 10 an hour in all.' });
-        tested.push({ id: body.id, at: Date.now() }); return send(202, {});
+        if (tested.length >= 10 || tested.some(t => t.id === body.id + (body.about || '') && t.at > Date.now() - 60000)) return send(429, { message: 'One test a minute for each place, and 10 an hour in all.' });
+        tested.push({ id: body.id + (body.about || ''), at: Date.now() }); return send(202, {});
       }
       if (forced === 409) alerts = { places: [...list.map(p => p.id === body.place?.id ? { ...p, name: 'Renamed by Marcus', hide: ['timing'] } : p), { id: 'teams-desktop-' + list.length, name: 'Desktop team', kind: 'teams', types: ['failed'], details: true, hide: [], mention: [] }] };
       if (body.etag !== alertsTag()) return send(409, { message: 'Someone else changed this in between.' });

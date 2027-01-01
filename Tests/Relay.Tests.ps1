@@ -814,16 +814,48 @@ Describe 'Pre-provisioning' {
         $cells = & $mod { param($l) ConvertTo-TdLogColumn 'SetupLogJson' $l } $lines; foreach ($k in $cells.Keys) { $r | Add-Member $k $cells[$k] -Force }; $r.LastSeq = $n
         Assert-Equal (& $send @(, @((& $say ($n + 1) 'The computer restarted at 08:00 (computer time).' (& $t 570)))) '' $id) '1 continued'; Assert-Equal (Get-Row $id).AwayMinutes 20
     }
-    It 'is no longer in its box after it was switched on again, on Live and on the wall' {
+    It 'stays pre-provisioned after it was switched on again until somebody signs in, on Live and on the wall' {
         Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; $now = [DateTimeOffset]::UtcNow
         $where = { param($Id) $r = Get-Row $Id; $l = @(ConvertTo-TdLiveRun @($r))[0]; $w = & $mod { param($r, $n) Get-TdWallTotal -Row $r -Now $n } $r $now; "$($l.status) $($l.preProvisioned) $($w.preProvisioned) $($w.inProgress)" }
         $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check ok), (& $say 3 $apps), (& $say 4 $screens))) '' $id); Assert-Equal (& $where $id) 'ready True 1 0' 'in its box'
-        Assert-Equal (& $send @(, (& $say 5 $boot '2026-12-22T14:00:00Z')) '' $id) '1 continued'; Assert-Equal (& $where $id) 'ready False 0 1' 'nobody is known yet, but Setup resumed was sent'
+        Assert-Equal (& $send @(, (& $say 5 $boot '2026-12-22T14:00:00Z')) '' $id) '1 continued'; Assert-Equal (& $where $id) 'ready True 1 0' 'Setup resumed was sent, and nobody signed in yet'
         # Both go by the same thing when only Intune or only the email knows about a person.
-        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check ok), (& $say 3 'Intune is installing the apps for the person.'))) '' $id); Assert-Equal (& $where $id) 'ready False 0 1'
-        $known = Ev 1 setup; $known.about = $about; $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($known, (Ev 2 check ok))) '' $id); Assert-Equal (& $where $id) 'ready False 0 1'
-        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check ok), (& $say 3 $apps), (& $say 4 $screens))) '' $id); [void](& $send @(, (Ev 5 check ok)) 'jdoe@x.com' $id); Assert-Equal (& $where $id) 'ready False 0 1' 'the name came later'
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check ok), (& $say 3 'Intune is installing the apps for the person.'))) '' $id); Assert-Equal (& $where $id) 'progress False 0 1'
+        $known = Ev 1 setup; $known.about = $about; $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($known, (Ev 2 check ok))) '' $id); Assert-Equal (& $where $id) 'progress False 0 1'
+        $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check ok), (& $say 3 $apps), (& $say 4 $screens))) '' $id); [void](& $send @(, (Ev 5 check ok)) 'jdoe@x.com' $id); Assert-Equal (& $where $id) 'progress False 0 1' 'the name came later'
         $id = [guid]::NewGuid().ToString(); [void](& $send @(, @($first, (Ev 2 check waiting))) '' $id); Assert-True ((& $where $id) -like '* False 0 *') 'an app is missing'
+    }
+    # Reports with the relay's own minute, and with a clock on the computer that can be wrong. Line: type, status, detail, mark and, when it is not now, its minute on that clock.
+    $clock = [DateTimeOffset]'2026-12-30T10:00:00Z'; $utc = { param($Min) $clock.AddMinutes($Min).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }; $sim = @{}
+    $tell = { param($At, [object[]]$Line, $Ahead = 0)
+        $list = @(foreach ($x in $Line) { $sim.Seq++; @{ seq = $sim.Seq; type = $x[0]; status = $x[1]; detail = $x[2]; itemId = $x[3]; timeUtc = (& $utc ($x[4] ?? ($At + $Ahead))) } })
+        $sent = ConvertFrom-TdReport (@{ schema = 1; sentUtc = (& $utc ($At + $Ahead)); runId = $sim.Id; startedUtc = (& $utc $sim.Ahead); user = ''; deviceName = 'PC-0001'; serial = 'S1'; items = @(@{ id = 'a'; name = 'App A'; required = $true }); events = $list } | ConvertTo-Json -Depth 6)
+        $sim.Row = (Update-TdRun -Previous $sim.Row -Report $sent -Device ([pscustomobject]@{ deviceName = 'PC-0001'; serialNumber = 'S1' }) -DeviceId 'd1' -NowUtc (& $utc $At)).Run }
+    $begin = { param($Ahead = 0) $sim.Row = $null; $sim.Seq = 0; $sim.Id = [guid]::NewGuid().ToString(); $sim.Ahead = $Ahead; & $tell 0 @(, @('setup', '', '', '')) $Ahead }
+    $stand = { param($At) $n = $clock.AddMinutes($At); "$(@(ConvertTo-TdLiveRun @($sim.Row) -Now $n)[0].status) $(& $mod { param($r, $n) Test-TdQuietDue $r $n } $sim.Row $n)" }
+    $app = @('check', 'ok', '', 'a'); $boot = 'The computer restarted at 08:00 (computer time).'; $done = @('info', '', 'done', 'win:pre:done'); $reseal = @('info', '', 'Reseal was pressed.', 'win:pre:resealed')
+    $ready = @($app, @('info', '', 'All 1 of 1 apps are installed. Device setup is done.', ''), @('info', '', 'Setup screen, device setup: finished.', ''))
+    It 'does not take a late line about a restart from before it was done for a computer that somebody has' {
+        & $begin; & $tell 30 $ready; & $tell 31 @(, @('info', '', $boot, '', 20)); Assert-Equal $sim.Row.ContinuedSeq 0; Assert-Equal (& $stand 200) 'ready False' 'in a report of its own'
+        & $begin; & $tell 30 ($ready + , @('info', '', $boot, '', 20)); Assert-Equal (& $stand 200) 'ready False' 'in the same report'
+        & $tell 300 @(, @('info', '', $boot, '')); Assert-Equal (& $stand 359) 'ready False'; Assert-Equal (& $stand 361) 'quiet True' 'a real one still counts'
+    }
+    It 'knows that it was switched on again without the line about Reseal, and without the one about the restart' {
+        & $begin; & $tell 30 @($app, $done); Assert-Equal (& $stand 3000) 'ready False'; & $tell 3000 @(, @('info', '', $boot, '')); Assert-Equal (& $stand 3059) 'ready False'; Assert-Equal (& $stand 3061) 'quiet True' 'no Reseal line'
+        foreach ($way in @($app, $done), @($app, $done, $reseal), $ready) { foreach ($said in 'started', 'finished', 'Apps (0 of 3 installed)') {
+            & $begin; & $tell 30 $way; & $tell 3000 @(, @('info', '', "Setup screen, account setup: $said.", '')); Assert-Equal (& $stand 3059) 'progress False' $said; Assert-Equal (& $stand 3061) 'quiet True' $said
+        } }
+        foreach ($said in 'waiting', 'Identification en cours', 'Apps (Identifying)') { & $begin; & $tell 30 $ready; & $tell 32 @(, @('info', '', "Setup screen, account setup: $said.", '')); Assert-Equal (& $stand 3000) 'ready False' "no proof: $said" }
+    }
+    It 'compares on the clock of the relay when the clock of the computer is set right in between' {
+        foreach ($off in 300, -300) { foreach ($way in @($app, $done, $reseal), $ready) {
+            & $begin $off; & $tell 30 $way $off; Assert-Equal (& $stand 200) 'ready False'; & $tell 60 @(, @('info', '', $boot, '')); Assert-Equal (& $stand 119) 'ready False' $off; Assert-Equal (& $stand 121) 'quiet True' "$off minutes ahead"
+            Assert-Equal $sim.Row.ProvisionedUtc (& $utc 30) 'the time on Live is right again'
+        } }
+        & $begin 300; & $tell 30 @($app, $done, $reseal) 300; & $tell 60 @(, @('info', '', $boot, '')); Assert-Equal $sim.Row.AwayMinutes 30
+        # Reseal switches the computer off, so that line often comes after the next start, still with the time of the wrong clock.
+        & $begin 300; & $tell 30 @($app, $done) 300; & $tell 60 @(@('info', '', $boot, ''), @('info', '', 'Reseal was pressed.', 'win:pre:resealed', 331)); Assert-Equal (& $stand 121) 'quiet True'; Assert-Equal ($sim.Row.PreJson | ConvertFrom-Json -DateKind String).reseal (& $utc 31)
+        & $begin 300; & $tell 30 @($app, $done) 300; & $tell 60 @(, @('info', '', $boot, '', 320)); Assert-Equal (& $stand 200) 'ready False' 'a restart from before it was done'
     }
     It 'never says that a setup goes on when there was no pre-provisioning' {
         Reset-Fake; $boot = 'The computer restarted at 08:00 (computer time).'; Assert-Equal (& $send @($first, (& $say 2 $apps), (& $say 3 $screens), (& $say 4 $boot), (Ev 5 started)) 'jdoe@x.com') '1 started'
@@ -1333,7 +1365,7 @@ function Use-Table { param([switch]$Off) & $mod { param($Off)
                 # Two rows on a page, like Azure does with a thousand.
                 $all = @($script:Rows.Keys | Sort-Object | ForEach-Object { $script:Rows[$_].Json | ConvertFrom-Json }); if ($Uri -match 'NextRowKey=([^&]+)') { $from = $Matches[1]; $all = @($all | Where-Object { $_.RowKey -ge $from }) }
                 if ($all.Count -gt 2) { Set-Variable -Name $ResponseHeadersVariable -Value @{ 'x-ms-continuation-NextPartitionKey' = @('p'); 'x-ms-continuation-NextRowKey' = @($all[2].RowKey) } -Scope 1 }
-                return [pscustomobject]@{ value = @($all | Select-Object -First 2) }
+                $want = if ([uri]::UnescapeDataString($Uri) -match '\$select=([\w,]+)') { $Matches[1] -split ',' } else { '*' }; return [pscustomobject]@{ value = @($all | Select-Object -First 2 | Select-Object $want) }          # only the columns that were asked for, like the real table
             }
             $key = [regex]::Match($Uri, "RowKey='([^']+)'").Groups[1].Value; $row = $script:Rows[$key]
             if ($row) { $code = 200; $tag = $row.Tag; $out = $row.Json | ConvertFrom-Json; if ($Uri -match '\$select=([\w,]+)') { $out = $out | Select-Object ($Matches[1] -split ',') } } else { $code = 404 }
@@ -1530,6 +1562,31 @@ Describe 'Is Touchdown itself healthy' {
     }
     & $mod { Set-Item function:script:Get-TdQueueCount $script:CountWas }; Use-Table -Off
 }
+Describe 'A row that is damaged' {
+    Reset-Fake; Use-Table
+    It 'never holds back a report: what cannot be read starts again, with a warning, and the row is whole after it' {
+        foreach ($c in '', 'ChecksJson', 'AboutJson', 'SecurityJson', 'StatsJson', 'NowJson', 'PreJson', 'SetupLogJson', 'LogJson') {
+            foreach ($bad in $(if ($c) { '[{"id":"a","na', '', '[7]' } else { '' })) {
+                Reset-Fake; & $mod { $script:Rows.Clear() }; $id = [guid]::NewGuid().ToString(); [void](Send-Report @((Ev 1 setup), (Ev 2 check ok)) $id); [void](Send-Report (Ev 3 started) $id); if ($c) { Set-TableRow $id @{ $c = $bad } }; [void](Get-Sent)
+                $a = $null; $say = @($(foreach ($n in 4, 5) { $a = Send-Report $(if ($n -eq 4) { Ev 4 setup } else { Ev 5 started }) $id; Assert-Equal $a.StatusCode 200 "$c '$bad' $($a | ConvertTo-Json -Compress)" }) 3>&1)
+                $r = Get-TableRow $id; Assert-Equal $r.LastSeq 5 "$c '$bad'"; foreach ($n in 'ChecksJson', 'AboutJson', 'SecurityJson', 'StatsJson', 'NowJson', 'SetupLogJson', 'LogJson') { Assert-True ($null -ne ($r.$n | ConvertFrom-Json)) "$c '$bad' $n" }
+                if ($c -in 'ChecksJson', 'AboutJson', 'SecurityJson', 'StatsJson', 'PreJson', 'SetupLogJson', 'LogJson' -and $bad -like '*na') { Assert-True ("$say" -match 'could not be read') "$c $say" }
+                # An app that was there already is still there: the log has it.
+                if ($c -ne 'SetupLogJson') { Assert-Equal ($r.ChecksJson | ConvertFrom-Json)[0].status 'ok' "$c '$bad'" }
+            }
+        }
+    }
+    It 'takes a report after valid JSON that holds something else' {
+        $date = '{"by":"windows","done":"x"}', '{"by":"windows","done":"2026-12-19T15:00:00Z","reseal":"x"}', '{"by":"windows","done":"2026-12-19T15:00:00Z","shift":"x"}', '[1]', '1', '"x"'; $line = '[1]', '[1,2]', '1', '[{"seq":"x"}]', '[{"seq":1,"timeUtc":"x"}]', '[{"id":1}]'
+        $logs = & $mod { foreach ($c in $script:LogColumns) { "SetupLogJson$c" } }; $tried = @(foreach ($b in $date) { , @('PreJson', $b) }) + @(foreach ($c in $logs) { foreach ($b in $line) { , @($c, $b) } })
+        foreach ($t in $tried) {
+            Reset-Fake; & $mod { $script:Rows.Clear() }; $id = [guid]::NewGuid().ToString(); [void](Send-Report @((Ev 1 setup), (Ev 2 check ok), @{ seq = 3; type = 'info'; timeUtc = '2026-12-19T15:10:00Z'; itemId = 'win:pre:done'; status = ''; detail = 'done' }) $id @{ user = '' }); Set-TableRow $id @{ $t[0] = $t[1] }
+            $say = "$(& { foreach ($e in @{ seq = 4; type = 'info'; timeUtc = '2026-12-19T16:00:00Z'; itemId = ''; status = ''; detail = 'The computer restarted at 08:00 (computer time).' }, (Ev 5 started), (Ev 6 check ok)) { Assert-Equal (Send-Report $e $id @{ user = '' }).StatusCode 200 "$t" } } 3>&1)"
+            Assert-Equal (Get-TableRow $id).LastSeq 6 "$t"; Assert-True ($say -match 'could not be read') "$t"
+        }
+    }
+    Use-Table -Off
+}
 Describe 'A computer that went silent' {
     Reset-Fake; Use-Table; $env:PSModulePath = "$root\Relay\Modules;$env:PSModulePath"
     $at = { param($Min) [DateTime]::UtcNow.AddMinutes(-$Min).ToString('yyyy-MM-ddTHH:mm:ssZ') }
@@ -1554,9 +1611,33 @@ Describe 'A computer that went silent' {
     It 'says nothing about a pre-provisioned computer in its box' {
         $line = { param($Seq, $Min, $Text) @{ seq = $Seq; type = 'info'; timeUtc = (& $at $Min); itemId = ''; status = ''; detail = $Text } }
         $sent = @((Ev 1 setup), (Ev 2 check ok), (& $line 3 1504 'All 4 of 4 apps are installed. Device setup is done.'), (& $line 4 1503 'Intune says the setup screens are finished.'), (& $line 5 1501 'A restart or shutdown was asked for by CloudExperienceHostBroker.exe.'))
-        foreach ($min in 45, 1500, 4000) { [void](& $start $min @{} $sent); Assert-Equal (& $watch) 0 "$min minutes" }
+        foreach ($min in 45, 1500, 4000) { [void](& $start $min @{ User = ''; Provisioned = 'done' } $sent); Assert-Equal (& $watch) 0 "$min minutes" }
         # One that still waits for an app is not done, and then silence is news.
         [void](& $start 45 @{} ($sent | Where-Object { $_.seq -notin 2, 3 })); Assert-Equal (& $watch) 1; [void](Get-Sent)
+    }
+    It 'tells once about a prepared computer that its person has, after an hour, and never while it still sends' {
+        $done = @(@{ id = 'a'; name = 'Item A'; required = $true; setup = $true; status = 'ok'; timeUtc = '' }) | ConvertTo-Json -AsArray -Compress
+        foreach ($c in @{ User = 'kim@contoso.example'; Provisioned = '' }, @{ User = ''; Provisioned = 'person' }, @{ User = ''; Provisioned = 'done'; ContinuedSeq = 7 }) {
+            $set = @{ State = 'setup'; ChecksJson = $done } + $c; [void](& $start 50 $set); Assert-Equal (& $watch) 0 "$($c.Keys) 50"
+            $id = & $start 65 $set; Assert-Equal (& $watch) 1 "$($c.Keys) 65"; Assert-Equal @(& $quiet).Count 1; Assert-Equal (& $watch) 0; Set-TableRow $id @{ LastSeenUtc = (& $at 600) }; Assert-Equal (& $watch) 0 'still the one alert'
+        }
+        # It said that it stops sending, because nobody signs in. Anything new takes that away, a sign of life without news does not.
+        $last = Ev 3 info; $last.itemId = 'quiet-on-purpose'; $last.detail = 'Nobody has signed in for a long time. This computer stops sending until something happens.'
+        foreach ($more in @(), @(, (Ev 4 info))) {
+            [void](& $start 65 @{} @(@((Ev 1 setup), (Ev 2 check ok), $last) + $more)); Assert-Equal (& $watch) ([int]($more.Count -gt 0)) "$($more.Count) after it"; [void](Get-Sent)
+        }
+        $id = & $start 65 @{} @((Ev 1 setup), (Ev 2 check ok), $last); [void](Send-Report @() $id); Assert-Equal (Get-TableRow $id).QuietOnPurpose $true; Set-TableRow $id @{ LastSeenUtc = (& $at 90) }; Assert-Equal (& $watch) 0
+        [void](Send-Report (Ev 4 info) $id); Assert-Equal (Get-TableRow $id).QuietOnPurpose $false; Set-TableRow $id @{ LastSeenUtc = (& $at 90) }; Assert-Equal (& $watch) 1; [void](Get-Sent)
+        [void](& $start 4000 @{ State = 'setup'; ChecksJson = $done; User = ''; Provisioned = 'done'; ContinuedSeq = 0 }); Assert-Equal (& $watch) 0 'nobody touched it'
+        # It stands at the sign-in page for a day, with a line about its health every 5 minutes.
+        $id = [guid]::NewGuid().ToString(); $t0 = [DateTimeOffset]::UtcNow.AddDays(-1); $utc = { param($Min) $t0.AddMinutes($Min).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }; $row = $null; $seq = 0
+        $tell = { param($Min, $Type, $Status, $Text) $script:Seq7++; $e = Ev $script:Seq7 $Type $Status (& $utc $Min); if ($Text) { $e.detail = $Text }; $r = ConvertFrom-TdReport (New-Report $e $id); (Update-TdRun -Previous $script:Row7 -Report $r -Device ([pscustomobject]@{ deviceName = 'PC-0001'; serialNumber = 'SN1' }) -DeviceId $good.DeviceId -NowUtc (& $utc $Min)).Run }
+        $script:Seq7 = 0; $script:Row7 = $null; $script:Row7 = & $tell 0 setup; $script:Row7 = & $tell 1 check ok
+        for ($m = 5; $m -le 1440; $m += 5) {
+            $script:Row7 = & $tell $m info '' 'Health: processor 5%, memory 40% used, 100 GB disk free.'; if ($m % 60) { continue }; $now = $t0.AddMinutes($m + 4.9)
+            Assert-Equal "$(@(ConvertTo-TdLiveRun @($script:Row7) -Now $now)[0].status) $(& $mod { param($r, $n) Test-TdQuietDue $r $n } $script:Row7 $now)" 'progress False' "$m minutes"
+        }
+        Assert-Equal "$(@(ConvertTo-TdLiveRun @($script:Row7) -Now $t0.AddMinutes(1501))[0].status) $(& $mod { param($r, $n) Test-TdQuietDue $r $n } $script:Row7 $t0.AddMinutes(1501))" 'quiet True' 'and then it is gone for an hour'
     }
     It 'waits a turn after the relay itself was away, because then every computer looks silent' {
         [void](& $start); & $mod { param($s) Edit-TdTrouble { param($t) $t.TurnUtc = $s } } (& $at 60); & $mod { $script:CountWas = ${function:script:Get-TdQueueCount}; function script:Get-TdQueueCount { 0 }; Update-TdTrouble; Set-Item function:script:Get-TdQueueCount $script:CountWas }

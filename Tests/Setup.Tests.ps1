@@ -31,6 +31,16 @@ Describe 'Setup, a first run' {
         Assert-Equal $c.brand.company 'Contoso'; Assert-Equal $c.brand.ticketUrl 'https://help.contoso.com'; Assert-True (-not $c.PSObject.Properties['accept']); Assert-Equal $c.relayUrl "https://touchdown-relay-$script:Sfx.azurewebsites.net"; Assert-Equal $c.version $fakeRel
         Assert-Equal (Get-FakeText 'builtin.json') (Get-FakeText 'touchdown.json'); Assert-Equal (Get-TdBuiltInText "$out\Touchdown-PlatformScript.ps1") (Get-FakeText 'touchdown.json') 'the same one is inside the script'
     }
+    It 'asks for the websites that links may go to, and puts them in the script and not online' {
+        $go = { param([string[]]$Say) Reset-Fake $first; $script:SiteAnswers.Clear(); foreach ($x in $Say) { $script:SiteAnswers.Enqueue($x) }; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); $script:SiteAnswers.Clear(); (Get-TdBuiltInText "$out\Touchdown-PlatformScript.ps1" | ConvertFrom-Json) }
+        $c = & $go ''; Assert-Equal ($c.linkSites -join ',') 'contoso.com' 'the help desk is below it'; Assert-Shown 'Suggested: contoso\.com'; Assert-Equal ((Get-FakeText 'builtin.json' | ConvertFrom-Json).linkSites -join ',') 'contoso.com'; Assert-True ((Get-FakeText 'touchdown.json') -notmatch 'linkSites') 'never online'
+        $c = & $go 'sharepoint.com', 'not a site!', 'https://Help.Contoso.com/new, contoso.sharepoint.com'; Assert-Equal ($c.linkSites -join ',') 'help.contoso.com,contoso.sharepoint.com'; Assert-Shown 'Anybody can have a page at sharepoint\.com'; Assert-Shown 'is not a site'
+        $c = & $go 'any'; Assert-True (-not $c.PSObject.Properties['linkSites']); Assert-Shown 'Links can go to any website'
+        # An update of a setup without that list asks too, suggests the sites that are used now, and only asks once.
+        Reset-Fake 'y', '4', '' -Installed $fakeRel; $t = Get-FakeText 'touchdown.json' | ConvertFrom-Json; $t.brand | Add-Member ticketUrl 'https://desk.fabrikam.example/x' -Force; Set-FakeBlob 'touchdown.json' ($t | ConvertTo-Json -Depth 30) $fakeRel; $script:SiteAnswers.Enqueue(''); Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Shown 'Links can go to: contoso\.com, desk\.fabrikam\.example'
+        $script:Screen.Clear(); foreach ($x in 'y', '4', '') { $script:Answers.Enqueue($x) }; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-NotShown 'Which websites'; Assert-Equal ((Get-FakeText 'builtin.json' | ConvertFrom-Json).linkSites -join ',') 'contoso.com,desk.fabrikam.example'
+        Reset-Fake -Installed; Start-Fake 'update' @{ Yes = $true; TenantId = $fakeCompany }; Assert-Equal $script:Exit 0 (Get-Shown); Assert-NotShown 'Which websites'; Assert-Shown 'start Setup without -Yes'
+    }
     It 'never shows or saves the alert link' {
         Reset-Fake $first; Start-Fake; Assert-Equal $script:SavedLink $fakeLink; Assert-NotShown 'SECRETLINK'
         foreach ($f in Get-ChildItem $out -Filter *.txt) { Assert-True ((Get-Content $f.FullName -Raw) -notmatch 'SECRETLINK') $f.Name }
@@ -139,13 +149,13 @@ Describe 'Setup, when Touchdown is there' {
         Assert-True (-not $script:Deploys[0].ContainsKey('Location') -and -not $script:Deploys[0].ContainsKey('TimeZone')); Assert-Shown 'published 2026-12-28'; Assert-Shown "Updated to $fakeRelX"; Assert-Shown 'choose the new file'
         $in = Get-TdBuiltInText "$out\Touchdown-PlatformScript.ps1" | ConvertFrom-Json; Assert-Equal $in.brand.title 'Almost there'; Assert-Equal $in.version $fakeRel; Assert-Equal ((Get-FakeText 'builtin.json') | ConvertFrom-Json).brand.title 'Almost there'
     }
-    It 'changes the TV page, the own address and the email with an update, and says so first' {
-        Reset-Fake 'y', '1', '', 'n' -Installed; Start-Fake; Assert-Shown '1\. TV page\s+now: off'; Assert-Shown '2\. Own address of the live view\s+now: none'; Assert-Shown '3\. Email when Touchdown has a problem\s+now: it@contoso\.com'; Assert-Equal $script:Writes.Count 0
+    It 'changes digital signage, the own address and the email with an update, and says so first' {
+        Reset-Fake 'y', '1', '', 'n' -Installed; Start-Fake; Assert-Shown '1\. Digital signage on a TV\s+now: off'; Assert-Shown '2\. Own address of the live view\s+now: none'; Assert-Shown '3\. Email when Touchdown has a problem\s+now: it@contoso\.com'; Assert-Equal $script:Writes.Count 0
         Reset-Fake 'y', '1', '', 'y', '' -Installed; $script:Settings.TOUCHDOWN_TV = 'on'; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); foreach ($k in 'WallTv', 'CustomDomain', 'TroubleEmail') { Assert-Equal $script:Deploys[0].ContainsKey($k) $false "$k stays" }; Assert-Equal $script:Settings.TOUCHDOWN_TV 'on'
-        $ready = { $script:Dns = @{ cNameRecords = @("touchdown-live-$script:Sfx.azurewebsites.net"); txtRecords = @('ABC123'); customDomainVerificationTest = 'Passed' } }
+        $ready = { $script:Dns = @{ cNameRecords = @("touchdown-live-$script:Sfx.azurewebsites.net"); customDomainVerificationTest = 'Passed' }; $script:DnsTxt = @{ 'asuid.touchdown.contoso.example' = 'ABC123' } }
         Reset-Fake 'y', '1', '1', 'y', '2', 'https://x', 'Touchdown.Contoso.Example', '3', 'nobody', 'help@contoso.example', '', 'y', '' -Installed; . $ready; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown)
         $d = $script:Deploys[0]; Assert-Equal "$($d.WallTv) $($d.CustomDomain) $($d.TroubleEmail)" 'True touchdown.contoso.example help@contoso.example'; Assert-Shown 'cannot be the name'; Assert-Shown 'it@contoso\.example'
-        Assert-Shown '(?s)Changes\n  TV page: from off to on\n  Own address of the live view: from none to touchdown\.contoso\.example\n  Email when Touchdown has a problem: from it@contoso\.com to help@contoso\.example\n.+without a Microsoft sign-in.+Update now.+OK\s+TV page: on.+/wall-tvs'
+        Assert-Shown '(?s)Changes\n  Digital signage on a TV: from off to on\n  Own address of the live view: from none to touchdown\.contoso\.example\n  Email when Touchdown has a problem: from it@contoso\.com to help@contoso\.example\n.+without a Microsoft sign-in.+Update now.+OK\s+Digital signage on a TV: on.+/wall-tvs'
         foreach ($x in 'y', '1', '1', 'y', '2', 'off', '3', 'off', '', 'y', '') { $script:Answers.Enqueue($x) }; Start-Fake; $d = $script:Deploys[1]; Assert-Equal "$($d.WallTv) $($d.CustomDomain) $($d.TroubleEmail)" 'False off off' (Get-Shown); Assert-Shown 'OK\s+Own address of the live view: none'
     }
     It 'changes nothing of that after a no, a second choice of the same line, or Enter' {
@@ -159,7 +169,7 @@ Describe 'Setup, when Touchdown is there' {
         Reset-Fake 'y', '1', '', 'n' -Installed; $script:NewAlarm = $true; Start-Fake; Assert-Shown '(?s)Changes\n.*third alarm.+0\.50 a month more.+Update now'; Assert-Equal $script:Writes.Count 0
         Reset-Fake 'y', '1', '3', 'off', '', 'n' -Installed; $script:NewAlarm = $true; Start-Fake; Assert-NotShown 'third alarm'; Reset-Fake 'y', '1', '', 'n' -Installed; Start-Fake; Assert-NotShown 'third alarm'
     }
-    It 'says so when the build switched the TV page off again' { Reset-Fake 'y', '1', '1', 'y', '', 'y', '' -Installed; $script:TvRefused = $true; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Shown 'WARN\s+TV page: off\. That is not what you chose'; Assert-NotShown 'To add a TV' }
+    It 'says so when the build switched digital signage off again' { Reset-Fake 'y', '1', '1', 'y', '', 'y', '' -Installed; $script:TvRefused = $true; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Shown 'WARN\s+Digital signage on a TV: off\. That is not what you chose'; Assert-NotShown 'To add a TV' }
     It 'changes nothing on a no to the update, and does not go back to an older version' {
         Reset-Fake 'y', '1', '', 'n' -Installed; Start-Fake; Assert-Equal $script:Writes.Count 0; Assert-Shown 'Nothing was changed'
         Reset-Fake 'y', '1' -Installed '99.0.0'; Start-Fake; Assert-Equal $script:Exit 1; Assert-Shown 'does not go back'; Assert-Equal $script:Writes.Count 0
@@ -235,6 +245,12 @@ Describe 'Setup, when Touchdown was there and nothing is online' {
     It 'refuses a file that the computers would refuse' {
         $c = $own | ConvertFrom-Json; $c.items[0] | Add-Member -NotePropertyName fix -NotePropertyValue ([pscustomobject]@{ label = 'Open'; open = @('C:\Windows\System32\calc.exe') }) -Force; [IO.File]::WriteAllText("$TestDrive\calc.json", ($c | ConvertTo-Json -Depth 30))
         Reset-Fake 'y', '1', '', 'y', '2', "$TestDrive\calc.json", '', '' -Installed; Set-FakeOffline; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Shown 'Every computer would refuse this'; Assert-Equal (Get-FakeText 'touchdown.json') $null
+    }
+    It 'refuses a JPEG that says it is a PNG, and takes a real PNG' {
+        $make = { param($Bytes, $Name) $c = $own | ConvertFrom-Json; $c.brand | Add-Member logo ('data:image/png;base64,' + [Convert]::ToBase64String([byte[]]$Bytes)) -Force; [IO.File]::WriteAllText("$TestDrive\$Name", ($c | ConvertTo-Json -Depth 30)) }
+        & $make (0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 74, 70, 73, 70) 'jpeg.json'; & $make (0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2) 'png.json'
+        Reset-Fake 'y', '1', '', 'y', '1', "$TestDrive\jpeg.json", '', '' -Installed ''; Set-FakeOffline -NoScript; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Shown 'The logo is not a real PNG picture'; foreach ($f in 'touchdown.json', 'builtin.json') { Assert-Equal (Get-FakeText $f) $null $f }
+        Reset-Fake 'y', '1', '', 'y', '1', "$TestDrive\png.json", '' -Installed ''; Set-FakeOffline -NoScript; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-NotShown 'not a real PNG'; Assert-Equal (Get-FakeText 'touchdown.json' | ConvertFrom-Json).brand.logo ($(Get-Content "$TestDrive\png.json" -Raw | ConvertFrom-Json).brand.logo)
     }
     It 'puts the starter online only after a warning and a yes' {
         Reset-Fake 'y', '1', '', 'y', '3', 'n', '', '' -Installed; Set-FakeOffline; Start-Fake; Assert-Equal $script:Exit 0 (Get-Shown); Assert-Shown 'within about 15 minutes'; Assert-Shown 'your policy are gone'; Assert-Equal (Get-FakeText 'touchdown.json') $null

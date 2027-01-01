@@ -17,7 +17,7 @@
     "reportWhenQuiet": { "type": "bool", "defaultValue": false, "metadata": { "description": "Also send the daily summary when there were no setups" } },
     "imagedAt": { "type": "bool", "defaultValue": true, "metadata": { "description": "Look up the approximate location where a computer was set up, from its internet address. Azure does this itself, in the log workspace" } },
     "liveHost": { "type": "string", "defaultValue": "", "metadata": { "description": "The own name of the live view, like touchdown.contoso.example. Empty: only the name Azure gives. The deploy script adds the name and its certificate before this is filled in" } },
-    "wallTv": { "type": "bool", "defaultValue": false, "metadata": { "description": "The wall display on a TV with an 8-digit code, without a Microsoft sign-in. Off unless somebody asks for it: its three addresses ask for a sign-in like all others, and answer 404 after it" } },
+    "wallTv": { "type": "bool", "defaultValue": false, "metadata": { "description": "Digital signage on a TV with an 8-digit code, without a Microsoft sign-in. Off unless somebody asks for it: its three addresses ask for a sign-in like all others, and answer 404 after it" } },
     "planSku": { "type": "string", "defaultValue": "B1" },
     "planCapacity": { "type": "int", "defaultValue": 1, "metadata": { "description": "How many servers" } },
     "workspaceSettings": { "type": "object", "defaultValue": { "sku": { "name": "PerGB2018" }, "retentionInDays": 30 }, "metadata": { "description": "The log workspace. Azure sets back what a template leaves out, so the deploy script gives what is there now." } },

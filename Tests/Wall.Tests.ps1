@@ -1,12 +1,12 @@
-# The page of the wall display: counters, one sentence and a line for each computer, and nothing that the server was not asked for. What the server answers is tested with the relay (Metrics, Tv). Run with PowerShell 7.
+# The page of digital signage: four counters and a line for each computer, and nothing that the server was not asked for. What the server answers is tested with the relay (Metrics, Tv). Run with PowerShell 7.
 $root = Split-Path $PSScriptRoot
 . "$PSScriptRoot\Assert.ps1"
 $node = (Get-Command node -ErrorAction SilentlyContinue).Source
 $html = [IO.File]::ReadAllText("$root\LiveView\Wall\index.html"); $code = [regex]::Match($html, '(?s)<script>/\*td-shared-js\*/(.*)</script>').Groups[1].Value; $plain = [regex]::Match($code, '(?s)// <wall>.*?// </wall>').Value
 $words = [regex]::Match([IO.File]::ReadAllText("$root\LiveView\Shared\td.js"), '(?s)// <status>.*?// </status>').Value          # the real words and colors
-function Invoke-Page { param([string]$Ask) $said = @("const td = (() => { const el = () => null;`n$words`nreturn { STATUS, STAGES, TABS, statusOf, kindOfRun }; })();`n$plain`n$Ask" | & $node -); Assert-Equal $LASTEXITCODE 0 "$said"; $said -join "`n" }
+function Invoke-Page { param([string]$Ask) $said = @("const td = (() => { const el = () => null;`n$words`nreturn { STATUS, STAGES, TABS, statusOf, kindOfRun, tabOf, fiveOf }; })();`n$plain`n$Ask" | & $node -); Assert-Equal $LASTEXITCODE 0 "$said"; $said -join "`n" }
 
-Describe 'The page of the wall display' {
+Describe 'The page of digital signage' {
     It 'loads nothing, never writes HTML, and has both marks of the shared parts' {
         Assert-True ($html -notmatch '(?i)<script[^>]+src|<link|https?://|url\(|@import|innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|DOMParser|setAttribute\(.on')
         foreach ($k in 'css', 'js') { Assert-Equal ([regex]::Matches($html, "/\*td-shared-$k\*/").Count) 1 $k }
@@ -16,23 +16,39 @@ Describe 'The page of the wall display' {
         Assert-Equal (([regex]::Matches($code, 'td\.ask\(([^,)]+)') | ForEach-Object { $_.Groups[1].Value }) -join ' ') "'api/me' 'tv-code' TV ? 'tv-data' : 'wall-data' + (ask.size ? '?' + ask : ''" 'who you are only for the button, and the code only on a TV'
         Assert-True ($code -notmatch 'WebSocket|EventSource|negotiate|\bfetch\(|XMLHttpRequest|td\.header'); Assert-True ($code -match 'let next = 15;')
         # People: off every time the page opens, asked for only after a click, and there is no such button on a TV.
-        Assert-True ($code -match 'misses = 0, at = 0, pages = 1, timer = 0, people = false'); Assert-Equal ([regex]::Matches($code, 'people = ').Count) 2; Assert-True ($code -match "if \(people\) ask\.set\('people', '1'\)"); Assert-True ($code -match "'w-right', TV \? null : who, TV \? null : add")
+        Assert-True ($code -match 'misses = 0, at = 0, pages = 1, timer = 0, people = false'); Assert-Equal ([regex]::Matches($code, 'people = ').Count) 2; Assert-True ($code -match "if \(people\) ask\.set\('people', '1'\)"); Assert-True ($code -match "'w-right', TV \? null : el\('div', 'w-do', who, add\)")
     }
-    It 'takes only the allowed fields, by name, and no person on a TV' -Skip:(-not $node) {
+    It 'hides the names of people at once, also without an answer, and an older answer cannot bring them back' -Skip:(-not $node) {
+        $load = [regex]::Match($code, '(?s)function persons\(on\) \{.*?\n\}').Value + "`n" + [regex]::Match($code, '(?s)async function load\(\) \{.*?\n\}').Value; Assert-True ($load -match 'persons' -and $load -match 'load\(\)')
+        $ask = @'
+const TV = false, SITE = '', night = Infinity, who = { setAttribute() { } }, calm = { ok() { }, look: p => p }, open = [], drawn = []; let data = null, got = 0, problem = null, misses = 0, timer = 0, people = false, asks = 0, timers = 0;
+td.Problem = class extends Error { constructor(kind) { super(''); this.kind = kind; } }; td.ask = address => new Promise((yes, no) => open.push({ address, yes, no })); globalThis.setTimeout = () => ++timers; globalThis.clearTimeout = () => { };
+const draw = () => drawn.push(data && data.list.map(c => c.person || '-').join()), rest = () => new Promise(r => setImmediate(r)), answer = person => ({ inProgress: 1, finishedToday: 0, finished: 0, computers: [{ name: 'PC-0001', status: 'progress', stage: 'Apps', percent: 4, minutes: 1, person }] });
+(async () => {
+  persons(true); open[0].yes(answer('jordan.lee')); await rest(); console.log(open[0].address, drawn.join(' '));
+  load(); persons(false); console.log('hidden', drawn.at(-1), JSON.stringify(data).includes('jordan'), open[2].address);
+  open[1].yes(answer('jordan.lee')); await rest(); console.log('older answer', drawn.length, JSON.stringify(data).includes('jordan'), timers);
+  open[2].no(new td.Problem('offline')); await rest(); console.log('no connection', problem.kind, drawn.at(-1), timers);
+  load(); load(); open[4].yes(answer()); await rest(); open[3].no(new td.Problem('offline')); await rest(); console.log('older error', problem, misses, timers);
+})();
+'@
+        Assert-Equal (Invoke-Page "$load`n$ask") "wall-data?people=1 jordan.lee`nhidden - false wall-data`nolder answer 2 false 1`nno connection offline - 2`nolder error null 0 3"
+    }
+    It 'takes only the allowed fields, by name, and a person only when the server sends one' -Skip:(-not $node) {
         $bad = @'
 const row = { name: 'PC-0001', site: 'Austin', status: 'progress', pre: false, stage: 'Apps', percent: 41, minutes: 18, sinceUtc: '2027-01-01T10:00:00Z' };
 const d = { inProgress: 1, needsAttention: 0, failed: 0, finished: 2, finishedToday: 2, preProvisioned: 'SECRET', device: 'SECRET', message: 'SECRET', site: 'SECRET@contoso.example', most: { site: 'SECRET, Texas', count: 4 }, pattern: { what: 'SECRET', at: 'Apps', count: 4 },
   computers: [{ ...row, serial: 'SECRET', user: 'SECRET', log: ['SECRET'], person: 'PERSON' }, { ...row, name: 'SECRET@contoso.example', site: 'SECRET, Texas' }, { ...row, name: '<b>SECRET</b>', stage: 'SECRET', percent: 900, minutes: -4, sinceUtc: 'SECRET' }, { ...row, status: 'SECRET' }, { ...row, name: { a: 'SECRET' } }, { ...row, name: 'SECRET'.repeat(9), site: 'SECRET'.repeat(9) }, null, 'SECRET'] };
-console.log(JSON.stringify([read(d, true), read(d, false), read({ ...d, pattern: { what: 'failed', at: 'SECRET', count: 4, hours: 2, site: 'SECRET@x', atSite: 4 } }, true)]));
+console.log(JSON.stringify([read(d, true), read(d, false)]));
 '@
-        $said = Invoke-Page $bad; Assert-True ($said -cnotmatch 'SECRET') $said; $tv, $in, $p = $said | ConvertFrom-Json -DateKind String
-        Assert-Equal ($tv.PSObject.Properties.Name -join ' ') 'inProgress preProvisioned needsAttention failed finished finishedToday site ends list most pattern'; Assert-Equal "$($tv.list.Count) $($tv.preProvisioned) $($tv.most)$($tv.pattern)" '5 0 '; Assert-Equal $p.pattern.stage ''
-        Assert-Equal ($tv.list[0].PSObject.Properties.Name -join ' ') 'name site person status pre problems stage percent minutes since'; Assert-Equal (($tv.list.name | Sort-Object -Unique) -join ',') 'No name yet,PC-0001'; Assert-Equal (($tv.list.person | Select-Object -Unique) -join ',') '' 'a TV drops a person, also when one would come'; Assert-Equal @($in.list | Where-Object person -ceq 'PERSON').Count 1
+        $said = Invoke-Page $bad; Assert-True ($said -cnotmatch 'SECRET') $said; $tv, $in = $said | ConvertFrom-Json -DateKind String
+        Assert-Equal ($tv.PSObject.Properties.Name -join ' ') 'inProgress preProvisioned needsAttention finishedToday site ends list' 'no site of the most, and nothing for a sentence'; Assert-Equal "$($tv.list.Count) $($tv.preProvisioned)" '5 0'
+        Assert-Equal ($tv.list[0].PSObject.Properties.Name -join ' ') 'name person status problems percent minutes since'; Assert-Equal (($tv.list.name | Sort-Object -Unique) -join ',') 'No name yet,PC-0001'; foreach ($l in $tv, $in) { Assert-Equal @($l.list | Where-Object person -ceq 'PERSON').Count 1; Assert-Equal @($l.list | Where-Object person -ceq '').Count 4 }
         Assert-Equal (Invoke-Page "console.log([null, [], 'x', 4, {}, { message: 'x' }, { inProgress: '1', finishedToday: 1 }].map(x => String(read(x))).join());") ((@('null') * 7) -join ',')
     }
     It 'shows only the counters when the answer has no computers, also for a TV from before the update' -Skip:(-not $node) {
-        Assert-Equal (Invoke-Page "const r = read({ inProgress: 4, needsAttention: 1, finishedToday: 2, preProvisioned: 3, typicalMinutes: 47, typicalFrom: 9, stages: [], sites: [{ name: 'Austin' }] }, true); console.log([r.inProgress, r.preProvisioned, r.needsAttention, r.finishedToday, r.finished, r.list, r.pattern].join());") '4,3,1,2,,,'
-        Assert-True ($code -match "if \(!data\.list\) \{ page\.classList\.add\('only'\)"); Assert-True ($code -match "d\.finished === null \? box\('Finished', 'ok', 'ok', d\.finishedToday, 'today'\)")
+        Assert-Equal (Invoke-Page "const r = read({ inProgress: 4, needsAttention: 1, finishedToday: 2, preProvisioned: 3, typicalMinutes: 47, typicalFrom: 9, stages: [], sites: [{ name: 'Austin' }] }, true); console.log([r.inProgress, r.preProvisioned, r.needsAttention, r.finishedToday, r.list].join());") '4,3,1,2,'
+        Assert-True ($code -match "if \(!lines\) \{ page\.classList\.add\('only'\)")
     }
     It 'puts what needs somebody first, and the longest and the newest first after that' -Skip:(-not $node) {
         Assert-Equal (Invoke-Page "const c = (name, status, minutes, since) => ({ name, status, minutes, since }); console.log(sorted([c('f1', 'finished', 5, 1), c('f2', 'finished', 5, 9), c('p1', 'progress', 5, 0), c('p2', 'progress', 50, 0), c('w', 'paused', 1, 0), c('r', 'ready', 1, 0), c('d', 'declined', 1, 0), c('q', 'quiet', 1, 0), c('l', 'late', 1, 0), c('x1', 'failed', 1, 2), c('x2', 'failed', 1, 8)]).map(x => x.name).join(' '));") 'x2 x1 l q d p2 p1 w r f2 f1'
@@ -46,16 +62,27 @@ console.log([0, 1, 2, 9].map(at => turn(list(3, 40, 0, 0), 20, at).rows.slice(0,
 '@
         Assert-Equal (Invoke-Page $ask) "1,true,true,true,0 3,true,true,true,0 15,true,true,true,358 56,true,true,true,44 8,true,true,true,340`ntrue,true,true,true"
     }
-    It 'has the sentence of the server in its own words' -Skip:(-not $node) {
-        Assert-Equal (Invoke-Page "const p = (what, at, count, site, atSite) => sentence(read({ inProgress: 0, finished: 0, finishedToday: 0, pattern: { what, at, count, hours: 2, site, atSite } }, true).pattern); console.log([p('failed', 'pre', 6, 'Austin', 5), p('failed', 'Apps', 3, 'Lyon', 3), p('quiet', '', 1200, '', 0), p('late', 'Checklist', 4, '', 0)].join('|'));") '6 computers failed pre-provisioning in the last 2 hours, 5 of them at Austin.|3 computers failed at Apps in the last 2 hours, all of them at Lyon.|1,200 computers stopped reporting in the last 2 hours.|4 computers are taking too long at Checklist.'
+    It 'keeps one that finished with problems with those that need attention: in the order, on every page, and whatever day it was' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Page "const c = (name, status, problems) => ({ name, status, problems }), x = read({ inProgress: 1, needsAttention: 2, finishedToday: 0, computers: [c('f', 'finished'), c('p', 'progress'), c('w', 'finished', true), c('x', 'failed')] }, true), l = inList(x); console.log(l.map(c => c.name + ' ' + td.fiveOf(c) + ' ' + td.tabOf(c)).join('|') + '|' + [0, 1].map(at => turn([l[1], ...Array(9).fill(l[2])], 4, at).rows[0].name).join());") 'x Failed help|w Needs attention help|p In progress now|w,w'
     }
-    It 'takes the color of a computer from the shared rule, and pre-provisioned is green' -Skip:(-not $node) {
-        Assert-Equal (Invoke-Page "const c = (status, stage, more) => { const x = { status, stage, ...more }; return td.kindOfRun(x) + ' ' + pillOf(x) + ' / ' + pillOf(x, true); }; console.log([c('progress', 'Apps'), c('progress', 'Policy'), c('progress', 'Finished'), c('paused', 'Apps'), c('ready', 'Desktop', { pre: true }), c('ready', 'Desktop'), c('failed', 'Apps', { pre: true }), c('failed', 'Apps'), c('late', 'Apps'), c('quiet', 'Apps'), c('declined', 'Policy'), c('finished', 'Finished'), c('finished', 'Finished', { problems: true })].join('|'));") (@('go Apps / Apps', 'warn Policy / Policy', 'warn Window not closed yet / Not closed yet', 'idle Window closed / Window closed', 'ok Pre-provisioned / Pre-provisioned', 'ok Ready for its person / Ready', 'bad Pre-provisioning failed / Pre-prov. failed', 'bad Failed at Apps / Setup failed', 'warn Late at Apps / Running late', 'warn No contact / No contact', 'warn Policy declined / Policy declined', 'ok Ready to work / Ready to work', 'warn Finished with problems / With problems') -join '|')
-        Assert-True ($code -match 'kind = td\.kindOfRun\(c\)'); Assert-True ($html -notmatch '#[0-9a-fA-F]{6}') 'no color of its own'
+    It 'shows only what finished today, as many as the counter says' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Page "const c = (name, status, sinceUtc) => ({ name, status, sinceUtc }), of = finishedToday => inList(read({ inProgress: 1, needsAttention: 1, finished: 3, finishedToday, computers: [c('f1', 'finished', '2026-12-30T10:00:00Z'), c('p', 'progress'), c('f3', 'finished', '2027-01-01T10:00:00Z'), c('x', 'failed'), c('f2', 'finished', '2026-12-31T10:00:00Z')] }, true)).map(x => x.name).join(' '); console.log([of(0), of(1), of(2), of(9)].join('|'));") 'x p|x p f3|x p f3 f2|x p f3 f2 f1'
+    }
+    It 'has no sentence, site, percentage or reason, and a bar only while a setup goes on' {
+        foreach ($x in 'pattern', 'sentence', "percent \+ '%'", 'c\.site', 'pillOf', 'td\.pill', 'd\.most') { Assert-True ($code -notmatch $x) $x }
+        Assert-True ($code -match "td\.fiveOf\(c\) === 'In progress' \? td\.bar\("); Assert-True ($code -match "c\.status === 'ready' \? null : el\('span', 't', td\.span"); Assert-True ($code -match "'Finished today', 'finished', d\.finishedToday")
+    }
+    It 'says since when there is no new data, and nothing when all is well' { Assert-True ($code -match 'news\.textContent = \[problem && misses > 1 && `No new data\$\{since\}`, data\.ends && ends\(data\.ends\)\]\.filter\(Boolean\)'); Assert-True ($code -match 'pages > 1 \? `Page') }
+    It 'hides the buttons until the mouse moves or a key is pressed, and the keyboard can still reach them' {
+        Assert-True ($html -match '<body class="idle">'); Assert-True ($html -match '\.idle \.w-do:not\(:focus-within\)\{opacity:0;pointer-events:none\}'); Assert-True ($html -notmatch 'visibility:hidden'); Assert-True ($code -match "'keydown', e => \{ moved\(\);"); Assert-True ($code -match 'if \(mouse && mouse !== now\) moved\(\)') 'the page moves every minute, and that is not the mouse'
+    }
+    It 'takes the word and the color of a computer from the shared rule, and never says more about it' -Skip:(-not $node) {
+        Assert-Equal (Invoke-Page "const c = (status, stage) => { const x = read({ inProgress: 1, finishedToday: 1, computers: [{ status, stage, problems: true, pre: true }] }, true).list[0]; return td.kindOfRun(x) + ' ' + td.fiveOf(x); }; console.log([c('progress', 'Apps'), c('progress', 'Policy'), c('progress', 'Finished'), c('paused', 'Apps'), c('ready', 'Desktop'), c('failed', 'Apps'), c('late', 'Apps'), c('quiet', 'Apps'), c('declined', 'Policy'), c('finished', 'Finished')].join('|'));") 'go In progress|go In progress|go In progress|go In progress|ok Pre-provisioned|bad Failed|warn Needs attention|warn Needs attention|warn Needs attention|warn Needs attention'
+        Assert-True ($code -match 'td\.state\(c\), ') 'no reason'; Assert-True ($html -notmatch '#[0-9a-fA-F]{6}') 'no color of its own'
     }
     It 'never shows a text of the server when something is wrong' {
         Assert-True ($code -notmatch 'td\.trouble|td\.note|\bproblem\.(title|text|message|data)|\bp\.(title|text|message|data)|console\.') 'the words are its own'
-        foreach ($w in 'No connection', 'Sign in again to keep this display going', 'This account has no access to the wall display') { Assert-True $code.Contains($w) $w }
+        foreach ($w in 'No connection', 'Sign in again to keep this display going', 'This account has no access to digital signage') { Assert-True $code.Contains($w) $w }
         Assert-True ($code -match "problem\.kind === 'denied' \|\| \(TV && \['signedout', 'missing'\]\.includes\(problem\.kind\)\)\) \{ data = null") 'numbers go when the account may not see them'; Assert-True ($code -cnotmatch 'el\([^\r\n]*\bHERE\b') 'the site in the address is not shown'
     }
     It 'loads again once a night, only after a good answer' -Skip:(-not $node) {

@@ -25,6 +25,7 @@
 .under{padding-left:26px;margin-bottom:var(--s4)}textarea.field{min-height:180px}textarea.field.low{min-height:88px}
 details.extra{margin:var(--s4) 0 0;font-size:inherit}details.extra>summary{color:var(--accent);font-size:var(--t-sm);width:max-content;max-width:100%;padding:4px 0}details.extra[open]>summary{margin-bottom:var(--s3)}details.extra>:last-child{margin-bottom:0}details.extra details.extra{margin-top:0}
 .pic{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap}.hold canvas{max-width:64px;max-height:36px}.cols6{display:flex;flex-wrap:wrap;gap:12px;align-items:center}input[type=color]{width:44px;height:36px;padding:3px;border:1px solid var(--field);border-radius:var(--r-ctl);background:var(--ctl);cursor:pointer}
+code.line{display:block;margin:var(--s2) 0;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:12px/1.5 Consolas,monospace;overflow-wrap:anywhere;user-select:all}.when .field{width:auto;min-width:130px}
 ol.how{margin:0 0 var(--s3);padding-left:20px;color:var(--soft);font-size:var(--t-sm)}ol.how li{padding:2px 0}.one{display:flex;gap:var(--s2)}.one .field{flex:1}.masked{-webkit-text-security:disc}
 /* Something to know, inside a part. Plain lines, because a colored box in a box is hard to read. */
 .tell{display:flex;gap:var(--s2);align-items:flex-start;margin:var(--s4) 0;font-size:var(--t-sm)}.tell>svg.i{color:var(--c,var(--idle));margin-top:2px}.tell>div{flex:1}.tell b{display:block}.tell ul{margin:4px 0 0;padding-left:18px}.tell.s-bad b{color:var(--bad)}.tell .link{display:block}
@@ -52,7 +53,7 @@ pre{margin:var(--s2) 0 0;padding:var(--s3);max-height:340px;overflow:auto;border
 
 @media (max-width:1000px){.work,.work.all{grid-template-columns:minmax(0,1fr)}.show{position:static}}
 @media (max-width:640px){.sheet{padding:var(--s4)}.head{align-items:flex-start}#changes{width:100%}#state{text-align:left;flex:1}#state .st{justify-content:flex-start}.path ol{display:none}.path .where{display:block;margin-top:6px;font-size:var(--t-sm);color:var(--soft)}
-#view{margin-left:0}.field{font-size:16px}.ppl>.grow{flex-basis:100%}.link,.tabs button{min-height:36px}.opt{padding:9px 0}.in2,.under{padding-left:0}#form *{scroll-margin-top:108px}
+#view{margin-left:0}#msg .rep{grid-template-columns:1fr 1fr}.field{font-size:16px}.ppl>.grow{flex-basis:100%}.link,.tabs button{min-height:36px}.opt{padding:9px 0}.in2,.under{padding-left:0}#form *{scroll-margin-top:108px}
 .part{grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s3);padding:12px var(--s4)}.part span{grid-column:1;grid-row:2}.part i{grid-column:2;grid-row:1}.parts .body{padding:0 var(--s4) var(--s4)}
 .chg thead{display:none}.chg,.chg tbody{display:block}.chg tr{display:grid;grid-template-columns:1fr auto;padding:8px 0;border-bottom:1px solid var(--line)}.chg td{padding:0;border:0;width:auto!important;grid-column:1/-1}.chg td:first-child{grid-column:1;font-weight:600}.chg .old::before{content:"Before: "}.chg .new::before{content:"New: ";color:var(--soft)}.chg .go1{grid-row:1;grid-column:2}}
 @media (pointer:coarse){.grip{width:32px}.swatch{width:36px;height:36px}input[type=color]{height:44px}}
@@ -90,6 +91,7 @@ display:grid;grid-template-columns:232px 1fr;min-height:540px;overflow:hidden;bo
 #msg .pre{white-space:pre-line;margin-top:8px}#msg .gap{margin-top:8px}#msg .g{border-top:1px solid var(--mline);margin-top:12px;padding-top:10px}#msg .g>b{display:block;font-size:16px;margin-bottom:2px}#msg.slack .g>b{font-size:15px}
 #msg .mr{display:grid;grid-template-columns:2fr 3fr;gap:12px;margin-top:4px}#msg .mr>:first-child{font-weight:600}#msg .mf{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin-top:6px}#msg .mf span{display:block}
 #msg .small{font-size:12px}#msg .at{color:var(--mlink);font-weight:600}#msg .names{display:flex;flex-wrap:wrap;gap:6px}#msg .go{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}#msg .go span{padding:5px 12px;border:1px solid var(--mline);border-radius:4px;font-weight:600}
+#msg .rt{font-size:18px;line-height:1.35}#msg .soft{color:#5f6b73}#msg .rep{display:grid;grid-template-columns:3fr 4fr 6fr 4fr;gap:4px 14px;border-top:1px solid var(--mline);padding:9px 0;margin-top:0;font-size:13px}#msg .pre+.rep{margin-top:14px}
 #msg .lk{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:12px}#msg .lk span{color:var(--mlink);text-decoration:underline}
 /* </own-colors> */
 </style>
@@ -185,19 +187,26 @@ const webButton = i => !!i.fix && !i.fix.arguments && !i.autoOpen && i.fix.open?
 
 // ---- when someone else published in between: keep what this admin changed, take the rest from the newest one
 const tag = x => x.kind ? x.kind + ' ' + String(x.kind === 'group' && x.id || x.name).toLowerCase() : x.id;
+// The newest order, with what this admin moved or added put back behind the one it came after here.
+function inOrder(base, mine, now) {
+  const had = mine.filter(k => base.includes(k)), at = had.map(k => base.indexOf(k)), best = [];          // best: the longest row of them that still has its old order. The others were moved
+  for (let i = had.length - 1; i >= 0; i--) best[i] = [had[i], ...had.map((_, j) => j > i && at[j] > at[i] ? best[j] : []).reduce((a, b) => b.length > a.length ? b : a, [])];
+  const stay = best.reduce((a, b) => b.length > a.length ? b : a, []), out = now.filter(k => stay.includes(k) || !mine.includes(k));
+  mine.forEach((k, i) => { if (!out.includes(k)) out.splice(out.indexOf(mine.slice(0, i).findLast(x => out.includes(x))) + 1, 0, k); }); return out;
+}
 function merge(base, mine, now) {
   if (same(mine, base)) return copy(now);
   if (same(now, base)) return copy(mine);
   if (isBox(mine) && isBox(now)) {
     if (mine.mode !== now.mode || mine.type !== now.type) return copy(mine);          // two kinds of policy or check cannot be mixed
     const b = isBox(base) ? base : {}, out = {};
-    for (const k of new Set([...Object.keys(now), ...Object.keys(mine)])) { const v = merge(b[k], mine[k], now[k]); if (v !== undefined) out[k] = v; }
+    for (const k of new Set([...Object.keys(now), ...Object.keys(mine)])) { const v = k === 'open' && !same(b[k], mine[k]) ? copy(mine[k]) : merge(b[k], mine[k], now[k]); if (v !== undefined) out[k] = v; }
     return out;
   }
-  if (Array.isArray(mine) && Array.isArray(now) && [...mine, ...now].every(x => isBox(x) && tag(x))) {
-    const map = l => new Map((Array.isArray(l) ? l : []).map(x => [tag(x), x])), b = map(base), m = map(mine), n = map(now);
-    const moved = [...m.keys()].filter(k => b.has(k)).join('\n') !== [...b.keys()].filter(k => m.has(k)).join('\n');
-    return [...new Set(moved ? [...m.keys(), ...n.keys()] : [...n.keys(), ...m.keys()])].map(k => merge(b.get(k), m.get(k), n.get(k))).filter(x => x !== undefined);
+  const key = x => typeof x === 'string' ? x : isBox(x) ? tag(x) : undefined;
+  if (Array.isArray(mine) && Array.isArray(now) && [...mine, ...now].every(x => key(x) !== undefined)) {          // a list of words or of things: each one is looked at on its own, so nobody's choice goes away without a word
+    const map = l => new Map((Array.isArray(l) ? l : []).map(x => [key(x), x])), b = map(base), m = map(mine), n = map(now);
+    return inOrder([...b.keys()], [...m.keys()], [...n.keys()]).map(k => merge(b.get(k), m.get(k), n.get(k))).filter(x => x !== undefined);
   }
   return copy(mine);
 }
@@ -207,6 +216,8 @@ function web(u) {
   if (!/^https:\/\//.test(u) || /[\s"<>\\]/.test(u)) return false;
   try { const x = new URL(u); return x.protocol === 'https:' && !!x.hostname && !x.username && !x.password; } catch { return false; }
 }
+// Where links may go, in one line. sites: the list in the package, empty when there is none. Without an answer from the server it only says that there can be one.
+const sitesSaid = sites => !Array.isArray(sites) ? 'Your setup decides which websites links can go to. Without a list of sites there, any website is allowed.' : sites.length ? `Links can only go to ${sites.join(', ')}, and sites under ${sites.length === 1 ? 'it' : 'them'}.` : 'Links can go to any website. Your setup can limit this to your own sites.';
 const typed = o => o.accept?.mode === 'text';
 const hasLink = o => o.accept?.mode === 'link' || (!typed(o) && !!o.accept?.linkUrl);
 function problems(o) {
@@ -348,28 +359,36 @@ function fromFile(text, live) {
 
 // ---- alerts: which place hears what, and what the message shows
 const ALERTS = [['started', 'Autopilot enrollment started'], ['provisioned', 'Pre-provisioning completed'], ['continued', 'Setup resumed'], ['completed', 'Ready to work'], ['overdue', 'Running late'], ['failed', 'Setup failed'], ['quiet', 'No contact'], ['accepted', 'Policy accepted'], ['declined', 'Policy declined']];
-const DAILY = ['daily', 'Daily summary'];          // only for email
+const DAILY = ['daily', 'Daily summary'];          // only for email. With "report" on the place it is the report, and that says when it comes and how
 // What the preview can show. A finished setup has two titles, and both are the alert "completed". A place that only gets problems gets the second one too.
 const SHOWS = ALERTS.flatMap(a => a[0] === 'completed' ? [a, ['problems', 'Finished with problems']] : [a]), gets = (e, k) => e.types.includes(k === 'problems' ? 'completed' : k) || (k === 'problems' && e.types.includes('failed'));
 const MAIL_START = 'This is an automatic message from Touchdown about the setup of one computer. What happened, how it went, and what to do next if something is needed, is in the lines below.';          // the same as in Touchdown.Messages.ps1
-const SETS = [['all', 'Every alert', ALERTS.map(a => a[0])], ['ends', 'Start and finish', ['started', 'provisioned', 'continued', 'completed']], ['bad', 'Only problems', ['overdue', 'failed', 'quiet']], ['work', 'Start, finish and problems', ['started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet']], ['hr', 'Policy answers without technical details (HR)', ['accepted', 'declined']]];
+const SETS = [['all', 'Every alert', ALERTS.map(a => a[0])], ['ends', 'Start and finish', ['started', 'provisioned', 'continued', 'completed']], ['bad', 'Only problems', ['overdue', 'failed', 'quiet']], ['work', 'Start, finish and problems', ['started', 'provisioned', 'continued', 'completed', 'overdue', 'failed', 'quiet']], ['hr', 'Policy answers without technical details (HR)', ['accepted', 'declined']], ['both', 'Success and failures', ['provisioned', 'completed', 'overdue', 'failed', 'quiet']]];
 // The groups in a message. The names on the left are the ones in "hide". "Overview" and "Needs attention" are not here, because they always stay.
 const GROUPS = [['applications', 'Apps', 'Which apps are installed.'], ['afterSignIn', 'After sign-in', 'What the person does themselves, like OneDrive.'], ['scripts', 'Scripts', 'How many scripts finished.'], ['security', 'Security', 'Encryption and other protection.'], ['policy', 'Policy', 'The answer, who gave it and when.'], ['timing', 'Timing', 'How long it took, and how long it was off.'], ['computer', 'Computer', 'The Windows version when setup starts.']];
 const TECH = ['scripts', 'security', 'computer'];          // never there without technical details
 const KIND = { teams: 'Teams', slack: 'Slack', email: 'Email' };
 const PLACE = { most: 20, name: 60, mention: 10, to: 20, link: 2000 };
 const MAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+// The report. What can be left out has the same names as in Touchdown.PlaceRules.ps1. The ones with a 1 are technical details.
+const COLS = [['person', 'Person'], ['policy', 'Policy answer and its record'], ['reason', 'Reason, like the app that failed', 1], ['serial', 'Serial number', 1], ['model', 'Model', 1], ['windows', 'Windows version', 1], ['groupTag', 'Group tag', 1]];
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], hourText = h => `${h % 12 || 12}:00 ${h < 12 ? 'AM' : 'PM'}`;
+const FORMATS = [['html', 'HTML', 'The list is in the email itself, so there is nothing to open.'], ['xlsx', 'Excel', 'A workbook you can sort and filter. The email itself only has the numbers.'], ['csv', 'CSV', 'For other programs. The email itself only has the numbers.'], ['pdf', 'PDF', 'For printing or keeping. Letters from outside Western Europe are simplified. The email itself only has the numbers.']];
+const newReport = () => ({ every: 'week', day: 1, hour: 7, format: 'html', leaveOut: [] }), oldReport = () => ({ ...newReport(), every: 'day' });
+const heard = p => p.types.filter(t => t !== 'daily'), wantsReport = p => p.types.includes('daily');
+// The schedule in words, like "Report every Monday at 7:00 AM as Excel".
+const reportSaid = p => p.report ? `Report ${{ week: 'every ' + DAYS[p.report.day - 1], month: 'on the 1st of every month' }[p.report.every] || 'every day'} at ${hourText(p.report.hour)}${p.report.format === 'html' ? '' : ' as ' + FORMATS.find(f => f[0] === p.report.format)?.[1]}` : DAILY[1];
 const mails = t => [...new Set(String(t ?? '').split(/[\s,;]+/).filter(Boolean))];
-const setOf = p => SETS.find(s => same([...p.types].sort(), [...s[2]].sort()) && (s[0] !== 'hr' || !p.details))?.[0] || 'own';
+const setOf = p => SETS.find(s => same(heard(p).sort(), [...s[2]].sort()) && (s[0] !== 'hr' || !p.details))?.[0] || 'own';
 // Places from before "Pre-provisioning completed", "Setup resumed" or "No contact" do not get them until someone switches them on, so that is said.
 const NEW_ALERTS = [['provisioned', 'continued'], ['quiet'], ['provisioned', 'continued', 'quiet']];
 const getsText = p => {
   const s = SETS.find(x => x[0] === setOf(p)), without = !s && NEW_ALERTS.find(n => !n.some(t => p.types.includes(t)) && setOf({ types: [...p.types, ...n], details: true }) !== 'own'), old = without && SETS.find(x => x[0] === setOf({ types: [...p.types, ...without], details: true }));
-  return (s ? s[1] : old ? old[1] + ', but not ' + ALERTS.filter(a => without.includes(a[0])).map(a => a[1]).join(', ').replace(/, (?=[^,]*$)/, ' or ') : [...ALERTS, DAILY].filter(a => p.types.includes(a[0])).map(a => a[1]).join(', ')) + (p.details || s?.[0] === 'hr' ? '' : ', without technical details');
+  return (s ? (p.kind === 'email' && s[0] === 'bad' ? 'Failures only' : s[1]) + (wantsReport(p) ? ', ' + reportSaid(p).replace(/^./, c => c.toLowerCase()) : '') : old ? old[1] + ', but not ' + ALERTS.filter(a => without.includes(a[0])).map(a => a[1]).join(', ').replace(/, (?=[^,]*$)/, ' or ') : [...ALERTS, [DAILY[0], reportSaid(p)]].filter(a => p.types.includes(a[0])).map(a => a[1]).join(', ')) + (p.details || s?.[0] === 'hr' ? '' : ', without technical details');
 };
 // A place the way the boxes on the page have it, and back. The people are one line of text while someone types.
-const toEdit = p => ({ id: String(p.id ?? ''), kind: p.kind, name: String(p.name ?? ''), types: Array.isArray(p.types) ? [...p.types] : [], details: p.details !== false, hide: Array.isArray(p.hide) ? [...p.hide] : [], who: ((p.kind === 'email' ? p.to : p.mention) || []).join(', '), ...(p.kind === 'email' ? { from: p.from } : {}) });
-const toPlace = e => ({ ...(e.id ? { id: e.id } : {}), name: e.name.trim(), kind: e.kind, types: e.types, details: e.details, hide: e.hide, ...(e.kind === 'teams' ? { mention: mails(e.who) } : e.kind === 'email' ? { from: e.from, to: mails(e.who) } : {}) });
+const toEdit = p => ({ id: String(p.id ?? ''), kind: p.kind, name: String(p.name ?? ''), types: Array.isArray(p.types) ? [...p.types] : [], details: p.details !== false, hide: Array.isArray(p.hide) ? [...p.hide] : [], who: ((p.kind === 'email' ? p.to : p.mention) || []).join(', '), ...(p.kind === 'email' ? { from: p.from, ...(p.report ? { report: copy(p.report) } : {}) } : {}) });
+const toPlace = e => ({ ...(e.id ? { id: e.id } : {}), name: e.name.trim(), kind: e.kind, types: e.types, details: e.details, hide: e.hide, ...(e.kind === 'teams' ? { mention: mails(e.who) } : e.kind === 'email' ? { from: e.from, to: mails(e.who), ...(e.report && wantsReport(e) ? { report: e.report } : {}) } : {}) });
 // The same list as in the relay. This one only helps early: the server decides.
 const HOSTS = { slack: ['hooks.slack.com', 'hooks.slack-gov.com'], teams: ['.api.powerplatform.com', '.logic.azure.com', '.logic.azure.us', '.api.gov.powerplatform.microsoft.us', '.api.high.powerplatform.microsoft.us', '.api.appsplatform.us'] };
 // What is wrong with a pasted link, or nothing. The link itself is never in the answer.
@@ -394,7 +413,8 @@ function placeProblems(e, link) {
   const out = [], who = mails(e.who), wrong = who.filter(m => !MAIL.test(m) || m.length > 254);
   if (e.kind !== 'email' && (link || !e.id)) { const w = badLink(e.kind, link); if (w) out.push([w, 'hook']); }
   if (!e.name.trim()) out.push(['Give this place a name.', 'alName']); else if (e.name.trim().length > PLACE.name) out.push([`The name can have ${PLACE.name} characters at most.`, 'alName']);
-  if (!e.types.length) out.push(['Pick at least one alert.', 'alSet']);
+  if (!e.types.length) out.push([e.kind === 'email' ? 'Pick which alerts to send, or the report.' : 'Pick at least one alert.', 'alSet']);
+  if (e.kind === 'email' && !e.id && !MAIL.test(e.from)) out.push(['Type the address of the mailbox.', 'alFrom']);
   if (e.kind !== 'slack' && wrong.length) out.push([`${wrong[0].slice(0, 60)} is not a full email address.`, 'alWho']);
   if (e.kind === 'teams' && who.length > PLACE.mention) out.push([`${PLACE.mention} people at most.`, 'alWho']);
   if (e.kind === 'email' && !who.length) out.push(['Type at least one email address.', 'alWho']); else if (e.kind === 'email' && who.length > PLACE.to) out.push([`${PLACE.to} email addresses at most.`, 'alWho']);
@@ -404,6 +424,14 @@ function placeProblems(e, link) {
 function shown(sample, e) {
   const m = e && !e.details ? sample.plain : sample.full; if (!isBox(m)) return null;
   return { ...m, Lines: m.Lines || [], Groups: (m.Groups || []).filter(g => g.Key === 'attention' || !e?.hide.includes(g.Key)) };
+}
+// The report the way an email has it, with four made-up computers and only the columns that are left in.
+const SHOWN = [['PC-0005', 'Failed', 'Zscaler Client Connector: the installer ran into a problem (1603)', 'morgan.diaz@contoso.example', 'SN73652', 'Dell Latitude 5450', 'Dec 23, 2:04 PM', '1 h 11 min', ''], ['PC-0009', 'Needs attention', 'No contact, last heard from Dec 25, 6:44 PM', 'robin.haas@contoso.example', 'SN77304', 'Dell Latitude 5450', '', '', ''], ['PC-0001', 'Finished', '', 'jordan.lee@contoso.example', 'SN70000', 'Dell Latitude 5450', 'Dec 21, 8:46 AM', '41 min', 'Accepted Dec 21'], ['PC-0002', 'Finished', '', 'alex.kim@contoso.example', 'SN70913', 'ThinkPad T14 Gen 5', 'Dec 21, 10:15 PM', '58 min', 'Accepted Dec 21']];
+function drawReport(e) {
+  const r = e.report || oldReport(), days = { week: ['December 21 to 27, 2026', '2026-12-21-to-2026-12-27'], month: ['December 2026', '2026-12-01-to-2026-12-31'] }[r.every] || ['December 21, 2026', '2026-12-21'], has = k => !r.leaveOut.includes(k) && (e.details || !COLS.find(p => p[0] === k)[2]), file = r.format !== 'html', cell = (...l) => part('div', '', l.filter(Boolean).map((t, i) => part('div', i ? 'small soft' : '', t)));
+  return part('div', 'in', part('div', 'rt', 'Computers set up, ' + days[0]), part('div', 'pre', `4 computers: 2 finished, 1 needs attention, 1 failed\nSuccess rate 67%. Typical duration 50 min.` + (has('reason') ? '\nMost common failure: Zscaler Client Connector, on 1 computer.' : '')),
+    file ? [part('div', 'gap', 'The list is in the attached file.'), part('div', 'go', part('span', '', `touchdown-${days[1]}.${r.format}`))]
+      : SHOWN.map(([pc, status, why, who, sn, model, end, took, policy]) => part('div', 'rep', cell(pc, has('serial') && sn, has('model') && model), part('div', '', part('div', status === 'Finished' ? '' : 'attention', status), has('reason') && why && part('div', 'small soft', why)), cell(has('person') ? who : '', has('policy') && policy), cell(end && 'Finished ' + end, took && 'Took ' + took))));
 }
 const parts = m => ({ body: String(m.Body ?? ''), lines: (m.Lines || []).filter(Boolean), flat: (m.Groups || []).filter(g => !g.Title).flatMap(g => Object.entries(g.Rows || {})), groups: (m.Groups || []).filter(g => g.Title).map(g => [g.Title, Object.entries(g.Rows || {})]), log: (m.Log || []).filter(Boolean), links: Object.keys(m.Links || {}), tone: ['good', 'accent', 'attention'].includes(m.Tone) ? m.Tone : 'warning' });
 // The same parts in the same order as New-TdTeamsCard, ConvertTo-TdSlackBody and ConvertTo-TdEmailBody. A test compares them.
@@ -433,7 +461,7 @@ const SECTIONS = [['look', 'Company'], ['words', 'Words and help'], ['apps', 'Ap
 const VIEWS = [['all', 'Everything'], ['history', 'History'], ['review', 'Review and publish']], STEPS = [['look', 'Company'], ['apps', 'Apps'], ['signins', 'Sign-ins'], ['policy', 'Policy'], ['alerts', 'Alerts'], ['review', 'Publish']], isStep = t => STEPS.some(s => s[0] === t);
 const ALL = [...SECTIONS.filter(Boolean), ...VIEWS].map(s => s[0]);          // each has its own address, like #apps
 const NOT_LIST = ['alerts', 'people'];          // those two have calls of their own, so they work when the checklist does not
-let S = null, live = null, etag = '', first = false, builtIn = false, cannot = '', versions = [], me = {}, A = null, liveA = null, etagA = '';          // S and A are being edited, live and liveA are what the server has
+let S = null, live = null, etag = '', first = false, builtIn = false, cannot = '', sites = null, versions = [], me = {}, A = null, liveA = null, etagA = '';          // S and A are being edited, live and liveA are what the server has
 let listBad = null, peopleBad = null, past = [], tab = 'all', steps = false, guessed = '', stage = 'work', dark = matchMedia('(prefers-color-scheme: dark)').matches, openApp = '', adding = false, lit = '', busy = '', refused = [], refusedPeople = [], noStore = false, shut = false;
 // Alerts are not part of the checklist. E is the place that is open, E0 is how it was. A pasted link is in neither: it is only ever in its own box and in the request that saves it.
 let alerts = null, alertsBad = null, alertsAsked = 0, E = null, E0 = null, pickEach = false, linkGone = false, news = {}, refusedPlace = [], alertType = 'failed', alertAs = 'teams', hook = null, swapping = null;          // swapping: the place whose saved link is being replaced
@@ -500,6 +528,7 @@ const DOES = {
   people: ['Saving people', 'nothing was saved', 'it may be saved already', () => 'Your changes are still on this page. Do not close it yet.'],
   place: ['Saving this alert place', 'nothing was saved', 'it may be saved already', () => 'What you typed is still on this page, except the link. Do not close it yet.'],
   gone: ['Removing this alert place', 'nothing was removed', 'it may be removed already', () => ''],
+  report: ['Making the report', 'there is no file', 'there is no file', () => ''],
   test: ['Sending the test', 'nothing was sent', 'the test may be on its way', () => ''],
   version: ['Opening that version', 'nothing was changed', 'nothing was changed', () => ''],
 };
@@ -527,7 +556,7 @@ function door(title, text, ...more) { shut = true; guard(); $('changes').hidden 
 
 const peopleOf = x => ({ ...(isBox(x) ? x : {}), people: Array.isArray(x?.people) ? x.people : [] });
 function takePeople(d) { const n = peopleOf(d.access); A = A && !same(A, liveA) ? merge(liveA, A, n) : copy(n); liveA = n; etagA = d.accessEtag; peopleBad = null; if (d.me) me = isBox(d.me) ? d.me : { name: String(d.me) }; }
-function take(d) { live = noTrue(d.checklist); etag = d.etag ?? ''; builtIn = !!d.builtIn; first = !!d.first; cannot = d.canPublish === false ? d.message || 'Nothing can be published yet. Run Set-TouchdownChecklist.ps1 once, then refresh this page.' : ''; versions = Array.isArray(d.versions) ? d.versions : []; listBad = null; }
+function take(d) { sites = Array.isArray(d.linkSites) ? d.linkSites.map(String) : d.builtIn && d.canPublish !== false ? [].concat(d.checklist.linkSites ?? []) : null; live = noTrue(d.checklist); etag = d.etag ?? ''; builtIn = !!d.builtIn; first = !!d.first; cannot = d.canPublish === false ? d.message || 'Nothing can be published yet. Run Set-TouchdownChecklist.ps1 once, then refresh this page.' : ''; versions = Array.isArray(d.versions) ? d.versions : []; listBad = null; }
 const closed = e => { if (e.why === 'role') door('Only admins can open the Configurator', e.message || 'An admin can add you under People.', linkTo('live', 'Open Live')); else if (e.why === 'out') door('Your sign-in has ended', 'Sign in again to go on.', button('Sign in', () => location.reload())); return ['role', 'out'].includes(e.why); };
 async function loadList() {
   listBad = null; form();
@@ -603,13 +632,19 @@ const linkNow = () => hook?.value.trim() || '';
 const unsaved = () => !!E && (!same(E, E0) || linkGone || !!linkNow());
 function noLink() { if (hook) { hook.value = ''; hook = null; } }
 const newPlace = () => ({ id: '', kind: 'teams', name: alerts?.places.some(p => p.name === 'IT alerts') ? '' : 'IT alerts', types: [...SETS.find(s => s[0] === 'work')[2]], details: true, hide: [], who: '' });
-function openPlace(e) { noLink(); E = e; E0 = copy(e); pickEach = setOf(e) === 'own'; linkGone = false; news = {}; refusedPlace = []; alertAs = e.kind; if (!gets(e, alertType)) alertType = ALERTS.find(a => e.types.includes(a[0]))?.[0] || alertType; }
+// The simple choice for email has fewer ways. Anything else shows the whole list.
+const SIMPLE = ['bad', 'both'], setShown = e => pickEach ? 'own' : e.kind !== 'email' ? setOf(e) : !heard(e).length ? 'none' : SIMPLE.includes(setOf(e)) ? setOf(e) : 'own';
+const mailbox = () => alerts?.places.find(p => p.kind === 'email')?.from || '';
+// Every email place has its own report, so a second one is for other people or another rhythm. It starts without alerts, and with a name that is not taken.
+const newName = (n = 1) => { const t = 'IT by email' + (n > 1 ? ' ' + n : ''); return alerts?.places.some(p => p.name === t) ? newName(n + 1) : t; };
+const newMail = () => ({ id: '', kind: 'email', name: newName(), types: [...(mailbox() ? [] : SETS.find(s => s[0] === 'bad')[2]), 'daily'], details: true, hide: [], who: '', from: mailbox(), report: newReport() });
+function openPlace(e) { noLink(); E = e; E0 = copy(e); pickEach = false; pickEach = setShown(e) === 'own'; linkGone = false; news = {}; refusedPlace = []; alertAs = e.kind; if (e.kind === 'email' && wantsReport(e)) alertType = 'daily'; else if (!gets(e, alertType)) alertType = ALERTS.find(a => e.types.includes(a[0]))?.[0] || alertType; }
 function closePlace() { noLink(); E = E0 = null; linkGone = false; refusedPlace = []; }
 // Going to another section: the link goes, the rest stays until it is saved or cancelled.
 function leaveAlerts() { news = {}; if (busy || !E) return noLink(); if (!unsaved()) return closePlace(); if (linkNow()) linkGone = true; noLink(); }
 function takeAlerts(d) {
   alertsAsked++;          // an answer that was asked for earlier is older than this one
-  alerts = { places: (Array.isArray(d.places) ? d.places : []).filter(isBox), etag: d.etag ?? '', samples: isBox(d.samples) ? d.samples : alerts?.samples || {}, ready: 'ready' in d ? d.ready !== false : alerts?.ready !== false, old: d.old === true };
+  alerts = { places: (Array.isArray(d.places) ? d.places : []).filter(isBox), etag: d.etag ?? '', samples: isBox(d.samples) ? d.samples : alerts?.samples || {}, ready: 'ready' in d ? d.ready !== false : alerts?.ready !== false, old: d.old === true, mail: isBox(d.mail) ? d.mail : alerts?.mail || null, zone: String(d.zone || alerts?.zone || '') };
 }
 async function loadAlerts() {
   const n = ++alertsAsked;
@@ -643,7 +678,7 @@ async function newerPlaces(link) {
   if (!E.id) return halt('warn', 'Someone else changed the alerts first', 'So nothing was saved yet. You now have the newest list, and what you typed is still here. ' + again);
   const now = alerts.places.find(p => p.id === E.id);
   if (!now) { const name = E.name; closePlace(); return halt('warn', `Someone else removed ${name || 'this alert place'}`, 'So nothing was saved.'); }
-  const theirs = toEdit(now); E = merge(E0, E, theirs); E0 = theirs; pickEach ||= setOf(E) === 'own';
+  const theirs = toEdit(now), split = e => ({ ...e, who: mails(e.who) }); E = merge(split(E0), split(E), split(theirs)); E.who = E.who.join(', '); E0 = theirs; pickEach ||= setShown(E) === 'own';
   halt('warn', 'Someone else changed the alerts first', 'So nothing was saved yet. You now have the newest list with your changes on top. ' + again);
 }
 async function removePlace(id) {
@@ -658,9 +693,9 @@ async function removePlace(id) {
   }
   busy = ''; show(); if (tab === 'alerts') focusOn(alerts.places.some(p => p.id === id) ? 'remove-' + id : 'head');
 }
-async function testPlace(id) {
-  if (busy) return; busy = 'test-' + id; form();
-  try { await ask('builder/alerts/test', { id }); news = { [id]: 'sent' }; halt(); }
+async function testPlace(id, report) {
+  const key = (report ? 'report-' : 'test-') + id; if (busy) return; busy = key; form();
+  try { await ask('builder/alerts/test', { id, ...(report ? { about: 'report' } : {}) }); news = { [id]: report ? 'mailed' : 'sent' }; halt(); }
   catch (e) {
     if (!e.why) throw e;
     if (e.why === 'wait') { news = { [id]: 'wait' }; halt(); }
@@ -668,7 +703,17 @@ async function testPlace(id) {
     else if (e.why === 'none') { news = {}; halt('bad', 'The test was not sent', 'This alert place no longer exists.'); await loadAlerts(); }
     else await trouble(e, 'test');
   }
-  busy = ''; form(); if (tab === 'alerts') focusOn('test-' + id);
+  busy = ''; form(); if (tab === 'alerts') focusOn(key);
+}
+// The report as a file, with what is on the page now, also when that is not saved yet.
+async function getReport() {
+  if (busy || !E) return; busy = 'getReport'; form();
+  try {
+    const d = await ask('builder/report', { report: E.report || oldReport(), details: E.details }), a = el('a', { download: String(d.name).replace(/[^\w.-]/g, '_') });
+    a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(d.data), c => c.charCodeAt(0))], { type: String(d.type) })); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    halt(); say(d.computers ? `The report has ${plural(d.computers, 'computer')}.` : 'No computers were set up in this time, so the report is empty.');
+  } catch (e) { if (!e.why) throw e; if (e.why === 'problems') halt('bad', 'The report was not made', e.problems.join(' ')); else await trouble(e, 'report'); }
+  busy = ''; form(); if (tab === 'alerts') focusOn('getReport');
 }
 // Only this line changes while someone pastes, so the box keeps its place.
 function linkHint() { const h = $('linkSays'); if (!h) return; const v = linkNow(), w = v && badLink(E.kind, v); h.className = w ? 'err' : ''; h.textContent = v ? w || 'This looks right.' : linkGone ? 'The link is not kept on this page. Paste it again.' : E.id ? 'The old link works until you save a new one.' : 'Treat it like a password. Anyone who has it can post in the channel. Once it is saved, nobody can see it again.'; }
@@ -780,12 +825,12 @@ function size() { const win = $('win'), W = +win.dataset.width; win.style.zoom =
 const build = x => typeof x === 'object' ? el(x.t, x.c, x.k.map(build)) : String(x);
 const seen1 = () => E || (alerts?.places[0] ? toEdit(alerts.places[0]) : newPlace());
 function letter() {
-  const e = seen1(), list = SHOWS.filter(a => gets(e, a[0])), box = $('msg'); if (!list.some(a => a[0] === alertType)) alertType = list.at(-1)?.[0] || 'daily'; alertAs = e.kind;
-  const m = alertType === 'daily' ? null : shown(alerts?.samples?.[alertType] || {}, e), had = box.scrollTop, named = /\{(user|email)\}/.test(S?.messages?.[alertType]?.title || '');
+  const e = seen1(), list = [...SHOWS.filter(a => gets(e, a[0])), ...(e.kind === 'email' && wantsReport(e) ? [['daily', e.report ? 'Report' : DAILY[1]]] : [])], box = $('msg'); if (!list.some(a => a[0] === alertType)) alertType = list.at(-1)?.[0] || 'daily'; alertAs = e.kind;
+  const report = alertType === 'daily' && e.report, m = report ? {} : alertType === 'daily' ? null : shown(alerts?.samples?.[alertType] || {}, e), had = box.scrollTop, named = /\{(user|email)\}/.test(S?.messages?.[alertType]?.title || '');
   $('win').hidden = true; box.hidden = !m; $('show').setAttribute('aria-label', 'What the alert looks like. Everything in it is made up.');
-  $('made').textContent = alertType === 'daily' ? 'This one only gets the daily summary, and there is no example of that.' : !m ? 'There is no example of this one.' : `This is how one alert looks in ${alertAs === 'email' ? 'an email' : 'the channel'}. Everything in it is made up.` + (named ? ' Your own title for this alert has {user} or {email} in it, so Teams and Slack show who it is.' : '');
+  $('made').textContent = report ? 'This is how the report looks. Everything in it is made up.' : alertType === 'daily' ? 'This one only gets the daily summary, and there is no example of that.' : !m ? 'There is no example of this one.' : `This is how one alert looks in ${alertAs === 'email' ? 'an email' : 'the channel'}. Everything in it is made up.` + (named ? ' Your own title for this alert has {user} or {email} in it, so Teams and Slack show who it is.' : '');
   box.className = alertAs + (dark && alertAs !== 'email' ? ' dk' : ''); const [letterOf, name, small] = { teams: ['W', 'Workflows', 'Posts in the channel'], slack: ['T', 'Touchdown', 'App'], email: ['T', 'Touchdown', 'Email'] }[alertAs];
-  box.replaceChildren(...(m ? [el('div', 'from', el('i', { 'aria-hidden': 'true' }, letterOf), el('div', '', el('b', '', name), ' ', el('span', '', small))), build(alertAs === 'slack' ? drawSlack(m) : alertAs === 'email' ? drawMail(m) : drawTeams(m, e.kind === 'teams' ? mails(e.who).slice(0, PLACE.mention) : []))] : []));
+  box.replaceChildren(...(m ? [el('div', 'from', el('i', { 'aria-hidden': 'true' }, letterOf), el('div', '', el('b', '', name), ' ', el('span', '', small))), build(report ? drawReport(e) : alertAs === 'slack' ? drawSlack(m) : alertAs === 'email' ? drawMail(m) : drawTeams(m, e.kind === 'teams' ? mails(e.who).slice(0, PLACE.mention) : []))] : []));
   box.scrollTop = had; choose(list);
 }
 // The choices above the preview. Changed in place, so the button someone just pressed keeps the focus.
@@ -954,7 +999,7 @@ function appEdit(i, n) {
   const p = `items.${n}.`, fresh = !live.items.some(x => x.id === i.id), kind = KINDS[i.check.type], list1 = S.items.filter(x => !!x.fix === !!i.fix).map(x => x.id), at = list1.indexOf(i.id);
   const move = d => { const l = [...list1]; l.splice(at + d, 0, l.splice(at, 1)[0]); change('', s => { s.items = reorder(s.items, l); }, true); say(`${i.name} is number ${at + d + 1} of ${l.length}.`); focusOn((d < 0 ? 'up-' : 'down-') + i.id); if (document.activeElement.disabled || document.activeElement === document.body) focusOn('edit-' + i.id); };
   const turnButton = on => { change('', s => { const x = s.items[n]; if (on) x.fix = copy(live.items.find(y => y.id === x.id && webButton(y))?.fix || { label: 'Open', open: [''] }); else delete x.fix; }); goTo(on ? 'signins' : 'apps', p + (on ? 'fix.open.0' : 'name')); say(on ? `${i.name} is now under Sign-ins, because people do it themselves.` : `${i.name} is now under Apps.`); };
-  return el('div', 'in2', text(p + 'name', 'Name people see'), text(p + 'help', 'Help text under it'), i.fix ? text(p + 'fix.label', 'Words on the button') : null, i.fix && webButton(i) ? text(p + 'fix.open.0', 'Web page the button opens', { type: 'url', max: 260, hint: SAFE }) : null,
+  return el('div', 'in2', text(p + 'name', 'Name people see'), text(p + 'help', 'Help text under it'), i.fix ? text(p + 'fix.label', 'Words on the button') : null, i.fix && webButton(i) ? text(p + 'fix.open.0', 'Web page the button opens', { type: 'url', max: 260, hint: SAFE, note: sitesSaid(sites) }) : null,
     tick(p + 'required', 'Setup waits for this', 'Setup is not finished until it is done.'),
     extras('app', 'More options', fresh && kind ? text(p + 'check.name', `Exact name Touchdown looks for (${kind[0]})`, { max: ['app', 'appx'].includes(i.check.type) ? 260 : 100, note: kind[1] }) : el('p', 'f say', 'Touchdown looks for: ' + checkText(i.check)),
       number(p + 'timeoutMinutes', 'Turns red after', 'minutes', 'It keeps looking, and can still turn green.', true), number(p + 'slowAfterMinutes', 'Says "this takes long" after', 'minutes', 'For big installs, so people do not worry.', true), i.slowAfterMinutes || i.slowNote ? text(p + 'slowNote', 'What it says then', { hint: 'Still installing. This one is big, so it can take a while.' }) : null,
@@ -963,7 +1008,7 @@ function appEdit(i, n) {
 }
 function addForm(self) {          // self: something people do themselves, with a button to a web page
   const name = el('input', { id: 'newName', maxlength: 60, autocomplete: 'off' }), look = el('input', { id: 'newLook', maxlength: 260, autocomplete: 'off', spellcheck: 'false', placeholder: KINDS.app[2] }), help = el('input', { id: 'newHelp', maxlength: 140, autocomplete: 'off' }), page = el('input', { id: 'newPage', type: 'url', maxlength: 260, autocomplete: 'off', placeholder: SAFE }); let must = true;
-  const kind = select('newKind', Object.entries(KINDS).map(([k, v]) => [k, v[0]]), 'app', k => { hint.textContent = KINDS[k][1]; look.placeholder = KINDS[k][2]; f2.wrong(); }), f1 = field('Name people see', name), f2 = field(self ? 'The exact name of the app that shows it is done' : 'Its exact name on the computer', look, KINDS.app[1]), hint = f2.lastChild, f3 = field('Web page the button opens', page);
+  const kind = select('newKind', Object.entries(KINDS).map(([k, v]) => [k, v[0]]), 'app', k => { hint.textContent = KINDS[k][1]; look.placeholder = KINDS[k][2]; f2.wrong(); }), f1 = field('Name people see', name), f2 = field(self ? 'The exact name of the app that shows it is done' : 'Its exact name on the computer', look, KINDS.app[1]), hint = f2.lastChild, f3 = field('Web page the button opens', page, sitesSaid(sites));
   name.oninput = () => f1.wrong(); look.oninput = () => f2.wrong(); page.oninput = () => f3.wrong(); const cancel = () => { adding = false; form(); focusOn('addApp'); };
   return el('form', { class: 'fields', novalidate: true, onsubmit: e => {
     e.preventDefault(); e.stopPropagation(); const n = clean(name.value).trim(), type = kind.value, l = exact(type, clean(look.value)), why = badCheck(type, l), twice = S.items.some(i => i.check.type === type && String(i.check.name).toLowerCase() === l.toLowerCase()), u = page.value.trim(), no = self && !web(u);
@@ -971,7 +1016,8 @@ function addForm(self) {          // self: something people do themselves, with 
     adding = false; let id = ''; change('', s => { const i = addApp(s, n, type, l, must, clean(help.value).trim()); id = i.id; if (self) i.fix = { label: 'Open', open: [u] }; }, true); focusOn('edit-' + id); say(`${n} is added at the end of the list.`);
   } }, f1, self ? f3 : null, field('What kind of app is it?', kind), f2, field('Help text under it', help, 'Optional.'), check1('Setup waits for this', '', true, v => { must = v; }), el('div', 'links after', button('Add', null, { type: 'submit' }), link('Cancel', cancel, 'quiet')));
 }
-const adder = (self, name) => adding ? addForm(self) : el('div', 'links after', button(name, () => { adding = true; form(); focusOn('newName'); }, { id: 'addApp', disabled: S.items.length >= MOST.items }), S.items.length >= MOST.items ? el('span', 'say', `${MOST.items} is the most there can be.`) : null);
+let addBox = null, whoBox = null;          // the form somebody is typing in. It stays the same one when the page is drawn again
+const adder = (self, name) => adding ? addBox ||= addForm(self) : (addBox = null) || el('div', 'links after', button(name, () => { adding = true; form(); focusOn('newName'); }, { id: 'addApp', disabled: S.items.length >= MOST.items }), S.items.length >= MOST.items ? el('span', 'say', `${MOST.items} is the most there can be.`) : null);
 
 // ---- alerts
 const ROLES = [['admin', 'Admin', 'Changes everything here and publishes. Sees Live, policy records and reasons for declining.'], ['viewer', 'Viewer', 'Sees Live and Metrics. Changes nothing, and never sees policy records or reasons.']];
@@ -980,8 +1026,8 @@ const MAKE = {
   slack: ['Open api.slack.com/apps, choose Create New App, then From scratch, and pick your workspace.', 'Open Incoming Webhooks, switch it on, then choose Add New Webhook to Workspace and pick the channel.', 'Copy the link that starts with hooks.slack.com and paste it here.'],
 };
 const REMOVE = {
-  teams: 'Also delete the workflow in Teams: channel menu, Workflows. Until then the link itself keeps working for anyone who has it.',
-  slack: 'Also delete the webhook in Slack: api.slack.com/apps, your app, Incoming Webhooks. Until then the link itself keeps working for anyone who has it.',
+  teams: 'Also delete the webhook in Teams, because the old link keeps working there for anyone who has it: channel menu, Workflows, then delete the workflow.',
+  slack: 'Also delete the webhook in Slack, because the old link keeps working there for anyone who has it: api.slack.com/apps, your app, Incoming Webhooks.',
   email: 'The mailbox itself stays as it is. To add these emails again later, run Add-TouchdownAlerts.ps1.',
 };
 // The box for the link. Drawn as dots like a password, but it is not one for the browser, so the browser never offers to keep it.
@@ -994,24 +1040,53 @@ function linkField() {
   const look = button(hidden() ? 'Show' : 'Hide', () => { const open = hidden(); mine.dataset.open = open ? '1' : ''; if (dots) mine.classList.toggle('masked', !open); else mine.type = open ? 'text' : 'password'; look.textContent = open ? 'Hide' : 'Show'; look.setAttribute('aria-pressed', open); }, { id: 'hookLook', label: 'Show the link', 'aria-pressed': String(!hidden()) }); if (dots) mine.dataset.dots = '1';
   return [el('div', 'f', el('label', { for: 'hook', class: 'lab' }, E.id ? 'New webhook link' : 'Webhook link'), el('div', 'one', mine, look), el('small', { id: 'linkSays', role: 'status' }), E.id && !linkGone ? el('div', 'links', link('Keep the old link', () => { noLink(); swapping = null; show(); focusOn('replace'); }, 'quiet')) : null), extras('how', 'Where do I find this link?', el('ol', 'how', MAKE[E.kind].map(s => el('li', '', s))))];
 }
-const TYPE_NOTES = { completed: 'When something is still wrong at the end, it says "Finished with problems" instead.', provisioned: 'Autopilot set up a computer before anyone signed in, and it can be resealed.', continued: 'A computer from pre-provisioning was switched on again.', quiet: 'A computer stopped reporting before its setup was finished.', daily: 'One email a day with everything from the day before.' };
+const TYPE_NOTES = { completed: 'When something is still wrong at the end, it says "Finished with problems" instead.', provisioned: 'Autopilot set up a computer before anyone signed in, and it can be resealed.', continued: 'A computer from pre-provisioning was switched on again.', quiet: 'A computer stopped reporting before its setup was finished.' };
 const SET_NAMES = [['bad', 'Only problems', 'Setup failed, running late, or no contact.'], ['work', 'Start, finish and problems', 'Everything about a setup, without the policy answers.'], ['all', 'Every alert', 'Also each policy answer.'], ['ends', 'Start and finish'], ['hr', 'Policy answers, for HR', 'Without technical details.'], ['own', 'Let me choose']];
+const MAIL_SETS = [['bad', 'Failures only', 'Setup failed, finished with problems, running late, or no contact.'], ['both', 'Success and failures', 'Also when a computer is finished or pre-provisioned.'], ['own', 'Let me choose'], ['none', 'No alerts', 'Only the report.']];
+// When the report comes, how it looks and what is in it. A place from before keeps its daily summary until something here is changed.
+function reportEdit() {
+  const r = E.report || oldReport(), to = (k, v) => { E.report = { ...r, [k]: v }; alertType = 'daily'; show(); };
+  const when = el('div', 'links when', r.every === 'week' ? select('repDay', DAYS.map((d, i) => [String(i + 1), d]), String(r.day), v => to('day', +v)) : null, select('repHour', Array.from({ length: 24 }, (_, h) => [String(h), hourText(h)]), String(r.hour), v => to('hour', +v)));
+  for (const [id, t] of [['repDay', 'Day of the report'], ['repHour', 'Time of the report']]) when.querySelector('#' + id)?.setAttribute('aria-label', t);
+  const parts = COLS.filter(p => E.details || !p[2]).map(([k, t]) => check1(t, '', !r.leaveOut.includes(k), on => to('leaveOut', COLS.map(p => p[0]).filter(x => x === k ? !on : r.leaveOut.includes(x))), { id: 'rep-' + k }));
+  return el('div', 'under', E.report ? null : el('p', 'say', 'This is the daily summary from before. It stays the way it is until you change something here.'),
+    pick('every', 'How often', [['day', 'Every day'], ['week', 'Every week'], ['month', 'Every month']], r.every, v => to('every', v)), el('div', 'f', el('span', '', 'When'), when, el('small', '', ({ week: 'The 7 days before it. ', month: 'On the 1st, with the whole month before. ' }[r.every] || 'The day before. ') + (alerts.zone ? `Times are in ${alerts.zone}.` : ''))),
+    r.every === 'month' ? el('p', { class: 'say', style: 'margin-bottom:var(--s4)' }, 'Touchdown keeps a setup for 30 days, unless your company chose another number. With 30, the first days of a month can be missing. To keep them longer, run Deploy-TouchdownRelay.ps1 with ', el('span', { style: 'white-space:nowrap' }, '-RunDays 35'), '.') : null,
+    pick('format', 'Format', FORMATS.map(f => [f[0], f[1]]), r.format, v => to('format', v)), el('p', 'say', FORMATS.find(f => f[0] === r.format)[2]),
+    extras('columns', 'What is in it', el('p', 'say', 'The computer, its status and its times are always there.'), parts),
+    el('div', 'links after', act('getReport', 'Download now', getReport, { kind: 'link', doing: 'Making it' }), el('span', 'say', ({ week: 'The last 7 days, with today', month: 'The last 30 days, with today' }[r.every] || 'Yesterday') + ', with these choices. Nothing is sent.')));
+}
+// The line for the person who manages Exchange. Nothing in it is secret.
+function exchangeLine() {
+  const m = alerts.mail, box = MAIL.test(E.from) ? E.from : 'name@contoso.example', line = m ? `.\\Set-TouchdownMailbox.ps1 -Mailbox ${box} -RelayAppId ${m.appId} -RelayObjectId ${m.objectId} -TenantId ${m.tenantId}` : '';
+  return extras('mailbox', 'Allow Touchdown to send from this mailbox', el('p', 'say', 'Once, by someone who manages Exchange Online. The script is in the Azure folder of Touchdown. It shows what it will change and asks first. Touchdown can then send from this one mailbox and no other. There is no password or app secret.'),
+    line ? [el('code', { class: 'line', id: 'boxLine' }, line), el('div', 'links', link('Copy', async () => { const ok = await td.copy(line); say(ok ? 'Copied.' : 'It could not be copied. Select the line and copy it yourself.'); }, '', { id: 'copyLine' }), el('span', 'say', 'With -Remove instead of the mailbox and the app ID, it takes everything away again.'))]
+      : el('p', 'say', 'The line with your own numbers shows up here within 15 minutes after the relay is updated. Add-TouchdownAlerts.ps1 does the same without it.'));
+}
 function placeEdit() {
-  const mail = E.kind === 'email', set = pickEach ? 'own' : setOf(E), why = id => refusedPlace.find(w => w[1] === id)?.[0], told1 = (f, id) => { if (why(id)) f.wrong(why(id)); return f; }, forget = id => { refusedPlace = refusedPlace.filter(w => w[1] !== id); };
+  const mail = E.kind === 'email', set = setShown(E), why = id => refusedPlace.find(w => w[1] === id)?.[0], told1 = (f, id) => { if (why(id)) f.wrong(why(id)); return f; }, forget = id => { refusedPlace = refusedPlace.filter(w => w[1] !== id); };
   const nameBox = el('input', { id: 'alName', maxlength: PLACE.name, autocomplete: 'off', placeholder: 'IT alerts', value: E.name, oninput: () => { E.name = clean(nameBox.value); forget('alName'); nameF.wrong(); status(); } }), nameF = told1(field('Name', nameBox, 'Only to recognize it in your list.'), 'alName');
-  const whoBox = el(mail ? 'textarea' : 'input', { id: 'alWho', class: mail ? 'low' : null, autocomplete: 'off', spellcheck: 'false', placeholder: 'name@contoso.example', value: E.who, oninput: () => { whoF.wrong(); E.who = clean(whoBox.value); forget('alWho'); paint(); } });
-  const whoF = told1(mail ? field('Who gets the emails', whoBox, `Up to ${PLACE.to} addresses, with a comma or a new line between them. They come from ${E.from}. To use another mailbox, run Add-TouchdownAlerts.ps1.`) : field('People to mention', whoBox, `Work email, optional. Teams then tells them about every alert. Up to ${PLACE.mention}, with a comma between them.`), 'alWho');
-  const sets = radios('set', 'Which alerts go there?', SET_NAMES, set, v => { const s = SETS.find(x => x[0] === v), hr = setOf(E) === 'hr'; pickEach = !s; if (s) { E.types = [...s[2]]; if (v === 'hr') E.details = false; else if (hr) E.details = true; } forget('alSet'); show(); }); sets.id = 'alSet'; sets.tabIndex = -1;
-  const types = set === 'own' ? el('div', 'under', [...ALERTS, ...(mail ? [DAILY] : [])].map(([k, t]) => check1(t, TYPE_NOTES[k], E.types.includes(k), on => { E.types = [...ALERTS, DAILY].map(a => a[0]).filter(x => x === k ? on : E.types.includes(x)); if (on && k !== 'daily') alertType = k; forget('alSet'); show(); }, { id: 'at-' + k }))) : null;
+  const whoBox = el(mail ? 'textarea' : 'input', { id: 'alWho', class: mail ? 'low' : null, autocomplete: 'off', spellcheck: 'false', placeholder: 'name@contoso.example', value: E.who, oninput: () => { whoF.wrong(); E.who = clean(whoBox.value); forget('alWho'); outside(); paint(); } });
+  const whoF = told1(mail ? field('Who gets the emails', whoBox, `Up to ${PLACE.to} addresses, with a comma or a new line between them.${E.id || mailbox() ? ` They come from ${E.from}.` : ''}`) : field('People to mention', whoBox, `Work email, optional. Teams then tells them about every alert. Up to ${PLACE.mention}, with a comma between them.`), 'alWho');
+  const fromBox = mail && !E.id && !mailbox() ? el('input', { id: 'alFrom', class: 'low', autocomplete: 'off', spellcheck: 'false', placeholder: 'touchdown@contoso.example', value: E.from, oninput: () => { E.from = clean(fromBox.value).trim(); forget('alFrom'); fromF.wrong(); outside(); const l = $('boxLine'); if (l && MAIL.test(E.from)) l.textContent = l.textContent.replace(/-Mailbox \S+/, () => '-Mailbox ' + E.from); status(); } }) : null, fromF = fromBox && told1(field('Mailbox to send from', fromBox, 'A shared mailbox is best. The script below makes it when it does not exist.'), 'alFrom');
+  // Said while typing, in the same element: drawing the page again here would take a button away under the mouse.
+  const awayNote = el('p', { class: 'say', id: 'away', role: 'status' }), outside = () => {
+    const home = String(E.from || '').split('@')[1]?.toLowerCase(), away = home ? mails(E.who).filter(m => MAIL.test(m) && m.split('@')[1].toLowerCase() !== home) : []; awayNote.hidden = !away.length;
+    awayNote.textContent = away.length ? `${joined(away.slice(0, 3))}${away.length > 3 ? ' and others' : ''} ${away.length === 1 ? 'is' : 'are'} outside ${home}. What you send has names of people and computers in it.` : '';
+  }; if (mail) outside();
+  const sets = radios('set', mail ? 'Alerts about one computer' : 'Which alerts go there?', mail ? MAIL_SETS : SET_NAMES, set, v => { const keep = mail && wantsReport(E) ? ['daily'] : [], s = v === 'none' ? [v, '', []] : SETS.find(x => x[0] === v), hr = setOf(E) === 'hr'; pickEach = !s; if (s) { E.types = [...s[2], ...keep]; if (v !== 'none' && s[2].length) alertType = s[2].includes('completed') ? 'completed' : 'failed'; if (v === 'hr') E.details = false; else if (hr) E.details = true; } forget('alSet'); show(); }); sets.id = 'alSet'; sets.tabIndex = -1;
+  const types = set === 'own' ? el('div', 'under', ALERTS.map(([k, t]) => check1(t, TYPE_NOTES[k], E.types.includes(k), on => { E.types = [...ALERTS, DAILY].map(a => a[0]).filter(x => x === k ? on : E.types.includes(x)); if (on) alertType = k; forget('alSet'); show(); }, { id: 'at-' + k }))) : null;
   const groups = GROUPS.filter(g => E.details || !TECH.includes(g[0])).map(([k, t, n]) => check1(t, n, !E.hide.includes(k), on => {          // shows an alert that has this group, so the change can be seen
     E.hide = GROUPS.map(g => g[0]).filter(x => x === k ? !on : E.hide.includes(x)); const has = x => shown(alerts.samples[x] || {}, { ...E, hide: [] })?.Groups.some(g => g.Key === k); if (!has(alertType)) alertType = ALERTS.map(a => a[0]).find(x => E.types.includes(x) && has(x)) || alertType; show();
   }, { id: 'ag-' + k }));
-  const other = refusedPlace.filter(w => !['hook', 'alName', 'alWho', 'alSet'].includes(w[1])).map(w => w[0]), hookShown = !mail && alerts.ready && (!E.id || linkGone || swapping === E.id);
+  const other = refusedPlace.filter(w => !['hook', 'alName', 'alWho', 'alSet', 'alFrom'].includes(w[1])).map(w => w[0]), hookShown = !mail && alerts.ready && (!E.id || linkGone || swapping === E.id);
   const save = act('place', 'Save', savePlace, { doing: 'Saving', kind: steps ? '' : 'main' }); save.id = 'savePlace'; if (refusedPlace.some(w => w[1] === 'alName' || (w[1] === 'alWho' && !mail))) opened.add('more-place');
-  const p = el('div', '', E.id ? null : pick('kind', 'Where is the channel?', [['teams', 'Teams'], ['slack', 'Slack']], E.kind, k => { E.kind = k; refusedPlace = []; show(); }),
-    mail ? whoF : hookShown ? linkField() : el('div', 'f', el('span', '', KIND[E.kind] + ' webhook link'), el('div', 'links', el('span', 'say ok', 'Saved'), alerts.ready ? link('Replace', () => { swapping = E.id; form(); focusOn('hook'); }, '', { id: 'replace' }) : el('span', 'say', 'It cannot be replaced yet.'))),
+  const p = el('div', '', E.id || mail ? null : pick('kind', 'Where is the channel?', [['teams', 'Teams'], ['slack', 'Slack']], E.kind, k => { E.kind = k; refusedPlace = []; show(); }),
+    mail ? [fromF, whoF, awayNote] : hookShown ? linkField() : el('div', 'f', el('span', '', KIND[E.kind] + ' webhook link'), el('div', 'links', el('span', 'say ok', 'Saved'), alerts.ready ? link('Replace', () => { swapping = E.id; form(); focusOn('hook'); }, '', { id: 'replace' }) : el('span', 'say', 'It cannot be replaced yet.'))),
     el('div', { style: 'margin-top:16px' }, sets), why('alSet') ? el('p', { class: 'err small', role: 'alert' }, why('alSet')) : null, types,
-    extras('place', 'More options', nameF, E.kind === 'teams' ? whoF : null, check1('Technical details', 'Versions, errors, logs and a button to Intune. Switch this off for people outside IT. They also do not see why someone declined.', E.details, on => { E.details = on; show(); }, { id: 'alFine' }), el('fieldset', { class: 'f', style: 'margin-top:16px' }, el('legend', '', 'Parts of each alert'), el('p', 'say', 'The overview and what needs attention are always there.'), groups)),
+    mail ? [el('div', { class: 'f', style: 'margin-top:16px' }, el('span', '', 'Report'), check1('Send a report', 'Every computer that was set up, with its status and the reason.', wantsReport(E), on => { E.types = [...heard(E), ...(on ? ['daily'] : [])]; if (on) { if (!E0?.types.includes('daily')) E.report ||= newReport(); alertType = 'daily'; } forget('alSet'); show(); }, { id: 'at-daily' })), wantsReport(E) ? reportEdit() : null] : null,
+    extras('place', 'More options', nameF, E.kind === 'teams' ? whoF : null, check1('Technical details', 'Versions, errors, logs and a button to Intune. Switch this off for people outside IT. They also do not see why someone declined.', E.details, on => { E.details = on; show(); }, { id: 'alFine' }), mail && !heard(E).length ? null : el('fieldset', { class: 'f', style: 'margin-top:16px' }, el('legend', '', 'Parts of each alert'), el('p', 'say', 'The overview and what needs attention are always there.'), groups)),
+    mail ? exchangeLine() : null,
     el('div', { id: 'alBad', tabindex: -1 }, list('Not saved', other)),
     steps && !alerts.places.length ? null : el('div', 'links after', save, link('Cancel', () => { const was = E.id; swapping = null; closePlace(); show(); focusOn(was ? 'edit-' + was : 'addPlace'); }, 'quiet', { disabled: !!busy })));
   if (busy) for (const i of p.querySelectorAll('input,select,textarea')) i.disabled = true;
@@ -1019,13 +1094,13 @@ function placeEdit() {
 }
 function placeRow(p) {
   const e = toEdit(p), news1 = news[p.id], hid = GROUPS.filter(g => e.hide.includes(g[0]) && (e.details || !TECH.includes(g[0]))).map(g => g[1]);
-  const SAYS = { saved: ['ok', 'Saved. Send a test to see if it arrives.'], sent: ['ok', 'The test is on its way. It can take up to a minute. If nothing arrives, make a new link and replace the old one under Edit.'], wait: ['warn', 'Wait a little. One test a minute for each, and 10 an hour in all.'] };
-  return el('li', '', el('div', 'it ppl', el('span', 'grow', el('b', '', e.name), el('small', '', `${KIND[p.kind] || p.kind} \u00b7 ${getsText(e)}`), hid.length ? el('small', '', 'Leaves out ' + hid.join(', ')) : null),
-    act('test-' + p.id, 'Send a test', () => testPlace(p.id), { kind: 'link', label: 'Send a test to ' + e.name, doing: 'Sending' }), act('edit-' + p.id, 'Edit', () => { swapping = null; openPlace(toEdit(p)); show(); focusOn('set-' + (pickEach ? 'own' : setOf(E))); }, { kind: 'link', label: 'Edit ' + e.name }), removeButton(p, e)),
+  const SAYS = { mailed: ['ok', 'The report is on its way. It can take a few minutes. If nothing arrives, look under Edit, Allow Touchdown to send. A new permission can take up to 2 hours.'], saved: ['ok', 'Saved. Send a test to see if it arrives.'], sent: ['ok', 'The test is on its way. It can take up to a minute. If nothing arrives, make a new link and replace the old one under Edit.'], wait: ['warn', 'Wait a little. One test a minute for each, and 10 an hour in all.'] };
+  return el('li', '', el('div', 'it ppl', el('span', 'grow', el('b', '', e.name), el('small', '', `${KIND[p.kind] || p.kind} \u00b7 ${getsText(e)}`), p.kind === 'email' && e.who ? el('small', '', 'To ' + e.who) : null, hid.length ? el('small', '', 'Leaves out ' + hid.join(', ')) : null),
+    p.kind === 'email' && wantsReport(e) ? act('report-' + p.id, heard(e).length ? 'Send the report' : 'Send a test', () => testPlace(p.id, true), { kind: 'link', label: 'Send the report now to ' + e.name, doing: 'Sending' }) : null, p.kind === 'email' && !heard(e).length ? null : act('test-' + p.id, 'Send a test', () => testPlace(p.id), { kind: 'link', label: 'Send a test to ' + e.name, doing: 'Sending' }), act('edit-' + p.id, 'Edit', () => { swapping = null; openPlace(toEdit(p)); show(); focusOn('set-' + setShown(E)); }, { kind: 'link', label: 'Edit ' + e.name }), removeButton(p, e)),
     news1 ? el('p', { class: 'say' + (SAYS[news1][0] === 'ok' ? ' ok' : ''), role: 'status', style: 'padding-bottom:10px' }, SAYS[news1][1]) : null);
 }
 function removeButton(p, e) {
-  const b = act('gone-' + p.id, 'Remove', async () => { if (await td.confirm(`Remove ${e.name}?`, `It gets no more alerts, right away. ${REMOVE[p.kind] || ''}`, 'Remove', { no: 'Keep it' })) removePlace(p.id); }, { kind: 'link danger', label: 'Remove ' + e.name, doing: 'Removing' });
+  const b = act('gone-' + p.id, 'Remove', async () => { if (await td.confirm(`Remove ${e.name}?`, `It gets no more alerts, right away. ${REMOVE[p.kind] || 'Also delete the webhook in Teams or Slack, because the old link keeps working there.'}`, 'Remove', { no: 'Keep it' })) removePlace(p.id); }, { kind: 'link danger', label: 'Remove ' + e.name, doing: 'Removing' });
   b.id = 'remove-' + p.id; if (!alerts.ready && p.kind !== 'email') b.disabled = true; return b;
 }
 function alertPart() {
@@ -1035,8 +1110,8 @@ function alertPart() {
   return [oops, alerts.old ? tell('warn', 'Your alerts are not here yet', 'There are alerts from before this page. They keep working. Run Deploy-TouchdownRelay.ps1 once more, and they show up here. Until then nothing can be added, because that would switch the old ones off.') : null,
     alerts.ready ? null : tell('warn', 'Links cannot be saved yet', 'Touchdown does not know where to keep them. Run Deploy-TouchdownRelay.ps1 again. Until then, channels cannot be added or removed.'),
     n ? el('ul', { class: 'list', id: 'head', tabindex: -1, 'aria-label': 'Who gets alerts' }, alerts.places.map(placeRow)) : el('p', { class: 'say', id: 'head', tabindex: -1 }, 'Nobody gets alerts yet.'),
-    el('div', 'links after', button('Add a channel', () => { swapping = null; openPlace(newPlace()); show(); focusOn('kind-teams'); }, { id: 'addPlace', disabled: full || !!busy || !alerts.ready || alerts.old }), full ? el('span', 'say', `${PLACE.most} is the most there can be.`) : null),
-    !n && !alerts.etag && !alerts.old ? el('p', 'say after', 'Did someone set up alerts with a script before? Then run Deploy-TouchdownRelay.ps1 first, so they show up here. If you add a channel before that, the old ones stop.') : null, el('p', 'say after', 'Alerts are for every computer. Touchdown can only post in the channel, and never reads it. To send them by email, run Add-TouchdownAlerts.ps1.')];
+    el('div', 'links after', button('Add a channel', () => { swapping = null; openPlace(newPlace()); show(); focusOn('kind-teams'); }, { id: 'addPlace', disabled: full || !!busy || !alerts.ready || alerts.old }), button('Add an email', () => { swapping = null; openPlace(newMail()); if (!E.from) opened.add('more-mailbox'); show(); focusOn(mailbox() ? 'alWho' : 'alFrom'); }, { id: 'addMail', disabled: full || !!busy || !alerts.ready || alerts.old }), full ? el('span', 'say', `${PLACE.most} is the most there can be.`) : null),
+    !n && !alerts.etag && !alerts.old ? el('p', 'say after', 'Did someone set up alerts with a script before? Then run Deploy-TouchdownRelay.ps1 first, so they show up here. If you add a channel before that, the old ones stop.') : null, el('p', 'say after', 'Alerts are for every computer. Touchdown can only post in the channel, and never reads it.')];
 }
 
 // ---- people
@@ -1056,7 +1131,7 @@ function addWho() {
     if (k === 'group' && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(i)) return no(f2, id, 'The object ID has 36 characters, like the gray example.');
     if (A.people.some(x => String(x.name).toLowerCase() === n.toLowerCase() || (k === 'group' && String(x.id).toLowerCase() === i))) return no(f1, name, 'Already on the list.');
     if (A.people.length >= MOST.people) return no(f1, name, `${MOST.people} is the most there can be.`);
-    A.people.push({ name: n, ...(k === 'group' ? { id: i } : {}), kind: k, role: role.value }); refusedPeople = []; opened.add('more-who'); show(); focusOn('whoName'); say(`${n} is added. Save to make it count.`);
+    A.people.push({ name: n, ...(k === 'group' ? { id: i } : {}), kind: k, role: role.value }); refusedPeople = []; whoBox = null; opened.add('more-who'); show(); focusOn('whoName'); say(`${n} is added. Save to make it count.`);
   } }, field('Who', kind), f1, f2, field('Role', role, 'An admin can change everything here. A viewer sees Live and Metrics only.'), owners, button('Add to the list', null, { type: 'submit' }), el('p', 'say after', 'They also have to be allowed to sign in: in Entra, Enterprise applications, Touchdown live view, Users and groups.'));
 }
 function peoplePart() {
@@ -1069,7 +1144,7 @@ function peoplePart() {
       A.people[n].name = clean(name.value); refusedPeople = []; const w = peopleProblems(A), d = unsavedPeople(); bad.replaceChildren(...[list('Not saved', w)].filter(Boolean)); save.disabled = !d || !!w.length || !!busy; row.hidden = !d && !w.length; status(); } }) : null;
     return el('li', 'it ppl', el('span', 'grow', name || el('span', '', x.name, isMe(x) ? [' ', td.tag('You')] : null), x.kind === 'group' ? [el('small', '', 'Group ' + x.id), x.role === 'admin' ? el('small', '', OWNERS + '.') : null] : !saved ? el('small', '', 'Added when you save') : x.id ? null : el('small', out ? 'err' : '', out ? 'The invitation ran out. Set the role again.' : x.renew ? 'Invited again when you save' : x.role === 'admin' ? 'Invited, waiting for the first sign-in' : 'Has not signed in yet')), role, link('Remove', () => { A.people.splice(n, 1); refusedPeople = []; show(); focusOn('whoName'); say(`${x.name} is removed. Save to make it count.`); }, 'danger', { 'aria-label': 'Remove ' + x.name, disabled: !!busy }));
   })), bad, was?.role === 'admin' && mine?.role !== 'admin' ? tell('warn', 'You take away your own admin role', 'After saving, you can no longer change anything here.') : null, row,
-  extras('who', 'Add a person or a group', addWho()),
+  extras('who', 'Add a person or a group', whoBox ||= addWho()),
   extras('roles', 'How roles and invitations work', ROLES.map(r => el('p', 'say after', el('b', '', r[1] + '. '), r[2])), el('p', 'say after', 'Someone who is on the list and also in a group gets the role on their own line. Someone who is only in groups gets the highest one.'), el('p', 'say after', 'An admin you add by work email has 7 days to sign in for the first time. Until they do, check that the address is right.'))];
 }
 
@@ -1083,7 +1158,7 @@ const PARTS = {
     extras('look', 'More options', picture('logoDark', 'Logo for dark mode', 'Without one, the same logo is used.'), picture('icon', 'Picture on the taskbar', 'A square one. Without it, people see the Touchdown mark.'),
       radios('theme', 'Light or dark', [['auto', 'Same as the computer'], ['light', 'Always light'], ['dark', 'Always dark']], S.brand.theme || 'auto', v => set('brand.theme', v, true)),
       check1('Let the wallpaper show through a little', 'Windows 11 only. The preview does not show it. It turns itself off for high contrast, battery saver and remote sessions.', S.brand.glass !== false, v => set('brand.glass', v, true), { id: fid('brand.glass') }))],
-  words: () => [text('brand.title', 'Heading'), text('brand.subtitle', 'Line under it'), text('brand.support', 'Help line at the bottom'), text('brand.ticketUrl', 'Help desk website', { type: 'url', hint: SAFE, note: 'Optional. Adds an "Open a ticket" button when an app does not finish.' }),
+  words: () => [text('brand.title', 'Heading'), text('brand.subtitle', 'Line under it'), text('brand.support', 'Help line at the bottom'), text('brand.ticketUrl', 'Help desk website', { type: 'url', hint: SAFE, note: 'Optional. Adds an "Open a ticket" button when an app does not finish. ' + sitesSaid(sites) }),
     extras('words', 'More options', text('brand.doneTitle', 'Heading when finished'), text('brand.doneText', 'Line when finished'), text('brand.stuckTitle', 'Heading when an app does not finish', { hint: STUCK[0] }), text('brand.stuckText', 'Line when an app does not finish', { hint: STUCK[1] }),
       el('p', 'say after', 'Every other word in the window. Gray words are ours, and are used while a box is empty.'), WORDS.map(([g, l], n) => extras('words' + n, g, l.map(([k, t]) => text('words.' + k, t, { hint: t, note: NOTES[k] })))))],
   apps: () => { const none = problems(S).find(w => w[0] === 'apps' && !w[2]); return [items(i => !i.fix), none ? tell('bad', none[1], 'Setup is finished when everything required is done.') : null, adder(false, 'Add another app'), steps ? null : el('p', 'say after', 'This is what the window waits for. Installing the app is still set up in Intune.')]; },
@@ -1101,7 +1176,7 @@ const PARTS = {
       x.text = otherText[v] ?? (live.accept && (live.accept.mode === 'text') === (v === 'text') ? live.accept.text : v === 'text' ? '' : START.text);
       if (v === 'text' && x.linkUrl !== undefined && !web(x.linkUrl)) delete x.linkUrl;
     }, true)),
-    typed(S) ? [text('accept.text', 'The policy', { area: true, max: MOST.policy, note: 'People have to scroll to the end before they can accept.' }), el('div', 'f', file, button('Read a text file (.txt)', () => file.click(), { id: 'readFile' }), err)] : hasLink(S) ? text('accept.linkUrl', 'Link to the policy', { type: 'url', hint: SAFE, note: 'People have to open it before they can accept. Make sure everyone can open this page.' }) : null,
+    typed(S) ? [text('accept.text', 'The policy', { area: true, max: MOST.policy, note: 'People have to scroll to the end before they can accept.' }), el('div', 'f', file, button('Read a text file (.txt)', () => file.click(), { id: 'readFile' }), err)] : hasLink(S) ? text('accept.linkUrl', 'Link to the policy', { type: 'url', hint: SAFE, note: 'People have to open it before they can accept. Make sure everyone can open this page. ' + sitesSaid(sites) }) : null,
     radios('answer', 'What can people answer?', [['accept', 'Accept only'], ['both', 'Accept or decline', 'After declining, they are asked again at the next sign-in.']], a.allowDecline ? 'both' : 'accept', v => { set('accept.allowDecline', v === 'both', true); stage = v === 'both' ? 'decline' : 'policy'; paint(); }),
     a.allowDecline ? el('div', 'under', number('accept.declineReasonMin', 'Shortest reason for declining', 'characters', '0 means a reason is optional.')) : null,
     extras('policy', 'More options', text('accept.title', 'Name of the policy', { hint: 'Computer use policy' }), typed(S) ? null : [hasLink(S) ? text('accept.linkLabel', 'Words on the link', { hint: 'Read it here' }) : null, text('accept.text', 'Sentence beside the box')],
@@ -1159,18 +1234,23 @@ function overview() {
 // ---- what changes, in words
 const nice = (d, v) => d.what === NAMES['brand.accent'] ? colorName(v) : v;
 const table = (l, { go: way, mine = [] } = {}) => el('table', 'chg', el('thead', '', el('tr', '', ['What', 'Before', 'New', ...(way ? [el('span', 'sr', 'Change')] : [])].map(t => el('th', { scope: 'col' }, t)))), el('tbody', '', l.map(d => el('tr', '', el('td', '', d.what.replace(': ', ', '), mine.includes(d.what) ? el('small', { class: 'err', style: 'display:block' }, 'You changed this too. Yours is kept.') : null), el('td', 'old', nice(d, d.was)), el('td', 'new', nice(d, d.now)), way ? el('td', 'go1', d.part ? link('Change', () => way(d.part), '', { 'aria-label': 'Change ' + d.what }) : null) : null))));
+// Taking the policy out is for everybody, so it is asked once more.
+async function sendIt() {
+  if (live.accept && !S.accept && !await td.confirm('Take the policy away for everybody?', 'New computers will not ask anyone to accept it anymore. Answers that were given already are kept.', 'Publish without a policy', { no: 'Do not publish' })) return;
+  return publish();
+}
 function review() {
   if (!S) return el('div', 'sheet', el('h2', { tabindex: -1 }, 'Review and publish'), waiting(listBad, loadList));
   const p = wrongs(), c = differences(S, live), n = plural(c.length, 'change'), can = !p.length && !cannot && (first || c.length);
   const at = x => { const k = /\((mustAnswer|signOutOnDecline)\)/.exec(x)?.[1]; return k ? [x, link('Go there', () => goTo('policy', 'accept.' + k))] : x; };
   const file = el('pre', { tabindex: 0, 'aria-label': 'Checklist' }, JSON.stringify(S, (k, v) => typeof v === 'string' && v.startsWith('data:image') ? `(picture, ${Math.ceil(v.length / 1024)} KB)` : v, 2));
-  const drop1 = button('Discard all changes', () => { change('', () => { S = copy(live); }, true); say('Your changes are discarded. Undo brings them back.'); }, { id: 'drop', kind: 'text danger', disabled: !!busy }), send = act('publish', first ? 'Publish' : `Publish ${n}`, publish, { kind: 'main', doing: 'Publishing' }); if (!can) send.disabled = true;
+  const drop1 = button('Discard all changes', () => { change('', () => { S = copy(live); }, true); say('Your changes are discarded. Undo brings them back.'); }, { id: 'drop', kind: 'text danger', disabled: !!busy }), send = act('publish', first ? 'Publish' : `Publish ${n}`, sendIt, { kind: 'main', doing: 'Publishing' }); if (!can) send.disabled = true;
   return el('div', 'sheet', el('h2', { tabindex: -1 }, first || c.length ? 'Check and publish' : 'Nothing to publish'), el('p', '', first ? 'Nothing has reached a computer yet. This is what new computers get from then on.' : c.length ? 'Computers still use the old settings until you publish.' : builtIn ? 'Computers use the checklist that came with Touchdown.' : 'Computers have the latest settings.'),
     p.length ? tell('bad', p.length === 1 ? 'Fix this first' : 'Fix these first', p.map(t => link(t[1], () => goTo(t[0], t[2]), 'danger'))) : null, refused.length ? tell('bad', 'Not published. Touchdown found this:', el('ul', '', refused.map(x => el('li', '', at(x))))) : null,
     first ? el('table', 'chg', el('thead', '', el('tr', '', ['What', 'How it will be', el('span', 'sr', 'Change')].map(t => el('th', { scope: 'col' }, t)))), el('tbody', '', SECTIONS.slice(0, SECTIONS.indexOf(null)).map(([k, t]) => el('tr', '', el('td', '', t), el('td', '', SUM[k]()), el('td', 'go1', link('Change', () => goTo(k), '', { 'aria-label': 'Change ' + t }))))))
       : c.length ? [el('h3', '', n), table(c, { go: goTo })] : null,
     (first || c.length) && firstNew(S, live) ? tell('warn', 'Update Touchdown on your computers first', 'This is the first time you use one of the newer settings: pictures, your own words, light or dark, or the see-through switch. Computers with an older Touchdown cannot read those. They skip everything you publish and keep the last checklist that worked, until they get the newest Touchdown.') : null,
-    first || c.length ? [el('h3', '', 'Which computers get this'), el('p', '', 'New computers, and computers in setup where the window is not open yet. They pick it up within about 15 minutes.'), el('p', 'say after', 'A window that is already open keeps its old settings. Computers that are finished do not change. The version before is kept under History.')] : null,
+    first || c.length ? [el('h3', '', 'Which computers get this'), el('p', '', 'New computers, and computers in setup where the window is not open yet. They pick it up within about 15 minutes.'), el('p', 'say after', 'A window that is already open keeps its old settings. Computers that are finished do not change. The version before is kept under History.')] : null, el('p', { class: 'say after', id: 'sites' }, sitesSaid(sites)),
     unsavedPeople() ? tell('warn', 'Changes to people are not part of this', link('Save them under People', () => goTo('people'))) : null, unsaved() ? tell('warn', 'The alert channel you were changing is not part of this', link('Save it under Alerts', () => goTo('alerts'))) : null,
     el('h3', '', 'Working already'), el('p', '', alerts ? (alerts.places.length ? 'Alerts: ' + SUM.alerts() : 'No alerts. You can add a Teams or Slack channel at any time.') : 'Alerts could not be read.'), extras('making', 'Show the checklist this page makes', file),
     steer(button('Back', () => steps ? stepTo(-1) : goTo('all')), !first && c.length ? drop1 : null, el('span', 'gap'), first || c.length ? send : null));
@@ -1196,11 +1276,12 @@ async function importing() {
 
 // ---- drawing the page, and going from one part to another
 function form() {
-  if (shut) return; const f = $('form'), was = document.activeElement, id = f.contains(was) ? was.id : ''; boxes.clear();
+  if (shut) return; const f = $('form'), was = document.activeElement, id = f.contains(was) ? was.id : '', from = id ? was.selectionStart : null, to = id ? was.selectionEnd : null, down = was?.scrollTop; boxes.clear();
   if (steps && S && tab === 'policy' && !S.accept) { S.accept = copy(lastPolicy || live.accept || START); offered = copy(S.accept); stage = 'policy'; }          // the step shows the questions right away. Without an answer it goes again
   if (steps && tab === 'alerts' && alerts && !E && !alerts.places.length && alerts.ready && !alerts.old) openPlace(newPlace());
   path(); $('set').className = 'work' + (steps && tab !== 'review' ? '' : ' all'); f.replaceChildren(steps && S ? step() : tab === 'review' ? review() : tab === 'history' ? history1() : overview());
-  if (S) { pictures(f); marks(); } linkHint(); oldNote(); if (id) $(id)?.focus({ preventScroll: true });          // the same box as before
+  if (S) { pictures(f); marks(); } linkHint(); oldNote(); const e = id && $(id); if (!e) return;
+  e.focus({ preventScroll: true }); if (Number.isInteger(from) && e.type === was.type) { e.setSelectionRange(from, to); e.scrollTop = down; }          // the same box as before, with the cursor where it was
 }
 const fromHash = () => { const t = location.hash.slice(1); return ALL.includes(t) ? t : ''; };
 function goTo(t, f) { if (location.hash !== '#' + t) history.pushState(null, '', '#' + t); go(t, f); }
