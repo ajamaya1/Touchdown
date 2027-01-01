@@ -1,6 +1,6 @@
 # Touchdown architecture
 
-This describes Touchdown 1.3.1 **as it works today**, traced from the code. It is tested with made-up data. What only a real run can prove is listed in [TASKS.md](../TASKS.md).
+This describes Touchdown 1.4.0 **as it works today**, traced from the code. It is tested with made-up data. What only a real run can prove is listed in [TASKS.md](../TASKS.md).
 
 For an IT security review, start with [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md).
 
@@ -737,7 +737,7 @@ That the deployment version changes with every upload is what we saw, not someth
 
 **Which sign-in app is yours.** Once the web app has one, the script finds it by its client ID. Before that it goes by the name `Touchdown live view`, and stops when two apps have that name, when that app has a secret or a certificate, or when it has a reply address that belongs to no Touchdown you can see. `-SignInAppId` says which one is right.
 
-**Versions.** `VERSION` holds the number of the release. Both apps know it as `TOUCHDOWN_VERSION`. Azure has that setting before the new code, so after an update that stopped halfway it can be ahead. So the file also goes into the package, and the relay writes "Running Touchdown 1.3.1." in its log, at a start and every 15 minutes. `-Check` reads that line and warns when it differs from the setting. It says "could not be confirmed" when there is no line from after the last start, as with an older relay or in the first minutes. It looks at the relay only, not at the pages. No answer to a computer has the version in it. Each upload is kept in `Output\Deployed\<version>_<date>_<time>`, and `-Package` puts one back. The last three stay, and always the newest one of another version, so that repairing a few times does not push out the way back. Setup gives the script for Intune the version of the release. When only the checklist is different, the last number goes up by one. `builtin.json` remembers which release its script was made from (`x-ms-meta-release`).
+**Versions.** `VERSION` holds the number of the release. Both apps know it as `TOUCHDOWN_VERSION`. Azure has that setting before the new code, so after an update that stopped halfway it can be ahead. So the file also goes into the package, and the relay writes "Running Touchdown 1.4.0." in its log, at a start and every 15 minutes. `-Check` reads that line and warns when it differs from the setting. It says "could not be confirmed" when there is no line from after the last start, as with an older relay or in the first minutes. It looks at the relay only, not at the pages. No answer to a computer has the version in it. Each upload is kept in `Output\Deployed\<version>_<date>_<time>`, and `-Package` puts one back. The last three stay, and always the newest one of another version, so that repairing a few times does not push out the way back. Setup gives the script for Intune the version of the release. When only the checklist is different, the last number goes up by one. `builtin.json` remembers which release its script was made from (`x-ms-meta-release`).
 
 ### 6.1 What the relay does with a report
 
@@ -1218,7 +1218,7 @@ Setups from before this was kept still count. They have a total time, and someti
 - **How long it keeps access:** 1, 7, 30, 90 or 365 days from the moment it is added. 30 is chosen at first. The server looks at it with every request. Near the end, the last tenth of the time and at most 3 days, the TV says it and the list marks it. **Extend** gives it a new time from now, which can also be shorter. Nobody has to go to the TV. A TV that was off for 90 days needs a new code too.
 - The TV has a cookie of its own and gets its answer from `/tv-data`, also after it was switched off.
 - **A TV from before this choice** keeps what it had: only the totals, its own setting for the names of sites, and one year. An update never shows more on a TV. Near the end of its access, it says that too. To see computers there, remove it and add it again.
-- **Before you go back to an older version,** remove the TVs or use `-WallTv:$false`. The older one does not know the end date, and would give each TV a year from the day it was added.
+- **Before you go back to version 1.3.1 or older,** remove the TVs or use `-WallTv:$false`. The older one does not know the end date, and would give each TV a year from the day it was added.
 - The page lists each TV: its name, what it shows, who added it, when, when its access ends, and when it was last seen (written down every 15 minutes). **Remove** works within about 45 seconds. The TV then goes back to the code.
 - 5 tries an hour for one internet address, and 20 an hour for everybody together. After that no code is taken until the next hour. TVs that were added keep working. When the 20 are used up, the places that get "Setup failed" get one alert, "Too many wrong TV codes", at most once a day.
 - At most 50 TVs and codes together.

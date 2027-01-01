@@ -37,7 +37,7 @@ No password or alert link is ever on a computer.
 
 Touchdown works in the commercial Microsoft cloud. Azure Government and Azure in China are not supported.
 
-**Start in a test tenant** if you have one. Version 1.3.1 is tested with made-up data. A full run in a real Azure subscription is not done yet. [TASKS.md](TASKS.md) lists what is still to prove.
+**Start in a test tenant** if you have one. Version 1.3.1 was tested in one real Azure, with a real laptop. What is new in 1.4.0 is tested with made-up data only. It is not in production yet. [TASKS.md](TASKS.md) lists what is still to prove.
 
 ## Set up Touchdown
 
