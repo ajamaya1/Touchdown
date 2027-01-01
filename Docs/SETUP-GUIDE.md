@@ -529,7 +529,7 @@ A remediation is a pair of scripts: one looks for a problem, the other repairs i
    ```powershell
    .\Setup.cmd -Update
    ```
-3. Press **Enter** at `What do you want to change?`, or [choose something](#change-the-tv-page-the-address-or-the-email). Read the list under `Changes`, also for costs. Then answer **Y** to `Update now?`
+3. Press **Enter** at `What do you want to change?`, or [choose something](#change-the-tv-page-the-address-or-the-email). Read the list under `Changes`, also for costs. Then answer **Y** to `Update now?` Azure starts the new version of each app one after the other. On the small server that can take up to 10 minutes each. The old version answers until then. If it says at the end that the old version still answers, wait 15 minutes and run the update again.
 4. In Intune, open the script, **Properties**, and edit the script settings. Choose the new `Output\Touchdown-PlatformScript.ps1`.
 
 Your checklist, alerts, people and records stay.

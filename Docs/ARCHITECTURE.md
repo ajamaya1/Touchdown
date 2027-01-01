@@ -123,7 +123,8 @@ The History and Notify functions are part of the relay app. They are drawn on th
 |---|---|---|
 | Relay | `Events` and `EventsApi` | Take reports from computers, at `/events` and `/api/events`. Both run the same code. |
 | Relay | `Config` | Hands the online checklist to computers, at `/api/config` |
-| Relay | `Warm` | Gets the relay ready while it starts, at `/warm`. Azure asks for it before it sends computers. It answers OK, and nothing else | from the history queue to Log Analytics |
+| Relay | `Warm` | Gets the relay ready while it starts, at `/warm`. Azure asks for it before it sends computers. It answers OK, and nothing else |
+| Relay | `History` | Moves events from the history queue to Log Analytics |
 | Relay | `Notify` | Sends the alerts in the alert queue. It looks for new ones at least every 2 seconds (`maxPollingInterval` in `host.json`), so an alert leaves right after the report that caused it. Each of the three queues runs at most 3 messages at a time (`batchSize` 2 plus `newBatchThreshold` 1), so a slow Teams cannot hold up the reports |
 | Relay | `TestAlert` | Sends the test an admin asks for in Settings. It takes only the ID of a place and a time from the queue, and drops anything older than 10 minutes |
 | Relay | `Watch` | Every 15 minutes: checks the health of Touchdown itself, queues an alert for each setup that went quiet, and removes old setups |
@@ -716,9 +717,17 @@ Nothing else is touched. Someone who has **Storage Blob Data Reader** on `policy
 
 **The list of functions.** After an upload, the script waits until every function is listed. It asks Azure and the app itself, because Azure's own list can stay behind. Folders without `function.json`, such as `LiveView\Shared`, are uploaded but not expected in the list.
 
-**The pages first, then the relay.** Alerts of the new relay link to `/live?run=`, which only the new pages know. So the script uploads the web app first. It waits until Azure lists every new function, `/live` answers with the sign-in, and Azure says the app runs, for 12 minutes at most. If that does not happen, it stops before the relay and says so. The old relay then goes on, and its links to `/board` work with old and new pages. With `-Package`, a pair from before `/live` was the page goes the other way around.
+**The pages first, then the relay.** Alerts of the new relay link to `/live?run=`, which only the new pages know. So the script uploads the web app first. It waits until Azure lists every new function, the new copy of the app has started, `/live` answers with the sign-in, and Azure says the app runs. It waits 12 minutes at most for the list and 12 minutes for the rest. This also keeps the two apps from starting their new code at the same time, which can be too much for a small server. If it does not happen, the script stops before the relay and says so. The old relay then goes on, and its links to `/board` work with old and new pages. With `-Package`, a pair from before `/live` was the page goes the other way around.
 
-**When it says it is done.** At the end the script waits until both apps really answer, for 12 minutes at most. If they do not, it says "Built, but not everything answers yet" and what to do. With Wall display on a TV turned on, it then checks from outside that only those three addresses are open. When that check fails or cannot be done, the script switches the TVs off again by itself and says so. It also does that when it stops halfway.
+**The new copy, not the old one.** While a new copy of an app starts, Azure lets the old one answer. So an answer does not prove that the new code runs. After each upload the script reads Azure's own log of that app (`Get-TdContainerLog`) and waits for "Site started." of a copy with the new code. It goes by the deployment version in that log and by when the copy was made, because a changed setting also starts a copy, and that one can still have the old code. Times are compared with Azure's clock, from its answers, and not with the clock of this computer.
+
+- **Azure breaks off a start:** it tries again by itself. The script says so once and goes on waiting.
+- **No new copy after 12 minutes:** the script says that the old version still answers. For the live view it stops before the relay. For the relay it leaves the old lists alone, does not say "Done", and asks you to run it again.
+- **The log cannot be read**, which happens for some minutes after an update, or does not say enough: the script waits until the apps answer, as before, and warns that it could not be confirmed that the new code runs. It stops waiting for the log after 5 minutes without one. A first installation never stops because of the log.
+
+`-Package` does the same. There the script changes the version setting after the upload, which starts one more copy, so it waits for that one. That the deployment version changes with every upload is what we saw, not something Microsoft promises.
+
+**When it says it is done.** At the end the script waits until both apps really answer, for 12 minutes at most. If they do not, it says "Built, but not everything answers yet" and what to do. "Both answer, with the new code" means that Azure's log showed the new copy of both. With Wall display on a TV turned on, it then checks from outside that only those three addresses are open. When that check fails or cannot be done, the script switches the TVs off again by itself and says so. It also does that when it stops halfway.
 
 **Which sign-in app is yours.** Once the web app has one, the script finds it by its client ID. Before that it goes by the name `Touchdown live view`, and stops when two apps have that name, when that app has a secret or a certificate, or when it has a reply address that belongs to no Touchdown you can see. `-SignInAppId` says which one is right.
 
@@ -996,7 +1005,7 @@ App settings both apps get, among others:
 | `TOUCHDOWN_TIMEZONE` | The time zone you chose | Both apps show and count days the same way |
 | `TOUCHDOWN_VERSION` | The version of the code | Shown on the pages and by `-Check` |
 | `FUNCTIONS_REQUEST_BODY_SIZE_LIMIT` | 1,048,576 bytes (1 MB) | Azure's own limit is about 210 MB. The largest real request is about 300 KB |
-| `WEBSITES_CONTAINER_START_TIME_LIMIT` | 600 seconds, for both apps | How long Azure waits for a start before it breaks it off and tries again. Azure's own limit is 230, and 1,800 is the most. On B1 both apps start on one processor: good starts took 14 to 189 seconds, and three of the relay were broken off at 230. It stays under the 12 minutes that the deploy script waits |
+| `WEBSITES_CONTAINER_START_TIME_LIMIT` | 600 seconds, for both apps | How long Azure waits for a start before it breaks it off and tries again. Azure's own limit is 230, and 1,800 is the most. On B1 both apps start on one processor: good starts took 14 to 189 seconds, and three of the relay were broken off at 230. It stays under the 12 minutes that the deploy script waits for a new copy |
 | `WEBSITE_WARMUP_PATH` | `/warm`, only for the relay | The address Azure asks for during a start, see [Getting ready](#getting-ready) |
 | `PSWorkerInProcConcurrencyUpperBound` | 16 for the relay, 8 for Live | How many requests and queue messages run side by side. The rest waits its turn. Azure's own limit is 1,000, and everything then gets slow together |
 
@@ -1272,7 +1281,8 @@ Access to Log Analytics is not set by the template. It follows your normal Azure
 | The location cannot be looked up | Computers without a tag have no site. Everything else works | Nothing |
 | The web app is down | Nothing else is affected | Nothing |
 | The numbers cannot be read | Metrics says so and shows nothing, never the numbers of another period. Live goes on | Nothing |
-| Azure moves the apps to another server, or starts them again | The relay and the pages are away until they started, mostly 1 to 4 minutes. Reports wait on the computers, alerts come late. `-Check` warns for 7 days when a start was broken off | Nothing | that no check was made for 45 minutes. Azure sends an email, if you turned on `-TroubleEmail` | Nothing for 7 days, as with no network |
+| Azure moves the apps to another server, or starts them again | The relay and the pages are away until they started, mostly 1 to 4 minutes. Reports wait on the computers, alerts come late. `-Check` warns for 7 days when a start was broken off | Nothing |
+| The relay is down | Computers keep their reports and try again. Live says that no check was made for 45 minutes. Azure sends an email, if you turned on `-TroubleEmail` | Nothing for 7 days, as with no network |
 
 ### Known weak points
 
@@ -1325,7 +1335,10 @@ For the Azure side, start with `.\Start-TouchdownSetup.ps1 -Check`. It shows OK,
 | Times say UTC | The time zone in the settings of the relay is not known | Run `Deploy-TouchdownRelay.ps1` with `-TimeZone` |
 | The deployment says a place cannot be moved | One of your alerts has a link or a setting the new list does not take | Nothing was changed, and alerts still work. Repair or remove that place with `Set-TouchdownWebhook.ps1`, then run it again |
 | The deployment warns that Azure does not list a function. It waited 12 minutes for that | That app in the Azure portal, under Functions | Restart the app and wait a minute |
-| `-Check` says that Azure broke off a start | That app in the Azure portal, under Log stream: "Site startup probe failed" | Nothing when it was once, or before an update. If it goes on, give `touchdown-plan` a larger size, such as B2 with two processors | That app in the Azure portal, under Overview and Log stream | Restart the app and wait 5 minutes. If it stays, choose Update or Repair in Setup |
+| The deployment says that an app still answers with the old version | That app in the Azure portal, under Log stream: "Site started." | Wait 15 minutes. If it does not say that, restart the app. Then run the deployment again to finish |
+| The deployment could not confirm that the new code runs | The same place | Wait a few minutes, then run Setup with `-Check` |
+| `-Check` says that Azure broke off a start | That app in the Azure portal, under Log stream: "Site startup probe failed" | Nothing when it was once, or before an update. If it goes on, give `touchdown-plan` a larger size, such as B2 with two processors |
+| `-Check` says that Azure answers, but Touchdown in the app is not running | That app in the Azure portal, under Overview and Log stream | Restart the app and wait 5 minutes. If it stays, choose Update or Repair in Setup |
 | One computer is stuck | Run the remediation on it from Intune | The checklist starts over. Waiting reports are kept and sent first. |
 | Do not disturb stays on | `%LOCALAPPDATA%\AutopilotDND\Disable-DND-Once.log` | The log has each try. It stops after 3 sign-ins. |
 

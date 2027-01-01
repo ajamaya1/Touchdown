@@ -41,7 +41,7 @@ function Read-Pem { param([string]$Pem) $c = [Security.Cryptography.X509Certific
 function Set-Azure {
     param([switch]$Empty)
     $script:Az = @{}; $script:Codes = @{}; $script:Rights = [Collections.Generic.List[object]]::new(); $script:Calls = [Collections.Generic.List[string]]::new(); $script:Bodies = @{}; $script:Off = [Collections.Generic.List[string]]::new(); $script:AzMe = @{ id = $me; userPrincipalName = 'sam@contoso.com' }; $script:Deleted = @()
-    $script:MyId = $me; $script:Files = @{}; $script:Boxes = [Collections.Generic.List[string]]::new(); $script:Vault = @{}; $script:Guard = $false; $script:OnUpload = $null; $script:OnPut = $null; $script:Tag = 0; $script:MyRoles = $null; $script:GraphCodes = @{}; $script:Zips = @(); $script:Uploads = @(); $script:Web = @{}; $script:Dns = @{}; $script:Raw = @{}; $script:Owners = @()
+    $script:MyId = $me; $script:Files = @{}; $script:Boxes = [Collections.Generic.List[string]]::new(); $script:Vault = @{}; $script:Guard = $false; $script:OnUpload = $null; $script:OnPut = $null; $script:Tag = 0; $script:MyRoles = $null; $script:GraphCodes = @{}; $script:Zips = @(); $script:Uploads = @(); $script:Web = @{}; $script:Dns = @{}; $script:Raw = @{}; $script:Owners = @(); $script:Clock = [DateTime]::new(2026, 12, 30, 10, 0, 0, [DateTimeKind]::Utc); $script:Logs = @{}; $script:NoDate = $false; $script:OnLog = $null
     if (-not $Empty) { 'touchdown-config', 'touchdown-access', 'policy-records' | ForEach-Object { $script:Boxes.Add($_) }; Set-File 'touchdown-access/access.json' '{"people":[]}'; Set-File 'touchdown-access/alerts.json' '{"places":[]}' }
     if ($Empty) { return }
     $script:Az["$rg"] = @{ location = 'westeurope' }
@@ -53,6 +53,8 @@ function Set-Azure {
 function Set-File { param($Name, $Text, $Meta = @{}) $script:Tag++; $script:Files[$Name] = @{ Text = $Text; ETag = "`"0x$($script:Tag)`""; Meta = $Meta } }
 # Does this person have a right there? Only asked when $script:Guard is on.
 function Test-May { param([string[]]$Place, [string[]]$Role) -not $script:Guard -or @($script:Rights | Where-Object { $_.properties.principalId -eq $script:MyId -and $_.properties.scope -in $Place -and ("$($_.properties.roleDefinitionId)" -split '/')[-1] -in $Role }).Count }
+# Azure's log of the two apps: a copy that is made now and has started 30 seconds later.
+function Add-Copy { param($App, $Code) $at = { param($s) $script:Clock.AddSeconds($s).ToString('yyyy-MM-ddTHH:mm:ss.fffffff') + 'Z' }; $script:Logs[$App] += "$(& $at 1) Creating container.`n$(& $at 29) Site is running with deployment version: $Code`n$(& $at 30) Site started.`n$(& $at 31) State: Started, Action: None, LastError: ContainerTimeout, LastErrorDetails: Site started. exit code 134`n" }
 # Everything on the web: Entra, storage, Key Vault and the upload. Nothing else exists.
 function Invoke-WebRequest {
     param($Method = 'GET', $Uri, $InFile, $ContentType, $Authentication, $Token, $TimeoutSec, $Headers, $Body, $MaximumRedirection, $ErrorAction, [switch]$SkipHttpErrorCheck)
@@ -74,7 +76,7 @@ function Invoke-WebRequest {
         return & $say 200 ($d | ConvertTo-Json -Depth 10)
     }
     $script:Calls.Add("$Method $Uri")
-    if ($Uri -like '*.scm.azurewebsites.net/api/zipdeploy*') { $script:Uploads += $(if ($Uri -like '*relay*') { 'relay' } else { 'live' }); if ($InFile) { $x = [IO.Compression.ZipFile]::OpenRead($InFile); $script:Zips += , @($x.Entries.FullName -replace '\\', '/'); $x.Dispose() }; if ($script:OnUpload) { & $script:OnUpload $Uri }; return & $say 200 }
+    if ($Uri -like '*.scm.azurewebsites.net/api/zipdeploy*') { $script:Uploads += $(if ($Uri -like '*relay*') { 'relay' } else { 'live' }); if ($InFile) { $x = [IO.Compression.ZipFile]::OpenRead($InFile); $script:Zips += , @($x.Entries.FullName -replace '\\', '/'); $x.Dispose() }; if ($script:OnUpload) { & $script:OnUpload $Uri }; $script:Clock = $script:Clock.AddSeconds(20); if (-not $script:OnLog) { Add-Copy $script:Uploads[-1] "new-$($script:Uploads.Count)" }; return & $say 200 }
     if ($Uri -match '^https://touchdownrec\w+\.blob\.core\.windows\.net/([\w-]+)/([^?]+)$') {
         $box = $Matches[1]; $at = "$box/$($Matches[2])"; if (-not (Test-May "$recStore/blobServices/default/containers/$box" 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')) { return & $say 403 '' @{ 'x-ms-error-code' = 'AuthorizationPermissionMismatch' } }
         if ($box -notin $script:Boxes) { return & $say 404 '' @{ 'x-ms-error-code' = 'ContainerNotFound' } }
@@ -97,11 +99,12 @@ function Invoke-RestMethod {
 function Get-AzAccessToken { [pscustomobject]@{ Token = 'x' } }
 function Invoke-AzRestMethod {
     param($Method = 'GET', $Path, $Uri, $Payload)
-    $say = { param($Code, $Data) [pscustomobject]@{ StatusCode = $Code; Content = ($Data | ConvertTo-Json -Depth 40) } }
+    $say = { param($Code, $Data) [pscustomobject]@{ StatusCode = $Code; Content = ($Data | ConvertTo-Json -Depth 40); Headers = $(if ($script:NoDate) { @{} } else { @{ Date = [DateTimeOffset]$script:Clock } }) } }
     if ($Uri) { throw "Nobody pretends $Uri" }
     $at = ($Path -split '\?')[0]; $script:Calls.Add("$Method $at"); if ($Payload) { $script:Bodies["$Method $at"] = $Payload | ConvertFrom-Json -Depth 60 }
     foreach ($k in $script:Codes.Keys) { if ("$Method $at" -like $k) { return & $say $script:Codes[$k] @{ error = @{ code = 'Pretend'; message = 'no' } } } }
     if ($at -match '^/subscriptions/[^/]+/providers/(Microsoft\.\w+)(/register)?$') { $p = $Matches[1]; if ($Matches[2]) { [void]$script:Off.Remove($p) }; return & $say 200 @{ registrationState = $(if ($p -in $script:Off) { 'NotRegistered' } else { 'Registered' }) } }
+    if ($at -match '/touchdown-(relay|live)-\w+/containerlogs$') { $app = $Matches[1]; if ($script:OnLog) { & $script:OnLog $app }; return [pscustomobject]@{ StatusCode = $(if ($script:Logs[$app]) { 200 } else { 404 }); Content = $script:Logs[$app] } }
     if ($at -like '*/hostruntime/admin/host/status') { return & $say 200 @{ state = 'Running' } }
     if ($at -like '*/analyzeCustomHostname') { return & $say 200 @{ properties = $script:Dns } }
     if ($Method -eq 'PUT' -and $at -like '*/certificates/*') { $script:Az[$at] = @{ properties = @{ thumbprint = 'PRINT' } } }
@@ -118,6 +121,7 @@ function Invoke-AzRestMethod {
         $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx"] ??= @{ identity = @{ principalId = $relayId } }; $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-live-$sfx"] ??= @{ identity = @{ principalId = $liveId } }
         foreach ($r in $wanted | Where-Object { $_[1] -ne $signal }) { if (-not @($script:Rights | Where-Object { $_.properties.scope -eq $r[1] -and $_.properties.principalId -eq $people[$r[0]] -and $_.properties.roleDefinitionId -like "*/$($r[2])" }).Count) { $script:Rights.Add((New-Right $people[$r[0]] $r[1] $r[2])) } }
     }
+    if ($Method -eq 'PUT' -and $at -match '/touchdown-(relay|live)-\w+/config/appsettings$' -and -not $script:OnLog) { Add-Copy $Matches[1] "new-$($script:Uploads.Count)" }          # a changed setting starts one more copy
     if ($Method -eq 'PUT') { if ($at -like '*/vaults/*') { $script:Deleted = @(); $script:Az[$at] = @{ properties = @{ provisioningState = 'Succeeded' } } }; return & $say 201 @{} }
     if ($at -like '*/deployments/touchdown') { return & $say 200 @{ properties = @{ provisioningState = 'Succeeded'; outputs = @{ relayName = @{ value = "touchdown-relay-$sfx" }; liveName = @{ value = "touchdown-live-$sfx" }; recordsName = @{ value = "touchdownrec$sfx" }; vaultName = @{ value = "touchdown-$sfx" }; relayPrincipalId = @{ value = $relayId }; oldRights = @{ value = $oldNames } } } } }
     if ($at -like '*/validate') { return & $say 200 @{ properties = @{ provisioningState = 'Succeeded' } } }
@@ -416,7 +420,9 @@ Describe 'The whole deploy script, with a pretend Azure' {
         $start = { Set-Azure; Reset-SignIn; foreach ($a in 'relay', 'live') { $script:Az["$rg/providers/Microsoft.Web/sites/touchdown-$a-$sfx/config/appsettings/list"] = @{ properties = @{ TOUCHDOWN_VERSION = '9.9.9'; OTHER = 'stays' } } } }
         . $start; $t = & $say $set; Assert-True ($t -match 'Running now: 9.9.9' -and $t -match 'RelayUrl' -and $t -notmatch 'THROWN|WARNING') $t; Assert-Equal @($script:Calls -like '*zipdeploy*').Count 2; Assert-Equal @($script:Calls -like 'PUT */deployments/*').Count 0
         foreach ($a in 'relay', 'live') { $b = $script:Bodies["PUT $rg/providers/Microsoft.Web/sites/touchdown-$a-$sfx/config/appsettings"].properties; Assert-Equal "$($b.TOUCHDOWN_VERSION) $($b.OTHER)" "$v stays" }; Assert-Equal @($script:Graph | Where-Object { $_ -notlike 'GET /me*' }).Count 0
-        Assert-Equal ($script:Uploads -join ',') 'live,relay'
+        Assert-Equal ($script:Uploads -join ',') 'live,relay'; Assert-True ($t -match 'Both answer, with the new code') $t
+        # The copy of the upload is not enough: the changed version setting starts one more.
+        . $start; $script:OnLog = { param($a) if ($a -in $script:Uploads -and -not $script:Logs[$a]) { $script:Logs[$a] = "2026-12-30T09:00:00Z Creating container.`n2026-12-30T09:00:10Z Site is running with deployment version: old`n2026-12-30T09:00:11Z Site started.`n"; $c = $script:Clock; $script:Clock = $c.AddSeconds(-19); Add-Copy $a 'new'; $script:Clock = $c } }; $t = & $say $set; Assert-True ($t -match 'THROWN The live view did not start.*old version is still there') $t; $script:OnLog = $null
         . $start; $script:Web['/live'] = 404; $t = & $say $set; Assert-True ($t -match 'THROWN The live view did not start') $t; Assert-Equal ($script:Uploads -join ',') 'live'
         # A pair from before /live was a page: its relay goes first.
         $old = "$script:Kept\old"; Copy-Item $p $old -Recurse; $z = [IO.Compression.ZipFile]::Open("$old\LiveView.zip", 'Update'); @($z.Entries | Where-Object { $_.FullName -match '^Board[\\/]' }) | ForEach-Object { $_.Delete() }; $z.Dispose()
@@ -481,6 +487,25 @@ Describe 'The whole deploy script, with a pretend Azure' {
         $script:Az["$rg/providers/Microsoft.Insights/actionGroups/$n"] = @{ properties = @{ emailReceivers = @(@{ emailAddress = 'it@contoso.com' }) } }; [void](& $run); Assert-Equal (& $sent).parameters.troubleEmail.value 'it@contoso.com' 'stays'
         $script:Calls.Clear(); $t = & $run @{ TroubleEmail = 'off' }; Assert-Equal ($null -eq (& $sent).parameters.troubleEmail) $true; Assert-Equal @($script:Calls -like 'DELETE */Microsoft.Insights/*').Count 4; Assert-True ((Get-Content "$root\Azure\Deploy-TouchdownRelay.ps1" -Raw) -match 'about 1\.50 US dollars a month')
     }
+    # An update while the old copies still answer.
+    $late = { param($App) $script:OnLog = { param($a) if (-not $script:Logs[$a]) { $script:Logs[$a] = "2026-12-30T06:00:00.1Z Creating container.`n2026-12-30T06:02:00.1Z Site is running with deployment version: old`n2026-12-30T06:02:00.2Z Site started.`n" }; if ($a -in $script:Uploads -and $a -ne $script:Late -and $script:Logs[$a] -notmatch 'version: new') { Add-Copy $a 'new' } }; $script:Late = $App }
+    It 'says that both run the new code, and gives the relay its code only after the new pages started' {
+        Set-Azure; Reset-SignIn; $t = & $run; Assert-True ($t -match 'Both answer, with the new code\.' -and $t -match 'Done' -and $t -notmatch 'could not be confirmed|old version') $t
+        $c = @($script:Calls); $log = @(0..($c.Count - 1) | Where-Object { $c[$_] -like 'POST *touchdown-live-*/containerlogs' }); $send = @(0..($c.Count - 1) | Where-Object { $c[$_] -like '*touchdown-relay-*/api/zipdeploy*' })[0]; Assert-True ($log[-1] -lt $send -and $log.Count -ge 2) "$log $send"
+    }
+    It 'stops before the relay when only the old pages answer' {
+        Set-Azure; Reset-SignIn; . $late 'live'; $t = & $run; Assert-Equal ($script:Uploads -join ',') 'live'; Assert-True ($t -match 'THROWN The live view did not start with its new code.*new copy did not start within 12 minutes, so the old version is still there.*relay did not get new code' -and $t -notmatch 'Both answer') $t
+    }
+    It 'does not say it is done when only the old relay answers, and leaves the old lists alone' {
+        . $today; . $late 'relay'; $t = & $run; Assert-Equal ($script:Uploads -join ',') 'live,relay'; Assert-True ($t -match 'the new code does not run everywhere yet' -and $t -match 'touchdown-relay-\w+ still answers with the old version' -and $t -match 'the relay does not run all of its new code yet' -and $t -notmatch 'Both answer|(?m)^Done') $t
+        Assert-Equal $script:Files['touchdown-config/access.json'].Text '{"people":[{"name":"kim","role":"admin"}]}'; Assert-Equal $script:Files.ContainsKey('touchdown-access/moved/access.json') $false
+    }
+    It 'goes on without the log or the time, as before, and says that it is not confirmed' {
+        foreach ($how in { $script:OnLog = { } }, { $script:NoDate = $true }, { $script:Codes['POST */containerlogs'] = 403 }) { Set-Azure; Reset-SignIn; . $how; $t = & $run; Assert-Equal ($script:Uploads -join ',') 'live,relay' "$how"; Assert-True ($t -match 'Both answer\.' -and $t -match 'WARNING: It could not be confirmed that the new code runs in touchdown-relay-\w+ and touchdown-live-\w+' -and $t -match 'RelayUrl') $t }
+    }
+    It 'never stops a first installation because of the log' {
+        Set-Azure -Empty; Reset-SignIn; . $late 'both'; $script:OnLog = { param($a) $script:Logs[$a] = "2026-12-30T06:00:00.1Z Creating container.`n" }; $t = & $run; Assert-Equal ($script:Uploads -join ',') 'live,relay' $t; Assert-True ($t -match 'RelayUrl' -and $t -notmatch 'old version still|still answers with the old') $t
+    }
     Remove-Item $script:pemFile; Remove-Item $script:Kept -Recurse -Force -ErrorAction SilentlyContinue
 }
 Describe 'Entra, with the Azure sign-in only' {
@@ -497,6 +522,49 @@ Describe 'Entra, with the Azure sign-in only' {
         $script:N = 0; $script:Went = @()
         function Invoke-WebRequest { param($Method, $Uri, $Authentication, $Token, [switch]$SkipHttpErrorCheck, $TimeoutSec, $Body, $ContentType) $script:N++; $script:Went += $Uri; $x = if ($script:N -eq 1) { 429, '' } elseif ($script:N -eq 2) { 200, '{"value":[],"@odata.nextLink":"https://graph.microsoft.com/v1.0/next"}' } else { 200, '{"value":[1,2],"@odata.nextLink":"https://elsewhere.example/x"}' }; [pscustomobject]@{ StatusCode = $x[0]; Content = $x[1] } }
         Assert-Equal ((Invoke-TdGraph GET '/users').value -join ',') '1,2'; Assert-Equal ($script:Went -join ' ') 'https://graph.microsoft.com/v1.0/users https://graph.microsoft.com/v1.0/users https://graph.microsoft.com/v1.0/next'; $script:N = 2; $script:Went = @(); [void](Invoke-TdGraph GET '/x' -Beta); Assert-Equal $script:Went[0] 'https://graph.microsoft.com/beta/x'
+    }
+}
+Describe 'The new copy of an app after an upload' {
+    $at = "$rg/providers/Microsoft.Web/sites/touchdown-relay-$sfx"; $day = { param($s) [DateTimeOffset]::Parse("2026-12-30T$($s)Z").UtcDateTime }
+    $up = { param($Was = 'aaa', $From = '10:53:30', $To = '10:53:50', [switch]$Again) [pscustomobject]@{ From = & $day $From; To = & $day $To; Was = $Was; Again = [bool]$Again } }
+    # One copy: when it was made, when it was ready, and the code in it.
+    $copy = { param($Made, $Ready, $Code) "2026-12-30T$Made.1234567Z Creating container.`n" + $(if ($Code) { "2026-12-30T$Ready.1000000Z Site is running with deployment version: $Code`n" }) + "2026-12-30T$Ready.2000000Z Site started.`n" }
+    $broken = "2026-12-30T10:57:30.1Z Container has finished running with exit code: 134.`n2026-12-30T10:57:30.2Z Site startup probe failed after 229.05 seconds.`n2026-12-30T10:57:31.2Z Failed to start site. Revert by stopping site.`n"
+    # Runs the wait. Each look at the log gives the next text; a number is an HTTP code; the last one stays.
+    $wait = { param($Looks, $Upload, [hashtable]$More = @{}) $script:Looks = @($Looks); $script:Look = 0; $script:Slept = 0
+        function Start-Sleep { param($s) $script:Slept += $s }
+        function Get-TdContainerLog { param($Site) $x = $script:Looks[[Math]::Min($script:Look++, $script:Looks.Count - 1)]; if ($x -is [int]) { throw "Azure said no (HTTP $x)." }; $x }
+        $script:Said = @(Wait-TdNewCopy $at $Upload @More 6>&1); "$($script:Said[-1])" }
+    It 'knows a new copy by its code, and waits while the old one still answers' {
+        $old = & $copy '06:00:00' '06:02:00' 'aaa'; $new = & $copy '10:59:39' '11:00:49' 'bbb'
+        Assert-Equal (Get-TdCopyState $old (& $up)) ''; Assert-Equal (Get-TdCopyState ($old + $new) (& $up)) 'new'; Assert-Equal (Get-TdCopyState ($new + $old) (& $up)) 'new' 'the parts of the log can be in any order'; Assert-Equal (Get-TdCopyState ($old + $new).Replace("`n", "`r`n") (& $up)) 'new'
+        Assert-Equal (& $wait @($old, $old, ($old + $new)) (& $up)) 'new'; Assert-Equal $script:Slept 20; Assert-Equal @($script:Said -match 'Waiting until the new copy').Count 1
+    }
+    It 'does not take a copy with the old code for the new one' {
+        $early = & $copy '10:52:00' '10:54:09' 'aaa'; Assert-Equal (Get-TdCopyState $early (& $up)) '' 'made by the build, ready after the upload'; Assert-Equal (Get-TdCopyState (& $copy '10:54:00' '10:56:00' 'aaa') (& $up)) 'same'
+        Assert-Equal (Get-TdCopyState (& $copy '10:52:00' '10:54:09' 'bbb') (& $up)) 'new' 'it took the new code while it started'; Assert-Equal (Get-TdCopyState (& $copy '10:54:00' '10:54:09' 'bbb') (& $up 'aaa' '10:55:00' '10:55:00' -Again)) ''; Assert-Equal (Get-TdCopyState (& $copy '10:54:40' '10:55:09' 'bbb') (& $up 'aaa' '10:55:00' '10:55:00' -Again)) '' 'that one is started again'
+        Assert-Equal (Get-TdCopyState (& $copy '10:55:01' '10:56:09' 'bbb') (& $up 'aaa' '10:55:00' '10:55:00' -Again)) 'new'
+    }
+    It 'goes by the time when the log does not name the code, and never by a repeated line' {
+        Assert-Equal (Get-TdCopyState (& $copy '10:53:51' '10:56:00') (& $up)) 'new'; Assert-Equal (Get-TdCopyState (& $copy '10:53:40' '10:56:00') (& $up)) 'same'; Assert-Equal (Get-TdCopyState (& $copy '10:53:20' '10:56:00') (& $up)) ''
+        Assert-Equal (Get-TdCopyState ((& $copy '06:00:00' '06:02:00' 'aaa') + (& $copy '10:54:00' '10:56:00' 'aaa')) (& $up '')) 'same' 'the code from before is in the log too'
+        Assert-Equal (Get-TdCopyState "2026-12-30T10:54:00Z Creating container.`n2026-12-30T10:58:00.1Z State: Started, LastErrorDetails: Site started.`n Site started.`n" (& $up)) ''
+    }
+    It 'stays calm when Azure breaks off a start and tries again, and says it once' {
+        $made = "2026-12-30T10:53:45.1Z Creating container.`n"; Assert-Equal (& $wait @($made, ($made + $broken), ($made + $broken), ($made + $broken + (& $copy '10:59:39' '11:00:49' 'bbb'))) (& $up)) 'new'; Assert-Equal @($script:Said -match 'broke off a start.*tries again by itself').Count 1
+        Assert-Equal (& $wait @($broken.Replace('T10:', 'T09:')) (& $up)) 'old'; Assert-Equal @($script:Said -match 'broke off').Count 0 'one from before the upload is not ours'
+        Assert-Equal (& $wait @("2026-12-30T10:58:00.1Z State: Stopping, LastErrorDetails: Site startup probe failed after 229 seconds. exit code 134`n") (& $up)) 'old'; Assert-Equal @($script:Said -match 'broke off').Count 0
+    }
+    It 'says old only when the log can be read and there was an old version, after 12 minutes' {
+        $old = & $copy '06:00:00' '06:02:00' 'aaa'; Assert-Equal (& $wait @($old) (& $up)) 'old'; Assert-Equal $script:Slept 710; Assert-Equal (& $wait @($old) (& $up) @{ First = $true }) 'unknown'; Assert-Equal (& $wait @(& $copy '10:54:00' '10:56:00' 'aaa') (& $up)) 'unknown'
+    }
+    It 'does not wait for ever for a log that is away' {
+        Assert-Equal (& $wait @(404) (& $up)) 'unknown'; Assert-Equal $script:Slept 290; Assert-Equal (& $wait @(403) (& $up)) 'unknown'; Assert-Equal $script:Slept 0 'no right to read it'; Assert-Equal (& $wait @((@(404) * 20) + (& $copy '10:54:00' '10:56:00' 'bbb')) (& $up)) 'new'
+        Assert-Equal (& $wait @('x') ([pscustomobject]@{ From = $null; To = $null; Was = ''; Again = $false })) 'unknown'; Assert-Equal $script:Look 0 'no time from Azure'
+    }
+    It 'takes the time from Azure, and not from this computer' {
+        Set-Azure; Assert-Equal (Get-TdAzureTime $at) $script:Clock; $script:NoDate = $true; Assert-Equal (Get-TdAzureTime $at) $null
+        function Invoke-AzRestMethod { [pscustomobject]@{ StatusCode = 200; Headers = @{ Date = 'Wed, 30 Dec 2026 10:53:32 GMT' } } }; Assert-Equal (Get-TdAzureTime $at) (& $day '10:53:32')
     }
 }
 Describe 'The upload' {

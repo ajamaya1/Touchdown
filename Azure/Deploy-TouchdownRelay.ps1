@@ -103,18 +103,20 @@ if ($Package) {
     $order = @($sites.Keys); if ($newPage) { [array]::Reverse($order) }
     if ($CheckOnly) { Write-Host 'The saved package is good. Nothing was changed.'; return }
     Step "Putting version $($pair.Version) back"
-    $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
+    $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"; $ups = @{}; $states = @{}
     try {
         foreach ($s in $order) {
             $name = ($s -split '/')[-1]; $stage = Join-Path $work $name; Expand-Archive -LiteralPath $sites[$s] $stage
-            Send-TdCode -Site $s -Zip $sites[$s]; Set-TdAppSetting -Site $s -Name 'TOUCHDOWN_VERSION' -Value $pair.Version
+            $ups[$s] = Send-TdCode -Site $s -Zip $sites[$s]; $at = Get-TdAzureTime $s
+            if (Set-TdAppSetting -Site $s -Name 'TOUCHDOWN_VERSION' -Value $pair.Version -PassThru) { $ups[$s].From = $ups[$s].To = $at; $ups[$s].Again = $true }          # this starts one more copy, and that is the one to wait for
             $missing = @(Wait-TdFunctionList -Site $s -Folder $stage)
-            if ($newPage -and $name -eq $live) { Assert-TdNewPage $s $missing }
-            elseif ($missing.Count) { Write-Warning "The code for $name is uploaded, but Azure does not list these functions yet: $($missing -join ', '). Restart $name in the Azure portal, wait a minute, then look under Functions." }
+            if ($newPage -and $name -eq $live) { $states[$s] = Assert-TdNewPage $s $missing -Upload $ups[$s] }
+            elseif ($missing.Count) { $states[$s] = 'unknown'; Write-Warning "The code for $name is uploaded, but Azure does not list these functions yet: $($missing -join ', '). Restart $name in the Azure portal, wait a minute, then look under Functions." }
+            else { $states[$s] = Wait-TdNewCopy $s $ups[$s] }          # one after the other: two apps that start at once can be too much for a small server
             Write-Host "  $name"
         }
     } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
-    [void](Show-TdAnswer @($sites.Keys))
+    [void](Show-TdAnswer @($sites.Keys) -State $states -Upload $ups)
     $own = [string](Get-TdArmProperty "$rg/providers/Microsoft.Web/sites/$live/config/appsettings/list?api-version=2023-12-01" -Method POST).TOUCHDOWN_LIVE_HOST; $at = "https://$(if ($own) { $own } else { "$live.azurewebsites.net" })"
     $result = [pscustomobject]@{ RelayUrl = "https://touchdown-relay-$suffix.azurewebsites.net"; LiveView = "$at/$(if ($newPage) { 'live' } else { 'board' })"; Builder = "$at/builder"; KeyVault = "touchdown-$suffix"; Records = "touchdownrec$suffix"; Version = $pair.Version; First = $false }
     if ($PassThru) { return $result }
@@ -283,16 +285,17 @@ try {
 } catch { Write-Warning "$($_.Exception.Message) Until there is an admin, nobody can change the checklist on the page. Run Set-TouchdownAdmin.ps1 -StorageName $($out.recordsName.value) in a few minutes." }
 
 Step 'Uploading the code'
-$unlisted = $false; $zips = @{}; $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
+$unlisted = $false; $ups = @{}; $states = @{}; $zips = @{}; $work = Join-Path ([IO.Path]::GetTempPath()) "touchdown-$([guid]::NewGuid())"
 try {
     foreach ($x in @{ Folder = 'LiveView'; Name = $out.liveName.value }, @{ Folder = 'Relay'; Name = $out.relayName.value }) {          # the pages first: a new relay sends links to /live, which only the new pages know
         $stage = Join-Path $work $x.Folder
         New-TdStage -Root "$here\.." -App $x.Folder -To $stage
         $zip = "$stage.zip"; Compress-Archive "$stage\*" $zip
-        Send-TdCode -Site "$rg/providers/Microsoft.Web/sites/$($x.Name)" -Zip $zip; $zips[$x.Folder] = $zip
-        $missing = @(Wait-TdFunctionList -Site "$rg/providers/Microsoft.Web/sites/$($x.Name)" -Folder $stage)
-        if ($x.Folder -eq 'LiveView') { Assert-TdNewPage "$rg/providers/Microsoft.Web/sites/$($x.Name)" $missing }
-        elseif ($missing.Count) { $unlisted = $true; Write-Warning "The code for $($x.Name) is uploaded, but Azure does not list these functions yet: $($missing -join ', '). They will not run until it does. Restart $($x.Name) in the Azure portal, wait a minute, then look under Functions." }
+        $s = "$rg/providers/Microsoft.Web/sites/$($x.Name)"; $isNew = $x.Name -notin $place.Name; $ups[$s] = Send-TdCode -Site $s -Zip $zip; $zips[$x.Folder] = $zip
+        $missing = @(Wait-TdFunctionList -Site $s -Folder $stage)
+        if ($x.Folder -eq 'LiveView') { $states[$s] = Assert-TdNewPage $s $missing -Upload $ups[$s] -First:$isNew }
+        elseif ($missing.Count) { $unlisted = $true; $states[$s] = 'unknown'; Write-Warning "The code for $($x.Name) is uploaded, but Azure does not list these functions yet: $($missing -join ', '). They will not run until it does. Restart $($x.Name) in the Azure portal, wait a minute, then look under Functions." }
+        else { $states[$s] = Wait-TdNewCopy $s $ups[$s] -First:$isNew; if ($states[$s] -eq 'old') { $unlisted = $true } }
         Write-Host "  $($x.Name)"
     }
     try { $kept = Save-TdPackage -Relay $zips.Relay -LiveView $zips.LiveView -Version $version -Under "$here\..\Output\Deployed"; Write-Host "  Kept in $((Resolve-Path -LiteralPath $kept).ProviderPath). To put this version back later, use -Package with that folder." }
@@ -302,7 +305,7 @@ try {
 & $move -Last          # somebody may have changed a list on the old page while this ran
 # After the code, because only the new code knows this file. Until it is there, the relay uses the list from before.
 Step 'Getting the list of alert places ready'
-if ($unlisted) { Write-Warning 'Not done, because Azure does not list every function yet. Alerts keep working the way they did. Run this script again later to use the Alerts tab.' }
+if ($unlisted) { Write-Warning 'Not done, because the relay does not run all of its new code yet. Alerts keep working the way they did. Run this script again later to use the Alerts tab.' }
 else {
     try {
         $moved = Move-TdAlert -Vault $out.vaultName.value -Storage $out.recordsName.value
@@ -334,7 +337,7 @@ $ended = $true
     if ($sent -and -not $ended -and $keep.wallTv) { [void](Confirm-TdOpenPage $rg $suffix -Tries 1) }
 }
 
-[void](Show-TdAnswer "$rg/providers/Microsoft.Web/sites/$($out.relayName.value)", $site)
+[void](Show-TdAnswer "$rg/providers/Microsoft.Web/sites/$($out.relayName.value)", $site -State $states -Upload $ups)
 if ($keep.wallTv) { [void](Confirm-TdOpenPage $rg $suffix) }
 $at = "https://$(if ($keep.liveHost) { $keep.liveHost } else { "$live.azurewebsites.net" })"
 $result = [pscustomobject]@{
